@@ -1,0 +1,29 @@
+# Rust
+target/
+
+# Build outputs
+native/windows/build/
+dist/
+packages/
+
+# Visual Studio
+.vs/
+*.user
+*.obj
+*.pdb
+*.ilk
+*.log
+native/windows/**/Generated Files/
+native/windows/**/x64/
+
+# Xcode / macOS
+DerivedData/
+xcuserdata/
+
+# IDE
+.idea/
+
+# Runtime leftovers
+*.corrupt
+
+# Note: Cargo.lock is intentionally NOT ignored (binary workspace, lockfile is committed).
