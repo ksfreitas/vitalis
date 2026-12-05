@@ -1,0 +1,38 @@
+# ADR 0004: Binary hot path and JSON cold path in the C ABI
+
+- Status: Accepted
+- Date: 2026-12-05
+- Feature: [Vitalis system monitor](../specs/vitalis-system-monitor/spec.md)
+
+## Context
+
+The core is called from C++ on Windows and from Swift on macOS. Every tick is a hot path: it runs once per update interval, at 1 s by default (Q3). A JSON snapshot on every tick, as in the telaviva-oled style, means allocation and parsing on each tick. The ABI is versioned, and any change that is not additive needs a version bump and an ADR (contracts.md).
+
+Source: [architecture.md](../specs/vitalis-system-monitor/architecture.md), Technical Decision 6; [contracts.md](../specs/vitalis-system-monitor/contracts.md), C ABI.
+
+## Decision
+
+`include/vitalis_core.h` is hand-written, as in telaviva-oled, with `VT_CORE_ABI_VERSION 1u`.
+
+- **Hot path (binary).** Every `vt_tick` returns a pointer to a core-owned `VtFrame`, which holds fixed-size `VtReading` structs. Each reading carries the value, state, unit, a changed flag, a bar level, the last five samples for the columns style and short formatted text. The `VtReading` struct is 64 bytes. The pointer stays valid until the next `vt_tick` or `vt_destroy`.
+- **Cold path (JSON or typed binary).** Layout, settings, capabilities, panel details and history queries are called on demand. Each returns a core-owned buffer, JSON or the binary history response, which the shell frees with `vt_buffer_free`.
+- All exports are `extern "C"`, wrap `catch_unwind`, check for null pointers and validate the handle. Buffers are owned by Rust. Options JSON is capped at 64 KiB and rejects unknown fields (`deny_unknown_fields`).
+- The ABI is synchronous. It has no callbacks, so the callback machinery of telaviva-oled is not ported.
+
+## Alternatives Considered
+
+- **JSON snapshots only.** Simpler, but every tick allocates and parses, which means steady garbage on the hottest path.
+- **A cbindgen-generated header.** telaviva-oled chose a hand-written header with a contract test, and Vitalis follows that choice.
+
+## Consequences
+
+- Reading a frame from C++ or Swift costs nothing beyond reading memory, because `VtReading` is plain data.
+- The struct layout is part of the ABI. The header contract test checks sizes and offsets, including the 64-byte `VtReading`.
+- A change that is not additive bumps `VT_CORE_ABI_VERSION` and needs an ADR.
+- The shells must read the frame before the next call, because the pointer is valid only until then.
+- The cold path keeps the flexibility and versioning of JSON where the cost does not matter.
+
+## Amendment 2026-12-05
+
+- `VtReading.long_text` is 20 bytes (`char long_text[20]`, 19 characters plus NUL), not 24. The original 24 made the struct 68 bytes instead of the intended 64, because the listed fields sum to 68. The longest expected text is about 13 characters. The header checks the size at compile time.
+- The `vt_history_query` layout places all series blocks first, one after another, and then one `f32 period_peak` per series after the last block. The peaks are not interleaved with the series blocks.

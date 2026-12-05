@@ -1,0 +1,245 @@
+//! Rasterizes the design assets (app icon, glyph masks) and embeds the pixel master data at build time.
+//!
+//! Usage: `gen-assets [--root <repo-root>] [--check]`
+//!
+//! The root defaults to the current directory. Outputs are deterministic (no timestamps). With
+//! `--check` nothing is written: the outputs are regenerated in memory and the process exits with
+//! status 1 when any of them is missing or differs from the file on disk.
+
+mod ico;
+mod pixel_master;
+mod raster;
+
+use std::env;
+use std::fs;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+/// Result type shared by the generator modules.
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+/// Design inputs, relative to the repository root.
+const APP_MASTER_SVG: &str = "design/vitalis-design-system/assets/Logo/vitalis-app.svg";
+const APP_SMALL_SVG: &str = "design/vitalis-design-system/assets/Logo/vitalis-app-small.svg";
+const ICON_DIR: &str = "design/vitalis-design-system/assets/Icons";
+const DIGITS_JSON: &str = "design/vitalis-design-system/assets/Tray/digits-3x5.json";
+
+/// Generated outputs, relative to the repository root.
+const ICO_OUT: &str = "native/windows/Vitalis/Resources/Vitalis.ico";
+const GLYPH_DIR: &str = "native/windows/Vitalis/Resources/glyphs";
+const PIXEL_MASTER_OUT: &str = "native/windows/Platform/PixelMasterData.h";
+
+/// Image sizes stored in the .ico, in header order.
+const ICO_SIZES: [u32; 9] = [16, 20, 24, 32, 40, 48, 64, 128, 256];
+/// Sizes up to and including this one are drawn from the small master (thicker strokes, fewer details).
+const SMALL_MASTER_MAX: u32 = 32;
+/// Glyph mask sizes in px.
+const GLYPH_SIZES: [u32; 6] = [16, 20, 24, 32, 40, 48];
+
+/// One generated file: its path relative to the root and its exact contents.
+struct Output {
+    path: PathBuf,
+    bytes: Vec<u8>,
+}
+
+fn main() -> ExitCode {
+    match run(env::args().skip(1)) {
+        Ok(code) => code,
+        Err(error) => {
+            eprintln!("gen-assets: {error}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn run(args: impl Iterator<Item = String>) -> Result<ExitCode> {
+    let mut args = args;
+    let mut root = None;
+    let mut check = false;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--check" => check = true,
+            "--root" => root = Some(PathBuf::from(args.next().ok_or("--root needs a path")?)),
+            other => {
+                return Err(format!(
+                    "unknown argument `{other}`; usage: gen-assets [--root <repo-root>] [--check]"
+                )
+                .into())
+            }
+        }
+    }
+    let root = match root {
+        Some(root) => root,
+        None => env::current_dir()?,
+    };
+
+    let outputs = generate(&root)?;
+    if !check {
+        write_outputs(&root, &outputs)?;
+        println!(
+            "gen-assets: wrote {} files under {}",
+            outputs.len(),
+            root.display()
+        );
+        return Ok(ExitCode::SUCCESS);
+    }
+
+    let stale = find_stale(&root, &outputs)?;
+    if stale.is_empty() {
+        println!("gen-assets: {} files are up to date", outputs.len());
+        return Ok(ExitCode::SUCCESS);
+    }
+    for path in &stale {
+        eprintln!("gen-assets: out of date: {}", path.display());
+    }
+    eprintln!("gen-assets: run gen-assets without --check to regenerate");
+    Ok(ExitCode::from(1))
+}
+
+/// Builds every output in memory. Nothing is written to disk here.
+fn generate(root: &Path) -> Result<Vec<Output>> {
+    let small_master = fs::read(root.join(APP_SMALL_SVG))?;
+    let master = fs::read(root.join(APP_MASTER_SVG))?;
+
+    let mut images = Vec::with_capacity(ICO_SIZES.len());
+    for size in ICO_SIZES {
+        let source = if size <= SMALL_MASTER_MAX {
+            &small_master
+        } else {
+            &master
+        };
+        images.push(ico::IconImage {
+            size,
+            png: raster::render_png(source, size)?,
+        });
+    }
+    let mut outputs = vec![Output {
+        path: PathBuf::from(ICO_OUT),
+        bytes: ico::encode_ico(&images),
+    }];
+
+    for icon in icon_svgs(root)? {
+        let svg = fs::read(&icon)?;
+        let name = icon
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .ok_or("icon file name is not valid UTF-8")?;
+        for size in GLYPH_SIZES {
+            outputs.push(Output {
+                path: Path::new(GLYPH_DIR).join(format!("{name}-{size}.png")),
+                bytes: raster::render_glyph_png(&svg, size)?,
+            });
+        }
+    }
+
+    let digits = pixel_master::parse_digits(&fs::read_to_string(root.join(DIGITS_JSON))?)?;
+    outputs.push(Output {
+        path: PathBuf::from(PIXEL_MASTER_OUT),
+        bytes: pixel_master::render_header(&digits).into_bytes(),
+    });
+
+    Ok(outputs)
+}
+
+/// Lists the icon SVGs sorted by path, so the output order is stable across runs.
+fn icon_svgs(root: &Path) -> Result<Vec<PathBuf>> {
+    let mut paths = Vec::new();
+    for entry in fs::read_dir(root.join(ICON_DIR))? {
+        let path = entry?.path();
+        if path.extension().is_some_and(|ext| ext == "svg") {
+            paths.push(path);
+        }
+    }
+    paths.sort();
+    Ok(paths)
+}
+
+fn write_outputs(root: &Path, outputs: &[Output]) -> Result<()> {
+    for output in outputs {
+        let target = root.join(&output.path);
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(&target, &output.bytes)?;
+    }
+    Ok(())
+}
+
+/// Returns the paths whose file on disk is missing or differs from the generated bytes.
+fn find_stale(root: &Path, outputs: &[Output]) -> Result<Vec<PathBuf>> {
+    let mut stale = Vec::new();
+    for output in outputs {
+        match fs::read(root.join(&output.path)) {
+            Ok(current) if current == output.bytes => {}
+            Ok(_) => stale.push(output.path.clone()),
+            Err(error) if error.kind() == ErrorKind::NotFound => stale.push(output.path.clone()),
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(stale)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn repo_root() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
+    }
+
+    /// Reads width and height from the IHDR chunk that follows the PNG signature.
+    fn png_size(png: &[u8]) -> (u32, u32) {
+        let width = u32::from_be_bytes(png[16..20].try_into().unwrap());
+        let height = u32::from_be_bytes(png[20..24].try_into().unwrap());
+        (width, height)
+    }
+
+    #[test]
+    fn generated_ico_has_nine_images_of_the_expected_sizes() {
+        let outputs = generate(&repo_root()).unwrap();
+        let ico = outputs
+            .iter()
+            .find(|output| output.path == Path::new(ICO_OUT))
+            .expect("the ICO output is generated");
+        let entries = ico::parse_ico(&ico.bytes);
+
+        assert_eq!(entries.len(), 9);
+        let sizes: Vec<u32> = entries.iter().map(|entry| entry.width).collect();
+        assert_eq!(sizes, ICO_SIZES.to_vec());
+        for (entry, size) in entries.iter().zip(ICO_SIZES) {
+            assert_eq!(entry.height, size);
+            assert_eq!(png_size(&entry.data), (size, size));
+        }
+    }
+
+    #[test]
+    fn generated_glyphs_cover_every_icon_and_size() {
+        let outputs = generate(&repo_root()).unwrap();
+        let glyphs: Vec<&Output> = outputs
+            .iter()
+            .filter(|output| output.path.starts_with(GLYPH_DIR))
+            .collect();
+
+        assert_eq!(glyphs.len(), 11 * GLYPH_SIZES.len());
+        assert!(glyphs
+            .iter()
+            .any(|output| output.path == Path::new(GLYPH_DIR).join("cpu-16.png")));
+    }
+
+    #[test]
+    fn generation_is_deterministic() {
+        let first = generate(&repo_root()).unwrap();
+        let second = generate(&repo_root()).unwrap();
+
+        assert_eq!(first.len(), second.len());
+        for (a, b) in first.iter().zip(&second) {
+            assert_eq!(a.path, b.path);
+            assert!(
+                a.bytes == b.bytes,
+                "{} differs between runs",
+                a.path.display()
+            );
+        }
+    }
+}

@@ -1,0 +1,80 @@
+# Vitalis
+
+## Purpose and status
+
+Vitalis is a lightweight system monitor for the Windows notification area and the macOS menu bar. The Rust core in `crates/` holds all platform-free logic and the C ABI. The native shells in `native/` draw the surfaces and own the operating-system events.
+
+The feature is planned in `specs/vitalis-system-monitor/`. Windows comes first, and the macOS phases run later on a Mac. Nothing is verified on hardware until its validation record says so.
+
+## Project map
+
+- `crates/vitalis-core/`: settings, catalog, planner, thresholds, formatting, history, optional network logic and the C ABI.
+- `crates/vitalis-sensors/`: the `Sampler` trait, the Windows and macOS samplers and the fake sampler used by tests.
+- `include/`: the hand-written C header, checked against the Rust ABI by a contract test.
+- `native/windows/`: the resident Win32 app, the UI-free `Platform/` library and the WinUI 3 settings app.
+- `native/macos/`: the Swift and AppKit app (macOS phases).
+- `design/vitalis-design-system/`: the design package, the visual standard. Generated code comes from it through `tools/`, and generated files are not edited by hand.
+- `specs/vitalis-system-monitor/`: specification, architecture, contracts, plan and validation records.
+- `adr/`: architecture decision records, named `NNNN-slug.md`.
+- `docs/`: the user guide.
+- `licenses/`: licenses and provenance of dependencies and assets.
+- `packaging/`, `scripts/`, `tools/`, `.github/workflows/`: packaging, build scripts, generators, test scripts and CI.
+
+## Development guidance
+
+- **Lightness first.** Minimum CPU and memory use is the first criterion for every choice, before convenience. When two designs meet the requirement, pick the cheaper one and record the trade-off in an ADR.
+- **Disabled means free.** A disabled indicator or optional reading causes no sampling, no timer, no history write and no network use. The planner (`crates/vitalis-core/src/planner.rs`) decides what each tick reads. Do not add a source outside that plan.
+- **Core returns codes.** The core returns status codes, reason codes and numbers, never display text. Shells own their strings.
+- **Strings in both languages.** Every user-visible string exists in pt-BR and en-US, comes from the shell's resource files and is never hard-coded. Unknown system languages fall back to pt-BR. Text follows the tone of the design package: direct, short nouns as labels, no emoji, no exclamation marks and no marketing text.
+- **Design package as standard.** `design/vitalis-design-system/` defines the surfaces, tokens, tray rules and tone. Its `README.md` wins over component files, and component files win over comments in the token files. Do not copy art, names, layouts or text from another monitor, and do not ship font files.
+- **One thread per core handle.** A shell calls one core handle from one thread. The core starts no thread of its own. The only extra threads are the optional readings, and only while they are enabled.
+- **The ABI is a contract.** `include/vitalis_core.h` and the Rust structs change together, and the header contract test must pass. Struct sizes and field offsets are part of the ABI. The per-tick path passes binary data only; JSON is for cold calls.
+- **Network only with an ADR.** The planned network uses are the update check, Open-Meteo weather and geocoding, and ICMP latency. Write the ADR before any code that makes a request. No other network call is allowed.
+- **Open-source dependencies only.** Every dependency and redistributed asset gets its license and provenance recorded in `licenses/` in the same change. Native operating-system APIs are platform facilities, not dependencies.
+- **No elevation, drivers or services.** Vitalis never needs administrator rights, never installs a kernel driver and never keeps a service running (FR-032).
+- **Private macOS APIs are optional.** IOReport and the HID temperature services are private APIs. Each needs an ADR, and each must report an unavailable state when it fails.
+- **Decision changes are amendments.** When a decision changes, add an `## Amendment` section to its ADR. Do not rewrite the original decision.
+
+## Phasing for this feature
+
+This feature replaces the platform-parity rule of telaviva-oled, which requires every feature to ship on both platforms in the same change. For Vitalis the phasing in `specs/vitalis-system-monitor/plan.md` applies:
+
+- Shared phases S1 to S4 (workspace, core, sampler trait and C ABI) run on the Windows development machine. They are checked there and, through CI, on macOS.
+- Windows phases W1 to W6 run on the Windows development machine.
+- macOS phases M1 to M3 run later, on a Mac, following the same plan. Each one ends with a macOS checklist that is executed on the Mac. Until then every macOS item stays "Not run". Do not mark a macOS item as Pass from another machine.
+- Polish (P) is platform-neutral documentation. It runs after W6 for the Windows release and is refreshed after M3.
+- `/codeadvisor-dev:implement` on the Windows machine runs the S and W phases only.
+
+## Claims
+
+Keep three kinds of claim apart:
+
+- **Intended:** what the specification, the architecture or the plan says the product will do.
+- **Implemented:** what the code does. Unit tests with fake samplers prove the logic, not the hardware behavior.
+- **Verified:** what a validation record shows after a run, on a named machine, with Pass or Fail per item.
+
+Hardware, accuracy and resource results (CPU, memory, wakeups, efficiency mode and network traffic) are recorded in `specs/vitalis-system-monitor/validation/` only after a run. Do not write a measured value into docs, comments or commit messages before it exists.
+
+## Commits and branches
+
+- Commit messages are en-US, with the subject `type(scope): Sentence-case imperative subject`. The types are `feat`, `bug`, `hotfix` and `chore`. Example: `feat(sensors): Add Windows memory sampler`.
+- Branches are plain kebab-case slugs, for example `vitalis-system-monitor`.
+- Documentation and code comments are en-US.
+
+## Quality gates
+
+Run these before each commit. A failure blocks the commit.
+
+- `cargo fmt --all -- --check`
+- `cargo clippy --workspace --all-targets --locked -- -D warnings`
+- `cargo test --workspace --all-targets --locked`
+- Native code: MSVC warning level 4, with warnings treated as errors in `native/windows/Platform`.
+
+Write each test before the code it checks and see it fail first, as the plan requires.
+
+## Version
+
+- The version has one source: the `version` field in `crates/vitalis-core/Cargo.toml`.
+- Its copies are checked by `crates/vitalis-core/tests/version_consistency.rs`: `native/windows/Vitalis/app.manifest` (written as `X.Y.Z.0`) and `native/macos/Vitalis/Info.plist`. The test skips files that do not exist yet.
+- Cargo updates `Cargo.lock`. Do not edit it by hand.
+- On a release, rename `## Unreleased` in `CHANGELOG.md` to the version heading and open a new empty `## Unreleased` section.

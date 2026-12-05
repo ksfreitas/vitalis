@@ -1,0 +1,548 @@
+//! Platform samplers for Vitalis: the `Sampler` trait, reading structs and the per-OS implementations.
+//!
+//! This crate is the only place that reads operating system sources. `vitalis-core` depends on it
+//! only through the [`Sampler`] trait and the plain types below, so the core builds and tests with
+//! [`fake::FakeSampler`] on any platform. The platform modules exist only behind `cfg` attributes.
+
+pub mod fake;
+#[cfg(target_os = "macos")]
+pub mod macos;
+#[cfg(windows)]
+pub mod windows;
+
+/// Why a source is unavailable. The codes are the `reason` values of the C ABI and of
+/// `capabilities.json` (contracts.md); the shells map them to text. Code 0 means "available" in the
+/// ABI, so no variant uses it.
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Reason {
+    /// The hardware is absent, for example a battery on a desktop.
+    NoHardware = 1,
+    /// The hardware is present but exposes no usable sensor, for example no thermal zone.
+    NoSensor = 2,
+    /// Frame rate needs membership of the "Performance Log Users" group.
+    NeedsPerfLogUsers = 3,
+    /// The operating system does not provide the source.
+    UnsupportedOs = 4,
+    /// The volume's physical disk is disconnected.
+    DiskDisconnected = 5,
+    /// The network is unreachable (weather, latency).
+    Offline = 6,
+    /// The source is enabled but has no input, for example weather without a city.
+    NotConfigured = 7,
+    /// The driver does not report a field the reading needs.
+    DriverMissingField = 8,
+}
+
+impl Reason {
+    /// The numeric code used by the C ABI and `capabilities.json` (1 to 8).
+    pub fn code(self) -> u8 {
+        self as u8
+    }
+
+    /// Maps a code back to its reason. Returns `None` for 0 (available) and for unknown codes.
+    pub fn from_code(code: u8) -> Option<Reason> {
+        match code {
+            1 => Some(Reason::NoHardware),
+            2 => Some(Reason::NoSensor),
+            3 => Some(Reason::NeedsPerfLogUsers),
+            4 => Some(Reason::UnsupportedOs),
+            5 => Some(Reason::DiskDisconnected),
+            6 => Some(Reason::Offline),
+            7 => Some(Reason::NotConfigured),
+            8 => Some(Reason::DriverMissingField),
+            _ => None,
+        }
+    }
+}
+
+/// The outcome of reading one source: the reading, or the reason it is unavailable.
+pub type Sampled<T> = Result<T, Reason>;
+
+/// A set of sources, one bit per source. It asks the sampler for readings and is also used by the
+/// planner and by tests.
+#[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
+pub struct SourceSet(pub u32);
+
+impl SourceSet {
+    /// Total CPU usage: idle, kernel and user times.
+    pub const CPU: SourceSet = SourceSet(1);
+    /// Per-core times and efficiency classes, frequency and maximum frequency (panel only).
+    pub const CPU_DETAIL: SourceSet = SourceSet(1 << 1);
+    /// Memory, cache, commit and swap.
+    pub const MEMORY: SourceSet = SourceSet(1 << 2);
+    /// Volume space and connection state (at most once a minute, see architecture Decision 11).
+    pub const DISK_SPACE: SourceSet = SourceSet(1 << 3);
+    /// Read and write counters of the physical disks.
+    pub const DISK_IO: SourceSet = SourceSet(1 << 4);
+    /// Interface counters and the connection kind.
+    pub const NETWORK: SourceSet = SourceSet(1 << 5);
+    /// GPU usage, video memory and temperature.
+    pub const GPU: SourceSet = SourceSet(1 << 6);
+    /// GPU clocks, power and fan speed (panel only).
+    pub const GPU_DETAIL: SourceSet = SourceSet(1 << 7);
+    /// Temperature sensors (hottest and every zone).
+    pub const THERMAL: SourceSet = SourceSet(1 << 8);
+    /// Battery charge and power source.
+    pub const BATTERY: SourceSet = SourceSet(1 << 9);
+    /// Top processes by CPU, memory, I/O and GPU (panel only).
+    pub const PROCESSES: SourceSet = SourceSet(1 << 10);
+    /// Network latency. Its prober runs only while this flag is requested.
+    pub const LATENCY: SourceSet = SourceSet(1 << 11);
+    /// Frame rate. Its consumer runs only while this flag is requested.
+    pub const FPS: SourceSet = SourceSet(1 << 12);
+
+    /// The set with no sources.
+    pub const fn empty() -> SourceSet {
+        SourceSet(0)
+    }
+
+    /// True when no source is in the set.
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    /// True when every source in `other` is also in `self`. An empty `other` is always contained.
+    pub const fn contains(self, other: SourceSet) -> bool {
+        (self.0 & other.0) == other.0
+    }
+
+    /// Adds every source in `other` to the set.
+    pub fn insert(&mut self, other: SourceSet) {
+        self.0 |= other.0;
+    }
+
+    /// Removes every source in `other` from the set.
+    pub fn remove(&mut self, other: SourceSet) {
+        self.0 &= !other.0;
+    }
+
+    /// The sources in either set.
+    pub const fn union(self, other: SourceSet) -> SourceSet {
+        SourceSet(self.0 | other.0)
+    }
+}
+
+/// CPU counters. The counters are cumulative since boot; the core computes the rates.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CpuReading {
+    /// Idle time summed over all cores.
+    pub idle_ticks: u64,
+    /// Kernel time, including idle time, as `GetSystemTimes` reports it.
+    pub kernel_ticks: u64,
+    /// User time.
+    pub user_ticks: u64,
+    /// Per-core counters. Empty unless `CPU_DETAIL` was requested.
+    pub cores: Vec<CoreTimes>,
+    /// Current frequency. `None` unless `CPU_DETAIL` was requested or the platform has no source.
+    pub frequency_mhz: Option<f32>,
+    /// Maximum frequency. Same availability as `frequency_mhz`.
+    pub max_frequency_mhz: Option<f32>,
+}
+
+/// Cumulative counters of one logical core.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CoreTimes {
+    /// Idle time of this core.
+    pub idle_ticks: u64,
+    /// Busy time of this core.
+    pub busy_ticks: u64,
+    /// Efficiency class from the CPU set information. A higher class is a performance core.
+    pub efficiency_class: u8,
+}
+
+/// Memory and swap, in bytes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MemoryReading {
+    /// Physical memory installed and usable.
+    pub total_bytes: u64,
+    /// Memory in use by the system and applications.
+    pub used_bytes: u64,
+    /// Memory available without swapping.
+    pub available_bytes: u64,
+    /// Cached memory (file cache and standby list).
+    pub cached_bytes: u64,
+    /// Commit charge. Windows only; zero where the platform has no commit counter.
+    pub commit_used_bytes: u64,
+    /// Commit limit. Windows only; zero where the platform has no commit counter.
+    pub commit_limit_bytes: u64,
+    /// Swap in use.
+    pub swap_used_bytes: u64,
+    /// Swap configured.
+    pub swap_total_bytes: u64,
+}
+
+/// Volumes and physical disk counters.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DiskReading {
+    /// Monitored volumes with their space. Empty unless `DISK_SPACE` was requested.
+    pub volumes: Vec<VolumeInfo>,
+    /// Cumulative read and write bytes per physical disk. Empty unless `DISK_IO` was requested.
+    pub io: Vec<DiskIoCounters>,
+}
+
+/// One volume.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VolumeInfo {
+    /// Stable identifier of the volume (on Windows, the volume GUID path).
+    pub id: String,
+    /// Mount point or drive path, for example `C:\`.
+    pub mount: String,
+    /// Volume label.
+    pub name: String,
+    /// True for the system volume.
+    pub system: bool,
+    /// False while the volume's disk is disconnected.
+    pub connected: bool,
+    /// Capacity in bytes.
+    pub total_bytes: u64,
+    /// Free bytes. `None` when the volume is disconnected or the value cannot be read.
+    pub free_bytes: Option<u64>,
+    /// Number of the physical disk the volume lives on, when known.
+    pub physical_disk: Option<u32>,
+}
+
+/// Cumulative read and write byte counters of one physical disk.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DiskIoCounters {
+    /// Number of the physical disk.
+    pub physical_disk: u32,
+    /// Bytes read since boot.
+    pub read_bytes: u64,
+    /// Bytes written since boot.
+    pub write_bytes: u64,
+}
+
+/// Network interfaces and the active connection.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NetworkReading {
+    /// Counters of the hardware interfaces.
+    pub interfaces: Vec<InterfaceCounters>,
+    /// Kind of the active connection.
+    pub connection: ConnectionKind,
+    /// True when the machine has a network connection.
+    pub connected: bool,
+    /// True on the first reading after an interface arrived or was removed.
+    pub interface_changed: bool,
+}
+
+/// Cumulative octet counters of one interface.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InterfaceCounters {
+    /// Interface index.
+    pub id: u64,
+    /// Bytes received since boot.
+    pub rx_bytes: u64,
+    /// Bytes sent since boot.
+    pub tx_bytes: u64,
+}
+
+/// Kind of the active network connection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConnectionKind {
+    Unknown,
+    Ethernet,
+    Wifi,
+    Cellular,
+    Other,
+}
+
+/// GPUs present now. The sampler keeps state and computes the usage itself.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GpuReading {
+    /// One entry per GPU.
+    pub gpus: Vec<GpuInfo>,
+}
+
+/// One GPU. A field is `None` when the driver does not report it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GpuInfo {
+    /// Slot 0 to 3, which the shells show as `GPU<n>` and the history keys use as `gpu.<n>`.
+    pub slot: u8,
+    /// Adapter name.
+    pub name: String,
+    /// Integrated or discrete.
+    pub kind: GpuKind,
+    /// Busy percentage, computed by the sampler from the difference between two calls.
+    pub usage_pct: Option<f32>,
+    /// Video memory in use.
+    pub vram_used_bytes: Option<u64>,
+    /// Video memory capacity.
+    pub vram_total_bytes: Option<u64>,
+    /// Temperature in degrees Celsius.
+    pub temperature_c: Option<f32>,
+    /// Core clock in MHz. Only with `GPU_DETAIL`.
+    pub clock_mhz: Option<f32>,
+    /// Power draw in watts. Only with `GPU_DETAIL`.
+    pub power_w: Option<f32>,
+    /// Fan speed in RPM. Only with `GPU_DETAIL`.
+    pub fan_rpm: Option<f32>,
+}
+
+/// Whether a GPU is built into the CPU package or is a separate card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GpuKind {
+    Integrated,
+    Discrete,
+}
+
+/// Temperature sensors.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ThermalReading {
+    /// The highest of `zones`, in degrees Celsius.
+    pub hottest_c: f32,
+    /// Every reported zone, in degrees Celsius.
+    pub zones: Vec<f32>,
+}
+
+/// Battery state.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BatteryReading {
+    /// Charge in percent.
+    pub percent: f32,
+    /// True while the battery charges.
+    pub charging: bool,
+    /// True while the machine runs on mains power.
+    pub on_ac: bool,
+    /// Estimated time left in seconds. `None` when the platform does not estimate it.
+    pub seconds_remaining: Option<u32>,
+}
+
+/// Top processes for the open panel. The core asks for the top 4 per resource (CPU, memory, I/O and
+/// GPU). The sampler may return up to 16 entries in total so that each resource has candidates.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProcessReading {
+    /// The processes, at most 16.
+    pub top: Vec<ProcessUsage>,
+}
+
+/// One process. Rates are computed by the sampler from the previous call.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProcessUsage {
+    /// Process identifier.
+    pub pid: u32,
+    /// Executable name.
+    pub name: String,
+    /// CPU share since the previous call, in percent of all cores.
+    pub cpu_pct: f32,
+    /// Memory in use by the process.
+    pub memory_bytes: u64,
+    /// Disk I/O rate since the previous call.
+    pub io_bytes_per_s: f64,
+    /// GPU share, when the platform reports it per process.
+    pub gpu_pct: Option<f32>,
+    /// GPU slot the process uses, when known.
+    pub gpu_slot: Option<u8>,
+}
+
+/// Network latency to the probed host.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LatencyReading {
+    /// Round-trip time in milliseconds.
+    pub ms: f32,
+}
+
+/// Frame rate of the foreground process.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FpsReading {
+    /// Frames per second.
+    pub fps: f32,
+}
+
+/// One tick's readings. Each field is `Some` exactly when its source was requested in that tick, and
+/// then holds the reading or the reason it is unavailable. `CPU` and `CPU_DETAIL` both fill `cpu`,
+/// `DISK_SPACE` and `DISK_IO` both fill `disk`, and `GPU` and `GPU_DETAIL` both fill `gpu`.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Sample {
+    pub cpu: Option<Sampled<CpuReading>>,
+    pub memory: Option<Sampled<MemoryReading>>,
+    pub disk: Option<Sampled<DiskReading>>,
+    pub network: Option<Sampled<NetworkReading>>,
+    pub gpu: Option<Sampled<GpuReading>>,
+    pub thermal: Option<Sampled<ThermalReading>>,
+    pub battery: Option<Sampled<BatteryReading>>,
+    pub processes: Option<Sampled<ProcessReading>>,
+    pub latency: Option<Sampled<LatencyReading>>,
+    pub fps: Option<Sampled<FpsReading>>,
+}
+
+/// What the hardware offers, mirroring `capabilities.json`. Each status is `Ok(())` when the source
+/// can be sampled, or the reason it cannot.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProbeResult {
+    pub cpu: Sampled<()>,
+    pub memory: Sampled<()>,
+    pub disk: Sampled<()>,
+    pub network: Sampled<()>,
+    pub gpu: Sampled<()>,
+    pub thermal: Sampled<()>,
+    pub battery: Sampled<()>,
+    pub processes: Sampled<()>,
+    pub latency: Sampled<()>,
+    pub fps: Sampled<()>,
+    /// GPUs present now.
+    pub gpus: Vec<GpuInfo>,
+    /// Volumes present now.
+    pub volumes: Vec<VolumeInfo>,
+    /// Whether the frame-rate source is permitted (the "Performance Log Users" group).
+    pub frame_rate_permission: Sampled<()>,
+}
+
+impl Default for ProbeResult {
+    /// Every source available, with no GPUs and no volumes.
+    fn default() -> Self {
+        ProbeResult {
+            cpu: Ok(()),
+            memory: Ok(()),
+            disk: Ok(()),
+            network: Ok(()),
+            gpu: Ok(()),
+            thermal: Ok(()),
+            battery: Ok(()),
+            processes: Ok(()),
+            latency: Ok(()),
+            fps: Ok(()),
+            gpus: Vec::new(),
+            volumes: Vec::new(),
+            frame_rate_permission: Ok(()),
+        }
+    }
+}
+
+/// Reads the platform sources. Each platform implements it, and [`fake::FakeSampler`] implements it
+/// for tests. The shell calls it from its single tick thread (architecture Decision 4), so the
+/// methods take `&mut self` and need no locking.
+pub trait Sampler {
+    /// Reports what the hardware offers. Called at start and after a device or permission change.
+    fn probe(&mut self) -> ProbeResult;
+
+    /// Reads the sources in `wanted` and nothing else (FR-029). The result is `Some` for each source
+    /// in `wanted` and `None` for the others. A source that is not wanted is not read at all, so
+    /// the call must be cheap. `now_mono_ms` is the shell's monotonic clock in milliseconds; samplers
+    /// that compute rates themselves (GPU usage, process I/O) use the difference between calls.
+    fn sample(&mut self, wanted: SourceSet, now_mono_ms: u64) -> Sample;
+
+    /// Sets the host that the latency probe pings: `gateway` or a user host. The probe runs only
+    /// while `LATENCY` is requested. The default does nothing.
+    fn set_latency_target(&mut self, _target: &str) {}
+
+    /// Enables or disables the frame-rate feature. The frame-rate consumer exists only while the
+    /// feature is enabled and `FPS` is requested. The default does nothing.
+    fn set_fps_enabled(&mut self, _enabled: bool) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ALL_SOURCES: [SourceSet; 13] = [
+        SourceSet::CPU,
+        SourceSet::CPU_DETAIL,
+        SourceSet::MEMORY,
+        SourceSet::DISK_SPACE,
+        SourceSet::DISK_IO,
+        SourceSet::NETWORK,
+        SourceSet::GPU,
+        SourceSet::GPU_DETAIL,
+        SourceSet::THERMAL,
+        SourceSet::BATTERY,
+        SourceSet::PROCESSES,
+        SourceSet::LATENCY,
+        SourceSet::FPS,
+    ];
+
+    const REASONS: [Reason; 8] = [
+        Reason::NoHardware,
+        Reason::NoSensor,
+        Reason::NeedsPerfLogUsers,
+        Reason::UnsupportedOs,
+        Reason::DiskDisconnected,
+        Reason::Offline,
+        Reason::NotConfigured,
+        Reason::DriverMissingField,
+    ];
+
+    #[test]
+    fn source_flags_are_distinct_single_bits() {
+        let mut all = SourceSet::empty();
+        for source in ALL_SOURCES {
+            assert_eq!(source.0.count_ones(), 1);
+            assert!(
+                !all.contains(source),
+                "flag {:#x} overlaps another",
+                source.0
+            );
+            all.insert(source);
+        }
+        assert_eq!(all.0.count_ones(), 13);
+    }
+
+    #[test]
+    fn source_set_default_is_empty() {
+        let set = SourceSet::default();
+        assert!(set.is_empty());
+        assert_eq!(set, SourceSet::empty());
+        assert!(!set.contains(SourceSet::CPU));
+    }
+
+    #[test]
+    fn source_set_insert_and_remove() {
+        let mut set = SourceSet::empty();
+        set.insert(SourceSet::CPU);
+        assert!(set.contains(SourceSet::CPU));
+        assert!(!set.contains(SourceSet::MEMORY));
+
+        set.insert(SourceSet::MEMORY);
+        set.remove(SourceSet::CPU);
+        assert!(!set.contains(SourceSet::CPU));
+        assert!(set.contains(SourceSet::MEMORY));
+
+        set.remove(SourceSet::MEMORY);
+        assert!(set.is_empty());
+    }
+
+    #[test]
+    fn source_set_union_and_contains_all_of_other() {
+        let both = SourceSet::CPU.union(SourceSet::GPU);
+        assert!(both.contains(SourceSet::CPU));
+        assert!(both.contains(SourceSet::GPU));
+        assert!(both.contains(SourceSet::CPU.union(SourceSet::GPU)));
+        assert!(!both.contains(SourceSet::CPU.union(SourceSet::MEMORY)));
+        assert!(both.contains(SourceSet::empty()));
+        assert_eq!(SourceSet::empty().union(SourceSet::FPS), SourceSet::FPS);
+    }
+
+    #[test]
+    fn reason_codes_match_the_contract_and_round_trip() {
+        for (index, reason) in REASONS.iter().enumerate() {
+            let code = index as u8 + 1;
+            assert_eq!(reason.code(), code);
+            assert_eq!(Reason::from_code(code), Some(*reason));
+        }
+    }
+
+    #[test]
+    fn reason_from_code_rejects_zero_and_unknown_codes() {
+        assert_eq!(Reason::from_code(0), None);
+        assert_eq!(Reason::from_code(9), None);
+        assert_eq!(Reason::from_code(u8::MAX), None);
+    }
+
+    #[test]
+    fn default_probe_reports_every_source_available() {
+        let probe = ProbeResult::default();
+        assert_eq!(probe.cpu, Ok(()));
+        assert_eq!(probe.fps, Ok(()));
+        assert_eq!(probe.frame_rate_permission, Ok(()));
+        assert!(probe.gpus.is_empty());
+        assert!(probe.volumes.is_empty());
+    }
+
+    #[test]
+    fn default_sample_requests_nothing() {
+        let sample = Sample::default();
+        assert_eq!(sample.cpu, None);
+        assert_eq!(sample.network, None);
+        assert_eq!(sample.fps, None);
+    }
+}
