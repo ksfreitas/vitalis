@@ -7,6 +7,7 @@
 //! status 1 when any of them is missing or differs from the file on disk.
 
 mod ico;
+mod net_glyphs;
 mod pixel_master;
 mod raster;
 
@@ -24,6 +25,8 @@ const APP_MASTER_SVG: &str = "design/vitalis-design-system/assets/Logo/vitalis-a
 const APP_SMALL_SVG: &str = "design/vitalis-design-system/assets/Logo/vitalis-app-small.svg";
 const ICON_DIR: &str = "design/vitalis-design-system/assets/Icons";
 const DIGITS_JSON: &str = "design/vitalis-design-system/assets/Tray/digits-3x5.json";
+/// Net glyph sets (letters, 4 x 7 digits, arrows) owned by this tool; see `data/net-glyphs.json`.
+const NET_GLYPHS_JSON: &str = "tools/gen-assets/data/net-glyphs.json";
 
 /// Generated outputs, relative to the repository root.
 const ICO_OUT: &str = "native/windows/Vitalis/Resources/Vitalis.ico";
@@ -137,9 +140,10 @@ fn generate(root: &Path) -> Result<Vec<Output>> {
     }
 
     let digits = pixel_master::parse_digits(&fs::read_to_string(root.join(DIGITS_JSON))?)?;
+    let net = net_glyphs::parse_net_glyphs(&fs::read_to_string(root.join(NET_GLYPHS_JSON))?)?;
     outputs.push(Output {
         path: PathBuf::from(PIXEL_MASTER_OUT),
-        bytes: pixel_master::render_header(&digits).into_bytes(),
+        bytes: pixel_master::render_header(&digits, &net).into_bytes(),
     });
 
     Ok(outputs)
@@ -248,6 +252,21 @@ mod tests {
                 "{name} must not be rasterized"
             );
         }
+    }
+
+    #[test]
+    fn committed_pixel_master_header_is_current() {
+        let outputs = generate(&repo_root()).unwrap();
+        let generated = outputs
+            .iter()
+            .find(|output| output.path == Path::new(PIXEL_MASTER_OUT))
+            .expect("the pixel master header is generated");
+        let on_disk = fs::read(repo_root().join(PIXEL_MASTER_OUT)).unwrap();
+
+        assert!(
+            on_disk == generated.bytes,
+            "{PIXEL_MASTER_OUT} is out of date: run gen-assets from the repo root"
+        );
     }
 
     #[test]

@@ -92,6 +92,13 @@ Contents, kept as delivered:
 - `assets/Tray/`: `digits-3x5.json` (tray digit data, input of `tools/gen-assets`) and `README.md`.
 - `components/`: 12 component folders (specifications and previews) and `bundle.js`.
 
+## Tray glyph data derived from the design package (`tools/gen-assets/data/net-glyphs.json`)
+
+- **Provenance**: the glyph shapes of the network tray icon (3 x 5 letters D N U P K M G, 4 x 7 digits and the units K M G, and the 5 x 5 down and up arrows) come from the reference implementation in the design package, `components/bundle.js`: lines 19 and 23 to 25, with the letter N from line 27 (the package defines N there as 110/101/101/101/101).
+- **Ownership and license**: the same design package as above, owned by the project owner and used under the project's MIT license. It is not a third-party asset.
+- **Changes made**: the letter N is 101/111/111/111/101 instead of the shipped 110/101/101/101/101, which has no diagonal and reads as a broken D. The owner's design package itself is not edited. The file records the change in its `correction` field. No other glyph was changed.
+- **Use**: input of `tools/gen-assets`, which writes the net tables into `native/windows/Platform/PixelMasterData.h`. The generated tables are compiled into the app.
+
 ## Pending entries (to be filled when added)
 
 ### Windows App SDK 2.5.1 runtime (settings process)

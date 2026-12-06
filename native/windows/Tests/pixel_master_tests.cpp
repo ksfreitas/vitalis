@@ -14,8 +14,11 @@
 namespace {
 
 using vitalis::pixelmaster::BGRA;
+using vitalis::pixelmaster::CanRenderCrispNet;
 using vitalis::pixelmaster::DigitStringWidth;
 using vitalis::pixelmaster::DrawDigits;
+using vitalis::pixelmaster::DrawNetLabel16;
+using vitalis::pixelmaster::DrawNetNumber16;
 using vitalis::pixelmaster::NumberOrigin;
 using vitalis::pixelmaster::PremultiplyArgb;
 
@@ -319,4 +322,227 @@ TEST(pm_rejects_non_digit_input)
     Icon mixed;
     DrawDigits(mixed.data(), 16, 0, 0, "5a", kOpaqueWhite);
     CHECK_EQ(Picture(mixed.data(), 16), blank);
+}
+
+namespace {
+
+// Sixteen rows with nothing drawn.
+std::string Blank()
+{
+    return Rows({
+        "................", "................", "................", "................",
+        "................", "................", "................", "................",
+        "................", "................", "................", "................",
+        "................", "................", "................", "................",
+    });
+}
+
+// Counts partly transparent pixels, and opaque pixels that are not the opaque white ink.
+int CountNotOpaqueWhite(const Icon& icon)
+{
+    int count = 0;
+    for (const BGRA& p : icon.px) {
+        if (p.a != 0 && p.a != 0xFFu) {
+            ++count;
+        } else if (p.a == 0xFFu && Packed(p) != kOpaqueWhite) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+}  // namespace
+
+// The net number and label are drawn with 1 px cells. CanRenderCrispNet accepts one to three digits and
+// then a unit letter K, M or G; every other string falls back to the vector path.
+TEST(pm_net_can_render_crisp_accepts_digits_and_unit)
+{
+    CHECK(CanRenderCrispNet(L"25K"));
+    CHECK(CanRenderCrispNet(L"5K"));
+    CHECK(CanRenderCrispNet(L"181K"));
+    CHECK(CanRenderCrispNet(L"2M"));
+    CHECK(CanRenderCrispNet(L"7G"));
+    CHECK(CanRenderCrispNet(L"0K"));
+}
+
+TEST(pm_net_can_render_crisp_rejects_other_strings)
+{
+    CHECK(!CanRenderCrispNet(L""));
+    CHECK(!CanRenderCrispNet(L"K"));
+    CHECK(!CanRenderCrispNet(L"25"));
+    CHECK(!CanRenderCrispNet(L"1234K"));
+    CHECK(!CanRenderCrispNet(L"2X"));
+    CHECK(!CanRenderCrispNet(L"25k"));
+    CHECK(!CanRenderCrispNet(L"K5"));
+    CHECK(!CanRenderCrispNet(L"-5K"));
+}
+
+// Down label: the 5 x 5 arrow at cols 1 to 5, D at cols 7 to 9, N at cols 11 to 13, all in rows 1 to 5.
+TEST(pm_net_label_down_is_pixel_exact)
+{
+    Icon icon;
+    DrawNetLabel16(icon.data(), 16, true, kOpaqueWhite);
+    const std::string expected = Rows({
+        "................",
+        "...#...##..#.#..",
+        "...#...#.#.###..",
+        ".#####.#.#.###..",
+        "..###..#.#.###..",
+        "...#...##..#.#..",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+    });
+    CHECK_EQ(Picture(icon.data(), 16), expected);
+}
+
+// Up label: the arrow points up, U at cols 7 to 9, P at cols 11 to 13.
+TEST(pm_net_label_up_is_pixel_exact)
+{
+    Icon icon;
+    DrawNetLabel16(icon.data(), 16, false, kOpaqueWhite);
+    const std::string expected = Rows({
+        "................",
+        "...#...#.#.###..",
+        "..###..#.#.#.#..",
+        ".#####.#.#.###..",
+        "...#...#.#.#....",
+        "...#...###.#....",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+    });
+    CHECK_EQ(Picture(icon.data(), 16), expected);
+}
+
+// "25K": 4 x 7 glyphs on rows 8 to 14, gap 1 px, total width 14, starting at x = 1 (cols 1-4, 6-9, 11-14).
+TEST(pm_net_number_25k_is_pixel_exact)
+{
+    Icon icon;
+    DrawNetNumber16(icon.data(), 16, L"25K", kOpaqueWhite);
+    const std::string expected = Rows({
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "..##..####.#..#.",
+        ".#..#.#....#.#..",
+        "....#.###..##...",
+        "...#.....#.##...",
+        "..#......#.#.#..",
+        ".#....#..#.#..#.",
+        ".####..##..#..#.",
+        "................",
+    });
+    CHECK_EQ(Picture(icon.data(), 16), expected);
+}
+
+// "5K": two glyphs with a 2 px gap, total width 10, starting at x = 3 (cols 3-6 and 9-12).
+TEST(pm_net_number_5k_is_pixel_exact)
+{
+    Icon icon;
+    DrawNetNumber16(icon.data(), 16, L"5K", kOpaqueWhite);
+    const std::string expected = Rows({
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "...####..#..#...",
+        "...#.....#.#....",
+        "...###...##.....",
+        "......#..##.....",
+        "......#..#.#....",
+        "...#..#..#..#...",
+        "....##...#..#...",
+        "................",
+    });
+    CHECK_EQ(Picture(icon.data(), 16), expected);
+}
+
+// "181K": four 3 x 5 glyphs on rows 9 to 13 from x = 0, one px apart (cols 0-2, 4-6, 8-10, 12-14).
+TEST(pm_net_number_181k_uses_three_by_five_glyphs)
+{
+    Icon icon;
+    DrawNetNumber16(icon.data(), 16, L"181K", kOpaqueWhite);
+    const std::string expected = Rows({
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        ".#..###..#..#.#.",
+        "##..#.#.##..#.#.",
+        ".#..###..#..##..",
+        ".#..#.#..#..#.#.",
+        "###.###.###.#.#.",
+        "................",
+        "................",
+    });
+    CHECK_EQ(Picture(icon.data(), 16), expected);
+}
+
+// Strings that CanRenderCrispNet rejects draw nothing, as in DrawDigits.
+TEST(pm_net_number_rejects_unsupported_strings)
+{
+    const std::initializer_list<const wchar_t*> texts = {L"25", L"1234K", L"K", L"2X"};
+    for (const wchar_t* text : texts) {
+        Icon icon;
+        DrawNetNumber16(icon.data(), 16, text, kOpaqueWhite);
+        CHECK_EQ(Picture(icon.data(), 16), Blank());
+    }
+}
+
+// Every drawn pixel is fully opaque or fully transparent: no antialiasing on the icon.
+TEST(pm_net_pixels_are_opaque_and_never_antialiased)
+{
+    Icon label;
+    DrawNetLabel16(label.data(), 16, true, kOpaqueWhite);
+    Icon upLabel;
+    DrawNetLabel16(upLabel.data(), 16, false, kOpaqueWhite);
+    Icon twoDigits;
+    DrawNetNumber16(twoDigits.data(), 16, L"25K", kOpaqueWhite);
+    Icon fourChars;
+    DrawNetNumber16(fourChars.data(), 16, L"181K", kOpaqueWhite);
+
+    CHECK_EQ(CountNotOpaqueWhite(label), 0);
+    CHECK_EQ(CountNotOpaqueWhite(upLabel), 0);
+    CHECK_EQ(CountNotOpaqueWhite(twoDigits), 0);
+    CHECK_EQ(CountNotOpaqueWhite(fourChars), 0);
+}
+
+// The ink is passed in: a half-transparent red lights its pixels with the premultiplied value and leaves the rest.
+TEST(pm_net_draws_the_given_ink)
+{
+    const std::uint32_t halfRed = PremultiplyArgb(0x80FF0000u);
+    Icon icon;
+    DrawNetNumber16(icon.data(), 16, L"5K", halfRed);
+
+    CHECK_EQ(Packed(icon.px[8 * 16 + 3]), 0x80800000u);
+    CHECK_EQ(Packed(icon.px[0]), 0x00000000u);
 }

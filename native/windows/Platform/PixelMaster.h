@@ -4,9 +4,9 @@
 // Draws the digit bitmaps from PixelMasterData.h: each lit cell is a 2 x 2 px square,
 // digits are 1 px apart. UI-free: no Windows headers, so the tests build without them.
 //
-// Labels are not drawn here. The design package defines pixel-master digits only
-// (assets/Tray/digits-3x5.json), so the label above the number is drawn by the vector
-// renderer in crisp mode too.
+// Labels are not drawn here, except the network label: the design package defines the net
+// letters and arrows (tools/gen-assets/data/net-glyphs.json), and DrawNetLabel16 draws them.
+// Every other label (CPU, MEM, and so on) is drawn by the vector renderer in crisp mode.
 
 #include "PixelMasterData.h"
 
@@ -61,6 +61,24 @@ Origin NumberOrigin(std::string_view digits);
 // Pixels outside the 16 x 16 square are never written. Strings that CanRenderCrisp
 // rejects (3 digits, empty, non-digit characters) draw nothing.
 void DrawDigits(BGRA* dst, int stride, int x, int y, std::string_view digits, std::uint32_t colorPremultiplied);
+
+// Network icon in crisp mode. These functions draw 1 px cells from the net tables in
+// PixelMasterData.h, into the same 16 x 16 buffer and with the same ink rules as DrawDigits
+// (source-over with colorPremultiplied, clipped to the square).
+
+// True for a net value of two to four characters: one to three ASCII digits and then a unit
+// letter K, M or G, such as "25K", "5K", "181K" or "2M". Other strings fall back to the vector path.
+bool CanRenderCrispNet(std::wstring_view number);
+
+// Draws the network label for download (down = true: arrow down and "DN") or upload (arrow up
+// and "UP"). The 5 x 5 arrow is at x 1 to 5 and the 3 x 5 letters at x 7 to 9 and 11 to 13,
+// all in rows 1 to 5.
+void DrawNetLabel16(BGRA* dst, int stride, bool down, std::uint32_t colorPremultiplied);
+
+// Draws a net value that CanRenderCrispNet accepts, centred on the icon. Two or three characters
+// use 4 x 7 glyphs on rows 8 to 14 (1 px gap for three characters, 2 px for two). Four characters
+// use 3 x 5 glyphs on rows 9 to 13, starting at x 0 with 1 px gaps. Other strings draw nothing.
+void DrawNetNumber16(BGRA* dst, int stride, std::wstring_view number, std::uint32_t colorPremultiplied);
 
 // Converts straight 0xAARRGGBB to premultiplied 0xAARRGGBB, rounding to nearest.
 std::uint32_t PremultiplyArgb(std::uint32_t argb);
