@@ -306,6 +306,59 @@ TEST(gpu_process_rows_tie_break_is_stable)
     CHECK(rows[2].has_value() && rows[2]->gpuSlot.value_or(9) == 2);
 }
 
+// The core sends fps_reason only while frame rate is on and its reading is unavailable. Without it the field is 0.
+TEST(gpu_panel_json_reads_the_frame_rate_reason)
+{
+    const std::optional<vitalis::PanelData> unavailable = vitalis::ParsePanelDetails(
+        R"json({"module": "gpu", "hero": {"value": 12, "text": "12%"}, "numbers": [], "processes": [], "gpus": [],
+ "fps_reason": 3})json");
+    CHECK(unavailable.has_value());
+    if (unavailable) {
+        CHECK_EQ(static_cast<int>(unavailable->fpsReason), 3);
+    }
+
+    const std::optional<vitalis::PanelData> working = vitalis::ParsePanelDetails(
+        R"json({"module": "gpu", "hero": {"value": 12, "text": "12%"}, "numbers": [{"key": "fps", "text": "27 fps"}],
+ "processes": [], "gpus": []})json");
+    CHECK(working.has_value());
+    if (working) {
+        CHECK_EQ(static_cast<int>(working->fpsReason), 0);
+    }
+}
+
+// Each reason code of the frame rate has its note kind: no reason gives no note, the two codes with their own text
+// give their kind, and any other code gives the generic note.
+TEST(gpu_fps_note_kind_follows_the_reason_code)
+{
+    CHECK(vitalis::FpsNoteOf(0) == vitalis::FpsNote::None);
+    CHECK(vitalis::FpsNoteOf(3) == vitalis::FpsNote::NeedsPerfLogUsers);
+    CHECK(vitalis::FpsNoteOf(4) == vitalis::FpsNote::UnsupportedOs);
+    CHECK(vitalis::FpsNoteOf(2) == vitalis::FpsNote::Unavailable);
+    CHECK(vitalis::FpsNoteOf(8) == vitalis::FpsNote::Unavailable);
+}
+
+// The frame rate note has its text in both languages (Panels.Gpu.resw): the generic note and the two notes of the
+// reason codes. Each text is not empty and has no exclamation mark (design tone).
+TEST(gpu_fps_note_strings_exist_in_both_languages)
+{
+    const fs::path root = FindRepositoryRoot();
+    for (const char* locale : {"pt-BR", "en-US"}) {
+        const fs::path file = root / "native" / "windows" / "Strings" / locale / "Panels.Gpu.resw";
+        std::ifstream in(file, std::ios::binary);
+        std::ostringstream text;
+        text << in.rdbuf();
+        const std::string xml = text.str();
+        for (const char* key : {"panel.gpu.fps.unavailable", "panel.gpu.fps.needs_perf_log_users",
+                                "panel.gpu.fps.unsupported_os"}) {
+            const std::regex entry(std::string("<data\\s+name=\"") + key + "\"[^>]*>\\s*<value>([^<]+)</value>");
+            std::smatch match;
+            const bool found = std::regex_search(xml, match, entry);
+            CHECK(found);
+            CHECK(found && match[1].str().find('!') == std::string::npos);
+        }
+    }
+}
+
 // The rows are the highest values first, at most kGpuProcessRows of them.
 TEST(gpu_process_rows_highest_first_and_at_most_four)
 {

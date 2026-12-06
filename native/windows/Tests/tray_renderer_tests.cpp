@@ -734,8 +734,10 @@ TEST(tray_renderer_create_icon_has_requested_size)
 // ---------------------------------------------------------------------------
 // Network arrows: labels U+2193 K (down) and U+2191 K (up). The arrow is drawn as geometry, so the
 // tests read its shape from the pixels. ArrowShape mirrors the nominal geometry of DrawArrowLabel in
-// Platform/TrayRenderer.cpp: height 30% of the size (at least 5 px at 16 px, 6 px above), head 30%
-// wide and half the arrow high, stem max(1, size / 16) wide.
+// Platform/TrayRenderer.cpp: height 30% of the size (at least 5 px at 16 px, 6 px above), stem
+// max(1, size / 16) wide, head 30% of the size wide (one pixel more when its parity differs from the
+// stem's) and half the arrow high. The head is stepped whole-pixel rows, not a triangle: row i from the
+// apex is stemWidth + 2 * k_i wide, with k_i growing linearly from 0 to half the extra width at the base.
 // ---------------------------------------------------------------------------
 
 namespace {
@@ -745,7 +747,7 @@ constexpr int kInkAlpha = 128;  // a pixel counts as ink from this alpha on
 
 struct ArrowShape {
     int height = 0;      // rows, ending on the label baseline
-    int headWidth = 0;   // columns at the head base
+    int headWidth = 0;   // columns at the head base, same parity as stemWidth
     int headHeight = 0;  // rows of the head, from its base to the apex
     int stemWidth = 0;   // columns of the stem
 };
@@ -755,18 +757,32 @@ ArrowShape NominalArrow(std::uint32_t size)
     const float sizeF = static_cast<float>(size);
     ArrowShape shape;
     shape.height = std::max(size <= 16 ? 5 : 6, static_cast<int>(std::lround(0.30f * sizeF)));
-    shape.headWidth = static_cast<int>(std::lround(0.30f * sizeF));
-    shape.headHeight = std::max(2, static_cast<int>(std::lround(0.5f * static_cast<float>(shape.height))));
     shape.stemWidth = std::max(1, static_cast<int>(std::lround(sizeF / 16.0f)));
+    shape.headWidth = static_cast<int>(std::lround(0.30f * sizeF));
+    if ((shape.headWidth - shape.stemWidth) % 2 != 0) {
+        ++shape.headWidth;  // the head is symmetric around the stem
+    }
+    shape.headHeight = std::max(2, static_cast<int>(std::lround(0.5f * static_cast<float>(shape.height))));
     return shape;
 }
 
-// Opaque pixels the arrow must show: half the nominal area of the stem plus the head (a triangle).
+// Width of head row `row`, counted from the apex (row 0 is the apex row, headHeight - 1 the base row).
+int HeadRowWidth(const ArrowShape& shape, int row)
+{
+    const int extra = (shape.headWidth - shape.stemWidth) / 2;  // columns added on each side at the base
+    const int steps = std::max(1, shape.headHeight - 1);       // guards the division when the head is one row
+    const int k = (2 * row * extra + steps) / (2 * steps);     // round half up, in integers
+    return shape.stemWidth + 2 * k;
+}
+
+// Opaque pixels the arrow must show: half of its nominal area, the stem rows plus the stepped head rows.
 int RequiredArrowInk(const ArrowShape& shape)
 {
-    const float stemArea = static_cast<float>(shape.stemWidth * (shape.height - shape.headHeight));
-    const float headArea = 0.5f * static_cast<float>(shape.headWidth * shape.headHeight);
-    return static_cast<int>((stemArea + headArea) / 2.0f);
+    int nominal = shape.stemWidth * (shape.height - shape.headHeight);
+    for (int row = 0; row < shape.headHeight; ++row) {
+        nominal += HeadRowWidth(shape, row);
+    }
+    return nominal / 2;
 }
 
 // Rows [y0, y1) and columns [x0, x1) of the label band where the arrow sits. The columns stop
@@ -908,6 +924,74 @@ TEST(tray_renderer_network_arrow_stem_is_whole_pixels)
             CHECK_EQ(inkPixels, shape.stemWidth);
             CHECK_EQ(solidPixels, shape.stemWidth);
         }
+    }
+}
+
+// The arrow is drawn on whole pixels: every pixel of its area is either empty or solid, with no
+// antialiased edge, at 16, 20, 24 and 32 px in both directions. At 16 px the down arrow matches the
+// 5 x 5 pattern exactly, and the up arrow is its vertical mirror.
+TEST(tray_renderer_network_arrow_is_not_antialiased)
+{
+    for (const std::uint32_t size : kArrowSizes) {
+        const TrayLayout layout = vitalis::ComputeTrayLayout(size, 2, false);
+        const Box box = ArrowBox(size, layout);
+        for (const bool down : {true, false}) {
+            std::vector<std::uint8_t> out;
+            CHECK(RenderCase(NumberSpec(down ? kDownLabel : kUpLabel, down ? L"21" : L"446", true), size, out));
+            int partial = 0;
+            for (int y = box.y0; y < box.y1; ++y) {
+                for (int x = box.x0; x < box.x1; ++x) {
+                    const int alpha =
+                        PixelAt(out, size, static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(y)).a;
+                    if (alpha != 0 && alpha != 255) {
+                        ++partial;
+                    }
+                }
+            }
+            CHECK_EQ(partial, 0);
+        }
+    }
+
+    // 16 px pattern, row by row from the top of the arrow's ink: '#' is solid, '.' is empty.
+    const TrayLayout layout = vitalis::ComputeTrayLayout(16, 2, false);
+    const Box box = ArrowBox(16, layout);
+    const std::array<const char*, 5> downPattern = {"..#..", "..#..", "#####", ".###.", "..#.."};
+    const std::array<const char*, 5> upPattern = {"..#..", ".###.", "#####", "..#..", "..#.."};
+    for (const bool down : {true, false}) {
+        std::vector<std::uint8_t> out;
+        CHECK(RenderCase(NumberSpec(down ? kDownLabel : kUpLabel, down ? L"21" : L"446", true), 16, out));
+        int x0 = box.x1;
+        int x1 = box.x0;
+        int y0 = box.y1;
+        int y1 = box.y0;
+        for (int y = box.y0; y < box.y1; ++y) {
+            for (int x = box.x0; x < box.x1; ++x) {
+                if (PixelAt(out, 16, static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(y)).a > 0) {
+                    x0 = std::min(x0, x);
+                    x1 = std::max(x1, x + 1);
+                    y0 = std::min(y0, y);
+                    y1 = std::max(y1, y + 1);
+                }
+            }
+        }
+        CHECK_EQ(x1 - x0, 5);
+        CHECK_EQ(y1 - y0, 5);
+        if (x1 - x0 != 5 || y1 - y0 != 5) {
+            continue;
+        }
+        const std::array<const char*, 5>& pattern = down ? downPattern : upPattern;
+        int mismatches = 0;
+        for (int r = 0; r < 5; ++r) {
+            for (int c = 0; c < 5; ++c) {
+                const int alpha = PixelAt(out, 16, static_cast<std::uint32_t>(x0 + c),
+                                          static_cast<std::uint32_t>(y0 + r)).a;
+                const bool ink = pattern[static_cast<std::size_t>(r)][static_cast<std::size_t>(c)] == '#';
+                if (alpha != (ink ? 255 : 0)) {
+                    ++mismatches;
+                }
+            }
+        }
+        CHECK_EQ(mismatches, 0);
     }
 }
 

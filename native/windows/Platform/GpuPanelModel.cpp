@@ -86,6 +86,20 @@ std::optional<std::string> FpsLineText(const PanelData& data)
     return std::nullopt;
 }
 
+FpsNote FpsNoteOf(std::uint8_t reason)
+{
+    switch (reason) {
+    case 0:
+        return FpsNote::None;
+    case 3:
+        return FpsNote::NeedsPerfLogUsers;
+    case 4:
+        return FpsNote::UnsupportedOs;
+    default:
+        return FpsNote::Unavailable;
+    }
+}
+
 std::vector<std::optional<PanelProcess>> GpuProcessRows(const std::vector<PanelProcess>& processes)
 {
     std::vector<PanelProcess> ranked = processes;

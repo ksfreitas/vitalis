@@ -143,10 +143,11 @@ struct PanelData {
     std::vector<PanelProcess> processes;
     std::vector<PanelGpu> gpus;           // GPU panel only, in the core's order
     std::optional<uint8_t> busiestSlot;   // GPU panel only: the GPU with the highest usage; absent when none
+    uint8_t fpsReason = 0;                // GPU panel only: reason code (1 to 8) while frame rate is on and unavailable; 0 when none
     std::vector<PanelDisk> disks;         // disk panel only: every monitored disk, in the settings' order
 };
 
-// Parses {"module", "hero", "subtitle", "numbers", "processes", "gpus", "busiest_slot"}. module and hero
+// Parses {"module", "hero", "subtitle", "numbers", "processes", "gpus", "busiest_slot", "fps_reason"}. module and hero
 // (with text) are required; the lists are empty when absent. An entry needs a key and one of text, code or a boolean
 // value; an entry without them gives nullopt. Each disk of "disks" needs id, label and state (0 to 4); used_pct is
 // optional and may be null, and the texts and volume_id are optional strings. Each GPU needs slot (0 to 3), name and kind; its usage is optional, and its texts are

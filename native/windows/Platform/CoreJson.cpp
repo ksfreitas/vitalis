@@ -532,6 +532,10 @@ std::optional<PanelData> ParsePanelDetails(std::string_view text)
         if (const std::optional<std::int64_t> busiest = IntegerMember(*root, L"busiest_slot", 0, 3)) {
             data.busiestSlot = static_cast<uint8_t>(*busiest);
         }
+        // GPU panel only: the reason code of a frame rate that is on and unavailable; absent otherwise.
+        if (const std::optional<std::int64_t> fps = IntegerMember(*root, L"fps_reason", 0, 8)) {
+            data.fpsReason = static_cast<uint8_t>(*fps);
+        }
         return data;
     } catch (...) {
         return std::nullopt;

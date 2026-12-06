@@ -1,12 +1,14 @@
 #pragma once
 // GPU panel (design GpuPanel; FR-003, FR-003a, FR-003b, FR-016, FR-019, US-004): one popup for 1 to 4 GPUs.
 // The layout is ModulePanelContent. The usage of each present GPU is one line of the overlapping-lines chart, the
-// FPS line is its numbers card, and a table of the GPUs sits between the numbers and the processes. The processes
-// have a badge with their GPU, so this class draws their card itself (the base has no badges). The series colors
-// and the rules come from Platform/GpuPanelModel.h.
+// FPS line is its numbers card, and a table of the GPUs sits between the numbers and the processes. A note under the
+// table says why the FPS line is missing while frame rate is on and unavailable. The processes have a badge with
+// their GPU, so this class draws their card itself (the base has no badges). The series colors and the rules come
+// from Platform/GpuPanelModel.h.
 // Threading: every call comes from the UI thread that owns the panel window.
 
 #include "ModulePanelContent.h"
+#include "Platform/GpuPanelModel.h"
 
 #include <cstdint>
 #include <optional>
@@ -31,9 +33,12 @@ protected:
 private:
     float ProcessCardHeight() const;
     void DrawProcessCard(ID2D1RenderTarget* rt, const tokens::ThemeColors& theme, float top);
+    void DrawGpuTable(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const panel::TextStyles& styles,
+                      const tokens::ThemeColors& theme, const D2D1_RECT_F& rect);
 
     std::optional<PanelData> gpuData_;   // the last details as the core sent them (the GPUs)
     std::vector<unsigned> gpuSlots_;     // GPU slots of the data in the core's order: chart series and table columns
+    FpsNote fpsNote_ = FpsNote::None;    // the frame rate note of the last details; None while the frame rate is fine
     std::vector<std::optional<PanelProcess>> gpuRows_;  // the process rows, always kGpuProcessRows, in a stable order
     panel::TextStyles cardStyles_;       // text of the process card; the base keeps its own styles private
     IDWriteFactory* dwrite_ = nullptr;

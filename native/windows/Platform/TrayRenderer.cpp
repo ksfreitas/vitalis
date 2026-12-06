@@ -43,8 +43,9 @@ constexpr float kColumnsTopScale = 0.5f;
 
 // Network arrows (U+2193 down, U+2191 up) are drawn as geometry: the glyph is too small and too
 // blurry at tray size. The arrow is 30% of the size high (at least 5 px at 16 px, 6 px above that),
-// its head 30% wide and half the arrow high, and its stem max(1, size / 16) wide.
-// The unit letter follows after a gap of one stem width.
+// its head 30% wide (one pixel wider when needed, so the head is symmetric around the stem) and half
+// the arrow high, and its stem max(1, size / 16) wide. The head is stepped whole-pixel rows, never
+// antialiased. The unit letter follows after a gap of one stem width.
 constexpr wchar_t kArrowDown = L'\u2193';
 constexpr wchar_t kArrowUp = L'\u2191';
 constexpr float kArrowHeightScale = 0.30f;
@@ -239,31 +240,6 @@ bool StartsWithArrow(const std::wstring& label)
     return !label.empty() && (label.front() == kArrowDown || label.front() == kArrowUp);
 }
 
-// Fills a triangle with antialiased edges. Only the arrow head uses it; the stem stays on whole pixels.
-void FillTriangle(ID2D1RenderTarget* target, D2D1_POINT_2F a, D2D1_POINT_2F b, D2D1_POINT_2F c,
-                  const D2D1_COLOR_F& color)
-{
-    ComPtr<ID2D1Factory> factory;
-    target->GetFactory(factory.ReleaseAndGetAddressOf());
-    ComPtr<ID2D1PathGeometry> geometry;
-    ComPtr<ID2D1GeometrySink> sink;
-    if (factory.Get() == nullptr || FAILED(factory->CreatePathGeometry(geometry.ReleaseAndGetAddressOf())) ||
-        FAILED(geometry->Open(sink.ReleaseAndGetAddressOf()))) {
-        return;
-    }
-    sink->BeginFigure(a, D2D1_FIGURE_BEGIN_FILLED);
-    sink->AddLine(b);
-    sink->AddLine(c);
-    sink->EndFigure(D2D1_FIGURE_END_CLOSED);
-    if (FAILED(sink->Close())) {
-        return;
-    }
-    ComPtr<ID2D1SolidColorBrush> brush;
-    if (SUCCEEDED(target->CreateSolidColorBrush(color, D2D1::BrushProperties(), brush.ReleaseAndGetAddressOf()))) {
-        target->FillGeometry(geometry.Get(), brush.Get());
-    }
-}
-
 // Draws a network label ("↓K" or "↑K"): the arrow as geometry, then the unit letter as text. The
 // arrow ends on the label baseline, so it stays in the label band; in crisp mode that baseline is the top
 // of the pixel master's number rows, so the clip set by the caller keeps it there too. The arrow and the
@@ -274,7 +250,11 @@ void DrawArrowLabel(ID2D1RenderTarget* target, IDWriteFactory* dwrite, const std
     const float sizeF = static_cast<float>(size);
     const bool down = label.front() == kArrowDown;
     const int stemWidth = std::max(1, RoundToInt(sizeF / 16.0f));
-    const int headWidth = RoundToInt(kArrowHeadWidthScale * sizeF);
+    // The head is symmetric around the stem, so its width has the stem's parity.
+    int headWidth = RoundToInt(kArrowHeadWidthScale * sizeF);
+    if ((headWidth - stemWidth) % 2 != 0) {
+        ++headWidth;
+    }
     const int minHeight = size <= 16 ? 5 : 6;
     const int height = std::min(std::max(minHeight, RoundToInt(kArrowHeightScale * sizeF)), layout.labelBaseline);
     const int headHeight = std::max(2, RoundToInt(kArrowHeadShare * static_cast<float>(height)));
@@ -291,26 +271,24 @@ void DrawArrowLabel(ID2D1RenderTarget* target, IDWriteFactory* dwrite, const std
         DrawPlaced(target, letter, ink);
     }
 
-    // The arrow: the stem on whole pixel columns and rows, the head a triangle. A down arrow has its
-    // apex on the baseline, an up arrow its apex on the top row.
+    // The arrow: the stem on whole pixel columns and rows, and the head as stepped whole-pixel rows, one
+    // rectangle per row, so no edge is antialiased. Row i counted from the apex is stemWidth + 2 * k_i
+    // wide, where k_i grows linearly from 0 at the apex to half the extra width at the base. A down arrow
+    // has its apex on the row above the label baseline, an up arrow on the top row.
     const int bottom = layout.labelBaseline;
     const int top = bottom - height;
     const int stemLeft = left + (headWidth - stemWidth) / 2;
-    const float headLeftX = static_cast<float>(left);
-    const float headRightX = static_cast<float>(left + headWidth);
-    const float headCenterX = headLeftX + static_cast<float>(headWidth) / 2.0f;
+    const int extra = (headWidth - stemWidth) / 2;  // columns added on each side at the base
+    const int steps = std::max(1, headHeight - 1);  // guards the division when the head is one row
+    for (int i = 0; i < headHeight; ++i) {
+        const int k = (2 * i * extra + steps) / (2 * steps);  // round half up, in integers
+        const int row = down ? bottom - 1 - i : top + i;
+        FillRect(target, stemLeft - k, row, stemLeft + stemWidth + k, row + 1, ink);
+    }
     if (down) {
-        const int headBase = bottom - headHeight;
-        FillRect(target, stemLeft, top, stemLeft + stemWidth, headBase, ink);
-        FillTriangle(target, D2D1::Point2F(headLeftX, static_cast<float>(headBase)),
-                     D2D1::Point2F(headRightX, static_cast<float>(headBase)),
-                     D2D1::Point2F(headCenterX, static_cast<float>(bottom)), ink);
+        FillRect(target, stemLeft, top, stemLeft + stemWidth, bottom - headHeight, ink);
     } else {
-        const int headBase = top + headHeight;
-        FillRect(target, stemLeft, headBase, stemLeft + stemWidth, bottom, ink);
-        FillTriangle(target, D2D1::Point2F(headLeftX, static_cast<float>(headBase)),
-                     D2D1::Point2F(headRightX, static_cast<float>(headBase)),
-                     D2D1::Point2F(headCenterX, static_cast<float>(top)), ink);
+        FillRect(target, stemLeft, top + headHeight, stemLeft + stemWidth, bottom, ink);
     }
 }
 

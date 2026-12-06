@@ -35,7 +35,7 @@
                 <TextBlock x:Name="LatencyTargetLabel" Style="{ThemeResource BodyStrongTextBlockStyle}" />
                 <RadioButton x:Name="LatencyGatewayRadio" GroupName="LatencyTarget" />
                 <RadioButton x:Name="LatencyHostRadio" GroupName="LatencyTarget" />
-                <TextBox x:Name="LatencyHostBox" />
+                <TextBox x:Name="LatencyHostBox" Width="480" HorizontalAlignment="Left" />
                 <TextBlock x:Name="LatencyHostError" Foreground="{ThemeResource SystemFillColorCriticalBrush}"
                            TextWrapping="Wrap" Visibility="Collapsed" />
             </StackPanel>

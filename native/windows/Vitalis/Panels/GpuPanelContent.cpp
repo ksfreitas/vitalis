@@ -96,6 +96,29 @@ unsigned KindWordId(const std::string& kind)
     return 0;
 }
 
+// The string id of the frame rate note of a kind, or 0 when there is no note.
+unsigned FpsNoteWordId(FpsNote note)
+{
+    switch (note) {
+    case FpsNote::NeedsPerfLogUsers:
+        return strings::IDS_PANEL_GPU_FPS_NEEDS_PERF_LOG_USERS;
+    case FpsNote::UnsupportedOs:
+        return strings::IDS_PANEL_GPU_FPS_UNSUPPORTED_OS;
+    case FpsNote::Unavailable:
+        return strings::IDS_PANEL_GPU_FPS_UNAVAILABLE;
+    case FpsNote::None:
+        break;
+    }
+    return 0;
+}
+
+// The frame rate note is one caption line at the foot of the extra card. Below the GPU table it starts a gap after
+// the table's text rows; alone in the card it starts at the top padding. The card ends one padding below the line.
+float FpsNoteTop(bool hasTable)
+{
+    return hasTable ? kTableHeight - panel::kPad + panel::kGap : panel::kPad;
+}
+
 // The entry of a slot in the data, or nullptr when the data has none.
 const PanelGpu* FindGpu(const PanelData& data, unsigned slot)
 {
@@ -195,6 +218,7 @@ void GpuPanelContent::Update(const PanelData& data)
     gpuData_ = data;
     gpuSlots_ = GpuSlotsOf(data);
     gpuRows_ = GpuProcessRows(data.processes);
+    fpsNote_ = FpsNoteOf(data.fpsReason);
 
     std::vector<panel::ChartSeriesSpec> series;
     for (unsigned slot : gpuSlots_) {
@@ -219,11 +243,27 @@ std::optional<PanelHistoryRequest> GpuPanelContent::HistoryDue(std::uint64_t mon
 
 float GpuPanelContent::ExtraCardHeight() const
 {
-    return gpuSlots_.empty() ? 0.0f : kTableHeight;
+    const bool hasTable = !gpuSlots_.empty();
+    if (fpsNote_ == FpsNote::None) {
+        return hasTable ? kTableHeight : 0.0f;
+    }
+    return FpsNoteTop(hasTable) + panel::kCaptionHeight + panel::kPad;
 }
 
 void GpuPanelContent::DrawExtraCard(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const panel::TextStyles& styles,
                                     const tokens::ThemeColors& theme, const D2D1_RECT_F& rect)
+{
+    DrawGpuTable(rt, dwrite, styles, theme, rect);
+    if (fpsNote_ == FpsNote::None) {
+        return;
+    }
+    const float top = rect.top + FpsNoteTop(!gpuSlots_.empty());
+    panel::DrawLine(rt, dwrite, styles.caption.Get(), panel::Text(FpsNoteWordId(fpsNote_)),
+                    D2D1::RectF(kTextLeft, top, kTextRight, top + panel::kCaptionHeight), theme.kInkMuted);
+}
+
+void GpuPanelContent::DrawGpuTable(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const panel::TextStyles& styles,
+                                   const tokens::ThemeColors& theme, const D2D1_RECT_F& rect)
 {
     if (!gpuData_ || gpuSlots_.empty()) {
         return;

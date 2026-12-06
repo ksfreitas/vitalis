@@ -1,11 +1,13 @@
 #pragma once
 // Pure rules of the GPU panel (design GpuPanel; FR-003, FR-003a, FR-003b, FR-016, FR-019): the fixed series color of
-// each GPU slot, the history keys of the GPU usage, the em dash of a missing field and the frame rate line. No window
-// and no Direct2D, so tests.exe checks the rules; the drawing lives in Vitalis/Panels/GpuPanelContent.cpp.
+// each GPU slot, the history keys of the GPU usage, the em dash of a missing field, the frame rate line and the kind of
+// its note. No window and no Direct2D, so tests.exe checks the rules; the drawing lives in
+// Vitalis/Panels/GpuPanelContent.cpp.
 
 #include "CoreJson.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -37,6 +39,14 @@ std::string FieldOrDash(const std::string& text);
 // The frame rate line: the text of the "fps" number, or nullopt when the line is hidden. The core leaves the number
 // out while frame rate is off or unavailable, so the line is hidden in both cases.
 std::optional<std::string> FpsLineText(const PanelData& data);
+
+// The kind of the frame rate note: shown while frame rate is on and its reading is unavailable. None means no note.
+// The two codes with their own text are needs_perf_log_users (3) and unsupported_os (4); every other code gives the
+// generic note. The shell maps each kind to its words.
+enum class FpsNote { None, NeedsPerfLogUsers, UnsupportedOs, Unavailable };
+
+// The note kind of the reason code the core sends as fps_reason (contracts.md, unavailable reasons). Zero gives None.
+FpsNote FpsNoteOf(std::uint8_t reason);
 
 // Process rows of the GPU panel (design GpuPanel: the top four). The card always reserves all of them.
 inline constexpr std::size_t kGpuProcessRows = 4;
