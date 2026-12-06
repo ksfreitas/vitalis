@@ -48,8 +48,9 @@ constexpr int kGoldenTolerance = 2;   // per channel, premultiplied values
 constexpr int kColorTolerance = 8;    // straight color of pixels with alpha >= kSolidAlpha
 constexpr int kSolidAlpha = 128;
 constexpr const wchar_t* kEmDash = L"\u2014";
-constexpr const wchar_t* kDownLabel = L"\u2193K";  // network down arrow label, see the network arrow tests
-constexpr const wchar_t* kUpLabel = L"\u2191K";    // network up arrow label
+// Network labels. The arrow is drawn by the renderer from TrayIconSpec::arrow, never from the label text.
+constexpr const wchar_t* kDownLabel = L"DN";
+constexpr const wchar_t* kUpLabel = L"UP";
 constexpr std::array<float, 5> kColumnValues = {0.2f, 0.5f, 0.9f, 0.4f, 0.7f};
 
 TrayRenderer& Renderer()
@@ -128,6 +129,16 @@ TrayIconSpec NumberSpec(const wchar_t* label, const wchar_t* text, bool light, s
     return spec;
 }
 
+// A network icon: the label row is the arrow and then DN or UP; the number row is the value with its unit
+// letter, e.g. L"21K". The direction is explicit in the spec.
+TrayIconSpec NetSpec(bool down, const wchar_t* text, bool light, bool crisp = false, std::uint8_t state = 0)
+{
+    TrayIconSpec spec = NumberSpec(down ? kDownLabel : kUpLabel, text, light, state);
+    spec.arrow = down ? vitalis::NetArrow::Down : vitalis::NetArrow::Up;
+    spec.crisp = crisp;
+    return spec;
+}
+
 TrayIconSpec BarSpec(const wchar_t* label, float level, bool light, std::uint8_t state = 0)
 {
     TrayIconSpec spec;
@@ -180,12 +191,15 @@ std::vector<GoldenCase> GoldenCases()
         {"columns_dark", ColumnsSpec(L"CPU", kColumnValues, false), false},
         {"crisp_53", crisp53, true},
         {"crisp_181", crisp181, true},
-        {"net_down_dark", NumberSpec(kDownLabel, L"21", false), false},
-        {"net_up_dark", NumberSpec(kUpLabel, L"21", false), false},
-        {"net_down_light", NumberSpec(kDownLabel, L"21", true), false},
-        {"net_up_light", NumberSpec(kUpLabel, L"21", true), false},
-        {"net_down_446_dark", NumberSpec(kDownLabel, L"446", false), false},
-        {"net_up_446_dark", NumberSpec(kUpLabel, L"446", false), false},
+        {"net_down_dark", NetSpec(true, L"21K", false), false},
+        {"net_up_dark", NetSpec(false, L"21K", false), false},
+        {"net_down_light", NetSpec(true, L"21K", true), false},
+        {"net_up_light", NetSpec(false, L"21K", true), false},
+        {"net_down_446_dark", NetSpec(true, L"446K", false), false},
+        {"net_up_446_dark", NetSpec(false, L"446K", false), false},
+        {"net_down_crisp_16", NetSpec(true, L"21K", false, true), true},
+        {"net_up_crisp_16", NetSpec(false, L"21K", false, true), true},
+        {"net_down_181_crisp_16", NetSpec(true, L"181K", false, true), true},
     };
 }
 
@@ -390,6 +404,9 @@ TRAY_GOLDEN(net_down_light)
 TRAY_GOLDEN(net_up_light)
 TRAY_GOLDEN(net_down_446_dark)
 TRAY_GOLDEN(net_up_446_dark)
+TRAY_GOLDEN(net_down_crisp_16)
+TRAY_GOLDEN(net_up_crisp_16)
+TRAY_GOLDEN(net_down_181_crisp_16)
 
 // ---------------------------------------------------------------------------
 // Structural tests (independent of the golden files)
@@ -732,50 +749,68 @@ TEST(tray_renderer_create_icon_has_requested_size)
 }
 
 // ---------------------------------------------------------------------------
-// Network arrows: labels U+2193 K (down) and U+2191 K (up). The arrow is drawn as geometry, so the
-// tests read its shape from the pixels. ArrowShape mirrors the nominal geometry of DrawArrowLabel in
-// Platform/TrayRenderer.cpp: height 30% of the size (at least 5 px at 16 px, 6 px above), stem
-// max(1, size / 16) wide, head 30% of the size wide (one pixel more when its parity differs from the
-// stem's) and half the arrow high. The head is stepped whole-pixel rows, not a triangle: row i from the
-// apex is stemWidth + 2 * k_i wide, with k_i growing linearly from 0 to half the extra width at the base.
+// Network icons. The label row is a solid arrow and then DN or UP; the number row is the value with its
+// unit letter ("21K"). The arrow follows the design rules: height 30% of the size, width 26% (one pixel
+// more when the stem's parity needs it, so the stem is centered on the head), stem 18% of the width (at
+// least 1 px), head 60% of the height. The tests read the arrow back from the pixels.
 // ---------------------------------------------------------------------------
 
 namespace {
 
-constexpr std::uint32_t kArrowSizes[] = {16, 20, 24, 32};
 constexpr int kInkAlpha = 128;  // a pixel counts as ink from this alpha on
 
+// The arrow at each size as the design rules give it: width (at the head base), height, stem, head rows, gap.
+struct ArrowRow {
+    std::uint32_t size;
+    int width;
+    int height;
+    int stem;
+    int head;
+    int gap;
+};
+
+constexpr ArrowRow kArrowRows[] = {
+    {16, 5, 5, 1, 3, 1},
+    {20, 5, 6, 1, 4, 1},
+    {24, 7, 7, 1, 4, 1},
+    {32, 9, 10, 1, 6, 2},
+    {40, 10, 12, 2, 7, 2},
+    {48, 12, 14, 2, 8, 2},
+};
+
+// The rules written out here, so the pixel tests do not depend on the code under test.
 struct ArrowShape {
-    int height = 0;      // rows, ending on the label baseline
-    int headWidth = 0;   // columns at the head base, same parity as stemWidth
-    int headHeight = 0;  // rows of the head, from its base to the apex
-    int stemWidth = 0;   // columns of the stem
+    int width = 0;
+    int height = 0;
+    int stemWidth = 0;
+    int headHeight = 0;
 };
 
 ArrowShape NominalArrow(std::uint32_t size)
 {
     const float sizeF = static_cast<float>(size);
     ArrowShape shape;
-    shape.height = std::max(size <= 16 ? 5 : 6, static_cast<int>(std::lround(0.30f * sizeF)));
-    shape.stemWidth = std::max(1, static_cast<int>(std::lround(sizeF / 16.0f)));
-    shape.headWidth = static_cast<int>(std::lround(0.30f * sizeF));
-    if ((shape.headWidth - shape.stemWidth) % 2 != 0) {
-        ++shape.headWidth;  // the head is symmetric around the stem
+    shape.height = static_cast<int>(std::lround(0.30f * sizeF));
+    const int rawWidth = static_cast<int>(std::lround(0.26f * sizeF));
+    shape.stemWidth = std::max(1, static_cast<int>(std::lround(0.18f * static_cast<float>(rawWidth))));
+    shape.width = rawWidth;
+    if ((shape.width - shape.stemWidth) % 2 != 0) {
+        ++shape.width;  // the stem sits in the middle of the head
     }
-    shape.headHeight = std::max(2, static_cast<int>(std::lround(0.5f * static_cast<float>(shape.height))));
+    shape.headHeight = static_cast<int>(std::lround(0.60f * static_cast<float>(shape.height)));
     return shape;
 }
 
-// Width of head row `row`, counted from the apex (row 0 is the apex row, headHeight - 1 the base row).
+// Width of head row `row`, counted from the tip (row 0 is the tip row, headHeight - 1 the base row).
 int HeadRowWidth(const ArrowShape& shape, int row)
 {
-    const int extra = (shape.headWidth - shape.stemWidth) / 2;  // columns added on each side at the base
-    const int steps = std::max(1, shape.headHeight - 1);       // guards the division when the head is one row
-    const int k = (2 * row * extra + steps) / (2 * steps);     // round half up, in integers
+    const int extra = (shape.width - shape.stemWidth) / 2;  // columns added on each side at the base
+    const int steps = std::max(1, shape.headHeight - 1);
+    const int k = (2 * row * extra + steps) / (2 * steps);  // round half up, in integers
     return shape.stemWidth + 2 * k;
 }
 
-// Opaque pixels the arrow must show: half of its nominal area, the stem rows plus the stepped head rows.
+// Solid-looking pixels the arrow must show: half of its nominal area.
 int RequiredArrowInk(const ArrowShape& shape)
 {
     int nominal = shape.stemWidth * (shape.height - shape.headHeight);
@@ -785,8 +820,7 @@ int RequiredArrowInk(const ArrowShape& shape)
     return nominal / 2;
 }
 
-// Rows [y0, y1) and columns [x0, x1) of the label band where the arrow sits. The columns stop
-// before the unit letter, which starts right of the center.
+// Rows [y0, y1) and columns [x0, x1) of a region of the icon.
 struct Box {
     int x0;
     int x1;
@@ -794,19 +828,38 @@ struct Box {
     int y1;
 };
 
-Box ArrowBox(std::uint32_t size, const TrayLayout& layout)
+// Pixel at signed coordinates inside the icon.
+Pixel At(const std::vector<std::uint8_t>& buffer, int size, int x, int y)
 {
-    return Box{0, static_cast<int>(size / 2) + 1, 0, layout.labelBaseline};
+    return PixelAt(buffer, static_cast<std::uint32_t>(size), static_cast<std::uint32_t>(x),
+                   static_cast<std::uint32_t>(y));
 }
 
-// Pixels inside box with alpha of at least minAlpha.
-int CountInk(const std::vector<std::uint8_t>& buffer, std::uint32_t size, const Box& box, int minAlpha)
+// The arrow's columns in the label band (rows [0, labelBaseline)). The arrow is the left part of the label row,
+// so its first ink column is its left edge. An empty box when the band has no ink.
+Box ArrowBox(const std::vector<std::uint8_t>& buffer, int size, const TrayLayout& layout, const ArrowShape& shape)
+{
+    int left = size;
+    for (int y = 0; y < layout.labelBaseline; ++y) {
+        for (int x = 0; x < size; ++x) {
+            if (At(buffer, size, x, y).a > 0) {
+                left = std::min(left, x);
+            }
+        }
+    }
+    if (left >= size) {
+        return Box{0, 0, 0, 0};
+    }
+    return Box{left, std::min(size, left + shape.width), 0, layout.labelBaseline};
+}
+
+// Pixels with alpha of at least minAlpha inside box.
+int CountInk(const std::vector<std::uint8_t>& buffer, int size, const Box& box, int minAlpha)
 {
     int count = 0;
     for (int y = box.y0; y < box.y1; ++y) {
         for (int x = box.x0; x < box.x1; ++x) {
-            const Pixel p = PixelAt(buffer, size, static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(y));
-            if (p.a >= minAlpha) {
+            if (At(buffer, size, x, y).a >= minAlpha) {
                 ++count;
             }
         }
@@ -814,106 +867,153 @@ int CountInk(const std::vector<std::uint8_t>& buffer, std::uint32_t size, const 
     return count;
 }
 
-// Alpha sum of each row inside box, indexed by row; rows outside box stay 0.
-std::vector<int> RowMass(const std::vector<std::uint8_t>& buffer, std::uint32_t size, const Box& box)
+// Pixels with any alpha in each row of box, indexed by row; rows outside box are 0.
+std::vector<int> RowInk(const std::vector<std::uint8_t>& buffer, int size, const Box& box)
 {
-    std::vector<int> mass(size, 0);
+    std::vector<int> rows(static_cast<std::size_t>(size), 0);
     for (int y = box.y0; y < box.y1; ++y) {
         for (int x = box.x0; x < box.x1; ++x) {
-            const Pixel p = PixelAt(buffer, size, static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(y));
-            mass[static_cast<std::size_t>(y)] += p.a;
-        }
-    }
-    return mass;
-}
-
-// First and last row of box with any ink (alpha above zero); both stay -1 when there is none.
-void InkRows(const std::vector<int>& mass, const Box& box, int& first, int& last)
-{
-    first = -1;
-    last = -1;
-    for (int y = box.y0; y < box.y1; ++y) {
-        if (mass[static_cast<std::size_t>(y)] > 0) {
-            if (first < 0) {
-                first = y;
+            if (At(buffer, size, x, y).a > 0) {
+                ++rows[static_cast<std::size_t>(y)];
             }
-            last = y;
         }
     }
+    return rows;
 }
 
 }  // namespace
 
-// The arrow shows enough solid pixels at 16, 20, 24 and 32 px, for both directions.
+// The shape table: ComputeNetArrowShape gives the design rules' values at every size, with the stem centered.
+TEST(tray_renderer_net_arrow_shape_follows_the_design_rules)
+{
+    for (const ArrowRow& row : kArrowRows) {
+        const vitalis::NetArrowShape shape = vitalis::ComputeNetArrowShape(row.size);
+        CHECK_EQ(shape.width, row.width);
+        CHECK_EQ(shape.height, row.height);
+        CHECK_EQ(shape.stemWidth, row.stem);
+        CHECK_EQ(shape.headHeight, row.head);
+        CHECK_EQ(shape.gap, row.gap);
+
+        const ArrowShape nominal = NominalArrow(row.size);
+        CHECK_EQ(shape.width, nominal.width);
+        CHECK_EQ(shape.height, nominal.height);
+        CHECK_EQ(shape.stemWidth, nominal.stemWidth);
+        CHECK_EQ(shape.headHeight, nominal.headHeight);
+        CHECK_EQ((shape.width - shape.stemWidth) % 2, 0);
+    }
+}
+
+// Net layout: the label is 34% of the size (at least 6 px) on baseline 36%; the number is 58% with up to three
+// characters and 50% with four (the unit letter counts), on the same baseline as every other number.
+TEST(tray_renderer_net_layout_follows_the_design_rules)
+{
+    for (const std::uint32_t size : kSizes) {
+        const float sizeF = static_cast<float>(size);
+        const TrayLayout three = vitalis::ComputeTrayLayout(size, 3, false, vitalis::NetArrow::Down);
+        const TrayLayout four = vitalis::ComputeTrayLayout(size, 4, false, vitalis::NetArrow::Down);
+        const int labelPx = std::max(6, static_cast<int>(std::lround(0.34f * sizeF)));
+        CHECK_EQ(three.labelFontPx, static_cast<float>(labelPx));
+        CHECK_EQ(four.labelFontPx, static_cast<float>(labelPx));
+        CHECK_EQ(three.labelBaseline, static_cast<int>(std::lround(0.36f * sizeF)));
+        CHECK_EQ(three.numberFontPx, static_cast<float>(std::lround(0.58f * sizeF)));
+        CHECK_EQ(four.numberFontPx, static_cast<float>(std::lround(0.50f * sizeF)));
+        CHECK_EQ(three.valueBaseline,
+                 static_cast<int>(size) - std::max(1, static_cast<int>(std::lround(0.06f * sizeF))));
+    }
+}
+
+// The arrow shows enough solid pixels at every size, for both directions.
 TEST(tray_renderer_network_arrows_have_ink_in_the_arrow_area)
 {
-    for (const std::uint32_t size : kArrowSizes) {
-        const TrayLayout layout = vitalis::ComputeTrayLayout(size, 2, false);
+    for (const std::uint32_t size : kSizes) {
+        const int px = static_cast<int>(size);
+        const TrayLayout layout = vitalis::ComputeTrayLayout(size, 3, false, vitalis::NetArrow::Down);
         const ArrowShape shape = NominalArrow(size);
         for (const bool down : {true, false}) {
             std::vector<std::uint8_t> out;
-            CHECK(RenderCase(NumberSpec(down ? kDownLabel : kUpLabel, down ? L"21" : L"446", true), size, out));
-            CHECK(CountInk(out, size, ArrowBox(size, layout), kInkAlpha) >= RequiredArrowInk(shape));
+            CHECK(RenderCase(NetSpec(down, L"21K", true), size, out));
+            const Box box = ArrowBox(out, px, layout, shape);
+            CHECK(box.x1 > box.x0);
+            CHECK(CountInk(out, px, box, kInkAlpha) >= RequiredArrowInk(shape));
         }
     }
 }
 
-// The head is the wide end: a down arrow has more ink below the middle of its extent, an up arrow
-// more ink above it. Rows that hold the middle row itself count for neither side.
+// The tip row is as wide as the stem (one pixel up to 32 px, two from 40 px), and the head base, the widest row,
+// lies on the side away from the tip: above the tip for a down arrow, below it for an up arrow.
 TEST(tray_renderer_network_arrow_points_the_right_way)
 {
-    for (const std::uint32_t size : kArrowSizes) {
-        const TrayLayout layout = vitalis::ComputeTrayLayout(size, 2, false);
-        const Box box = ArrowBox(size, layout);
+    for (const std::uint32_t size : kSizes) {
+        const int px = static_cast<int>(size);
+        const TrayLayout layout = vitalis::ComputeTrayLayout(size, 3, false, vitalis::NetArrow::Down);
+        const ArrowShape shape = NominalArrow(size);
         for (const bool down : {true, false}) {
             std::vector<std::uint8_t> out;
-            CHECK(RenderCase(NumberSpec(down ? kDownLabel : kUpLabel, down ? L"21" : L"446", true), size, out));
-            const std::vector<int> mass = RowMass(out, size, box);
+            CHECK(RenderCase(NetSpec(down, L"21K", true), size, out));
+            const Box box = ArrowBox(out, px, layout, shape);
+            const std::vector<int> rows = RowInk(out, px, box);
             int first = -1;
             int last = -1;
-            InkRows(mass, box, first, last);
+            for (int y = box.y0; y < box.y1; ++y) {
+                if (rows[static_cast<std::size_t>(y)] > 0) {
+                    if (first < 0) {
+                        first = y;
+                    }
+                    last = y;
+                }
+            }
             CHECK(first >= 0);
             if (first < 0) {
                 continue;
             }
-            int upper = 0;
-            int lower = 0;
+            const int tip = down ? last : first;
+            CHECK_EQ(rows[static_cast<std::size_t>(tip)], shape.stemWidth);
+            int widest = 0;
+            int widestRow = first;
             for (int y = first; y <= last; ++y) {
-                const int twice = 2 * y;
-                if (twice < first + last) {
-                    upper += mass[static_cast<std::size_t>(y)];
-                } else if (twice > first + last) {
-                    lower += mass[static_cast<std::size_t>(y)];
+                if (rows[static_cast<std::size_t>(y)] > widest) {
+                    widest = rows[static_cast<std::size_t>(y)];
+                    widestRow = y;
                 }
             }
-            CHECK(down ? lower > upper : upper > lower);
+            CHECK_EQ(widest, shape.width);
+            CHECK(down ? widestRow < tip : widestRow > tip);
         }
     }
 }
 
-// The stem sits on whole pixels: the arrow's end row, the stem top of a down arrow or the stem bottom
-// of an up arrow, holds exactly stemWidth pixels and every one of them is solid.
+// The stem sits on whole pixels: the first ink row of a down arrow (the last of an up arrow) is the stem alone,
+// stemWidth pixels, all solid.
 TEST(tray_renderer_network_arrow_stem_is_whole_pixels)
 {
-    for (const std::uint32_t size : kArrowSizes) {
-        const TrayLayout layout = vitalis::ComputeTrayLayout(size, 2, false);
+    for (const std::uint32_t size : kSizes) {
+        const int px = static_cast<int>(size);
+        const TrayLayout layout = vitalis::ComputeTrayLayout(size, 3, false, vitalis::NetArrow::Down);
         const ArrowShape shape = NominalArrow(size);
-        const Box box = ArrowBox(size, layout);
         for (const bool down : {true, false}) {
             std::vector<std::uint8_t> out;
-            CHECK(RenderCase(NumberSpec(down ? kDownLabel : kUpLabel, down ? L"21" : L"446", true), size, out));
+            CHECK(RenderCase(NetSpec(down, L"21K", true), size, out));
+            const Box box = ArrowBox(out, px, layout, shape);
+            const std::vector<int> rows = RowInk(out, px, box);
             int first = -1;
             int last = -1;
-            InkRows(RowMass(out, size, box), box, first, last);
+            for (int y = box.y0; y < box.y1; ++y) {
+                if (rows[static_cast<std::size_t>(y)] > 0) {
+                    if (first < 0) {
+                        first = y;
+                    }
+                    last = y;
+                }
+            }
             CHECK(first >= 0);
             if (first < 0) {
                 continue;
             }
-            const int row = down ? first : last;
+            const int stemRow = down ? first : last;
             int inkPixels = 0;
             int solidPixels = 0;
             for (int x = box.x0; x < box.x1; ++x) {
-                const Pixel p = PixelAt(out, size, static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(row));
+                const Pixel p = At(out, px, x, stemRow);
                 if (p.a > 0) {
                     ++inkPixels;
                     if (p.a == 255) {
@@ -927,22 +1027,23 @@ TEST(tray_renderer_network_arrow_stem_is_whole_pixels)
     }
 }
 
-// The arrow is drawn on whole pixels: every pixel of its area is either empty or solid, with no
-// antialiased edge, at 16, 20, 24 and 32 px in both directions. At 16 px the down arrow matches the
-// 5 x 5 pattern exactly, and the up arrow is its vertical mirror.
+// The arrow is drawn on whole pixels: every pixel of its box is empty or solid, with no antialiased edge, at
+// every size in both directions. At 16 px the down arrow matches its 5 x 5 pattern exactly, and the up arrow is
+// its vertical mirror.
 TEST(tray_renderer_network_arrow_is_not_antialiased)
 {
-    for (const std::uint32_t size : kArrowSizes) {
-        const TrayLayout layout = vitalis::ComputeTrayLayout(size, 2, false);
-        const Box box = ArrowBox(size, layout);
+    for (const std::uint32_t size : kSizes) {
+        const int px = static_cast<int>(size);
+        const TrayLayout layout = vitalis::ComputeTrayLayout(size, 3, false, vitalis::NetArrow::Down);
+        const ArrowShape shape = NominalArrow(size);
         for (const bool down : {true, false}) {
             std::vector<std::uint8_t> out;
-            CHECK(RenderCase(NumberSpec(down ? kDownLabel : kUpLabel, down ? L"21" : L"446", true), size, out));
+            CHECK(RenderCase(NetSpec(down, L"21K", true), size, out));
+            const Box box = ArrowBox(out, px, layout, shape);
             int partial = 0;
             for (int y = box.y0; y < box.y1; ++y) {
                 for (int x = box.x0; x < box.x1; ++x) {
-                    const int alpha =
-                        PixelAt(out, size, static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(y)).a;
+                    const int alpha = At(out, px, x, y).a;
                     if (alpha != 0 && alpha != 255) {
                         ++partial;
                     }
@@ -953,20 +1054,21 @@ TEST(tray_renderer_network_arrow_is_not_antialiased)
     }
 
     // 16 px pattern, row by row from the top of the arrow's ink: '#' is solid, '.' is empty.
-    const TrayLayout layout = vitalis::ComputeTrayLayout(16, 2, false);
-    const Box box = ArrowBox(16, layout);
+    const TrayLayout layout = vitalis::ComputeTrayLayout(16, 3, false, vitalis::NetArrow::Down);
+    const ArrowShape shape = NominalArrow(16);
     const std::array<const char*, 5> downPattern = {"..#..", "..#..", "#####", ".###.", "..#.."};
     const std::array<const char*, 5> upPattern = {"..#..", ".###.", "#####", "..#..", "..#.."};
     for (const bool down : {true, false}) {
         std::vector<std::uint8_t> out;
-        CHECK(RenderCase(NumberSpec(down ? kDownLabel : kUpLabel, down ? L"21" : L"446", true), 16, out));
+        CHECK(RenderCase(NetSpec(down, L"21K", true), 16, out));
+        const Box box = ArrowBox(out, 16, layout, shape);
         int x0 = box.x1;
         int x1 = box.x0;
         int y0 = box.y1;
         int y1 = box.y0;
         for (int y = box.y0; y < box.y1; ++y) {
             for (int x = box.x0; x < box.x1; ++x) {
-                if (PixelAt(out, 16, static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(y)).a > 0) {
+                if (At(out, 16, x, y).a > 0) {
                     x0 = std::min(x0, x);
                     x1 = std::max(x1, x + 1);
                     y0 = std::min(y0, y);
@@ -983,8 +1085,7 @@ TEST(tray_renderer_network_arrow_is_not_antialiased)
         int mismatches = 0;
         for (int r = 0; r < 5; ++r) {
             for (int c = 0; c < 5; ++c) {
-                const int alpha = PixelAt(out, 16, static_cast<std::uint32_t>(x0 + c),
-                                          static_cast<std::uint32_t>(y0 + r)).a;
+                const int alpha = At(out, 16, x0 + c, y0 + r).a;
                 const bool ink = pattern[static_cast<std::size_t>(r)][static_cast<std::size_t>(c)] == '#';
                 if (alpha != (ink ? 255 : 0)) {
                     ++mismatches;
@@ -995,43 +1096,208 @@ TEST(tray_renderer_network_arrow_is_not_antialiased)
     }
 }
 
-// The arrow stays in the label band. Below the label baseline the icon is the same with and without
-// the label; in crisp mode that holds below the pixel master's number rows, which are the baseline
-// there too. The arrow adds ink inside the band, crisp mode included.
+// The arrow stands in the label band with its base on the label baseline: its top row is baseline - height and its
+// bottom row is baseline - 1. Below the label baseline the icon is the same with and without the label text, and
+// the label text adds ink in the band.
 TEST(tray_renderer_network_arrow_stays_in_the_label_band)
 {
-    for (const std::uint32_t size : kArrowSizes) {
-        for (const bool crisp : {false, true}) {
-            if (crisp && size != 16) {
-                continue;  // crisp digits exist at 16 px only
-            }
-            const TrayLayout layout = vitalis::ComputeTrayLayout(size, 2, crisp);
-            for (const bool down : {true, false}) {
-                TrayIconSpec withLabel = NumberSpec(down ? kDownLabel : kUpLabel, L"21", true);
-                withLabel.crisp = crisp;
-                TrayIconSpec without = withLabel;
-                without.label.clear();
-                std::vector<std::uint8_t> labelled;
-                std::vector<std::uint8_t> bare;
-                CHECK(RenderCase(withLabel, size, labelled));
-                CHECK(RenderCase(without, size, bare));
+    for (const std::uint32_t size : kSizes) {
+        const int px = static_cast<int>(size);
+        const TrayLayout layout = vitalis::ComputeTrayLayout(size, 3, false, vitalis::NetArrow::Down);
+        const ArrowShape shape = NominalArrow(size);
+        for (const bool down : {true, false}) {
+            const TrayIconSpec withLabel = NetSpec(down, L"21K", true);
+            TrayIconSpec without = withLabel;
+            without.label.clear();
+            std::vector<std::uint8_t> labelled;
+            std::vector<std::uint8_t> bare;
+            CHECK(RenderCase(withLabel, size, labelled));
+            CHECK(RenderCase(without, size, bare));
 
-                int differences = 0;
-                for (std::uint32_t y = static_cast<std::uint32_t>(layout.labelBaseline); y < size; ++y) {
-                    for (std::uint32_t x = 0; x < size; ++x) {
-                        const std::size_t i = (static_cast<std::size_t>(y) * size + x) * 4;
-                        for (std::size_t c = 0; c < 4; ++c) {
-                            if (labelled[i + c] != bare[i + c]) {
-                                ++differences;
-                            }
+            int differences = 0;
+            for (int y = layout.labelBaseline; y < px; ++y) {
+                for (int x = 0; x < px; ++x) {
+                    const std::size_t i = (static_cast<std::size_t>(y) * size + static_cast<std::size_t>(x)) * 4;
+                    for (std::size_t c = 0; c < 4; ++c) {
+                        if (labelled[i + c] != bare[i + c]) {
+                            ++differences;
                         }
                     }
                 }
-                CHECK_EQ(differences, 0);
+            }
+            CHECK_EQ(differences, 0);
 
-                const Box box = ArrowBox(size, layout);
-                CHECK(CountInk(labelled, size, box, kInkAlpha) > CountInk(bare, size, box, kInkAlpha));
+            const Box band{0, px, 0, layout.labelBaseline};
+            CHECK(CountInk(labelled, px, band, kInkAlpha) > CountInk(bare, px, band, kInkAlpha));
+
+            const Box arrow = ArrowBox(labelled, px, layout, shape);
+            const std::vector<int> rows = RowInk(labelled, px, arrow);
+            int first = -1;
+            int last = -1;
+            for (int y = arrow.y0; y < arrow.y1; ++y) {
+                if (rows[static_cast<std::size_t>(y)] > 0) {
+                    if (first < 0) {
+                        first = y;
+                    }
+                    last = y;
+                }
+            }
+            CHECK_EQ(first, layout.labelBaseline - shape.height);
+            CHECK_EQ(last, layout.labelBaseline - 1);
+        }
+    }
+}
+
+// The label row holds the arrow first, then the direction text to its right, all in the label band.
+TEST(tray_renderer_net_label_row_is_arrow_then_text)
+{
+    for (const std::uint32_t size : kSizes) {
+        const int px = static_cast<int>(size);
+        const TrayLayout layout = vitalis::ComputeTrayLayout(size, 3, false, vitalis::NetArrow::Down);
+        const ArrowShape shape = NominalArrow(size);
+        const vitalis::NetArrowShape arrowShape = vitalis::ComputeNetArrowShape(size);
+        for (const bool down : {true, false}) {
+            std::vector<std::uint8_t> out;
+            CHECK(RenderCase(NetSpec(down, L"21K", true), size, out));
+            const Box arrow = ArrowBox(out, px, layout, shape);
+            CHECK(CountInk(out, px, arrow, kInkAlpha) > 0);
+
+            // Text ink lies right of the arrow, after its gap, and only in the label band.
+            const int textFrom = arrow.x1 + arrowShape.gap;
+            int textInk = 0;
+            for (int y = 0; y < layout.labelBaseline; ++y) {
+                for (int x = textFrom; x < px; ++x) {
+                    if (At(out, px, x, y).a >= kInkAlpha) {
+                        ++textInk;
+                    }
+                }
+            }
+            CHECK(textInk > 0);
+        }
+    }
+}
+
+// The number row shows the unit letter glued to the digits: "25K" is wider than "25" at every size.
+TEST(tray_renderer_net_number_row_contains_the_unit_letter)
+{
+    const wchar_t* const texts[] = {L"25", L"25K"};
+    for (const std::uint32_t size : kSizes) {
+        const int px = static_cast<int>(size);
+        const TrayLayout layout = vitalis::ComputeTrayLayout(size, 3, false, vitalis::NetArrow::Down);
+        int widths[2] = {0, 0};
+        for (int i = 0; i < 2; ++i) {
+            std::vector<std::uint8_t> out;
+            CHECK(RenderCase(NetSpec(true, texts[i], true), size, out));
+            int left = px;
+            int right = -1;
+            for (int y = layout.labelBaseline; y < px; ++y) {
+                for (int x = 0; x < px; ++x) {
+                    if (At(out, px, x, y).a >= kInkAlpha) {
+                        left = std::min(left, x);
+                        right = std::max(right, x);
+                    }
+                }
+            }
+            widths[i] = right - left;
+        }
+        CHECK(widths[1] > widths[0]);
+    }
+}
+
+// The value never spills past the icon: a long value shrinks its font instead of squeezing the glyphs.
+TEST(tray_renderer_net_number_fits_the_icon)
+{
+    for (const std::uint32_t size : kSizes) {
+        const int px = static_cast<int>(size);
+        const TrayLayout layout = vitalis::ComputeTrayLayout(size, 4, false, vitalis::NetArrow::Down);
+        std::vector<std::uint8_t> out;
+        CHECK(RenderCase(NetSpec(false, L"888K", true), size, out));
+        int left = px;
+        int right = -1;
+        for (int y = layout.labelBaseline; y < px; ++y) {
+            for (int x = 0; x < px; ++x) {
+                if (At(out, px, x, y).a >= kInkAlpha) {
+                    left = std::min(left, x);
+                    right = std::max(right, x);
+                }
             }
         }
+        CHECK(right >= left);
+        CHECK(right - left + 1 <= px - 1);
+    }
+}
+
+// Crisp 16 px: the network icon is the pixel master, label and number, with the same ink, pixel for pixel.
+TEST(tray_renderer_net_crisp_16_is_the_pixel_master)
+{
+    namespace pm = vitalis::pixelmaster;
+    const std::uint32_t ink = 0xFF000000u | (0x11u << 16) | (0x14u << 8) | 0x18u;  // tokens kLight.kTrayInk
+    const wchar_t* const texts[] = {L"25K", L"181K"};
+    for (const bool down : {true, false}) {
+        for (const wchar_t* text : texts) {
+            std::vector<std::uint8_t> out;
+            CHECK(RenderCase(NetSpec(down, text, true, true), 16, out));
+
+            std::vector<pm::BGRA> expected(16 * 16, pm::BGRA{0, 0, 0, 0});
+            pm::DrawNetLabel16(expected.data(), 16, down, ink);
+            pm::DrawNetNumber16(expected.data(), 16, text, ink);
+            int mismatches = 0;
+            for (int y = 0; y < 16; ++y) {
+                for (int x = 0; x < 16; ++x) {
+                    const std::size_t i = (static_cast<std::size_t>(y) * 16 + x) * 4;
+                    const pm::BGRA& e = expected[static_cast<std::size_t>(y * 16 + x)];
+                    if (out[i] != e.b || out[i + 1] != e.g || out[i + 2] != e.r || out[i + 3] != e.a) {
+                        ++mismatches;
+                    }
+                }
+            }
+            CHECK_EQ(mismatches, 0);
+        }
+    }
+}
+
+// Crisp mode falls back to the vector icon for a net value the pixel master cannot draw, and at any size but 16.
+TEST(tray_renderer_net_crisp_falls_back_to_vector)
+{
+    const wchar_t* const texts[] = {L"1234K", L"25", L"25X"};
+    for (const wchar_t* text : texts) {
+        std::vector<std::uint8_t> vector16;
+        std::vector<std::uint8_t> crisp16;
+        CHECK(RenderCase(NetSpec(true, text, true, false), 16, vector16));
+        CHECK(RenderCase(NetSpec(true, text, true, true), 16, crisp16));
+        CHECK(vector16 == crisp16);
+    }
+    std::vector<std::uint8_t> vector20;
+    std::vector<std::uint8_t> crisp20;
+    CHECK(RenderCase(NetSpec(false, L"25K", true, false), 20, vector20));
+    CHECK(RenderCase(NetSpec(false, L"25K", true, true), 20, crisp20));
+    CHECK(vector20 == crisp20);
+}
+
+// Unavailable network icon: the arrow and the label stay, the number row is the dash in reduced ink, with no unit
+// letter and no status color.
+TEST(tray_renderer_net_unavailable_draws_dash_in_reduced_ink)
+{
+    const Rgba ink = vitalis::tokens::kLight.kTrayInk;
+    for (const std::uint32_t size : {16u, 32u}) {
+        const TrayLayout layout = vitalis::ComputeTrayLayout(size, 1, false, vitalis::NetArrow::Down);
+        std::vector<std::uint8_t> out;
+        CHECK(RenderCase(NetSpec(true, kEmDash, true, false, 3), size, out));
+        int maxAlpha = 0;
+        int colorMismatches = 0;
+        for (std::uint32_t y = static_cast<std::uint32_t>(layout.labelBaseline); y < size; ++y) {
+            for (std::uint32_t x = 0; x < size; ++x) {
+                const Pixel p = PixelAt(out, size, x, y);
+                maxAlpha = std::max(maxAlpha, p.a);
+                if (p.a >= 64 && !NearColor(p, ink, kColorTolerance)) {
+                    ++colorMismatches;
+                }
+            }
+        }
+        CHECK(maxAlpha > 0);
+        CHECK(maxAlpha <= 140);
+        CHECK_EQ(colorMismatches, 0);
+        CHECK_EQ(Solid(out, size, 0, size, vitalis::tokens::kLight.kStatusWarn).matching, 0);
+        CHECK_EQ(Solid(out, size, 0, size, vitalis::tokens::kLight.kStatusCrit).matching, 0);
     }
 }

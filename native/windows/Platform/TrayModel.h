@@ -169,6 +169,10 @@ public:
     // redraws every icon that has a reading.
     void ClearCacheAndRedraw();
 
+    // The "crisp icon" setting of the General page: 16 px pixel-master drawing (digits, and the network icons).
+    // A change redraws every icon that has a reading; icons added later take the value as well.
+    void SetCrispIcon(bool crisp);
+
     // Deletes every icon (quit).
     void RemoveAll();
 
@@ -204,6 +208,7 @@ private:
     std::optional<std::uint32_t> revision_;
     bool sourcesRead_ = false;
     bool lightTaskbar_ = false;
+    bool crispIcon_ = false;
     std::uint32_t iconSizePx_ = 16;
 };
 

@@ -20,9 +20,10 @@ constexpr IndicatorPolicy kPolicies[] = {
     {"gtp", "gpu", L"GTP", vitalis::strings::IDS_SETTINGS_INDICATORS_NAME_GTP, true, false, 120.0},
     {"vram", "gpu", L"VRAM", vitalis::strings::IDS_SETTINGS_INDICATORS_NAME_VRAM, true, false, 100.0},
     {"mem", "mem", L"MEM", vitalis::strings::IDS_MODULE_MEM_NAME, true, false, 100.0},
-    // Rates have no thresholds; the arrow is the tray label and the unit letter follows it (PreviewSpecs).
-    {"net.down", "net", L"\u2193", vitalis::strings::IDS_MODULE_NET_DOWN_NAME, false, false, 0.0},
-    {"net.up", "net", L"\u2191", vitalis::strings::IDS_MODULE_NET_UP_NAME, false, false, 0.0},
+    // Rates have no thresholds. The label is DN or UP; the arrow comes from the direction and the unit letter is
+    // glued to the value (SpecOf).
+    {"net.down", "net", L"DN", vitalis::strings::IDS_MODULE_NET_DOWN_NAME, false, false, 0.0},
+    {"net.up", "net", L"UP", vitalis::strings::IDS_MODULE_NET_UP_NAME, false, false, 0.0},
     {"tmp", "tmp", L"TMP", vitalis::strings::IDS_MODULE_TMP_NAME, true, false, 120.0},
     {"bat", "bat", L"BAT", vitalis::strings::IDS_MODULE_BAT_NAME, true, true, 100.0},
 };
@@ -173,10 +174,11 @@ TrayIconSpec SpecOf(const IndicatorView& view, const IndicatorPolicy& policy, co
     } else {
         spec.label = std::wstring(policy.trayLabel);
     }
-    if (view.id == "net.down" || view.id == "net.up") {
-        spec.label += L"K";  // unit letter of the rate, drawn with the arrow
-    }
     spec.text = std::to_wstring(static_cast<long long>(std::lround(sample.value)));
+    if (view.id == "net.down" || view.id == "net.up") {
+        spec.arrow = view.id == "net.down" ? vitalis::NetArrow::Down : vitalis::NetArrow::Up;
+        spec.text += L"K";  // the binary unit letter of the rate, glued to the value ("25K")
+    }
     spec.style = StyleOfName(view.style);
     spec.level = static_cast<float>(sample.level);
     for (std::size_t i = 0; i < 5; ++i) {

@@ -139,6 +139,7 @@ private:
     std::int64_t openStartTicks_ = 0;  // performance counter at the open request, for the open latency log
     UINT intervalMs_ = 1000;
     bool paused_ = false;
+    bool crispIcon_ = false;  // the "crisp icon" setting, applied to the tray (TrayHost::SetCrispIcon)
     bool tickRefused_ = false;
     std::optional<std::uint64_t> exitAtMs_;
 };

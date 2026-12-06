@@ -171,6 +171,7 @@ int App::Start()
     // Settings: the interval of the tick, and the Run value when it differs from start_at_login.
     if (const std::optional<SettingsSummary> settings = core_->Settings()) {
         intervalMs_ = settings->updateIntervalS * 1000;
+        crispIcon_ = settings->crispIcon;
         ApplyStartAtLogin(settings->startAtLogin);
     } else {
         intervalMs_ = kDefaultIntervalMs;
@@ -188,6 +189,7 @@ int App::Start()
         }
 
         tray_.emplace(window_->Hwnd(), *this, &log_);
+        tray_->SetCrispIcon(crispIcon_);
     } catch (const std::exception& error) {
         log_.log(LogLevel::Error, std::string("window or tray could not be created: ") + error.what());
         return kExitFailed;
@@ -417,6 +419,10 @@ void App::OnSettingsChanged()
         return;
     }
     intervalMs_ = settings->updateIntervalS * 1000;
+    crispIcon_ = settings->crispIcon;
+    if (tray_) {
+        tray_->SetCrispIcon(crispIcon_);
+    }
     // A paused clock stays paused; the new interval applies when it resumes.
     if (!paused_ && window_ && !window_->StartTick(intervalMs_)) {
         log_.log(LogLevel::Error, "tick timer could not restart with the new interval");

@@ -28,7 +28,7 @@ namespace vitalis {
 struct LayoutSlot {
     uint16_t slot = 0;               // the index that VtReading.slot refers to
     std::string indicator;           // catalog id, e.g. "cpu", "gpu", "disk:0", "net.down"
-    std::string label;               // tray label, e.g. "CPU", "GPU1", "SSD", "\u2193" (without the unit letter)
+    std::string label;               // tray label, e.g. "CPU", "GPU1", "SSD", "DN" or "UP" (the unit letter comes as unit_letter)
     std::string style;               // "number", "bar" or "columns"
     std::string module;              // module code, e.g. "cpu", "gpu", "net"
     std::optional<uint8_t> gpuSlot;  // 0 to 3 for a per-GPU indicator

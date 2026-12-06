@@ -41,20 +41,28 @@ constexpr float kBottomMarginScale = 0.06f;
 constexpr float kBarThicknessScale = 0.25f;  // 4 px at 16 px
 constexpr float kColumnsTopScale = 0.5f;
 
-// Network arrows (U+2193 down, U+2191 up) are drawn as geometry: the glyph is too small and too
-// blurry at tray size. The arrow is 30% of the size high (at least 5 px at 16 px, 6 px above that),
-// its head 30% wide (one pixel wider when needed, so the head is symmetric around the stem) and half
-// the arrow high, and its stem max(1, size / 16) wide. The head is stepped whole-pixel rows, never
-// antialiased. The unit letter follows after a gap of one stem width.
-constexpr wchar_t kArrowDown = L'\u2193';
-constexpr wchar_t kArrowUp = L'\u2191';
-constexpr float kArrowHeightScale = 0.30f;
-constexpr float kArrowHeadWidthScale = 0.30f;
-constexpr float kArrowHeadShare = 0.5f;  // head height as a share of the arrow height
+// Network icon proportions, in percent of the size (design README, section "Windows rendering", and the
+// reference in components/bundle.js). Each is rounded half up to whole pixels by PercentOf.
+constexpr int kNetLabelMinPx = 6;
+constexpr int kNetLabelPercent = 34;
+constexpr int kNetLabelBaselinePercent = 36;
+constexpr int kNetNumberPercent = 58;        // value of up to three characters
+constexpr int kNetNumberFourPercent = 50;    // value of four characters, the unit letter included
+constexpr int kNetArrowHeightPercent = 30;
+constexpr int kNetArrowWidthPercent = 26;
+constexpr int kNetArrowStemPercent = 18;     // of the arrow width, at least 1 px
+constexpr int kNetArrowHeadPercent = 60;     // of the arrow height
+constexpr int kNetArrowGapPercent = 5;       // at least 1 px
 
 int RoundToInt(float value)
 {
     return static_cast<int>(std::lround(value));
+}
+
+// Percent of value, rounded half up, in integers: 26% of 20 is 5.2 and gives 5.
+int PercentOf(int percent, int value)
+{
+    return (percent * value + 50) / 100;
 }
 
 float Clamp01(float value)
@@ -185,7 +193,7 @@ void DrawPlaced(ID2D1RenderTarget* target, const PlacedText& text, const D2D1_CO
     }
 }
 
-// Fills a rectangle with whole-pixel edges, so bars and columns have crisp ends.
+// Fills a rectangle with whole-pixel edges, so bars, columns and the arrow have crisp ends.
 void FillRect(ID2D1RenderTarget* target, int left, int top, int right, int bottom, const D2D1_COLOR_F& color)
 {
     ComPtr<ID2D1SolidColorBrush> brush;
@@ -234,61 +242,49 @@ void DrawColumns(ID2D1RenderTarget* target, const TrayIconSpec& spec, const Tray
     }
 }
 
-// True when the label starts with a network arrow, which DrawArrowLabel draws as geometry.
-bool StartsWithArrow(const std::wstring& label)
+// The network arrow: the only code that knows its shape, so the design can replace it without touching
+// the layout. Whole pixels only: the stem is one rectangle, and the head is one rectangle per row, stepping
+// from the tip to the base. The arrow occupies the rows [baseline - shape.height, baseline) and its columns
+// start at left. A down arrow has its tip on the bottom row and its stem on top; an up arrow the reverse.
+void DrawNetArrow(ID2D1RenderTarget* target, const NetArrowShape& shape, int left, int baseline, bool down,
+                  const D2D1_COLOR_F& ink)
 {
-    return !label.empty() && (label.front() == kArrowDown || label.front() == kArrowUp);
+    const int top = baseline - shape.height;
+    const int extra = (shape.width - shape.stemWidth) / 2;  // columns added on each side at the base; exact by parity
+    const int stemLeft = left + extra;
+    const int steps = std::max(1, shape.headHeight - 1);  // guards the division when the head is one row
+    for (int i = 0; i < shape.headHeight; ++i) {  // i counts from the tip
+        const int k = (2 * i * extra + steps) / (2 * steps);  // round half up, in integers
+        const int row = down ? baseline - 1 - i : top + i;
+        FillRect(target, stemLeft - k, row, stemLeft + shape.stemWidth + k, row + 1, ink);
+    }
+    const int stemRows = shape.height - shape.headHeight;
+    if (down) {
+        FillRect(target, stemLeft, top, stemLeft + shape.stemWidth, top + stemRows, ink);
+    } else {
+        FillRect(target, stemLeft, top + shape.headHeight, stemLeft + shape.stemWidth, baseline, ink);
+    }
 }
 
-// Draws a network label ("↓K" or "↑K"): the arrow as geometry, then the unit letter as text. The
-// arrow ends on the label baseline, so it stays in the label band; in crisp mode that baseline is the top
-// of the pixel master's number rows, so the clip set by the caller keeps it there too. The arrow and the
-// letter are centered on the icon as one group.
-void DrawArrowLabel(ID2D1RenderTarget* target, IDWriteFactory* dwrite, const std::wstring& family,
-                    const std::wstring& label, const TrayLayout& layout, const D2D1_COLOR_F& ink, std::uint32_t size)
+// The network label row: the arrow, then the direction text (DN or UP). The arrow stands on the label baseline,
+// and the group of arrow, gap and text is centered on the icon.
+void DrawNetLabelRow(ID2D1RenderTarget* target, IDWriteFactory* dwrite, const std::wstring& family,
+                     const TrayIconSpec& spec, const TrayLayout& layout, const D2D1_COLOR_F& ink, std::uint32_t size)
 {
     const float sizeF = static_cast<float>(size);
-    const bool down = label.front() == kArrowDown;
-    const int stemWidth = std::max(1, RoundToInt(sizeF / 16.0f));
-    // The head is symmetric around the stem, so its width has the stem's parity.
-    int headWidth = RoundToInt(kArrowHeadWidthScale * sizeF);
-    if ((headWidth - stemWidth) % 2 != 0) {
-        ++headWidth;
-    }
-    const int minHeight = size <= 16 ? 5 : 6;
-    const int height = std::min(std::max(minHeight, RoundToInt(kArrowHeightScale * sizeF)), layout.labelBaseline);
-    const int headHeight = std::max(2, RoundToInt(kArrowHeadShare * static_cast<float>(height)));
-
-    // The unit letter is text on the label baseline. Group width: arrow, gap of one stem width, letter.
-    PlacedText letter;
-    const bool hasLetter = PlaceText(dwrite, family, label.substr(1), layout.labelFontPx, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                                     false, sizeF, layout.labelBaseline, sizeF / 2.0f, letter);
-    const int gap = hasLetter ? stemWidth : 0;
-    const float groupWidth = static_cast<float>(headWidth + gap) + (hasLetter ? letter.width : 0.0f);
-    const int left = RoundToInt(sizeF / 2.0f - groupWidth / 2.0f);
-    if (hasLetter) {
-        letter.x = static_cast<float>(left + headWidth + gap);
-        DrawPlaced(target, letter, ink);
-    }
-
-    // The arrow: the stem on whole pixel columns and rows, and the head as stepped whole-pixel rows, one
-    // rectangle per row, so no edge is antialiased. Row i counted from the apex is stemWidth + 2 * k_i
-    // wide, where k_i grows linearly from 0 at the apex to half the extra width at the base. A down arrow
-    // has its apex on the row above the label baseline, an up arrow on the top row.
-    const int bottom = layout.labelBaseline;
-    const int top = bottom - height;
-    const int stemLeft = left + (headWidth - stemWidth) / 2;
-    const int extra = (headWidth - stemWidth) / 2;  // columns added on each side at the base
-    const int steps = std::max(1, headHeight - 1);  // guards the division when the head is one row
-    for (int i = 0; i < headHeight; ++i) {
-        const int k = (2 * i * extra + steps) / (2 * steps);  // round half up, in integers
-        const int row = down ? bottom - 1 - i : top + i;
-        FillRect(target, stemLeft - k, row, stemLeft + stemWidth + k, row + 1, ink);
-    }
-    if (down) {
-        FillRect(target, stemLeft, top, stemLeft + stemWidth, bottom - headHeight, ink);
-    } else {
-        FillRect(target, stemLeft, top + headHeight, stemLeft + stemWidth, bottom, ink);
+    const int iconSize = static_cast<int>(size);
+    const NetArrowShape shape = ComputeNetArrowShape(size);
+    PlacedText text;
+    const bool hasText = PlaceText(dwrite, family, spec.label, layout.labelFontPx, DWRITE_FONT_WEIGHT_SEMI_BOLD, false,
+                                   sizeF, layout.labelBaseline, sizeF / 2.0f, text);
+    const int gap = hasText ? shape.gap : 0;
+    const int textWidth = hasText ? RoundToInt(text.width) : 0;
+    const int group = shape.width + gap + textWidth;
+    const int left = std::max(0, (iconSize - group + 1) / 2);
+    DrawNetArrow(target, shape, left, layout.labelBaseline, spec.arrow == NetArrow::Down, ink);
+    if (hasText) {
+        text.x = static_cast<float>(left + shape.width + gap);
+        DrawPlaced(target, text, ink);
     }
 }
 
@@ -299,22 +295,26 @@ void DrawIndicator(ID2D1RenderTarget* target, IDWriteFactory* dwrite, const std:
 {
     const float sizeF = static_cast<float>(size);
     const float centerX = sizeF / 2.0f;
+    const bool network = spec.arrow != NetArrow::None;
 
-    // Label, always in the ink. In crisp mode it is clipped above the pixel master's number rows.
-    if (crispDigits) {
-        target->PushAxisAlignedClip(
-            D2D1::RectF(0.0f, 0.0f, sizeF, static_cast<float>(pixelmaster::kNumberTop)),
-            D2D1_ANTIALIAS_MODE_ALIASED);
-    }
-    PlacedText label;
-    if (StartsWithArrow(spec.label)) {
-        DrawArrowLabel(target, dwrite, family, spec.label, layout, ToD2D(palette.ink), size);
-    } else if (PlaceText(dwrite, family, spec.label, layout.labelFontPx, DWRITE_FONT_WEIGHT_SEMI_BOLD, false, sizeF,
-                         layout.labelBaseline, centerX, label)) {
-        DrawPlaced(target, label, ToD2D(palette.ink));
-    }
-    if (crispDigits) {
-        target->PopAxisAlignedClip();
+    // Label, always in the ink. A network label is the arrow and the direction text. In crisp mode the
+    // label of the other indicators is clipped above the pixel master's number rows.
+    if (network) {
+        DrawNetLabelRow(target, dwrite, family, spec, layout, ToD2D(palette.ink), size);
+    } else {
+        if (crispDigits) {
+            target->PushAxisAlignedClip(
+                D2D1::RectF(0.0f, 0.0f, sizeF, static_cast<float>(pixelmaster::kNumberTop)),
+                D2D1_ANTIALIAS_MODE_ALIASED);
+        }
+        PlacedText label;
+        if (PlaceText(dwrite, family, spec.label, layout.labelFontPx, DWRITE_FONT_WEIGHT_SEMI_BOLD, false, sizeF,
+                      layout.labelBaseline, centerX, label)) {
+            DrawPlaced(target, label, ToD2D(palette.ink));
+        }
+        if (crispDigits) {
+            target->PopAxisAlignedClip();
+        }
     }
 
     // Value. An unavailable indicator shows a dash in the value row, whatever the style.
@@ -331,8 +331,10 @@ void DrawIndicator(ID2D1RenderTarget* target, IDWriteFactory* dwrite, const std:
         if (crispDigits) {
             break;  // drawn by PixelMaster::DrawDigits after the copy
         }
+        // A network value keeps to one pixel less than the icon, so a long value shrinks instead of touching the edge.
+        const float maxWidth = network ? sizeF - 1.0f : sizeF;
         PlacedText value;
-        if (PlaceText(dwrite, family, valueText, layout.numberFontPx, DWRITE_FONT_WEIGHT_REGULAR, true, sizeF,
+        if (PlaceText(dwrite, family, valueText, layout.numberFontPx, DWRITE_FONT_WEIGHT_REGULAR, true, maxWidth,
                       layout.valueBaseline, centerX, value)) {
             DrawPlaced(target, value, ToD2D(palette.value));
         }
@@ -347,19 +349,51 @@ void DrawIndicator(ID2D1RenderTarget* target, IDWriteFactory* dwrite, const std:
     }
 }
 
+// 0xAARRGGBB, premultiplied, of a color for the pixel master.
+std::uint32_t PremultipliedArgb(const Rgba& color)
+{
+    const std::uint32_t argb = (static_cast<std::uint32_t>(color.a) << 24) | (static_cast<std::uint32_t>(color.r) << 16) |
+                               (static_cast<std::uint32_t>(color.g) << 8) | static_cast<std::uint32_t>(color.b);
+    return pixelmaster::PremultiplyArgb(argb);
+}
+
 }  // namespace
 
-TrayLayout ComputeTrayLayout(std::uint32_t sizePx, std::size_t digitCount, bool crisp)
+NetArrowShape ComputeNetArrowShape(std::uint32_t sizePx)
+{
+    const int size = static_cast<int>(sizePx);
+    NetArrowShape shape;
+    shape.height = PercentOf(kNetArrowHeightPercent, size);
+    const int rawWidth = PercentOf(kNetArrowWidthPercent, size);
+    shape.stemWidth = std::max(1, PercentOf(kNetArrowStemPercent, rawWidth));
+    shape.width = rawWidth;
+    if ((shape.width - shape.stemWidth) % 2 != 0) {
+        ++shape.width;  // the stem sits in the middle of the head
+    }
+    shape.headHeight = PercentOf(kNetArrowHeadPercent, shape.height);
+    shape.gap = std::max(1, PercentOf(kNetArrowGapPercent, size));
+    return shape;
+}
+
+TrayLayout ComputeTrayLayout(std::uint32_t sizePx, std::size_t digitCount, bool crisp, NetArrow arrow)
 {
     const float sizeF = static_cast<float>(sizePx);
+    const int size = static_cast<int>(sizePx);
     TrayLayout layout;
-    layout.labelFontPx = kLabelScale * sizeF;
-    layout.numberFontPx = (digitCount >= 3 ? kNumberScaleThreeDigits : kNumberScale) * sizeF;
-    layout.labelBaseline = RoundToInt(kLabelBaselineScale * sizeF);
-    layout.valueBaseline = static_cast<int>(sizePx) - std::max(1, RoundToInt(kBottomMarginScale * sizeF));
+    if (arrow != NetArrow::None) {
+        layout.labelFontPx = static_cast<float>(std::max(kNetLabelMinPx, PercentOf(kNetLabelPercent, size)));
+        layout.numberFontPx = static_cast<float>(
+            PercentOf(digitCount > 3 ? kNetNumberFourPercent : kNetNumberPercent, size));
+        layout.labelBaseline = PercentOf(kNetLabelBaselinePercent, size);
+    } else {
+        layout.labelFontPx = kLabelScale * sizeF;
+        layout.numberFontPx = (digitCount >= 3 ? kNumberScaleThreeDigits : kNumberScale) * sizeF;
+        layout.labelBaseline = RoundToInt(kLabelBaselineScale * sizeF);
+    }
+    layout.valueBaseline = size - std::max(1, RoundToInt(kBottomMarginScale * sizeF));
     layout.inset = std::max(1, RoundToInt(sizeF / 16.0f));
     layout.barThickness = std::max(2, RoundToInt(kBarThicknessScale * sizeF));
-    if (crisp && sizePx == 16) {
+    if (crisp && sizePx == 16 && arrow == NetArrow::None) {
         layout.labelBaseline = pixelmaster::kNumberTop;
     }
     return layout;
@@ -391,9 +425,15 @@ bool TrayRenderer::Render(const TrayIconSpec& spec, std::vector<std::uint8_t>& o
     }
     const std::uint32_t size = spec.sizePx;
     const std::wstring valueText = spec.state == 3 ? std::wstring(kEmDash) : spec.text;
-    const bool crispDigits = spec.crisp && size == 16 && spec.style == TrayIconSpec::Style::Number &&
-                             spec.state != 3 && pixelmaster::CanRenderCrisp(std::wstring_view(spec.text));
-    const TrayLayout layout = ComputeTrayLayout(size, valueText.size(), crispDigits);
+
+    // Crisp drawing exists at 16 px for the number style and for a live value (never the dash). A network
+    // icon is then drawn whole by the pixel master when its value is one the net tables cover; the other
+    // indicators are drawn by the pixel master when they have one or two digits. Anything else is vector.
+    const bool crispAllowed = spec.crisp && size == 16 && spec.style == TrayIconSpec::Style::Number && spec.state != 3;
+    const std::wstring_view textView(spec.text);
+    const bool crispNet = crispAllowed && spec.arrow != NetArrow::None && pixelmaster::CanRenderCrispNet(textView);
+    const bool crispDigits = crispAllowed && spec.arrow == NetArrow::None && pixelmaster::CanRenderCrisp(textView);
+    const TrayLayout layout = ComputeTrayLayout(size, valueText.size(), crispDigits, spec.arrow);
     const Palette palette = MakePalette(spec);
 
     ComPtr<IWICBitmap> bitmap;
@@ -411,7 +451,9 @@ bool TrayRenderer::Render(const TrayIconSpec& spec, std::vector<std::uint8_t>& o
     target->BeginDraw();
     const D2D1_COLOR_F clear = D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f);
     target->Clear(&clear);
-    DrawIndicator(target.Get(), dwrite_.Get(), fontFamily_, spec, layout, palette, size, valueText, crispDigits);
+    if (!crispNet) {
+        DrawIndicator(target.Get(), dwrite_.Get(), fontFamily_, spec, layout, palette, size, valueText, crispDigits);
+    }
     if (FAILED(target->EndDraw())) {
         return false;
     }
@@ -433,6 +475,12 @@ bool TrayRenderer::Render(const TrayIconSpec& spec, std::vector<std::uint8_t>& o
                                    (static_cast<std::uint32_t>(value.g) << 8) | static_cast<std::uint32_t>(value.b);
         pixelmaster::DrawDigits(reinterpret_cast<pixelmaster::BGRA*>(pixels.data()), static_cast<int>(size),
                                 origin.x, origin.y, digits, argb);
+    }
+    if (crispNet) {
+        auto* bgra = reinterpret_cast<pixelmaster::BGRA*>(pixels.data());
+        pixelmaster::DrawNetLabel16(bgra, static_cast<int>(size), spec.arrow == NetArrow::Down,
+                                    PremultipliedArgb(palette.ink));
+        pixelmaster::DrawNetNumber16(bgra, static_cast<int>(size), spec.text, PremultipliedArgb(palette.value));
     }
     out = std::move(pixels);
     return true;

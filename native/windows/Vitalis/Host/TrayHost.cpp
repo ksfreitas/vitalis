@@ -374,6 +374,11 @@ void TrayHost::OnThemeOrDpiChanged()
     impl_->menuStyle.Refresh();
 }
 
+void TrayHost::SetCrispIcon(bool crisp)
+{
+    impl_->model.SetCrispIcon(crisp);
+}
+
 std::optional<std::uint32_t> TrayHost::LayoutRevision() const
 {
     return impl_->model.LayoutRevision();

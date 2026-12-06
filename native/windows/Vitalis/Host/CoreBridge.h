@@ -52,6 +52,8 @@ struct SettingsSummary {
     std::uint32_t updateIntervalS = 1;
     // start_at_login: the Run value must match it.
     bool startAtLogin = true;
+    // crisp_icon: the 16 px pixel-master drawing of the tray icons (Windows only).
+    bool crispIcon = false;
 };
 
 // A view over the VtFrame that the core owns. See the lifetime rule in the header comment.

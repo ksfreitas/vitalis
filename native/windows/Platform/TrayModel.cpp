@@ -203,39 +203,62 @@ struct Rendering {
     TrayIconSpec spec;
 };
 
-Rendering BuildRendering(const LayoutSlot& slot, const VtReading& reading, std::uint32_t sizePx, bool lightTaskbar)
+// The direction of a network indicator, from its indicator id. The label text never decides it.
+NetArrow ArrowOf(std::string_view indicator)
 {
-    // The unit letter of a network reading is part of the label ("↓K"), so it is part of the key too.
-    std::string label = slot.label;
-    if (reading.unit_letter != 0) {
-        label.push_back(static_cast<char>(reading.unit_letter));
+    if (indicator == "net.down") {
+        return NetArrow::Down;
     }
-    const std::string_view text = Field(reading.tray_text, sizeof(reading.tray_text));
+    if (indicator == "net.up") {
+        return NetArrow::Up;
+    }
+    return NetArrow::None;
+}
+
+// U+2014 in UTF-8: the unavailable dash of a network value, which takes no unit letter.
+constexpr std::string_view kDashUtf8 = "\xE2\x80\x94";
+
+Rendering BuildRendering(const LayoutSlot& slot, const VtReading& reading, std::uint32_t sizePx, bool lightTaskbar,
+                         bool crisp)
+{
+    // The label is the slot's label ("DN" or "UP" for the network). A network value gets its binary unit letter
+    // glued to it ("25K"); the unavailable dash keeps no letter. The text is part of the key, so the key follows
+    // the final text.
+    const NetArrow arrow = ArrowOf(slot.indicator);
+    std::string text(Field(reading.tray_text, sizeof(reading.tray_text)));
+    if (arrow != NetArrow::None) {
+        if (reading.state == 3) {
+            text = std::string(kDashUtf8);
+        } else if (reading.unit_letter != 0) {
+            text.push_back(static_cast<char>(reading.unit_letter));
+        }
+    }
 
     Rendering rendering;
     TrayIconSpec& spec = rendering.spec;
-    spec.label = Widen(label);
+    spec.label = Widen(slot.label);
     spec.text = Widen(text);
     spec.state = reading.state;
     spec.style = StyleOf(slot.style);
+    spec.arrow = arrow;
     spec.level = UnitInterval(reading.level);
     for (std::size_t i = 0; i < 5; ++i) {
         spec.columns[i] = UnitInterval(reading.columns[i]);
     }
     spec.lightTaskbar = lightTaskbar;
     spec.alertColor = slot.alertColor;
-    spec.crisp = false;
+    spec.crisp = crisp;
     spec.sizePx = sizePx;
 
     IconKey& key = rendering.key;
-    key.indicator = TrayGuidKey(slot.indicator, slot.gpuSlot) + "|" + label;
-    key.text = std::string(text);
+    key.indicator = TrayGuidKey(slot.indicator, slot.gpuSlot) + "|" + slot.label;
+    key.text = text;
     key.state = reading.state;
     key.style = static_cast<std::uint8_t>(spec.style);
     key.sizePx = sizePx;
     key.lightTheme = lightTaskbar;
     key.alertColor = slot.alertColor;
-    key.crisp = false;
+    key.crisp = crisp;
     key.dataHash = DataHash(spec, sizePx);
     return rendering;
 }
@@ -513,7 +536,7 @@ void TrayModel::AddEntry(Entry& entry)
     HICON icon = nullptr;
     std::wstring tip;
     if (entry.last) {
-        const Rendering rendering = BuildRendering(entry.slot, *entry.last, iconSizePx_, lightTaskbar_);
+        const Rendering rendering = BuildRendering(entry.slot, *entry.last, iconSizePx_, lightTaskbar_, crispIcon_);
         icon = seams_.icons.Icon(rendering.key, rendering.spec);
         tip = TooltipFor(entry, *entry.last);
     }
@@ -530,7 +553,7 @@ void TrayModel::Redraw(Entry& entry)
     if (!entry.last) {
         return;
     }
-    const Rendering rendering = BuildRendering(entry.slot, *entry.last, iconSizePx_, lightTaskbar_);
+    const Rendering rendering = BuildRendering(entry.slot, *entry.last, iconSizePx_, lightTaskbar_, crispIcon_);
     const HICON icon = seams_.icons.Icon(rendering.key, rendering.spec);
     std::optional<HICON> iconPart;
     if (icon != nullptr) {
@@ -568,6 +591,21 @@ void TrayModel::ClearCacheAndRedraw()
             entry.pendingDraw = false;
         } else {
             entry.pendingDraw = true;
+        }
+    }
+}
+
+void TrayModel::SetCrispIcon(bool crisp)
+{
+    if (crisp == crispIcon_) {
+        return;
+    }
+    crispIcon_ = crisp;
+    // The cache key holds the crisp flag, so the redraw renders the icons again in the new mode.
+    for (Entry& entry : entries_) {
+        if (entry.shown && entry.last) {
+            Redraw(entry);
+            entry.pendingDraw = false;
         }
     }
 }

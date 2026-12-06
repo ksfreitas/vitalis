@@ -411,17 +411,96 @@ TEST(tray_model_tooltip_names_the_value_and_the_state_word)
     CHECK(rig.api.tips["cpu"] == L"Processor: 78% \u2014 Warning");
 }
 
+// The network label is DN or UP; the unit letter is glued to the value, and the direction is explicit.
 TEST(tray_model_network_icons_use_the_direction_label_and_unit_letter)
 {
     Rig rig;
-    rig.model.ApplyLayout(MakeLayout(1, {Slot(0, "net.down", "\xE2\x86\x93", "net")}));
+    rig.model.ApplyLayout(MakeLayout(1, {Slot(0, "net.down", "DN", "net")}));
     VtReading reading = Reading(0, 0, 1, "25", "25 KiB/s");
     reading.unit_letter = 'K';
     std::vector<VtReading> frame = {reading};
     rig.model.ApplyFrame(frame);
-    CHECK(rig.icons.lastSpec.label == L"\u2193K");
-    CHECK(rig.icons.lastSpec.text == L"25");
+    CHECK(rig.icons.lastSpec.label == L"DN");
+    CHECK(rig.icons.lastSpec.text == L"25K");
+    CHECK(rig.icons.lastSpec.arrow == vitalis::NetArrow::Down);
     CHECK(rig.api.tips["net.down"] == L"Download: 25 KiB/s \u2014 Normal");
+}
+
+TEST(tray_model_network_up_icon_has_the_up_arrow_and_three_digits)
+{
+    Rig rig;
+    rig.model.ApplyLayout(MakeLayout(1, {Slot(0, "net.up", "UP", "net")}));
+    VtReading reading = Reading(0, 0, 1, "181", "181 KiB/s");
+    reading.unit_letter = 'K';
+    std::vector<VtReading> frame = {reading};
+    rig.model.ApplyFrame(frame);
+    CHECK(rig.icons.lastSpec.label == L"UP");
+    CHECK(rig.icons.lastSpec.text == L"181K");
+    CHECK(rig.icons.lastSpec.arrow == vitalis::NetArrow::Up);
+}
+
+// The unavailable state keeps the dash and never gets a unit letter.
+TEST(tray_model_network_unavailable_shows_the_dash_without_unit_letter)
+{
+    Rig rig;
+    rig.model.ApplyLayout(MakeLayout(1, {Slot(0, "net.down", "DN", "net")}));
+    VtReading reading = Reading(0, 3, 1, "", "Unavailable");
+    reading.unit_letter = 'K';
+    std::vector<VtReading> frame = {reading};
+    rig.model.ApplyFrame(frame);
+    CHECK(rig.icons.lastSpec.text == L"\u2014");
+    CHECK(rig.icons.lastSpec.arrow == vitalis::NetArrow::Down);
+    CHECK_EQ(rig.icons.lastSpec.state, std::uint8_t{3});
+}
+
+// Only the network indicators have an arrow; the others keep their label and their value.
+TEST(tray_model_non_network_icons_have_no_arrow_and_no_unit_letter)
+{
+    Rig rig;
+    rig.model.ApplyLayout(MakeLayout(1, {Slot(0, "cpu", "CPU", "cpu")}));
+    std::vector<VtReading> frame = {Reading(0, 0, 1, "53", "53%")};
+    rig.model.ApplyFrame(frame);
+    CHECK(rig.icons.lastSpec.arrow == vitalis::NetArrow::None);
+    CHECK(rig.icons.lastSpec.label == L"CPU");
+    CHECK(rig.icons.lastSpec.text == L"53");
+}
+
+// The crisp setting reaches every spec and key, and changing it redraws the icons that have a reading.
+TEST(tray_model_crisp_setting_reaches_the_spec_and_the_key_and_redraws)
+{
+    Rig rig;
+    rig.model.ApplyLayout(MakeLayout(1, {Slot(0, "cpu", "CPU", "cpu")}));
+    std::vector<VtReading> frame = {Reading(0, 0, 1, "53", "53%")};
+    rig.model.ApplyFrame(frame);
+    Take(rig.api);
+    CHECK(!rig.icons.lastSpec.crisp);
+    CHECK(!rig.icons.lastKey.crisp);
+    const vitalis::IconKey normalKey = rig.icons.lastKey;
+
+    rig.model.SetCrispIcon(true);
+    CHECK(rig.icons.lastSpec.crisp);
+    CHECK(rig.icons.lastKey.crisp);
+    CHECK(!(rig.icons.lastKey == normalKey));
+    CHECK(Take(rig.api) == std::vector<std::string>({"modify:cpu"}));
+
+    // The same setting again makes no calls.
+    rig.model.SetCrispIcon(true);
+    CHECK(Take(rig.api).empty());
+}
+
+// A setting made before the first layout applies to the icons added afterwards.
+TEST(tray_model_crisp_setting_applies_to_icons_added_later)
+{
+    Rig rig;
+    rig.model.SetCrispIcon(true);
+    rig.model.ApplyLayout(MakeLayout(1, {Slot(0, "net.up", "UP", "net")}));
+    VtReading reading = Reading(0, 0, 1, "181", "181 KiB/s");
+    reading.unit_letter = 'K';
+    std::vector<VtReading> frame = {reading};
+    rig.model.ApplyFrame(frame);
+    CHECK(rig.icons.lastSpec.crisp);
+    CHECK(rig.icons.lastKey.crisp);
+    CHECK(rig.icons.lastSpec.arrow == vitalis::NetArrow::Up);
 }
 
 TEST(tray_model_icon_spec_follows_style_theme_metrics_and_alert_color)

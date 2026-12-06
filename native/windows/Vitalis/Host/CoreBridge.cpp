@@ -126,7 +126,7 @@ std::optional<json::IJsonValue> MemberOf(const json::JsonObject& object, const w
     return value;
 }
 
-// Reads update_interval_s and start_at_login. A missing or mistyped member keeps its default, and an
+// Reads update_interval_s, start_at_login and crisp_icon. A missing or mistyped member keeps its default, and an
 // interval outside 1 to 10 is clamped (the core clamps it on load too). Nullopt for malformed JSON or a
 // root that is not an object.
 std::optional<SettingsSummary> ParseSettingsSummary(std::string_view text)
@@ -154,6 +154,10 @@ std::optional<SettingsSummary> ParseSettingsSummary(std::string_view text)
         if (const std::optional<json::IJsonValue> startAtLogin = MemberOf(object, L"start_at_login");
             startAtLogin && startAtLogin->ValueType() == json::JsonValueType::Boolean) {
             summary.startAtLogin = startAtLogin->GetBoolean();
+        }
+        if (const std::optional<json::IJsonValue> crisp = MemberOf(object, L"crisp_icon");
+            crisp && crisp->ValueType() == json::JsonValueType::Boolean) {
+            summary.crispIcon = crisp->GetBoolean();
         }
         return summary;
     } catch (...) {

@@ -65,6 +65,9 @@ public:
     // refreshes the menu theme.
     void OnThemeOrDpiChanged();
 
+    // The "crisp icon" setting (SettingsSummary::crispIcon). A change redraws every icon that has a reading.
+    void SetCrispIcon(bool crisp);
+
     // The layout revision applied, or nullopt before the first layout.
     std::optional<std::uint32_t> LayoutRevision() const;
 
