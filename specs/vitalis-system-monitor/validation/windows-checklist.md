@@ -23,6 +23,12 @@ Machine and build for this part: KSDESK, the same Windows build and CPU as above
 - **Vitalis paused at start in every run made in that state.** `vitalis.log` has `clock paused` 41 to 55 ms after `first-run hint shown` in three of three runs: the GPU panel run, the control cost run, and a run of the older `build-pl1` binary. A paused tick means no sampling, no latency probe and no frame-rate session. The T084 runs, made with the screen on, have no such line.
 - **Consequence.** The steps that need the unlocked desktop (SC-004 optional readings, SC-009 panel timing, SC-011 settings UI, a panel screenshot, the SC-005 panel-open record) are `Not run - needs owner` with this reason. The runs made in the paused state are kept, marked as invalid, in `validation\runs\T096-gpu-panel-2026-12-06.md` and `validation\runs\SC-004-T112-control-2026-12-06.md`. The owner has to unlock the session and wake the screen, then the scripts in `tools\windows\validate\` can be run again.
 
+**Findings to act on (all open 2026-12-06):**
+
+- (a) Clock paused seen after the panel opened on an unlocked session. Under investigation. Open 2026-12-06.
+- (b) `--exit-after` does not fire while the clock is paused (problem 6). Open 2026-12-06.
+- (c) Private memory 67.1 MiB average with the GPU panel open (`runs\T096-gpu-panel-2026-12-06.md`), against 10.6 MiB average (last sample 10.5 MiB) with no panel in the paused control run (`runs\SC-004-T112-control-2026-12-06.md`). Re-measure after the panel closes (SC-002) with the session unlocked. Open 2026-12-06.
+
 ## Problems found (product code not edited)
 
 1. **No sensor-read counter.** SC-001 asks that all-disabled indicators cause no sampling "verified by instrumentation". The code has no read counter, so that clause cannot be verified. The CPU evidence (run SC-004-B1) and the planner rule (hidden indicators need no sources, `crates\vitalis-core\src\planner.rs`) are the only evidence.
@@ -32,9 +38,9 @@ Machine and build for this part: KSDESK, the same Windows build and CPU as above
 5. **Unexplained extra Vitalis process.** During the breakdown batch the helper's guard saw a Vitalis process at about 11:14 that was not its own (B3 to B6 were refused and then rerun, with the guard now waiting up to 30 s for a clear slot). A process was seen again once at 11:25:57 and was gone by 11:26:02. No duplicate-process warning appeared in any measured run, and the source was not identified (possibly the parallel VitalisSettings work).
 
 6. **`--exit-after` does not fire while the clock is paused.** The exit timer is checked in the tick handler (`native\windows\Vitalis\Host\App.cpp`, `OnTick`, `exitAtMs_`). A paused clock keeps the process running past its timer, so the diagnostic runs of 2026-12-06 that were paused did not exit and had to be stopped by the helper. The product behavior when the user runs the app is not changed by this, but automated runs must not assume the timer.
-7. **The panel exposes no UI Automation children.** The GPU panel window (`Vitalis.Panel`) has one unnamed pane and no child elements, so neither the GPU columns nor the range selector can be checked through UI Automation. The UIA provider (T094) is not started.
+7. **Superseded 2026-12-06: the provider exists since 99424e8; the run used an older build. Re-run with `tools\windows\validate\walk-uia.ps1` on a current build.** Original observation (older build): ~~The panel exposes no UI Automation children. The GPU panel window (`Vitalis.Panel`) has one unnamed pane and no child elements, so neither the GPU columns nor the range selector can be checked through UI Automation. The UIA provider (T094) is not started.~~
 8. **Panel open time in the debug path: 153.6 ms** for the GPU panel, in one sample (log line `panel: opened gpu in 153.6 ms`, 2026-12-06 19:42, paused session). This is above the 150 ms budget, but it is one sample, measured from the debug open call and not from a hover, in a paused session. It is not an SC-009 result.
-9. **plan.md, T112 note is out of date.** It says latency and frame rate are not wired into `crates\vitalis-sensors\src\windows\mod.rs`. The code wires them now (`windows\mod.rs` lines 242 to 253, `crates\vitalis-core\src\engine.rs` lines 303 to 304, `planner.rs` lines 72 to 78). Not changed here.
+9. **Closed 2026-12-06: plan.md was corrected; latency and frame rate are wired in daf02ac.** Original note: ~~plan.md, T112 note is out of date. It says latency and frame rate are not wired into `crates\vitalis-sensors\src\windows\mod.rs`. The code wires them now (`windows\mod.rs` lines 242 to 253, `crates\vitalis-core\src\engine.rs` lines 303 to 304, `planner.rs` lines 72 to 78). Not changed here.~~
 
 ## SC-001: idle CPU and private memory
 
@@ -140,7 +146,7 @@ Machine and build for this part: KSDESK, the same Windows build and CPU as above
 **Status.** `Not run - needs owner` (real hover, Narrator and Accessibility Insights, 7-day range check, unlocked timing). The timing row below is an observation, not a result.
 
 **Evidence.**
-- 2026-12-06 19:42, `validation\runs\T096-gpu-panel-2026-12-06.md`: `panel: opened gpu in 153.6 ms` (one sample, paused session; above 150 ms; see problem 8). The UI Automation tree has no panel content (problem 7), so the range selector and the 7-day range could not be read or selected.
+- 2026-12-06 19:42, `validation\runs\T096-gpu-panel-2026-12-06.md`: `panel: opened gpu in 153.6 ms` (one sample, paused session; above 150 ms; see problem 8). The UI Automation tree of that run had no panel content (problem 7, superseded for the disk panel: its tree was read on a current build on 2026-12-06, see the run file; the GPU panel has not been walked yet), so the range selector and the 7-day range could not be read or selected in that run.
 - Not run: the real hover over a tray icon (needs the owner at the desktop), Narrator, Accessibility Insights.
 - Not run: the GPU columns visually. The screenshot step of `tools\windows\validate\run-panel-check.ps1` was added after this run and needs the unlocked desktop.
 
