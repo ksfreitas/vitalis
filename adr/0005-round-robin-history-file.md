@@ -71,3 +71,9 @@ The table compares the chosen design with the three alternatives named in archit
 - The file grows only when a series is added, by one series block of about 34 KiB. Series that stop reporting are dropped after 7 days, so past indicators do not accumulate.
 - Batched writes mean the disk is not woken on every sample (FR-022b).
 - Size and memory are design properties of the format. The measured values are recorded in validation only after a run, not in this record.
+
+## Amendment 2026-12-06: record validation limit
+
+Records carry no per-record checksum. A record is valid when its stamp matches its slot lap, and nothing else is checked, so a single corrupted stamp byte can make a record look valid for a different lap of the same slot. A query could observe such a record in only two cases: for a time after the newest data written, a future bucket that real queries never request because no range ends after `now`; or for a bucket that the current lap of the slot has already overwritten.
+
+The header and the index are CRC-protected. Any damage there moves the file to `history.vtr.corrupt` and starts a new one. The residual risk is accepted as bounded: one bucket of one series per corrupted record. The crash tests in `crates/vitalis-core/tests/history_crash.rs` assert this bound.

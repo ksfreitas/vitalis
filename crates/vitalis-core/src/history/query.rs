@@ -1,1 +1,598 @@
 //! History queries that serve the panel charts (`vt_history_query`).
+//!
+//! A query picks the smallest tier whose ring covers the range ([`choose_tier`]), reads the
+//! source buckets of that tier that cover the range from the history file, merges the
+//! buckets still in memory on top (completed pending buckets and the open partial bucket),
+//! and downsamples them into the requested number of bars. [`query`] returns the binary
+//! response of `contracts.md` ("vt_history_query"), little-endian:
+//!
+//! - header, 24 bytes: `u32 bars`, `u32 series`, `i64 start_wall_ms`, `u32 step_ms`,
+//!   `u32 reserved` (zero);
+//! - one block per series, in request order: `bars` pairs of `f32 avg`, `f32 max`;
+//! - then one `f32 period_peak` per series, in request order.
+//!
+//! A NaN marks a gap: a bar with no valid source bucket, a paused stretch, or an unknown
+//! series. With at least as many source buckets as bars, each source bucket belongs to
+//! exactly one bar; with fewer, each bar takes the source bucket at its start.
+
+use super::file::{TIER_SLOTS, TIER_STEPS_S};
+use super::store::HistoryStore;
+
+/// Longest range a query serves, in seconds: the seven-day ring of tier 2.
+pub const MAX_RANGE_S: u32 = 7 * 24 * 60 * 60;
+/// Most bars one response carries.
+pub const MAX_BARS: u32 = 2_000;
+/// Size of the fixed response header, in bytes.
+const HEADER_LEN: usize = 24;
+
+/// A decoded `vt_history_query` response. Series blocks are indexed `[series][bar]`.
+#[derive(Debug, Clone)]
+pub struct QueryResult {
+    pub bars: u32,
+    pub series: u32,
+    pub start_wall_ms: i64,
+    pub step_ms: u32,
+    pub avg: Vec<Vec<f32>>,
+    pub max: Vec<Vec<f32>>,
+    pub peaks: Vec<f32>,
+}
+
+/// Smallest tier whose ring covers `range_s` seconds: tier 0 (10 s) up to 1 h, tier 1
+/// (1 min) up to 24 h, tier 2 (10 min) up to 7 days. Longer ranges are clamped to 7 days.
+pub fn choose_tier(range_s: u32) -> usize {
+    let range = range_s.min(MAX_RANGE_S);
+    (0..TIER_STEPS_S.len())
+        .find(|&tier| range <= TIER_STEPS_S[tier] * TIER_SLOTS[tier])
+        .unwrap_or(TIER_STEPS_S.len() - 1)
+}
+
+/// Binary response of a query over `series` for the `range_s` seconds that end at
+/// `now_wall_s` (rounded up to the tier step), downsampled to `bars` bars (clamped to
+/// 1 to 2000). Unknown series and unavailable data read as gaps.
+pub fn query(
+    store: &HistoryStore,
+    series: &[&str],
+    range_s: u32,
+    bars: u32,
+    now_wall_s: i64,
+) -> Vec<u8> {
+    let tier = choose_tier(range_s);
+    let step_s = TIER_STEPS_S[tier];
+    // The window is a whole number of tier buckets that covers the range, and it ends at
+    // the bucket boundary at or after `now`.
+    let count = range_s.clamp(1, MAX_RANGE_S).div_ceil(step_s);
+    let window_s = count * step_s;
+    let first =
+        ceil_to_step(now_wall_s.max(0), i64::from(step_s)).saturating_sub(i64::from(window_s));
+    let bars = bars.clamp(1, MAX_BARS);
+
+    let rows: Vec<Vec<(f32, f32)>> = series
+        .iter()
+        .map(|key| {
+            let source = source_buckets(store, key, tier, first, step_s, count as usize);
+            downsample(&source, bars as usize)
+        })
+        .collect();
+    let peaks: Vec<f32> = rows
+        .iter()
+        .map(|row| row.iter().map(|&(_, max)| max).fold(f32::NAN, f32::max))
+        .collect();
+    let step_ms = u32::try_from(
+        u64::from(window_s)
+            .saturating_mul(1_000)
+            .div_ceil(u64::from(bars)),
+    )
+    .unwrap_or(u32::MAX);
+
+    let mut out = Vec::with_capacity(HEADER_LEN + rows.len() * (bars as usize * 8 + 4));
+    out.extend_from_slice(&bars.to_le_bytes());
+    out.extend_from_slice(&(series.len() as u32).to_le_bytes());
+    out.extend_from_slice(&first.saturating_mul(1_000).to_le_bytes());
+    out.extend_from_slice(&step_ms.to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    for row in &rows {
+        for &(avg, max) in row {
+            out.extend_from_slice(&avg.to_le_bytes());
+            out.extend_from_slice(&max.to_le_bytes());
+        }
+    }
+    for peak in peaks {
+        out.extend_from_slice(&peak.to_le_bytes());
+    }
+    out
+}
+
+/// Decodes a response produced by [`query`]. Fails when the length does not match the
+/// header.
+pub fn decode(bytes: &[u8]) -> Result<QueryResult, String> {
+    if bytes.len() < HEADER_LEN {
+        return Err(format!(
+            "response is {} bytes, shorter than the {HEADER_LEN}-byte header",
+            bytes.len()
+        ));
+    }
+    let bars = le_u32(bytes, 0);
+    let series = le_u32(bytes, 4);
+    let mut start = [0u8; 8];
+    start.copy_from_slice(&bytes[8..16]);
+    let expected = u64::from(series)
+        .checked_mul(u64::from(bars) * 8 + 4)
+        .and_then(|body| body.checked_add(HEADER_LEN as u64));
+    if expected != Some(bytes.len() as u64) {
+        return Err(format!(
+            "header of {bars} bars and {series} series needs {expected:?} bytes, got {}",
+            bytes.len()
+        ));
+    }
+
+    let (bars_n, series_n) = (bars as usize, series as usize);
+    let mut at = HEADER_LEN;
+    let mut avg = Vec::with_capacity(series_n);
+    let mut max = Vec::with_capacity(series_n);
+    for _ in 0..series_n {
+        let mut avg_row = Vec::with_capacity(bars_n);
+        let mut max_row = Vec::with_capacity(bars_n);
+        for _ in 0..bars_n {
+            avg_row.push(f32_at(bytes, at));
+            max_row.push(f32_at(bytes, at + 4));
+            at += 8;
+        }
+        avg.push(avg_row);
+        max.push(max_row);
+    }
+    let peaks = (0..series_n)
+        .map(|_| {
+            let peak = f32_at(bytes, at);
+            at += 4;
+            peak
+        })
+        .collect();
+    Ok(QueryResult {
+        bars,
+        series,
+        start_wall_ms: i64::from_le_bytes(start),
+        step_ms: le_u32(bytes, 16),
+        avg,
+        max,
+        peaks,
+    })
+}
+
+/// Smallest multiple of `step` that is at or after `now_s`, saturating at the top.
+fn ceil_to_step(now_s: i64, step: i64) -> i64 {
+    let rest = now_s % step;
+    if rest == 0 {
+        now_s
+    } else {
+        now_s.saturating_add(step - rest)
+    }
+}
+
+/// Source buckets of one series and tier, oldest first, as `(avg, max)` pairs. The first
+/// bucket starts at `first` (a multiple of `step`, possibly before the epoch). A gap, an
+/// unavailable bucket or a bucket before the epoch is `(NaN, NaN)`.
+fn source_buckets(
+    store: &HistoryStore,
+    series: &str,
+    tier: usize,
+    first: i64,
+    step: u32,
+    count: usize,
+) -> Vec<(f32, f32)> {
+    let step = i64::from(step);
+    let mut out = vec![(f32::NAN, f32::NAN); count];
+
+    // Buckets before the epoch do not exist. Read the rest from the file; a read error
+    // leaves the whole file part as gaps, never wrong values.
+    let lead = usize::try_from((-first).max(0) / step)
+        .unwrap_or(count)
+        .min(count);
+    if lead < count {
+        let start = (first + lead as i64 * step) as u64;
+        if let Ok(read) = store.file().read_buckets(series, tier, start, count - lead) {
+            for (slot, value) in out[lead..].iter_mut().zip(read) {
+                if let Some(pair) = value {
+                    *slot = pair;
+                }
+            }
+        }
+    }
+
+    // Unflushed buckets are newer than the file, and the open bucket is the newest of all.
+    for (start, avg, max) in store.peek_pending(series, tier) {
+        if let Some(index) = slot_of(start, first, step, count) {
+            out[index] = (avg, max);
+        }
+    }
+    if let Some((start, avg, max)) = store.current_partial(series, tier) {
+        if let Some(index) = slot_of(start, first, step, count) {
+            out[index] = (avg, max);
+        }
+    }
+    out
+}
+
+/// Index of the source bucket that starts at `start_s`, if it lies in the window.
+fn slot_of(start_s: u64, first: i64, step: i64, count: usize) -> Option<usize> {
+    let start = i64::try_from(start_s).ok()?;
+    let offset = start.checked_sub(first)?;
+    if offset < 0 || offset % step != 0 {
+        return None;
+    }
+    let index = usize::try_from(offset / step).ok()?;
+    (index < count).then_some(index)
+}
+
+/// Downsamples source buckets into `bars` bars. Bar `b` covers the source buckets from
+/// `b * n / bars` up to `(b + 1) * n / bars`, and at least one, so every bar has a source.
+fn downsample(source: &[(f32, f32)], bars: usize) -> Vec<(f32, f32)> {
+    let count = source.len() as u64;
+    let bar_count = bars as u64;
+    (0..bar_count)
+        .map(|bar| {
+            let from = (bar * count / bar_count) as usize;
+            let to = ((bar + 1) * count / bar_count).max(from as u64 + 1) as usize;
+            aggregate(&source[from..to])
+        })
+        .collect()
+}
+
+/// Average of the valid source averages (equal weights) and the maximum of their maxima.
+/// Both are NaN when no source bucket is valid.
+fn aggregate(buckets: &[(f32, f32)]) -> (f32, f32) {
+    let mut sum = 0.0f64;
+    let mut valid = 0u32;
+    let mut peak = f32::NAN;
+    for &(avg, max) in buckets {
+        if avg.is_nan() {
+            continue;
+        }
+        sum += f64::from(avg);
+        valid += 1;
+        peak = peak.max(max);
+    }
+    if valid == 0 {
+        (f32::NAN, f32::NAN)
+    } else {
+        ((sum / f64::from(valid)) as f32, peak)
+    }
+}
+
+/// Reads a little-endian `u32` at `at`. The caller checks the bounds.
+fn le_u32(bytes: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes(bytes[at..at + 4].try_into().expect("four bytes"))
+}
+
+/// Reads a little-endian `f32` at `at`. The caller checks the bounds.
+fn f32_at(bytes: &[u8], at: usize) -> f32 {
+    f32::from_bits(le_u32(bytes, at))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::catalog;
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::time::Instant;
+
+    /// A multiple of 3600 s, so every tier has a bucket starting exactly here.
+    const BASE: i64 = 1_800_000_000;
+    const CPU: &str = catalog::SERIES_CPU_USER;
+    const MEM: &str = catalog::SERIES_MEM_USED;
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(name: &str) -> Self {
+            let dir =
+                std::env::temp_dir().join(format!("vitalis-query-{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).expect("create test dir");
+            Self(dir)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn open(dir: &TempDir) -> HistoryStore {
+        HistoryStore::open(dir.path(), BASE as u64)
+            .expect("open store")
+            .0
+    }
+
+    /// Records one sample per bucket: `values[k]` at the start of bucket `k`.
+    fn record_buckets(
+        store: &mut HistoryStore,
+        series: &str,
+        first_s: i64,
+        step_s: i64,
+        values: &[f32],
+    ) {
+        for (k, &value) in values.iter().enumerate() {
+            store.record(series, first_s + k as i64 * step_s, value);
+        }
+    }
+
+    fn decode_ok(bytes: &[u8]) -> QueryResult {
+        decode(bytes).expect("valid response")
+    }
+
+    fn at_i64(bytes: &[u8], at: usize) -> i64 {
+        i64::from_le_bytes(bytes[at..at + 8].try_into().expect("eight bytes"))
+    }
+
+    #[test]
+    fn range_selects_the_smallest_tier_whose_ring_covers_it() {
+        assert_eq!(choose_tier(3_600), 0, "1 h");
+        assert_eq!(choose_tier(21_600), 1, "6 h");
+        assert_eq!(choose_tier(43_200), 1, "12 h");
+        assert_eq!(choose_tier(86_400), 1, "24 h");
+        assert_eq!(choose_tier(604_800), 2, "7 days");
+        assert_eq!(choose_tier(1), 0);
+        assert_eq!(choose_tier(0), 0);
+        assert_eq!(choose_tier(1_000), 0);
+        assert_eq!(choose_tier(3_601), 1);
+        assert_eq!(choose_tier(5_000), 1);
+        assert_eq!(choose_tier(86_401), 2);
+        assert_eq!(choose_tier(604_801), 2, "above 7 days is clamped");
+        assert_eq!(choose_tier(u32::MAX), 2);
+    }
+
+    #[test]
+    fn window_ends_at_now_rounded_up_to_the_tier_step() {
+        let dir = TempDir::new("window-end");
+        let store = open(&dir);
+        // Ten-second buckets, now 5 s past a boundary: the window ends at the next one.
+        let r = decode_ok(&query(&store, &[CPU], 3_600, 360, BASE + 3_605));
+        assert_eq!(r.start_wall_ms, (BASE + 10) * 1_000);
+        assert_eq!(r.step_ms, 10_000);
+        // An odd range covers whole buckets: 1 001 s is 101 of them, a 1 010 s window.
+        let r = decode_ok(&query(&store, &[CPU], 1_001, 101, BASE + 1_005));
+        assert_eq!(r.start_wall_ms, BASE * 1_000);
+        assert_eq!(r.step_ms, 10_000);
+    }
+
+    #[test]
+    fn more_source_buckets_than_bars_are_averaged_and_maxed_per_bar() {
+        let dir = TempDir::new("downsample-more");
+        let mut store = open(&dir);
+        let values: Vec<f32> = (0..360).map(|k| k as f32).collect();
+        record_buckets(&mut store, CPU, BASE, 10, &values);
+        // One hour in 12 bars: 30 ten-second buckets per bar, values 30b .. 30b + 29.
+        let r = decode_ok(&query(&store, &[CPU], 3_600, 12, BASE + 3_600));
+        assert_eq!(r.bars, 12);
+        assert_eq!(r.step_ms, 300_000);
+        for (bar, (&avg, &max)) in r.avg[0].iter().zip(&r.max[0]).enumerate() {
+            let first = 30 * bar as u32;
+            assert_eq!(avg, first as f32 + 14.5, "avg of bar {bar}");
+            assert_eq!(max, (first + 29) as f32, "max of bar {bar}");
+        }
+    }
+
+    #[test]
+    fn fewer_source_buckets_than_bars_take_the_bucket_at_each_bar_start() {
+        let dir = TempDir::new("downsample-fewer");
+        let mut store = open(&dir);
+        // 30 s holds three buckets; five bars start at buckets 0, 0.6, 1.2, 1.8 and 2.4.
+        record_buckets(&mut store, CPU, BASE, 10, &[10.0, 20.0, 30.0]);
+        let r = decode_ok(&query(&store, &[CPU], 30, 5, BASE + 30));
+        assert_eq!(r.step_ms, 6_000);
+        assert_eq!(r.avg[0], vec![10.0, 10.0, 20.0, 20.0, 30.0]);
+        assert_eq!(r.max[0], vec![10.0, 10.0, 20.0, 20.0, 30.0]);
+    }
+
+    #[test]
+    fn period_peak_is_the_largest_bar_maximum_and_nan_without_data() {
+        let dir = TempDir::new("peak");
+        let mut store = open(&dir);
+        let mut values = vec![1.0f32; 360];
+        values[100] = 50.0;
+        values[200] = 7.0;
+        record_buckets(&mut store, CPU, BASE, 10, &values);
+        let r = decode_ok(&query(&store, &[CPU, MEM], 3_600, 12, BASE + 3_600));
+        assert_eq!(r.peaks[0], 50.0);
+        assert!(r.peaks[1].is_nan(), "a series without data has no peak");
+    }
+
+    #[test]
+    fn unflushed_pending_buckets_merge_with_flushed_ones() {
+        let dir = TempDir::new("merge");
+        let mut store = open(&dir);
+        let values: Vec<f32> = (0..200).map(|k| k as f32 + 1.0).collect();
+        record_buckets(&mut store, CPU, BASE, 10, &values[..100]);
+        store.flush(BASE + 1_000).expect("flush first half");
+        assert_eq!(store.pending_len(), 0);
+        record_buckets(&mut store, CPU, BASE + 1_000, 10, &values[100..]);
+        assert!(store.pending_len() > 0, "the second half is still pending");
+
+        let before = query(&store, &[CPU], 2_000, 200, BASE + 2_000);
+        store.flush(BASE + 2_000).expect("flush second half");
+        let after = query(&store, &[CPU], 2_000, 200, BASE + 2_000);
+        assert_eq!(before, after, "pending and flushed buckets read the same");
+
+        let r = decode_ok(&after);
+        assert_eq!(r.step_ms, 10_000);
+        for (bar, &avg) in r.avg[0].iter().enumerate() {
+            assert_eq!(avg, bar as f32 + 1.0, "bar {bar}");
+        }
+    }
+
+    #[test]
+    fn completed_bucket_replaces_the_snapshot_written_at_close() {
+        let dir = TempDir::new("snapshot");
+        {
+            let mut store = open(&dir);
+            record_buckets(&mut store, CPU, BASE, 10, &[1.0, 2.0, 3.0]);
+            // Bucket BASE + 20 is still open and is written as a snapshot.
+            store.close(BASE + 25).expect("close");
+        }
+        let (mut store, _) = HistoryStore::open(dir.path(), (BASE + 30) as u64).expect("reopen");
+        // The new session completes that bucket with one sample of 9.
+        store.record(CPU, BASE + 22, 9.0);
+        store.record(CPU, BASE + 30, 0.0);
+        let r = decode_ok(&query(&store, &[CPU], 30, 3, BASE + 30));
+        assert_eq!(r.avg[0], vec![1.0, 2.0, 9.0]);
+        assert_eq!(r.max[0], vec![1.0, 2.0, 9.0]);
+    }
+
+    #[test]
+    fn seven_day_range_is_served_from_tier_two_before_any_flush() {
+        let dir = TempDir::new("seven-days");
+        let mut store = open(&dir);
+        // Twelve hours of samples every 10 minutes before BASE, held in memory only.
+        record_buckets(&mut store, CPU, BASE - 43_200, 600, &[5.0f32; 72]);
+        let before = query(&store, &[CPU], 604_800, 7, BASE);
+        let r = decode_ok(&before);
+        assert_eq!(r.step_ms, 86_400_000, "one day per bar");
+        assert_eq!(r.start_wall_ms, (BASE - 604_800) * 1_000);
+        assert!(r.avg[0][..6].iter().all(|v| v.is_nan()));
+        assert_eq!(r.avg[0][6], 5.0);
+        assert_eq!(r.max[0][6], 5.0);
+        assert_eq!(r.peaks[0], 5.0);
+
+        store.flush(BASE).expect("flush");
+        let after = query(&store, &[CPU], 604_800, 7, BASE);
+        assert_eq!(before, after);
+    }
+
+    #[test]
+    fn ranges_above_seven_days_are_clamped_to_seven_days() {
+        let dir = TempDir::new("clamp");
+        let store = open(&dir);
+        let clamped = query(&store, &[CPU], u32::MAX, 7, BASE);
+        assert_eq!(clamped, query(&store, &[CPU], 604_800, 7, BASE));
+        assert_eq!(decode_ok(&clamped).start_wall_ms, (BASE - 604_800) * 1_000);
+    }
+
+    #[test]
+    fn gap_buckets_from_a_pause_stay_nan() {
+        let dir = TempDir::new("gaps");
+        let mut store = open(&dir);
+        record_buckets(&mut store, CPU, BASE, 10, &[2.0f32; 5]);
+        // Paused at BASE + 50; the sample at BASE + 80 makes buckets 5 to 7 gaps.
+        store.mark_gap(BASE + 50);
+        store.record(CPU, BASE + 80, 6.0);
+        let r = decode_ok(&query(&store, &[CPU], 90, 9, BASE + 90));
+        let avg = &r.avg[0];
+        assert!(avg[..5].iter().all(|&v| v == 2.0));
+        assert!(avg[5..8].iter().all(|v| v.is_nan()));
+        assert_eq!(avg[8], 6.0);
+        assert!(r.max[0][5..8].iter().all(|v| v.is_nan()));
+        assert_eq!(r.peaks[0], 6.0);
+    }
+
+    #[test]
+    fn empty_store_and_unknown_series_read_as_all_gaps() {
+        let dir = TempDir::new("empty");
+        let store = open(&dir);
+        let bytes = query(&store, &[CPU, "no.such.series"], 3_600, 4, BASE + 3_600);
+        assert_eq!(bytes.len(), HEADER_LEN + 2 * (4 * 8 + 4));
+        let r = decode_ok(&bytes);
+        assert_eq!((r.bars, r.series, r.step_ms), (4, 2, 900_000));
+        assert_eq!(r.start_wall_ms, BASE * 1_000);
+        for row in r.avg.iter().chain(r.max.iter()) {
+            assert!(row.iter().all(|v| v.is_nan()));
+        }
+        assert!(r.peaks.iter().all(|v| v.is_nan()));
+
+        let none = query(&store, &[], 3_600, 4, BASE + 3_600);
+        assert_eq!(none.len(), HEADER_LEN);
+        assert_eq!(decode_ok(&none).series, 0);
+    }
+
+    #[test]
+    fn bytes_follow_the_contract_layout() {
+        let dir = TempDir::new("layout");
+        let mut store = open(&dir);
+        record_buckets(&mut store, CPU, BASE, 10, &[2.0, 4.0, 8.0]);
+        let bytes = query(&store, &[CPU, MEM], 30, 3, BASE + 30);
+        assert_eq!(bytes.len(), HEADER_LEN + 2 * 3 * 8 + 2 * 4);
+        assert_eq!(le_u32(&bytes, 0), 3, "bars");
+        assert_eq!(le_u32(&bytes, 4), 2, "series");
+        assert_eq!(at_i64(&bytes, 8), BASE * 1_000, "start_wall_ms");
+        assert_eq!(le_u32(&bytes, 16), 10_000, "step_ms");
+        assert_eq!(le_u32(&bytes, 20), 0, "reserved");
+
+        // Series 0 from byte 24: avg, max of each bar.
+        assert_eq!(f32_at(&bytes, 24), 2.0);
+        assert_eq!(f32_at(&bytes, 28), 2.0);
+        assert_eq!(f32_at(&bytes, 32), 4.0);
+        assert_eq!(f32_at(&bytes, 36), 4.0);
+        assert_eq!(f32_at(&bytes, 40), 8.0);
+        assert_eq!(f32_at(&bytes, 44), 8.0);
+        // Series 1 has no data: six NaN values from byte 48.
+        for at in (48..72).step_by(4) {
+            assert!(f32_at(&bytes, at).is_nan(), "byte {at}");
+        }
+        // One peak per series after the blocks.
+        assert_eq!(f32_at(&bytes, 72), 8.0);
+        assert!(f32_at(&bytes, 76).is_nan());
+    }
+
+    #[test]
+    fn bars_are_clamped_to_one_through_two_thousand() {
+        let dir = TempDir::new("bars-clamp");
+        let store = open(&dir);
+        assert_eq!(decode_ok(&query(&store, &[CPU], 3_600, 0, BASE)).bars, 1);
+        assert_eq!(
+            decode_ok(&query(&store, &[CPU], 3_600, 5_000, BASE)).bars,
+            2_000
+        );
+    }
+
+    #[test]
+    fn seven_day_query_over_ten_series_and_600_bars_is_fast() {
+        let dir = TempDir::new("timing");
+        let mut store = open(&dir);
+        let keys: Vec<String> = (0..10)
+            .map(|i| catalog::series_disk(&format!("d{i}"), "used"))
+            .collect();
+        for key in &keys {
+            record_buckets(
+                &mut store,
+                key.as_str(),
+                BASE - 604_800,
+                600,
+                &[1.0f32; 1008],
+            );
+        }
+        store.flush(BASE).expect("flush");
+
+        let names: Vec<&str> = keys.iter().map(String::as_str).collect();
+        let started = Instant::now();
+        let bytes = query(&store, &names, 604_800, 600, BASE);
+        let elapsed = started.elapsed();
+        // The release target is 50 ms; debug builds get 500 ms.
+        let limit_ms = if cfg!(debug_assertions) { 500 } else { 50 };
+        assert!(
+            elapsed.as_millis() < limit_ms,
+            "query took {elapsed:?}, limit {limit_ms} ms"
+        );
+
+        let r = decode_ok(&bytes);
+        assert_eq!((r.bars, r.series), (600, 10));
+        assert!(r.avg.iter().all(|row| row.iter().all(|&v| v == 1.0)));
+    }
+
+    #[test]
+    fn decode_rejects_bytes_of_the_wrong_length() {
+        let dir = TempDir::new("decode");
+        let store = open(&dir);
+        let bytes = query(&store, &[CPU], 3_600, 4, BASE + 3_600);
+        assert!(decode(&bytes).is_ok());
+        assert!(decode(&bytes[..bytes.len() - 1]).is_err());
+        assert!(decode(&bytes[..10]).is_err());
+        let mut longer = bytes.clone();
+        longer.push(0);
+        assert!(decode(&longer).is_err());
+    }
+}
