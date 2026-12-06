@@ -1,1 +1,180 @@
 //! Planner that selects which sensor sources to sample on each tick.
+//!
+//! The planner turns the settings, the open panel and the optional readings into one [`SourceSet`]
+//! per tick (architecture Decision 11, FR-021, FR-022d and FR-029). The sampler reads nothing that is
+//! not in that set, so a disabled indicator or optional reading costs no sampling.
+
+use crate::catalog::Module;
+use crate::settings::Settings;
+use vitalis_sensors::SourceSet;
+
+/// Shortest time between two disk-space requests, in milliseconds (architecture Decision 11).
+const DISK_SPACE_INTERVAL_MS: u64 = 60_000;
+
+/// Chooses the sources to sample on each tick. It keeps only the timing state that the disk-space
+/// rule needs.
+#[derive(Debug, Default)]
+pub struct Planner {
+    /// Monotonic time of the last disk-space request, `None` before the first one.
+    last_disk_space_ms: Option<u64>,
+    /// Set when disk space is due whatever the interval says: the disk panel opened, or a volume
+    /// changed. It stays set until a tick requests disk space.
+    disk_space_due: bool,
+    /// The panel open on the previous tick, to see when the disk panel opens.
+    previous_panel: Option<Module>,
+}
+
+impl Planner {
+    /// A planner with no history. Its first tick requests disk space.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Returns the sources to sample on the tick at `now_mono_ms`, the shell's monotonic clock in
+    /// milliseconds. Calls must come in clock order; a clock that goes back is treated as a reset.
+    pub fn plan(
+        &mut self,
+        settings: &Settings,
+        open_panel: Option<Module>,
+        now_mono_ms: u64,
+    ) -> SourceSet {
+        let mut wanted = SourceSet::empty();
+
+        // A visible indicator needs its value sources. A hidden one needs them only when its history
+        // is kept (FR-022d). Nothing else is added for it.
+        for item in &settings.indicators {
+            if item.visible || item.keep_history_hidden {
+                wanted.insert(sources_for_indicator(&item.id, false));
+            }
+        }
+
+        // The open panel adds its panel-only sources and its process list (FR-021).
+        if let Some(module) = open_panel {
+            wanted.insert(panel_sources(module));
+        }
+
+        // Disk space is rate-limited, so it is taken out here and added back below only when due.
+        let disk_space_wanted = wanted.contains(SourceSet::DISK_SPACE);
+        wanted.remove(SourceSet::DISK_SPACE);
+
+        let disk_panel_opened =
+            open_panel == Some(Module::Disk) && self.previous_panel != Some(Module::Disk);
+        self.previous_panel = open_panel;
+        if disk_panel_opened {
+            self.disk_space_due = true;
+        }
+        if disk_space_wanted && self.disk_space_is_due(now_mono_ms) {
+            wanted.insert(SourceSet::DISK_SPACE);
+            self.last_disk_space_ms = Some(now_mono_ms);
+            self.disk_space_due = false;
+        }
+
+        // Optional readings: each one is requested only while enabled (FR-029). The latency prober
+        // and the frame-rate consumer run only while their flag is requested.
+        if settings.latency.enabled {
+            wanted.insert(SourceSet::LATENCY);
+        }
+        if settings.fps.enabled {
+            wanted.insert(SourceSet::FPS);
+        }
+        wanted
+    }
+
+    /// Requests disk space on the next tick, whatever the interval says. The shell calls it when a
+    /// volume arrives or leaves.
+    pub fn notify_volume_change(&mut self) {
+        self.disk_space_due = true;
+    }
+
+    /// True when the weather reading is enabled and a place is chosen. Without both, no weather
+    /// request is made.
+    pub fn weather_enabled(settings: &Settings) -> bool {
+        settings.weather.enabled && settings.weather.place.is_some()
+    }
+
+    /// True when disk space may be requested now: it is due by a panel or volume change, it was never
+    /// requested, or the interval has passed. A clock that went back counts as due.
+    fn disk_space_is_due(&self, now_mono_ms: u64) -> bool {
+        if self.disk_space_due {
+            return true;
+        }
+        match self.last_disk_space_ms {
+            None => true,
+            Some(last) => now_mono_ms < last || now_mono_ms - last >= DISK_SPACE_INTERVAL_MS,
+        }
+    }
+}
+
+/// The sources that indicator `id` needs. With `detail` false these are its value sources. With
+/// `detail` true they also include the panel-only sources of its module. An unknown id needs
+/// nothing.
+///
+/// This is a plain mapping. The planner applies the disk-space rate limit on top of it.
+pub fn sources_for_indicator(id: &str, detail: bool) -> SourceSet {
+    let Some(module) = module_of(id) else {
+        return SourceSet::empty();
+    };
+    let value = value_sources(module);
+    if detail {
+        value.union(panel_sources(module))
+    } else {
+        value
+    }
+}
+
+/// The sources that the indicators of `module` need for their value.
+fn value_sources(module: Module) -> SourceSet {
+    match module {
+        Module::Cpu => SourceSet::CPU,
+        Module::Gpu => SourceSet::GPU,
+        Module::Mem => SourceSet::MEMORY,
+        Module::Disk => SourceSet::DISK_SPACE.union(SourceSet::DISK_IO),
+        Module::Net => SourceSet::NETWORK,
+        Module::Tmp => SourceSet::THERMAL,
+        Module::Bat => SourceSet::BATTERY,
+        Module::Weather => SourceSet::empty(),
+    }
+}
+
+/// The sources that the open panel of `module` adds. Each panel lists the value source it shows,
+/// except memory, which the commit charge needs even when the memory indicator is hidden.
+fn panel_sources(module: Module) -> SourceSet {
+    match module {
+        Module::Cpu => SourceSet::CPU_DETAIL.union(SourceSet::PROCESSES),
+        Module::Gpu => SourceSet::GPU_DETAIL
+            .union(SourceSet::GPU)
+            .union(SourceSet::PROCESSES),
+        Module::Mem => SourceSet::MEMORY.union(SourceSet::PROCESSES),
+        Module::Disk => SourceSet::DISK_SPACE
+            .union(SourceSet::DISK_IO)
+            .union(SourceSet::PROCESSES),
+        Module::Net => SourceSet::NETWORK,
+        Module::Tmp => SourceSet::THERMAL,
+        Module::Bat => SourceSet::BATTERY,
+        Module::Weather => SourceSet::empty(),
+    }
+}
+
+/// The module of an indicator id, or `None` for an unknown id. It mirrors the ids of
+/// `catalog::indicator` without allocating, because the planner runs on every tick.
+fn module_of(id: &str) -> Option<Module> {
+    match id {
+        "cpu" => Some(Module::Cpu),
+        "gpu" | "gtp" | "vram" => Some(Module::Gpu),
+        "mem" => Some(Module::Mem),
+        "net.down" | "net.up" => Some(Module::Net),
+        "tmp" => Some(Module::Tmp),
+        "bat" => Some(Module::Bat),
+        "weather" => Some(Module::Weather),
+        _ if is_disk_id(id) => Some(Module::Disk),
+        _ => None,
+    }
+}
+
+/// True for `disk:0` to `disk:7`, the disk ids that the catalog accepts.
+fn is_disk_id(id: &str) -> bool {
+    match id.strip_prefix("disk:") {
+        Some(slot) => matches!(slot.as_bytes(), [b'0'..=b'7']),
+        None => false,
+    }
+}

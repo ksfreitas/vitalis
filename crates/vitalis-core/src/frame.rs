@@ -1,1 +1,2046 @@
-//! `VtFrame` building, changed flags and five-sample columns.
+//! Frame building: turns one sample into the `VtFrame` that the shells draw.
+//!
+//! [`Layout`] is the tray layout that `vt_layout` returns: one slot per visible indicator, in
+//! settings order. [`FrameEngine`] computes one [`VtReading`] per slot from a [`Sample`]. It keeps
+//! the counters that rates need, the five-sample column history of each slot and the previous
+//! reading of each slot (for the `changed` flag). The `#[repr(C)]` structs are the C ABI of
+//! contracts.md ("C ABI") and architecture Decision 6.
+
+use crate::catalog::{
+    self, gpu_label, series_disk, series_gpu, IndicatorDef, Module, State, Unit, SERIES_BAT_CHARGE,
+    SERIES_CPU_SYSTEM, SERIES_CPU_USER, SERIES_MEM_CACHED, SERIES_MEM_COMMIT, SERIES_MEM_USED,
+    SERIES_NET_RX, SERIES_NET_TX, SERIES_TMP_MAX, SERIES_WEATHER_TEMP,
+};
+use crate::format::{copy_to_fixed, long_text, net_tray, tray_text, Locale};
+use crate::settings::{DiskSetting, GpuTrayMode, Settings};
+use crate::state::Thresholds;
+use serde::Serialize;
+use std::collections::VecDeque;
+use vitalis_sensors::{
+    CpuReading, DiskReading, GpuInfo, MemoryReading, NetworkReading, ProbeResult, Reason, Sample,
+    Sampled, VolumeInfo,
+};
+
+/// `VtFrame.flags`: the weather request is due, so the shell calls `vt_weather_request`.
+pub const VT_FRAME_WEATHER_DUE: u32 = 1;
+/// `VtFrame.flags`: `capabilities.json` was rewritten.
+pub const VT_FRAME_CAPABILITIES_CHANGED: u32 = 2;
+/// `VtFrame.flags`: the state file has changes that are not written yet.
+pub const VT_FRAME_STATE_DIRTY: u32 = 4;
+
+/// One reading of a frame. This is the C ABI struct `VtReading` of `include/vitalis_core.h`: 64
+/// bytes, no padding.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct VtReading {
+    /// Index of the slot in the layout that `vt_layout` returned.
+    pub slot: u16,
+    /// `VtState` code.
+    pub state: u8,
+    /// `VtUnit` code of the value.
+    pub unit: u8,
+    /// 1 when the tray text, state, unit letter or columns differ from the previous frame.
+    pub changed: u8,
+    /// `b'K'`, `b'M'` or `b'G'` for network tray labels, 0 otherwise.
+    pub unit_letter: u8,
+    /// Unavailable reason code (`Reason::code`), 0 when the reading is available.
+    pub reason: u8,
+    /// Padding, always 0.
+    pub reserved: u8,
+    /// The value in `unit`, NaN when unavailable.
+    pub value: f32,
+    /// 0 to 1 for the bar style.
+    pub level: f32,
+    /// The last five samples normalized to 0 to 1, oldest first.
+    pub columns: [f32; 5],
+    /// NUL-terminated tray text, at most 7 bytes.
+    pub tray_text: [u8; 8],
+    /// NUL-terminated long text, at most 19 bytes.
+    pub long_text: [u8; 20],
+}
+
+const _: () = assert!(std::mem::size_of::<VtReading>() == 64);
+
+/// One frame: the C ABI struct `VtFrame`. `readings` points into the engine that produced it and is
+/// valid until the next `compute` or until the engine is dropped.
+#[repr(C)]
+#[derive(Debug)]
+pub struct VtFrame {
+    /// Increments on every compute.
+    pub revision: u32,
+    /// `Layout::revision` of the layout the readings follow.
+    pub layout_revision: u32,
+    /// The caller's flags (`VT_FRAME_*`), passed through.
+    pub flags: u32,
+    /// Number of readings.
+    pub count: u32,
+    /// The readings, one per layout slot, in slot order.
+    pub readings: *const VtReading,
+}
+
+/// The tray layout: which indicators are shown, in which slots, with which labels and styles. Its
+/// JSON is the `vt_layout` response (contracts.md).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Layout {
+    /// Changes whenever the slots change; the shell reads the layout again when it sees a new one.
+    pub revision: u32,
+    /// The slots, in display order. `slots[i].slot == i`.
+    pub slots: Vec<LayoutSlot>,
+}
+
+/// One slot of a [`Layout`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct LayoutSlot {
+    /// Index of the slot; equal to its position in [`Layout::slots`].
+    pub slot: u16,
+    /// Catalog indicator id, for example `cpu`, `gpu`, `disk:0`.
+    pub indicator: String,
+    /// Tray label, for example `CPU`, `GPU0` or the user's disk label.
+    pub label: String,
+    /// Display style for the running OS: `number`, `bar`, `columns` on Windows.
+    pub style: String,
+    /// Module that produces the reading.
+    pub module: Module,
+    /// GPU slot (0 to 3) of a per-GPU `gpu` slot; `None` otherwise.
+    pub gpu_slot: Option<u8>,
+    /// Whether the value takes the alert color when it reaches a threshold.
+    pub alert_color: bool,
+    /// Disk slot (0 to 7) of a `disk:<slot>` slot; `None` otherwise.
+    pub disk_slot: Option<u8>,
+}
+
+/// The weather reading of one tick. `temperature_c` is `None` when the fetch failed or is still
+/// pending; `reason` then says why (`Offline` when no reason is given).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WeatherReading {
+    /// Outside temperature in degrees Celsius, when known.
+    pub temperature_c: Option<f32>,
+    /// Why the temperature is unknown.
+    pub reason: Option<Reason>,
+}
+
+/// Everything [`FrameEngine::compute`] needs for one tick.
+#[derive(Clone, Copy, Debug)]
+pub struct FrameInput<'a> {
+    /// The user's settings: visibility, thresholds, disk ids and labels.
+    pub settings: &'a Settings,
+    /// The layout the readings follow.
+    pub layout: &'a Layout,
+    /// What the samplers returned this tick.
+    pub sample: &'a Sample,
+    /// What the hardware offers now; used to resolve disk volume ids.
+    pub probe: &'a ProbeResult,
+    /// The shell's monotonic clock in milliseconds; rates use the difference between ticks.
+    pub mono_ms: u64,
+    /// Decimal and group separators of the numbers.
+    pub locale: &'a Locale,
+    /// Extra `VT_FRAME_*` flags set by the core (weather due, capabilities changed, state dirty).
+    pub flags: u32,
+    /// The weather reading, or `None` when the weather source was not sampled this tick.
+    pub weather: Option<WeatherReading>,
+}
+
+/// Number of samples in each slot's column history.
+const COLUMN_COUNT: usize = 5;
+
+/// Computes frames from samples. One engine serves one core handle; it is not shared between
+/// threads.
+#[derive(Debug)]
+pub struct FrameEngine {
+    frame: VtFrame,
+    readings: Vec<VtReading>,
+    slots: Vec<SlotState>,
+    layout_seen: Option<Layout>,
+    series: Vec<(String, f32)>,
+    last_values: Vec<(String, f32)>,
+    prev_cpu: Option<CpuCounters>,
+    prev_net: Option<Snapshot>,
+    prev_disk: Option<Snapshot>,
+    /// Received and sent bytes between the last two network samples, summed over the interfaces
+    /// present in both. Zero when the last tick had no network sample or no previous one.
+    net_bytes: (u64, u64),
+}
+
+/// What the engine keeps for one layout slot between frames.
+#[derive(Debug, Default)]
+struct SlotState {
+    /// The reading the slot showed in the previous frame.
+    reading: Option<VtReading>,
+    /// The last values of the slot, raw (percent, degrees or bytes per second), oldest first.
+    history: VecDeque<f32>,
+}
+
+/// Cumulative CPU counters as `GetSystemTimes` reports them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct CpuCounters {
+    idle: u64,
+    kernel: u64,
+    user: u64,
+}
+
+/// CPU percentages of one tick.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct CpuValues {
+    usage: f32,
+    user: f32,
+    system: f32,
+}
+
+/// Cumulative counters of several entries (interfaces or physical disks) at one monotonic time.
+/// Each entry is `(id, first counter, second counter)`.
+#[derive(Clone, Debug)]
+struct Snapshot {
+    mono_ms: u64,
+    entries: Vec<(u64, u64, u64)>,
+}
+
+impl Layout {
+    /// Builds the layout from the settings and the probe. See the module documentation for the
+    /// rules; `os_is_windows` selects `style_windows` or `style_macos`.
+    pub fn build(
+        settings: &Settings,
+        probe: &ProbeResult,
+        os_is_windows: bool,
+        revision: u32,
+    ) -> Layout {
+        let mut slots = Vec::new();
+        for setting in settings.indicators.iter().filter(|item| item.visible) {
+            let Some(def) = catalog::indicator(&setting.id) else {
+                continue;
+            };
+            let available = match def.module {
+                Module::Weather => settings.weather.enabled && settings.weather.place.is_some(),
+                module => module_available(probe, module),
+            };
+            if !available {
+                continue;
+            }
+            let style = if os_is_windows {
+                &setting.style_windows
+            } else {
+                &setting.style_macos
+            };
+            let slot = LayoutSlot {
+                slot: 0,
+                indicator: setting.id.clone(),
+                label: def.label.clone(),
+                style: style.clone(),
+                module: def.module,
+                gpu_slot: None,
+                alert_color: setting.alert_color,
+                disk_slot: None,
+            };
+            match def.module {
+                Module::Disk => {
+                    // A disk without a disk setting is left out, as settings validation requires.
+                    let Some(number) = disk_slot_of(&setting.id) else {
+                        continue;
+                    };
+                    let Some(disk) = settings.disks.iter().find(|disk| disk.slot == number) else {
+                        continue;
+                    };
+                    let mut disk_slot = slot;
+                    disk_slot.label = disk.label.clone();
+                    disk_slot.disk_slot = Some(number);
+                    add_slot(&mut slots, disk_slot);
+                }
+                Module::Gpu
+                    if setting.id == "gpu" && settings.gpu_tray_mode == GpuTrayMode::PerGpu =>
+                {
+                    let mut gpus: Vec<&GpuInfo> = probe.gpus.iter().collect();
+                    gpus.sort_by_key(|gpu| gpu.slot);
+                    for gpu in gpus {
+                        let mut gpu_slot = slot.clone();
+                        gpu_slot.label = gpu_label(gpu.slot);
+                        gpu_slot.gpu_slot = Some(gpu.slot);
+                        add_slot(&mut slots, gpu_slot);
+                    }
+                }
+                _ => add_slot(&mut slots, slot),
+            }
+        }
+        Layout { revision, slots }
+    }
+
+    /// The `vt_layout` JSON: `{"layout_revision": n, "slots": [...]}`. `gpu_slot` appears only on
+    /// the slots that have one.
+    pub fn to_json(&self) -> String {
+        #[derive(Serialize)]
+        struct Wire<'a> {
+            layout_revision: u32,
+            slots: Vec<WireSlot<'a>>,
+        }
+        #[derive(Serialize)]
+        struct WireSlot<'a> {
+            slot: u16,
+            indicator: &'a str,
+            label: &'a str,
+            style: &'a str,
+            module: &'static str,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            gpu_slot: Option<u8>,
+            alert_color: bool,
+        }
+        let wire = Wire {
+            layout_revision: self.revision,
+            slots: self
+                .slots
+                .iter()
+                .map(|slot| WireSlot {
+                    slot: slot.slot,
+                    indicator: &slot.indicator,
+                    label: &slot.label,
+                    style: &slot.style,
+                    module: slot.module.as_str(),
+                    gpu_slot: slot.gpu_slot,
+                    alert_color: slot.alert_color,
+                })
+                .collect(),
+        };
+        serde_json::to_string(&wire).unwrap_or_else(|_| "{}".to_string())
+    }
+}
+
+impl FrameEngine {
+    /// An engine with no history: the first frame has no previous counters and no previous readings.
+    pub fn new() -> Self {
+        FrameEngine {
+            frame: VtFrame {
+                revision: 0,
+                layout_revision: 0,
+                flags: 0,
+                count: 0,
+                readings: std::ptr::null(),
+            },
+            readings: Vec::new(),
+            slots: Vec::new(),
+            layout_seen: None,
+            series: Vec::new(),
+            last_values: Vec::new(),
+            prev_cpu: None,
+            prev_net: None,
+            prev_disk: None,
+            net_bytes: (0, 0),
+        }
+    }
+
+    /// Computes the frame for `input` and returns it. The frame and its readings stay valid until
+    /// the next call.
+    pub fn compute(&mut self, input: &FrameInput<'_>) -> &VtFrame {
+        self.frame.revision = self.frame.revision.wrapping_add(1);
+        self.net_bytes = (0, 0);
+        if self.layout_seen.as_ref() != Some(input.layout) {
+            // A new layout has new slots: nothing carries over, so every slot reports a change.
+            self.slots = input
+                .layout
+                .slots
+                .iter()
+                .map(|_| SlotState::default())
+                .collect();
+            self.layout_seen = Some(input.layout.clone());
+        }
+        self.series.clear();
+        let stage = self.sample_stage(input);
+        self.readings.clear();
+        for (index, slot) in input.layout.slots.iter().enumerate() {
+            let reading = self.slot_reading(index, slot, &stage, input);
+            self.readings.push(reading);
+        }
+        self.frame.layout_revision = input.layout.revision;
+        self.frame.flags = input.flags;
+        self.frame.count = self.readings.len() as u32;
+        self.frame.readings = self.readings.as_ptr();
+        &self.frame
+    }
+
+    /// The readings of the last frame, one per layout slot.
+    pub fn readings(&self) -> &[VtReading] {
+        &self.readings
+    }
+
+    /// The history series values computed in the last `compute`, for the series whose source was
+    /// sampled in that tick.
+    pub fn series_values(&self) -> &[(String, f32)] {
+        &self.series
+    }
+
+    /// Drops the previous counters, so the first tick after a pause produces no rate spike. The
+    /// first tick then shows the previous value, or 0 when there is none.
+    pub fn reset_counters(&mut self) {
+        self.prev_cpu = None;
+        self.prev_net = None;
+        self.prev_disk = None;
+    }
+
+    /// The frame of the last `compute`. Before the first compute it has no readings.
+    pub fn frame(&self) -> &VtFrame {
+        &self.frame
+    }
+
+    /// Adds `flags` (`VT_FRAME_*`) to the flags of the last frame. The core uses it for the state
+    /// flag, which is known only after the tick's writes.
+    pub fn add_flags(&mut self, flags: u32) {
+        self.frame.flags |= flags;
+    }
+
+    /// Received and sent bytes between the last two network samples, summed over the interfaces
+    /// present in both. Zero when the last tick had no network sample or no previous one.
+    pub fn net_delta_bytes(&self) -> (u64, u64) {
+        self.net_bytes
+    }
+}
+
+impl Default for FrameEngine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Memory key of the last CPU usage percentage. It is not a series.
+const KEY_CPU_USAGE: &str = "cpu.usage";
+
+/// What one tick's samples give each source. `None` means the source was not sampled this tick, so
+/// its slots keep their previous readings.
+#[derive(Clone, Copy, Debug)]
+struct Stage<'s> {
+    cpu: Option<Sampled<CpuValues>>,
+    memory: Option<Sampled<f32>>,
+    /// `None` also when the sample lists no volumes, which means only I/O counters were read.
+    disk: Option<Sampled<&'s DiskReading>>,
+    /// Receive and send rates in bytes per second.
+    net: Option<Sampled<(f32, f32)>>,
+    gpu: Option<Sampled<&'s [GpuInfo]>>,
+    thermal: Option<Sampled<f32>>,
+    battery: Option<Sampled<f32>>,
+    weather: Option<Sampled<f32>>,
+}
+
+/// What a slot shows in one frame: its unit, thresholds and the value or the reason it is missing.
+#[derive(Clone, Copy, Debug)]
+struct Shown {
+    unit: Unit,
+    thresholds: Thresholds,
+    outcome: Sampled<f32>,
+}
+
+impl FrameEngine {
+    /// The last valid value published under `key`.
+    fn last_value(&self, key: &str) -> Option<f32> {
+        self.last_values
+            .iter()
+            .find(|(name, _)| name == key)
+            .map(|(_, value)| *value)
+    }
+
+    /// Remembers `value` as the last valid value of `key`.
+    fn remember(&mut self, key: &str, value: f32) {
+        match self.last_values.iter_mut().find(|(name, _)| name == key) {
+            Some(entry) => entry.1 = value,
+            None => self.last_values.push((key.to_owned(), value)),
+        }
+    }
+
+    /// Adds a history series value for this tick and remembers it.
+    fn publish_series(&mut self, key: &str, value: f32) {
+        self.series.push((key.to_owned(), value));
+        self.remember(key, value);
+    }
+
+    /// Reads every source of `input.sample` once for this tick: updates the counters, publishes the
+    /// series values and returns what the slots need.
+    fn sample_stage<'s>(&mut self, input: &FrameInput<'s>) -> Stage<'s> {
+        let sample = input.sample;
+        let cpu = match sample.cpu.as_ref() {
+            None => None,
+            Some(Ok(reading)) => Some(Ok(self.cpu_step(reading))),
+            Some(Err(reason)) => Some(Err(*reason)),
+        };
+        if let Some(Ok(values)) = cpu {
+            self.publish_series(SERIES_CPU_USER, values.user);
+            self.publish_series(SERIES_CPU_SYSTEM, values.system);
+        }
+        let memory = match sample.memory.as_ref() {
+            None => None,
+            Some(Ok(reading)) => Some(self.memory_step(reading)),
+            Some(Err(reason)) => Some(Err(*reason)),
+        };
+        let disk = match sample.disk.as_ref() {
+            None => None,
+            Some(Err(reason)) => Some(Err(*reason)),
+            Some(Ok(reading)) => {
+                self.disk_step(reading, input);
+                (!reading.volumes.is_empty()).then_some(Ok(reading))
+            }
+        };
+        let net = match sample.network.as_ref() {
+            None => None,
+            Some(Err(reason)) => Some(Err(*reason)),
+            Some(Ok(reading)) => Some(Ok(self.net_rates(reading, input.mono_ms))),
+        };
+        let gpu = match sample.gpu.as_ref() {
+            None => None,
+            Some(Err(reason)) => Some(Err(*reason)),
+            Some(Ok(reading)) => {
+                self.gpu_series(&reading.gpus);
+                Some(Ok(reading.gpus.as_slice()))
+            }
+        };
+        let thermal = match sample.thermal.as_ref() {
+            None => None,
+            Some(Err(reason)) => Some(Err(*reason)),
+            Some(Ok(reading)) => Some(Ok(reading.hottest_c)),
+        };
+        if let Some(Ok(hottest)) = thermal {
+            self.publish_series(SERIES_TMP_MAX, hottest);
+        }
+        let battery = match sample.battery.as_ref() {
+            None => None,
+            Some(Err(reason)) => Some(Err(*reason)),
+            Some(Ok(reading)) => Some(Ok(reading.percent)),
+        };
+        if let Some(Ok(percent)) = battery {
+            self.publish_series(SERIES_BAT_CHARGE, percent);
+        }
+        let weather = input
+            .weather
+            .map(|weather| match (weather.temperature_c, weather.reason) {
+                (Some(celsius), _) => Ok(celsius),
+                (None, reason) => Err(reason.unwrap_or(Reason::Offline)),
+            });
+        if let Some(Ok(celsius)) = weather {
+            self.publish_series(SERIES_WEATHER_TEMP, celsius);
+        }
+        Stage {
+            cpu,
+            memory,
+            disk,
+            net,
+            gpu,
+            thermal,
+            battery,
+            weather,
+        }
+    }
+
+    /// CPU percentages of this tick. A usable delta gives new values; without one (first tick, a
+    /// counter that went backwards, overflow, no time passed) the previous values stay, or 0.
+    fn cpu_step(&mut self, reading: &CpuReading) -> CpuValues {
+        let now = CpuCounters {
+            idle: reading.idle_ticks,
+            kernel: reading.kernel_ticks,
+            user: reading.user_ticks,
+        };
+        let before = self.prev_cpu.replace(now);
+        match before.and_then(|before| cpu_percentages(before, now)) {
+            Some(values) => {
+                self.remember(KEY_CPU_USAGE, values.usage);
+                values
+            }
+            None => CpuValues {
+                usage: self.last_value(KEY_CPU_USAGE).unwrap_or(0.0),
+                user: self.last_value(SERIES_CPU_USER).unwrap_or(0.0),
+                system: self.last_value(SERIES_CPU_SYSTEM).unwrap_or(0.0),
+            },
+        }
+    }
+
+    /// Memory used percentage. The cached and commit percentages are published as series only
+    /// where the platform has a commit counter (a non-zero commit limit).
+    fn memory_step(&mut self, memory: &MemoryReading) -> Sampled<f32> {
+        let used = ratio_percent(memory.used_bytes, memory.total_bytes)
+            .ok_or(Reason::DriverMissingField)?;
+        self.publish_series(SERIES_MEM_USED, used);
+        if memory.commit_limit_bytes > 0 {
+            if let Some(cached) = ratio_percent(memory.cached_bytes, memory.total_bytes) {
+                self.publish_series(SERIES_MEM_CACHED, cached);
+            }
+            if let Some(commit) = ratio_percent(memory.commit_used_bytes, memory.commit_limit_bytes)
+            {
+                self.publish_series(SERIES_MEM_COMMIT, commit);
+            }
+        }
+        Ok(used)
+    }
+
+    /// Receive and send rates of this tick, published as the `net.rx` and `net.tx` series. Without
+    /// a rate (no previous sample, no time passed, or only decreasing counters) the previous rates
+    /// stay, or 0.
+    fn net_rates(&mut self, reading: &NetworkReading, mono_ms: u64) -> (f32, f32) {
+        let now = Snapshot {
+            mono_ms,
+            entries: reading
+                .interfaces
+                .iter()
+                .map(|item| (item.id, item.rx_bytes, item.tx_bytes))
+                .collect(),
+        };
+        let rates = self
+            .prev_net
+            .as_ref()
+            .and_then(|before| entry_rates(before, &now));
+        self.net_bytes = self
+            .prev_net
+            .as_ref()
+            .map_or((0, 0), |before| byte_deltas(before, &now));
+        self.prev_net = Some(now);
+        let fresh = rates.filter(|list| !list.is_empty()).map(|list| {
+            list.iter()
+                .fold((0.0, 0.0), |(rx, tx), &(_, drx, dtx)| (rx + drx, tx + dtx))
+        });
+        let (rx, tx) = fresh.map_or_else(
+            || {
+                (
+                    self.last_value(SERIES_NET_RX).unwrap_or(0.0),
+                    self.last_value(SERIES_NET_TX).unwrap_or(0.0),
+                )
+            },
+            |(rx, tx): (f64, f64)| (rx as f32, tx as f32),
+        );
+        self.publish_series(SERIES_NET_RX, rx);
+        self.publish_series(SERIES_NET_TX, tx);
+        (rx, tx)
+    }
+
+    /// Publishes the usage, video memory and temperature series of every GPU.
+    fn gpu_series(&mut self, gpus: &[GpuInfo]) {
+        for gpu in gpus {
+            if let Some(usage) = gpu.usage_pct.filter(|value| value.is_finite()) {
+                self.publish_series(&series_gpu(gpu.slot, "usage"), usage);
+            }
+            if let Some(vram) = vram_percent(gpu) {
+                self.publish_series(&series_gpu(gpu.slot, "vram"), vram);
+            }
+            if let Some(temperature) = gpu.temperature_c.filter(|value| value.is_finite()) {
+                self.publish_series(&series_gpu(gpu.slot, "temp"), temperature);
+            }
+        }
+    }
+
+    /// Updates the physical disk I/O counters and publishes the series of every disk setting. The
+    /// volume of a setting is the probe's volume for it, or the sampled one with the same id.
+    fn disk_step(&mut self, reading: &DiskReading, input: &FrameInput<'_>) {
+        let rates = if reading.io.is_empty() {
+            None
+        } else {
+            let now = Snapshot {
+                mono_ms: input.mono_ms,
+                entries: reading
+                    .io
+                    .iter()
+                    .map(|item| {
+                        (
+                            u64::from(item.physical_disk),
+                            item.read_bytes,
+                            item.write_bytes,
+                        )
+                    })
+                    .collect(),
+            };
+            let rates = self
+                .prev_disk
+                .as_ref()
+                .and_then(|before| entry_rates(before, &now));
+            self.prev_disk = Some(now);
+            rates
+        };
+        for setting in &input.settings.disks {
+            let id = resolve_volume_id(input.probe, &setting.id);
+            let Some(volume) = find_volume(&reading.volumes, &id) else {
+                continue;
+            };
+            if !volume.connected {
+                continue;
+            }
+            let used = volume.free_bytes.and_then(|free| {
+                ratio_percent(volume.total_bytes.saturating_sub(free), volume.total_bytes)
+            });
+            if let Some(used) = used {
+                self.publish_series(&series_disk(&volume.id, "used"), used);
+            }
+            if reading.io.is_empty() {
+                continue;
+            }
+            let read_key = series_disk(&volume.id, "read");
+            let write_key = series_disk(&volume.id, "write");
+            match rates.as_deref().and_then(|list| volume_rate(volume, list)) {
+                Some((read, write)) => {
+                    self.publish_series(&read_key, read as f32);
+                    self.publish_series(&write_key, write as f32);
+                }
+                // No usable delta: the previous rates of this volume stay.
+                None => {
+                    for key in [&read_key, &write_key] {
+                        if let Some(value) = self.last_value(key) {
+                            self.publish_series(key, value);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The reading of layout slot `index`. A source that was not sampled keeps the slot's previous
+    /// reading with `changed` 0; a slot without one shows the placeholder reason.
+    fn slot_reading(
+        &mut self,
+        index: usize,
+        slot: &LayoutSlot,
+        stage: &Stage<'_>,
+        input: &FrameInput<'_>,
+    ) -> VtReading {
+        let Some(def) = catalog::indicator(&slot.indicator) else {
+            let shown = Shown {
+                unit: Unit::None,
+                thresholds: Thresholds {
+                    warn: None,
+                    crit: None,
+                    inverted: false,
+                    alert_color: false,
+                },
+                outcome: Err(Reason::NoSensor),
+            };
+            return self.publish(index, shown, input.locale, true);
+        };
+        let thresholds = thresholds_of(input.settings, &slot.indicator, &def);
+        let Some(outcome) = slot_source(slot, stage, input) else {
+            let previous = self.slots[index].reading;
+            return match previous {
+                Some(previous) => VtReading {
+                    changed: 0,
+                    ..previous
+                },
+                None => {
+                    // Weather stays "offline" until its first answer arrives.
+                    let reason = if def.module == Module::Weather {
+                        Reason::Offline
+                    } else {
+                        Reason::NoSensor
+                    };
+                    let shown = Shown {
+                        unit: def.value_unit,
+                        thresholds,
+                        outcome: Err(reason),
+                    };
+                    self.publish(index, shown, input.locale, false)
+                }
+            };
+        };
+        let shown = Shown {
+            unit: def.value_unit,
+            thresholds,
+            outcome,
+        };
+        self.publish(index, shown, input.locale, true)
+    }
+
+    /// Stores and returns the reading of slot `index`. `record` adds the value to the column
+    /// history; an unavailable value is recorded as NaN and drawn as 0.
+    fn publish(&mut self, index: usize, shown: Shown, locale: &Locale, record: bool) -> VtReading {
+        let outcome = match shown.outcome {
+            Ok(value) if !value.is_finite() => Err(Reason::DriverMissingField),
+            other => other,
+        };
+        let (value, state, reason) = match outcome {
+            Ok(value) => (value, shown.thresholds.state(Some(value)), 0),
+            Err(reason) => (f32::NAN, State::Unavailable, reason.code()),
+        };
+        let unit = shown.unit;
+        let slot = &mut self.slots[index];
+        if record {
+            slot.history.push_back(value);
+            while slot.history.len() > COLUMN_COUNT {
+                slot.history.pop_front();
+            }
+        }
+        let columns = columns_of(unit, &slot.history);
+        let (tray, unit_letter) = if unit == Unit::BytesPerS {
+            net_tray(f64::from(value))
+        } else {
+            (tray_text(unit, value), 0)
+        };
+        let long = long_text(unit, value, locale);
+        let mut reading = VtReading {
+            slot: index as u16,
+            state: state.code(),
+            unit: unit.code(),
+            changed: 1,
+            unit_letter,
+            reason,
+            reserved: 0,
+            value,
+            level: normalize(unit, value, 0.0),
+            columns,
+            tray_text: copy_to_fixed::<8>(&tray),
+            long_text: copy_to_fixed::<20>(&long),
+        };
+        if let Some(previous) = self.slots[index].reading {
+            reading.changed = u8::from(differs(&previous, &reading));
+        }
+        self.slots[index].reading = Some(reading);
+        reading
+    }
+}
+
+/// The disk slot of a `disk:<slot>` indicator id.
+fn disk_slot_of(id: &str) -> Option<u8> {
+    id.strip_prefix("disk:")?.parse().ok()
+}
+
+/// Whether the probe says `module` can be sampled. Weather has no probe entry; the caller decides
+/// for it, so this returns `false` for it.
+fn module_available(probe: &ProbeResult, module: Module) -> bool {
+    let status = match module {
+        Module::Cpu => &probe.cpu,
+        Module::Gpu => &probe.gpu,
+        Module::Mem => &probe.memory,
+        Module::Disk => &probe.disk,
+        Module::Net => &probe.network,
+        Module::Tmp => &probe.thermal,
+        Module::Bat => &probe.battery,
+        Module::Weather => return false,
+    };
+    status.is_ok()
+}
+
+/// Appends `slot` to `slots` with its index as the slot number.
+fn add_slot(slots: &mut Vec<LayoutSlot>, mut slot: LayoutSlot) {
+    slot.slot = u16::try_from(slots.len()).unwrap_or(u16::MAX);
+    slots.push(slot);
+}
+
+/// The disk setting of `slot`, if any.
+fn disk_setting(settings: &Settings, slot: u8) -> Option<&DiskSetting> {
+    settings.disks.iter().find(|disk| disk.slot == slot)
+}
+
+/// `part` as a percentage of `whole`, clamped to 0 to 100. `None` when `whole` is zero.
+fn ratio_percent(part: u64, whole: u64) -> Option<f32> {
+    if whole == 0 {
+        return None;
+    }
+    Some((100.0 * part as f64 / whole as f64).clamp(0.0, 100.0) as f32)
+}
+
+/// The CPU percentages between two counter readings. `None` when a counter went backwards, the sum
+/// overflows or the counters did not advance.
+fn cpu_percentages(before: CpuCounters, now: CpuCounters) -> Option<CpuValues> {
+    let idle = now.idle.checked_sub(before.idle)?;
+    let kernel = now.kernel.checked_sub(before.kernel)?;
+    let user = now.user.checked_sub(before.user)?;
+    // Kernel time includes idle time, so the total of the busy and idle time is kernel plus user.
+    let total = kernel.checked_add(user)?;
+    if total == 0 {
+        return None;
+    }
+    let (total, idle, kernel, user) = (total as f64, idle as f64, kernel as f64, user as f64);
+    let percent = |part: f64| (100.0 * part / total).clamp(0.0, 100.0) as f32;
+    Some(CpuValues {
+        usage: percent((total - idle).clamp(0.0, total)),
+        user: percent(user),
+        system: percent((kernel - idle).clamp(0.0, total)),
+    })
+}
+
+/// The rate in bytes per second of every entry present in both snapshots whose counters did not
+/// decrease. `None` when no time passed.
+fn entry_rates(before: &Snapshot, now: &Snapshot) -> Option<Vec<(u64, f64, f64)>> {
+    let elapsed_ms = now
+        .mono_ms
+        .checked_sub(before.mono_ms)
+        .filter(|ms| *ms > 0)?;
+    let seconds = elapsed_ms as f64 / 1000.0;
+    Some(
+        now.entries
+            .iter()
+            .filter_map(|&(id, rx, tx)| {
+                let &(_, before_rx, before_tx) =
+                    before.entries.iter().find(|(known, _, _)| *known == id)?;
+                let drx = rx.checked_sub(before_rx)?;
+                let dtx = tx.checked_sub(before_tx)?;
+                Some((id, drx as f64 / seconds, dtx as f64 / seconds))
+            })
+            .collect(),
+    )
+}
+
+/// The received and sent byte deltas between two snapshots, summed over the entries present in both.
+/// A counter that went backwards adds nothing for that entry, so a reset never subtracts bytes.
+fn byte_deltas(before: &Snapshot, now: &Snapshot) -> (u64, u64) {
+    now.entries
+        .iter()
+        .fold((0u64, 0u64), |(rx_sum, tx_sum), &(id, rx, tx)| {
+            let Some(&(_, before_rx, before_tx)) =
+                before.entries.iter().find(|(known, _, _)| *known == id)
+            else {
+                return (rx_sum, tx_sum);
+            };
+            let drx = rx.saturating_sub(before_rx);
+            let dtx = tx.saturating_sub(before_tx);
+            (rx_sum.saturating_add(drx), tx_sum.saturating_add(dtx))
+        })
+}
+
+/// The volume a disk setting names: the system volume for an empty id, else the volume with that id.
+fn find_volume<'v>(volumes: &'v [VolumeInfo], id: &str) -> Option<&'v VolumeInfo> {
+    if id.is_empty() {
+        volumes.iter().find(|volume| volume.system)
+    } else {
+        volumes.iter().find(|volume| volume.id == id)
+    }
+}
+
+/// The volume id of a disk setting: the probe's id for that volume, or the setting's own id when the
+/// probe does not list it.
+fn resolve_volume_id(probe: &ProbeResult, setting_id: &str) -> String {
+    find_volume(&probe.volumes, setting_id)
+        .map_or_else(|| setting_id.to_owned(), |volume| volume.id.clone())
+}
+
+/// The read and write rates of a volume: the sum over all physical disks for the system volume,
+/// otherwise the rate of its own physical disk. `None` when the rate is not known.
+fn volume_rate(volume: &VolumeInfo, rates: &[(u64, f64, f64)]) -> Option<(f64, f64)> {
+    if volume.system {
+        if rates.is_empty() {
+            return None;
+        }
+        return Some(rates.iter().fold((0.0, 0.0), |(read, write), &(_, r, w)| {
+            (read + r, write + w)
+        }));
+    }
+    let disk = u64::from(volume.physical_disk?);
+    rates
+        .iter()
+        .find(|(id, _, _)| *id == disk)
+        .map(|&(_, read, write)| (read, write))
+}
+
+/// Occupied percentage of the volume `id`, or the reason it cannot be given.
+fn disk_occupancy(volumes: &[VolumeInfo], id: &str) -> Sampled<f32> {
+    let volume = find_volume(volumes, id).ok_or(Reason::DiskDisconnected)?;
+    if !volume.connected {
+        return Err(Reason::DiskDisconnected);
+    }
+    let free = volume.free_bytes.ok_or(Reason::DriverMissingField)?;
+    ratio_percent(volume.total_bytes.saturating_sub(free), volume.total_bytes)
+        .ok_or(Reason::DriverMissingField)
+}
+
+/// Video memory in use, as a percentage of the capacity, when both are reported.
+fn vram_percent(gpu: &GpuInfo) -> Option<f32> {
+    ratio_percent(gpu.vram_used_bytes?, gpu.vram_total_bytes?)
+}
+
+/// The largest finite value, if there is one.
+fn largest(values: impl Iterator<Item = f32>) -> Option<f32> {
+    values
+        .filter(|value| value.is_finite())
+        .fold(None, |best: Option<f32>, value| {
+            Some(best.map_or(value, |best| best.max(value)))
+        })
+}
+
+/// The GPU value of a slot: the hottest temperature (`gtp`), the highest video memory share
+/// (`vram`), the usage of the slot's GPU in per-GPU mode, or the usage of the busiest GPU.
+fn gpu_value(indicator: &str, gpu_slot: Option<u8>, gpus: &[GpuInfo]) -> Sampled<f32> {
+    if gpus.is_empty() {
+        return Err(Reason::NoHardware);
+    }
+    let value = match (indicator, gpu_slot) {
+        ("gtp", _) => largest(gpus.iter().filter_map(|gpu| gpu.temperature_c)),
+        ("vram", _) => largest(gpus.iter().filter_map(vram_percent)),
+        (_, Some(slot)) => {
+            let gpu = gpus
+                .iter()
+                .find(|gpu| gpu.slot == slot)
+                .ok_or(Reason::NoHardware)?;
+            gpu.usage_pct.filter(|value| value.is_finite())
+        }
+        (_, None) => largest(gpus.iter().filter_map(|gpu| gpu.usage_pct)),
+    };
+    value.ok_or(Reason::DriverMissingField)
+}
+
+/// What the stage gives a slot. `None` when the slot's source was not sampled this tick.
+fn slot_source(
+    slot: &LayoutSlot,
+    stage: &Stage<'_>,
+    input: &FrameInput<'_>,
+) -> Option<Sampled<f32>> {
+    match slot.module {
+        Module::Cpu => stage.cpu.map(|cpu| cpu.map(|values| values.usage)),
+        Module::Mem => stage.memory,
+        Module::Disk => {
+            let setting = disk_setting(input.settings, slot.disk_slot?)?;
+            let id = resolve_volume_id(input.probe, &setting.id);
+            match stage.disk? {
+                Err(reason) => Some(Err(reason)),
+                Ok(reading) => Some(disk_occupancy(&reading.volumes, &id)),
+            }
+        }
+        Module::Gpu => match stage.gpu? {
+            Err(reason) => Some(Err(reason)),
+            Ok(gpus) => Some(gpu_value(&slot.indicator, slot.gpu_slot, gpus)),
+        },
+        Module::Net => stage
+            .net
+            .map(|net| net.map(|(rx, tx)| if slot.indicator == "net.up" { tx } else { rx })),
+        Module::Tmp => stage.thermal,
+        Module::Bat => stage.battery,
+        Module::Weather => stage.weather,
+    }
+}
+
+/// Thresholds of an indicator from the user's settings, with the catalog's direction and the
+/// catalog defaults when the settings have no entry for it.
+fn thresholds_of(settings: &Settings, indicator: &str, def: &IndicatorDef) -> Thresholds {
+    match settings.indicators.iter().find(|item| item.id == indicator) {
+        Some(item) => Thresholds {
+            warn: item.warn,
+            crit: item.crit,
+            inverted: def.inverted,
+            alert_color: item.alert_color,
+        },
+        None => Thresholds::from_indicator(def),
+    }
+}
+
+/// Maps a raw value to 0 to 1 for the given unit: percentages by 100, temperatures from 20 to 100
+/// degrees, and byte rates by `max` (0 when `max` is 0). NaN gives 0.
+fn normalize(unit: Unit, value: f32, max: f32) -> f32 {
+    if !value.is_finite() {
+        return 0.0;
+    }
+    match unit {
+        Unit::Percent => (value / 100.0).clamp(0.0, 1.0),
+        Unit::Celsius => ((value - 20.0) / 80.0).clamp(0.0, 1.0),
+        _ if max > 0.0 => (value / max).clamp(0.0, 1.0),
+        _ => 0.0,
+    }
+}
+
+/// The five-sample column history of a slot, normalized and oldest first. A slot with fewer
+/// samples is padded with 0 at the start. Byte rates are normalized by the largest sample of the
+/// window.
+fn columns_of(unit: Unit, history: &VecDeque<f32>) -> [f32; COLUMN_COUNT] {
+    let mut columns = [0.0; COLUMN_COUNT];
+    let skip = history.len().saturating_sub(COLUMN_COUNT);
+    let window = history.iter().skip(skip);
+    let max = window
+        .clone()
+        .copied()
+        .filter(|value| value.is_finite())
+        .fold(0.0f32, f32::max);
+    let offset = COLUMN_COUNT - (history.len() - skip);
+    for (position, value) in window.enumerate() {
+        columns[offset + position] = normalize(unit, *value, max);
+    }
+    columns
+}
+
+/// Whether the text, state, unit letter or columns of two readings of one slot differ.
+fn differs(previous: &VtReading, current: &VtReading) -> bool {
+    previous.tray_text != current.tray_text
+        || previous.state != current.state
+        || previous.unit_letter != current.unit_letter
+        || previous
+            .columns
+            .iter()
+            .zip(&current.columns)
+            .any(|(a, b)| a.to_bits() != b.to_bits())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::catalog::{Module, State};
+    use crate::settings::{DiskSetting, GpuTrayMode, IndicatorSetting, WeatherPlace};
+    use vitalis_sensors::fake::FakeSampler;
+    use vitalis_sensors::{
+        BatteryReading, ConnectionKind, CpuReading, DiskReading, GpuInfo, GpuKind, GpuReading,
+        InterfaceCounters, MemoryReading, NetworkReading, Sampler, SourceSet, ThermalReading,
+        VolumeInfo,
+    };
+
+    fn gpu(slot: u8, usage: Option<f32>, temperature: Option<f32>) -> GpuInfo {
+        GpuInfo {
+            slot,
+            name: format!("GPU {slot}"),
+            kind: GpuKind::Discrete,
+            usage_pct: usage,
+            vram_used_bytes: Some(2),
+            vram_total_bytes: Some(8),
+            temperature_c: temperature,
+            clock_mhz: None,
+            power_w: None,
+            fan_rpm: None,
+        }
+    }
+
+    fn probe_with_gpus(gpus: Vec<GpuInfo>) -> ProbeResult {
+        ProbeResult {
+            gpus,
+            ..ProbeResult::default()
+        }
+    }
+
+    fn volume(
+        id: &str,
+        system: bool,
+        connected: bool,
+        total: u64,
+        free: Option<u64>,
+    ) -> VolumeInfo {
+        VolumeInfo {
+            id: id.to_owned(),
+            mount: "D:\\".to_owned(),
+            name: "Data".to_owned(),
+            system,
+            connected,
+            total_bytes: total,
+            free_bytes: free,
+            physical_disk: Some(0),
+        }
+    }
+
+    fn labels(layout: &Layout) -> Vec<String> {
+        layout.slots.iter().map(|s| s.label.clone()).collect()
+    }
+
+    fn of_module(layout: &Layout, module: Module) -> Vec<&LayoutSlot> {
+        layout.slots.iter().filter(|s| s.module == module).collect()
+    }
+
+    /// The slot number of the layout slot with indicator id `indicator`.
+    fn index_of(layout: &Layout, indicator: &str) -> usize {
+        layout
+            .slots
+            .iter()
+            .position(|slot| slot.indicator == indicator)
+            .expect("indicator in the layout")
+    }
+
+    /// Text of a NUL-terminated fixed buffer.
+    fn text(bytes: &[u8]) -> String {
+        let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+        String::from_utf8_lossy(&bytes[..end]).into_owned()
+    }
+
+    #[test]
+    fn default_layout_shows_the_visible_indicators_in_catalog_order() {
+        let layout = Layout::build(&Settings::default(), &ProbeResult::default(), true, 3);
+        assert_eq!(layout.revision, 3);
+        let ids: Vec<&str> = layout.slots.iter().map(|s| s.indicator.as_str()).collect();
+        assert_eq!(
+            ids,
+            ["cpu", "gpu", "mem", "disk:0", "net.down", "net.up", "bat"]
+        );
+        assert_eq!(
+            labels(&layout),
+            ["CPU", "GPU", "MEM", "SSD", "↓", "↑", "BAT"]
+        );
+        let styles: Vec<&str> = layout.slots.iter().map(|s| s.style.as_str()).collect();
+        assert_eq!(
+            styles,
+            ["number", "number", "number", "bar", "number", "number", "number"]
+        );
+        let numbers: Vec<u16> = layout.slots.iter().map(|s| s.slot).collect();
+        assert_eq!(numbers, [0, 1, 2, 3, 4, 5, 6]);
+        assert!(layout.slots.iter().all(|s| s.gpu_slot.is_none()));
+        assert_eq!(layout.slots[3].disk_slot, Some(0));
+        assert!(layout.slots.iter().all(|s| s.alert_color));
+    }
+
+    #[test]
+    fn battery_and_unavailable_modules_are_left_out() {
+        let probe = ProbeResult {
+            battery: Err(Reason::NoHardware),
+            memory: Err(Reason::UnsupportedOs),
+            ..ProbeResult::default()
+        };
+        let layout = Layout::build(&Settings::default(), &probe, true, 1);
+        assert!(!layout.slots.iter().any(|s| s.indicator == "bat"));
+        assert!(!layout.slots.iter().any(|s| s.indicator == "mem"));
+        assert_eq!(labels(&layout), ["CPU", "GPU", "SSD", "↓", "↑"]);
+    }
+
+    #[test]
+    fn macos_layout_takes_the_macos_styles() {
+        let layout = Layout::build(&Settings::default(), &ProbeResult::default(), false, 1);
+        let styles: Vec<&str> = layout.slots.iter().map(|s| s.style.as_str()).collect();
+        assert_eq!(
+            styles,
+            [
+                "chart",
+                "chart",
+                "bars",
+                "read_write",
+                "chart",
+                "chart",
+                "ring"
+            ]
+        );
+    }
+
+    #[test]
+    fn per_gpu_layout_has_one_slot_per_gpu_with_its_gpu_slot() {
+        let settings = Settings {
+            gpu_tray_mode: GpuTrayMode::PerGpu,
+            ..Settings::default()
+        };
+        let probe = probe_with_gpus(vec![gpu(1, Some(80.0), None), gpu(0, Some(30.0), None)]);
+        let layout = Layout::build(&settings, &probe, true, 1);
+        let gpu_slots = of_module(&layout, Module::Gpu);
+        let gpu_labels: Vec<&str> = gpu_slots.iter().map(|s| s.label.as_str()).collect();
+        assert_eq!(gpu_labels, ["GPU0", "GPU1"]);
+        let gpu_numbers: Vec<Option<u8>> = gpu_slots.iter().map(|s| s.gpu_slot).collect();
+        assert_eq!(gpu_numbers, [Some(0), Some(1)]);
+        assert!(gpu_slots.iter().all(|s| s.indicator == "gpu"));
+    }
+
+    #[test]
+    fn busiest_layout_has_a_single_gpu_slot() {
+        let probe = probe_with_gpus(vec![gpu(0, Some(30.0), None), gpu(1, Some(80.0), None)]);
+        let layout = Layout::build(&Settings::default(), &probe, true, 1);
+        let gpu_slots = of_module(&layout, Module::Gpu);
+        assert_eq!(gpu_slots.len(), 1);
+        assert_eq!(gpu_slots[0].label, "GPU");
+        assert_eq!(gpu_slots[0].gpu_slot, None);
+    }
+
+    #[test]
+    fn gtp_and_vram_are_single_slots_in_per_gpu_mode() {
+        let mut settings = Settings {
+            gpu_tray_mode: GpuTrayMode::PerGpu,
+            ..Settings::default()
+        };
+        for item in settings.indicators.iter_mut() {
+            if item.id == "gtp" || item.id == "vram" {
+                item.visible = true;
+            }
+        }
+        let probe = probe_with_gpus(vec![gpu(0, Some(30.0), None), gpu(1, Some(80.0), None)]);
+        let layout = Layout::build(&settings, &probe, true, 1);
+        assert_eq!(
+            labels(&layout),
+            ["CPU", "GPU0", "GPU1", "GTP", "VRAM", "MEM", "SSD", "↓", "↑", "BAT"]
+        );
+    }
+
+    #[test]
+    fn disk_slots_take_their_labels_from_settings() {
+        let mut settings = Settings::default();
+        settings.disks.push(DiskSetting {
+            slot: 1,
+            id: "vol-d".to_owned(),
+            label: "D:".to_owned(),
+            ..DiskSetting::default()
+        });
+        settings.indicators.push(IndicatorSetting {
+            id: "disk:1".to_owned(),
+            visible: true,
+            ..IndicatorSetting::default()
+        });
+        let layout = Layout::build(&settings, &ProbeResult::default(), true, 1);
+        let disks = of_module(&layout, Module::Disk);
+        let disk_labels: Vec<&str> = disks.iter().map(|s| s.label.as_str()).collect();
+        assert_eq!(disk_labels, ["SSD", "D:"]);
+        let disk_numbers: Vec<Option<u8>> = disks.iter().map(|s| s.disk_slot).collect();
+        assert_eq!(disk_numbers, [Some(0), Some(1)]);
+    }
+
+    #[test]
+    fn weather_slot_only_when_enabled_with_a_place() {
+        let mut settings = Settings::default();
+        for item in settings.indicators.iter_mut() {
+            if item.id == "weather" {
+                item.visible = true;
+            }
+        }
+        let probe = ProbeResult::default();
+        let layout = Layout::build(&settings, &probe, true, 1);
+        assert!(!layout.slots.iter().any(|s| s.indicator == "weather"));
+
+        settings.weather.enabled = true;
+        settings.weather.place = Some(WeatherPlace {
+            name: "Lisboa".to_owned(),
+            ..WeatherPlace::default()
+        });
+        let layout = Layout::build(&settings, &probe, true, 1);
+        assert_eq!(labels(&layout).last().map(String::as_str), Some("EXT"));
+    }
+
+    #[test]
+    fn layout_json_has_the_contract_shape() {
+        let layout = Layout {
+            revision: 7,
+            slots: vec![
+                LayoutSlot {
+                    slot: 0,
+                    indicator: "cpu".to_owned(),
+                    label: "CPU".to_owned(),
+                    style: "number".to_owned(),
+                    module: Module::Cpu,
+                    gpu_slot: None,
+                    alert_color: true,
+                    disk_slot: None,
+                },
+                LayoutSlot {
+                    slot: 1,
+                    indicator: "gpu".to_owned(),
+                    label: "GPU1".to_owned(),
+                    style: "number".to_owned(),
+                    module: Module::Gpu,
+                    gpu_slot: Some(1),
+                    alert_color: true,
+                    disk_slot: None,
+                },
+            ],
+        };
+        assert_eq!(
+            layout.to_json(),
+            r#"{"layout_revision":7,"slots":[{"slot":0,"indicator":"cpu","label":"CPU","style":"number","module":"cpu","alert_color":true},{"slot":1,"indicator":"gpu","label":"GPU1","style":"number","module":"gpu","gpu_slot":1,"alert_color":true}]}"#
+        );
+    }
+
+    fn slot(indicator: &str, module: Module, label: &str) -> LayoutSlot {
+        LayoutSlot {
+            slot: 0,
+            indicator: indicator.to_owned(),
+            label: label.to_owned(),
+            style: "number".to_owned(),
+            module,
+            gpu_slot: None,
+            alert_color: true,
+            disk_slot: None,
+        }
+    }
+
+    fn layout_of(slots: Vec<LayoutSlot>) -> Layout {
+        Layout { revision: 1, slots }
+    }
+
+    /// One tick with the given settings and probe; returns the readings.
+    fn run_in(
+        engine: &mut FrameEngine,
+        settings: &Settings,
+        probe: &ProbeResult,
+        layout: &Layout,
+        sample: &Sample,
+        mono_ms: u64,
+    ) -> Vec<VtReading> {
+        let locale = Locale::default();
+        let input = FrameInput {
+            settings,
+            layout,
+            sample,
+            probe,
+            mono_ms,
+            locale: &locale,
+            flags: 0,
+            weather: None,
+        };
+        engine.compute(&input);
+        engine.readings().to_vec()
+    }
+
+    /// One tick with the default settings and an empty probe.
+    fn run(
+        engine: &mut FrameEngine,
+        layout: &Layout,
+        sample: &Sample,
+        mono_ms: u64,
+    ) -> Vec<VtReading> {
+        run_in(
+            engine,
+            &Settings::default(),
+            &ProbeResult::default(),
+            layout,
+            sample,
+            mono_ms,
+        )
+    }
+
+    fn series_value(engine: &FrameEngine, key: &str) -> Option<f32> {
+        engine
+            .series_values()
+            .iter()
+            .find(|(name, _)| name == key)
+            .map(|(_, value)| *value)
+    }
+
+    fn assert_close(actual: f32, expected: f32) {
+        assert!(
+            (actual - expected).abs() < 1e-3,
+            "{actual} is not {expected}"
+        );
+    }
+
+    fn cpu_sample(idle: u64, kernel: u64, user: u64) -> Sample {
+        Sample {
+            cpu: Some(Ok(CpuReading {
+                idle_ticks: idle,
+                kernel_ticks: kernel,
+                user_ticks: user,
+                cores: Vec::new(),
+                frequency_mhz: None,
+                max_frequency_mhz: None,
+            })),
+            ..Sample::default()
+        }
+    }
+
+    fn mem_sample(used: u64, total: u64) -> Sample {
+        Sample {
+            memory: Some(Ok(MemoryReading {
+                total_bytes: total,
+                used_bytes: used,
+                available_bytes: total - used,
+                cached_bytes: 0,
+                commit_used_bytes: 0,
+                commit_limit_bytes: 0,
+                swap_used_bytes: 0,
+                swap_total_bytes: 0,
+            })),
+            ..Sample::default()
+        }
+    }
+
+    /// A network sample from `(interface id, received bytes)` pairs; sent bytes stay at 0.
+    fn net_sample(interfaces: &[(u64, u64)]) -> Sample {
+        Sample {
+            network: Some(Ok(NetworkReading {
+                interfaces: interfaces
+                    .iter()
+                    .map(|&(id, rx_bytes)| InterfaceCounters {
+                        id,
+                        rx_bytes,
+                        tx_bytes: 0,
+                    })
+                    .collect(),
+                connection: ConnectionKind::Ethernet,
+                connected: true,
+                interface_changed: false,
+            })),
+            ..Sample::default()
+        }
+    }
+
+    fn thermal_sample(hottest_c: f32) -> Sample {
+        Sample {
+            thermal: Some(Ok(ThermalReading {
+                hottest_c,
+                zones: vec![hottest_c],
+            })),
+            ..Sample::default()
+        }
+    }
+
+    fn battery_sample(percent: f32) -> Sample {
+        Sample {
+            battery: Some(Ok(BatteryReading {
+                percent,
+                charging: false,
+                on_ac: false,
+                seconds_remaining: None,
+            })),
+            ..Sample::default()
+        }
+    }
+
+    #[test]
+    fn vt_reading_is_64_bytes_with_the_header_offsets() {
+        assert_eq!(std::mem::size_of::<VtReading>(), 64);
+        assert_eq!(std::mem::offset_of!(VtReading, value), 8);
+        assert_eq!(std::mem::offset_of!(VtReading, level), 12);
+        assert_eq!(std::mem::offset_of!(VtReading, columns), 16);
+        assert_eq!(std::mem::offset_of!(VtReading, tray_text), 36);
+        assert_eq!(std::mem::offset_of!(VtReading, long_text), 44);
+    }
+
+    #[test]
+    fn frame_flag_constants_match_the_header() {
+        assert_eq!(VT_FRAME_WEATHER_DUE, 1);
+        assert_eq!(VT_FRAME_CAPABILITIES_CHANGED, 2);
+        assert_eq!(VT_FRAME_STATE_DIRTY, 4);
+    }
+
+    #[test]
+    fn cpu_usage_user_and_system_come_from_counter_deltas() {
+        let layout = layout_of(vec![slot("cpu", Module::Cpu, "CPU")]);
+        let mut engine = FrameEngine::new();
+        let first = run(&mut engine, &layout, &cpu_sample(1000, 2000, 1000), 0);
+        assert_close(first[0].value, 0.0);
+        assert_eq!(first[0].state, 0);
+
+        // Deltas: kernel+user 200, idle 50, kernel 100, user 100.
+        let second = run(&mut engine, &layout, &cpu_sample(1050, 2100, 1100), 1000);
+        assert_close(second[0].value, 75.0);
+        assert_close(series_value(&engine, "cpu.user").unwrap(), 50.0);
+        assert_close(series_value(&engine, "cpu.system").unwrap(), 25.0);
+    }
+
+    #[test]
+    fn counter_decreases_keep_the_previous_value_and_never_go_negative() {
+        let layout = layout_of(vec![slot("cpu", Module::Cpu, "CPU")]);
+        let mut engine = FrameEngine::new();
+        let ticks: [(u64, u64, u64); 6] = [
+            (1000, 2000, 1000),
+            (1050, 2100, 1100),
+            // Every counter decreased: a reset.
+            (10, 50, 5),
+            (20, 70, 15),
+            // Kernel plus user overflows: an absurd delta.
+            (u64::MAX - 10, u64::MAX - 10, u64::MAX - 10),
+            // A wrap from near u64::MAX back to small values.
+            (4, 4, 4),
+        ];
+        let values: Vec<f32> = ticks
+            .iter()
+            .enumerate()
+            .map(|(tick, &(idle, kernel, user))| {
+                run(
+                    &mut engine,
+                    &layout,
+                    &cpu_sample(idle, kernel, user),
+                    tick as u64 * 1000,
+                )[0]
+                .value
+            })
+            .collect();
+        assert_close(values[0], 0.0);
+        assert_close(values[1], 75.0);
+        assert_close(values[2], 75.0);
+        assert_close(values[3], 200.0 / 3.0);
+        assert_close(values[4], 200.0 / 3.0);
+        assert_close(values[5], 200.0 / 3.0);
+        assert!(values.iter().all(|v| (0.0..=100.0).contains(v)));
+    }
+
+    #[test]
+    fn reset_counters_makes_the_first_tick_show_the_previous_value() {
+        let layout = layout_of(vec![slot("cpu", Module::Cpu, "CPU")]);
+        let mut engine = FrameEngine::new();
+        run(&mut engine, &layout, &cpu_sample(1000, 2000, 1000), 0);
+        let before = run(&mut engine, &layout, &cpu_sample(1050, 2100, 1100), 1000);
+        assert_close(before[0].value, 75.0);
+
+        engine.reset_counters();
+        // Counters advanced while paused: no rate is computed, the previous value stays.
+        let resumed = run(&mut engine, &layout, &cpu_sample(1100, 2200, 1200), 60_000);
+        assert_close(resumed[0].value, 75.0);
+
+        // The next tick is measured from the resumed counters: busy 100 of 150.
+        let next = run(&mut engine, &layout, &cpu_sample(1150, 2300, 1250), 61_000);
+        assert_close(next[0].value, 200.0 / 3.0);
+    }
+
+    #[test]
+    fn network_rate_is_the_counter_delta_over_the_elapsed_time() {
+        let mut fake = FakeSampler::new();
+        fake.script_network_counters(7, &[(0, 0), (1_048_576, 0)]);
+        let layout = layout_of(vec![
+            slot("net.down", Module::Net, "↓"),
+            slot("net.up", Module::Net, "↑"),
+        ]);
+        let mut engine = FrameEngine::new();
+        run(&mut engine, &layout, &fake.sample(SourceSet::NETWORK, 0), 0);
+        let readings = run(
+            &mut engine,
+            &layout,
+            &fake.sample(SourceSet::NETWORK, 1000),
+            1000,
+        );
+        assert_close(readings[0].value, 1_048_576.0);
+        assert_eq!(text(&readings[0].long_text), "1 MiB/s");
+        assert_eq!(text(&readings[0].tray_text), "1");
+        assert_eq!(readings[0].unit_letter, b'M');
+        assert_eq!(readings[0].unit, Unit::BytesPerS.code());
+        assert_eq!(readings[0].state, State::NoThresholds.code());
+        assert_close(series_value(&engine, "net.rx").unwrap(), 1_048_576.0);
+    }
+
+    #[test]
+    fn network_rate_ignores_interfaces_whose_counter_decreased() {
+        let layout = layout_of(vec![slot("net.down", Module::Net, "↓")]);
+        let mut engine = FrameEngine::new();
+        run(
+            &mut engine,
+            &layout,
+            &net_sample(&[(1, 1000), (2, 5000)]),
+            0,
+        );
+        // Interface 1 went backwards and is ignored; interface 2 gained 500 bytes in 1 s.
+        let readings = run(
+            &mut engine,
+            &layout,
+            &net_sample(&[(1, 500), (2, 5500)]),
+            1000,
+        );
+        assert_close(readings[0].value, 500.0);
+        assert_eq!(text(&readings[0].long_text), "500 B/s");
+    }
+
+    #[test]
+    fn changed_is_zero_for_identical_values_once_the_window_is_full() {
+        let layout = layout_of(vec![slot("mem", Module::Mem, "MEM")]);
+        let mut engine = FrameEngine::new();
+        let mut flags = Vec::new();
+        for tick in 0..6u64 {
+            let readings = run(&mut engine, &layout, &mem_sample(50, 100), tick * 1000);
+            flags.push(readings[0].changed);
+        }
+        assert_eq!(flags[0], 1, "the first frame always reports a change");
+        assert_eq!(flags[5], 0, "five identical samples fill the columns");
+
+        let changed = run(&mut engine, &layout, &mem_sample(51, 100), 6000);
+        assert_eq!(changed[0].changed, 1);
+    }
+
+    #[test]
+    fn a_new_layout_reports_every_slot_as_changed() {
+        let slots = vec![slot("mem", Module::Mem, "MEM")];
+        let mut engine = FrameEngine::new();
+        let first = layout_of(slots.clone());
+        for tick in 0..6u64 {
+            run(&mut engine, &first, &mem_sample(50, 100), tick * 1000);
+        }
+        let second = Layout { revision: 2, slots };
+        let readings = run(&mut engine, &second, &mem_sample(50, 100), 6000);
+        assert_eq!(readings[0].changed, 1);
+    }
+
+    #[test]
+    fn five_sample_columns_are_normalized_and_oldest_first() {
+        let layout = layout_of(vec![slot("mem", Module::Mem, "MEM")]);
+        let mut engine = FrameEngine::new();
+        let mut readings = Vec::new();
+        for (tick, used) in [10u64, 20, 30, 40, 50, 60].into_iter().enumerate() {
+            readings = run(
+                &mut engine,
+                &layout,
+                &mem_sample(used, 100),
+                tick as u64 * 1000,
+            );
+        }
+        for (actual, expected) in readings[0].columns.iter().zip([0.2, 0.3, 0.4, 0.5, 0.6]) {
+            assert_close(*actual, expected);
+        }
+        assert_close(readings[0].level, 0.6);
+    }
+
+    #[test]
+    fn temperature_level_and_columns_use_the_20_to_100_scale() {
+        let layout = layout_of(vec![slot("tmp", Module::Tmp, "TMP")]);
+        let mut engine = FrameEngine::new();
+        let readings = run(&mut engine, &layout, &thermal_sample(60.0), 0);
+        assert_eq!(readings[0].unit, Unit::Celsius.code());
+        assert_eq!(text(&readings[0].tray_text), "60");
+        assert_eq!(text(&readings[0].long_text), "60°");
+        assert_close(readings[0].level, 0.5);
+        assert_close(readings[0].columns[4], 0.5);
+        let cold = run(&mut engine, &layout, &thermal_sample(20.0), 1000);
+        assert_close(cold[0].level, 0.0);
+    }
+
+    #[test]
+    fn rate_columns_are_normalized_by_the_window_maximum() {
+        let layout = layout_of(vec![slot("net.down", Module::Net, "↓")]);
+        let mut engine = FrameEngine::new();
+        run(&mut engine, &layout, &net_sample(&[(1, 0)]), 0);
+        run(&mut engine, &layout, &net_sample(&[(1, 1024)]), 1000);
+        // Rates 0, 1024 and 2048 bytes/s: the window maximum is 2048.
+        let readings = run(&mut engine, &layout, &net_sample(&[(1, 3072)]), 2000);
+        let expected = [0.0, 0.0, 0.0, 0.5, 1.0];
+        for (actual, want) in readings[0].columns.iter().zip(expected) {
+            assert_close(*actual, want);
+        }
+    }
+
+    #[test]
+    fn gpu_busiest_and_per_gpu_readings_map_to_their_gpu() {
+        let sample = Sample {
+            gpu: Some(Ok(GpuReading {
+                gpus: vec![
+                    gpu(0, Some(30.0), Some(60.0)),
+                    gpu(1, Some(80.0), Some(70.0)),
+                ],
+            })),
+            ..Sample::default()
+        };
+        let mut engine = FrameEngine::new();
+
+        let busiest = layout_of(vec![slot("gpu", Module::Gpu, "GPU")]);
+        assert_close(run(&mut engine, &busiest, &sample, 0)[0].value, 80.0);
+
+        let per_gpu = Layout {
+            revision: 2,
+            slots: vec![
+                LayoutSlot {
+                    gpu_slot: Some(0),
+                    ..slot("gpu", Module::Gpu, "GPU0")
+                },
+                LayoutSlot {
+                    gpu_slot: Some(1),
+                    ..slot("gpu", Module::Gpu, "GPU1")
+                },
+            ],
+        };
+        let readings = run(&mut engine, &per_gpu, &sample, 1000);
+        assert_close(readings[0].value, 30.0);
+        assert_close(readings[1].value, 80.0);
+        assert_close(series_value(&engine, "gpu.0.usage").unwrap(), 30.0);
+        assert_close(series_value(&engine, "gpu.1.temp").unwrap(), 70.0);
+
+        // The hottest GPU gives GTP; both GPUs use 2 of 8 GiB, so VRAM is 25 %.
+        let gtp = layout_of(vec![slot("gtp", Module::Gpu, "GTP")]);
+        assert_close(run(&mut engine, &gtp, &sample, 2000)[0].value, 70.0);
+        let vram = layout_of(vec![slot("vram", Module::Gpu, "VRAM")]);
+        assert_close(run(&mut engine, &vram, &sample, 3000)[0].value, 25.0);
+    }
+
+    #[test]
+    fn gtp_without_any_temperature_reports_driver_missing_field() {
+        let sample = Sample {
+            gpu: Some(Ok(GpuReading {
+                gpus: vec![gpu(0, Some(30.0), None)],
+            })),
+            ..Sample::default()
+        };
+        let gtp = layout_of(vec![slot("gtp", Module::Gpu, "GTP")]);
+        let readings = run(&mut FrameEngine::new(), &gtp, &sample, 0);
+        assert_eq!(readings[0].state, State::Unavailable.code());
+        assert_eq!(readings[0].reason, Reason::DriverMissingField.code());
+    }
+
+    #[test]
+    fn disk_slots_map_the_empty_id_to_the_system_volume_and_others_by_id() {
+        let mut settings = Settings::default();
+        settings.disks.push(DiskSetting {
+            slot: 1,
+            id: "vol-d".to_owned(),
+            label: "D:".to_owned(),
+            ..DiskSetting::default()
+        });
+        settings.indicators.push(IndicatorSetting {
+            id: "disk:1".to_owned(),
+            visible: true,
+            ..IndicatorSetting::default()
+        });
+        let volumes = vec![
+            volume("vol-c", true, true, 1000, Some(400)),
+            volume("vol-d", false, true, 2000, Some(500)),
+        ];
+        let probe = ProbeResult {
+            volumes: volumes.clone(),
+            ..ProbeResult::default()
+        };
+        let sample = Sample {
+            disk: Some(Ok(DiskReading {
+                volumes,
+                io: Vec::new(),
+            })),
+            ..Sample::default()
+        };
+        let layout = Layout::build(&settings, &probe, true, 1);
+        let mut engine = FrameEngine::new();
+        let readings = run_in(&mut engine, &settings, &probe, &layout, &sample, 0);
+        let disk0 = index_of(&layout, "disk:0");
+        let disk1 = index_of(&layout, "disk:1");
+        assert_close(readings[disk0].value, 60.0);
+        assert_close(readings[disk1].value, 75.0);
+        assert_eq!(usize::from(readings[disk1].slot), disk1);
+        assert_close(series_value(&engine, "disk.vol-c.used").unwrap(), 60.0);
+        assert_close(series_value(&engine, "disk.vol-d.used").unwrap(), 75.0);
+    }
+
+    #[test]
+    fn a_disconnected_or_missing_volume_is_unavailable_with_disk_disconnected() {
+        let mut settings = Settings::default();
+        settings.disks.push(DiskSetting {
+            slot: 1,
+            id: "vol-d".to_owned(),
+            label: "D:".to_owned(),
+            ..DiskSetting::default()
+        });
+        settings.indicators.push(IndicatorSetting {
+            id: "disk:1".to_owned(),
+            visible: true,
+            ..IndicatorSetting::default()
+        });
+        let probe = ProbeResult {
+            volumes: vec![volume("vol-c", true, true, 1000, Some(400))],
+            ..ProbeResult::default()
+        };
+        let layout = Layout::build(&settings, &probe, true, 1);
+        let disconnected = Sample {
+            disk: Some(Ok(DiskReading {
+                volumes: vec![
+                    volume("vol-c", true, true, 1000, Some(400)),
+                    volume("vol-d", false, false, 2000, None),
+                ],
+                io: Vec::new(),
+            })),
+            ..Sample::default()
+        };
+        let missing = Sample {
+            disk: Some(Ok(DiskReading {
+                volumes: vec![volume("vol-c", true, true, 1000, Some(400))],
+                io: Vec::new(),
+            })),
+            ..Sample::default()
+        };
+        for sample in [disconnected, missing] {
+            let mut engine = FrameEngine::new();
+            let readings = run_in(&mut engine, &settings, &probe, &layout, &sample, 0);
+            let disk1 = &readings[index_of(&layout, "disk:1")];
+            assert_eq!(disk1.state, State::Unavailable.code());
+            assert_eq!(disk1.reason, Reason::DiskDisconnected.code());
+            assert!(disk1.value.is_nan());
+            assert_eq!(text(&disk1.tray_text), "\u{2014}");
+        }
+    }
+
+    #[test]
+    fn system_disk_series_sums_the_physical_disk_rates() {
+        let settings = Settings::default();
+        let volumes = vec![volume("vol-c", true, true, 1000, Some(400))];
+        let probe = ProbeResult {
+            volumes: volumes.clone(),
+            ..ProbeResult::default()
+        };
+        let layout = Layout::build(&settings, &probe, true, 1);
+        let disk = |read: u64| Sample {
+            disk: Some(Ok(DiskReading {
+                volumes: volumes.clone(),
+                io: vec![
+                    vitalis_sensors::DiskIoCounters {
+                        physical_disk: 0,
+                        read_bytes: read,
+                        write_bytes: 0,
+                    },
+                    vitalis_sensors::DiskIoCounters {
+                        physical_disk: 1,
+                        read_bytes: 0,
+                        write_bytes: 0,
+                    },
+                ],
+            })),
+            ..Sample::default()
+        };
+        let mut engine = FrameEngine::new();
+        run_in(&mut engine, &settings, &probe, &layout, &disk(1000), 0);
+        run_in(&mut engine, &settings, &probe, &layout, &disk(3000), 1000);
+        assert_close(series_value(&engine, "disk.vol-c.read").unwrap(), 2000.0);
+    }
+
+    #[test]
+    fn frame_flags_are_passed_through_from_the_input() {
+        let settings = Settings::default();
+        let probe = ProbeResult::default();
+        let locale = Locale::default();
+        let layout = layout_of(vec![slot("cpu", Module::Cpu, "CPU")]);
+        let sample = Sample::default();
+        let input = FrameInput {
+            settings: &settings,
+            layout: &layout,
+            sample: &sample,
+            probe: &probe,
+            mono_ms: 0,
+            locale: &locale,
+            flags: VT_FRAME_WEATHER_DUE | VT_FRAME_STATE_DIRTY,
+            weather: None,
+        };
+        let mut engine = FrameEngine::new();
+        let frame = engine.compute(&input);
+        assert_eq!(frame.flags, VT_FRAME_WEATHER_DUE | VT_FRAME_STATE_DIRTY);
+        assert_eq!(frame.count, 1);
+        assert_eq!(frame.layout_revision, 1);
+    }
+
+    #[test]
+    fn inverted_battery_reports_its_state_even_with_alert_color_off() {
+        let mut settings = Settings::default();
+        for item in settings.indicators.iter_mut() {
+            if item.id == "bat" {
+                item.alert_color = false;
+            }
+        }
+        let probe = ProbeResult::default();
+        let layout = layout_of(vec![slot("bat", Module::Bat, "BAT")]);
+        let mut engine = FrameEngine::new();
+        let normal = run_in(
+            &mut engine,
+            &settings,
+            &probe,
+            &layout,
+            &battery_sample(25.0),
+            0,
+        );
+        assert_eq!(normal[0].state, State::Normal.code());
+        let warning = run_in(
+            &mut engine,
+            &settings,
+            &probe,
+            &layout,
+            &battery_sample(20.0),
+            1000,
+        );
+        assert_eq!(warning[0].state, State::Warning.code());
+        let critical = run_in(
+            &mut engine,
+            &settings,
+            &probe,
+            &layout,
+            &battery_sample(10.0),
+            2000,
+        );
+        assert_eq!(critical[0].state, State::Critical.code());
+        assert_close(critical[0].level, 0.1);
+    }
+
+    #[test]
+    fn an_unavailable_source_gives_its_reason_and_dash_texts() {
+        let layout = layout_of(vec![
+            slot("cpu", Module::Cpu, "CPU"),
+            slot("gpu", Module::Gpu, "GPU"),
+        ]);
+        let sample = Sample {
+            cpu: Some(Err(Reason::NoSensor)),
+            gpu: Some(Err(Reason::NoHardware)),
+            ..Sample::default()
+        };
+        let readings = run(&mut FrameEngine::new(), &layout, &sample, 0);
+        assert_eq!(readings[0].state, State::Unavailable.code());
+        assert_eq!(readings[0].reason, Reason::NoSensor.code());
+        assert!(readings[0].value.is_nan());
+        assert_eq!(text(&readings[0].tray_text), "\u{2014}");
+        assert_eq!(text(&readings[0].long_text), "\u{2014}");
+        assert_eq!(readings[1].reason, Reason::NoHardware.code());
+    }
+
+    #[test]
+    fn a_source_not_sampled_this_tick_keeps_the_previous_reading() {
+        let layout = layout_of(vec![
+            slot("mem", Module::Mem, "MEM"),
+            slot("cpu", Module::Cpu, "CPU"),
+        ]);
+        let both = Sample {
+            cpu: cpu_sample(1000, 2000, 1000).cpu,
+            ..mem_sample(50, 100)
+        };
+        let mut engine = FrameEngine::new();
+        let first = run(&mut engine, &layout, &both, 0);
+        let second = run(&mut engine, &layout, &Sample::default(), 1000);
+        for (now, before) in second.iter().zip(&first) {
+            assert_eq!(now.changed, 0);
+            assert_eq!(now.value.to_bits(), before.value.to_bits());
+            assert_eq!(now.tray_text, before.tray_text);
+        }
+    }
+
+    #[test]
+    fn series_values_come_only_from_sources_sampled_this_tick() {
+        let layout = layout_of(vec![slot("mem", Module::Mem, "MEM")]);
+        let mut engine = FrameEngine::new();
+        let sample = Sample {
+            memory: Some(Ok(MemoryReading {
+                total_bytes: 100,
+                used_bytes: 50,
+                available_bytes: 50,
+                cached_bytes: 20,
+                commit_used_bytes: 30,
+                commit_limit_bytes: 60,
+                swap_used_bytes: 0,
+                swap_total_bytes: 0,
+            })),
+            ..Sample::default()
+        };
+        run(&mut engine, &layout, &sample, 0);
+        assert_close(series_value(&engine, "mem.used").unwrap(), 50.0);
+        assert_close(series_value(&engine, "mem.cached").unwrap(), 20.0);
+        assert_close(series_value(&engine, "mem.commit").unwrap(), 50.0);
+        assert!(series_value(&engine, "cpu.user").is_none());
+        assert!(series_value(&engine, "net.rx").is_none());
+
+        run(&mut engine, &layout, &Sample::default(), 1000);
+        assert!(engine.series_values().is_empty());
+    }
+
+    #[test]
+    fn weather_reading_maps_temperature_and_reasons() {
+        let settings = Settings::default();
+        let probe = ProbeResult::default();
+        let locale = Locale::default();
+        let layout = layout_of(vec![slot("weather", Module::Weather, "EXT")]);
+        let sample = Sample::default();
+        let mut engine = FrameEngine::new();
+        let mut tick = |weather: Option<WeatherReading>| {
+            let input = FrameInput {
+                settings: &settings,
+                layout: &layout,
+                sample: &sample,
+                probe: &probe,
+                mono_ms: 0,
+                locale: &locale,
+                flags: 0,
+                weather,
+            };
+            engine.compute(&input);
+            engine.readings().to_vec()
+        };
+
+        let online = tick(Some(WeatherReading {
+            temperature_c: Some(23.1),
+            reason: None,
+        }));
+        assert_eq!(online[0].state, State::NoThresholds.code());
+        assert_eq!(online[0].unit, Unit::Celsius.code());
+        assert_eq!(text(&online[0].tray_text), "23");
+        assert_eq!(text(&online[0].long_text), "23°");
+
+        let offline = tick(Some(WeatherReading {
+            temperature_c: None,
+            reason: Some(Reason::Offline),
+        }));
+        assert_eq!(offline[0].state, State::Unavailable.code());
+        assert_eq!(offline[0].reason, Reason::Offline.code());
+        assert!(offline[0].value.is_nan());
+    }
+
+    #[test]
+    fn frame_readings_pointer_points_at_the_readings() {
+        let layout = layout_of(vec![
+            slot("cpu", Module::Cpu, "CPU"),
+            slot("mem", Module::Mem, "MEM"),
+        ]);
+        let settings = Settings::default();
+        let probe = ProbeResult::default();
+        let locale = Locale::default();
+        let sample = mem_sample(50, 100);
+        let input = FrameInput {
+            settings: &settings,
+            layout: &layout,
+            sample: &sample,
+            probe: &probe,
+            mono_ms: 0,
+            locale: &locale,
+            flags: 0,
+            weather: None,
+        };
+        let mut engine = FrameEngine::new();
+        let frame = engine.compute(&input);
+        let (revision, count, layout_revision, pointer) = (
+            frame.revision,
+            frame.count,
+            frame.layout_revision,
+            frame.readings,
+        );
+        assert_eq!(revision, 1);
+        assert_eq!(count, 2);
+        assert_eq!(layout_revision, 1);
+        // SAFETY: the frame points at the engine's readings, which hold `count` items.
+        let raw = unsafe { std::slice::from_raw_parts(pointer, count as usize) };
+        assert_eq!(raw[1].slot, 1);
+        assert_eq!(engine.compute(&input).revision, 2);
+    }
+}

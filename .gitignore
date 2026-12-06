@@ -27,3 +27,4 @@ xcuserdata/
 *.corrupt
 
 # Note: Cargo.lock is intentionally NOT ignored (binary workspace, lockfile is committed).
+native/windows/build-*/

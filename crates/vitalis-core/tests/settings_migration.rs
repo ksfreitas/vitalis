@@ -1,0 +1,935 @@
+//! Tests for `settings.json` (T020): defaults, clamp on load, validation on update, the `.corrupt`
+//! backup, the atomic write and the merge patch. Each test names the rule it checks.
+
+use serde_json::{json, Value};
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+use vitalis_core::catalog::{
+    default_indicator_ids, indicator, is_style_allowed_macos, macos_styles, windows_styles, Module,
+};
+use vitalis_core::settings::{
+    self, DiskSetting, GpuTrayMode, IndicatorSetting, Settings, ValidationError, WeatherPlace,
+    SETTINGS_FILE,
+};
+
+/// Positions of some indicators in the default list (catalog order).
+const CPU: usize = 0;
+const DISK0: usize = 5;
+
+/// A scratch directory under the system temp folder, removed when the test ends.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(name: &str) -> Self {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_nanos())
+            .unwrap_or_default();
+        let dir = std::env::temp_dir().join(format!(
+            "vitalis-settings-{name}-{}-{nanos}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir).expect("create the scratch directory");
+        Self(dir)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+
+    fn file(&self) -> PathBuf {
+        self.0.join(SETTINGS_FILE)
+    }
+
+    fn corrupt_file(&self) -> PathBuf {
+        self.0.join("settings.json.corrupt")
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The defaults as a JSON value, the starting point for edited settings files.
+fn default_value() -> Value {
+    serde_json::to_value(Settings::default()).expect("the defaults serialize")
+}
+
+/// The indicator object with `id` inside a settings JSON value.
+fn indicator_mut<'a>(value: &'a mut Value, id: &str) -> &'a mut Value {
+    value["indicators"]
+        .as_array_mut()
+        .expect("indicators is an array")
+        .iter_mut()
+        .find(|item| item["id"] == id)
+        .expect("the indicator is present")
+}
+
+/// Sets the thresholds of one indicator in a settings JSON value.
+fn set_thresholds(value: &mut Value, id: &str, warn: Value, crit: Value) {
+    let item = indicator_mut(value, id);
+    item["warn"] = warn;
+    item["crit"] = crit;
+}
+
+/// The `indicators` member of a settings JSON value wrapped as a patch.
+fn indicators_patch_with(id: &str, warn: Value, crit: Value) -> Value {
+    let mut value = default_value();
+    set_thresholds(&mut value, id, warn, crit);
+    json!({ "indicators": value["indicators"] })
+}
+
+fn write_value(scratch: &Scratch, value: &Value) {
+    fs::write(scratch.file(), value.to_string()).expect("write the settings file");
+}
+
+fn write_text(scratch: &Scratch, text: &str) {
+    fs::write(scratch.file(), text).expect("write the settings file");
+}
+
+/// Writes `value` as the settings file, loads it and returns the settings. The file must be valid
+/// JSON, so nothing is moved aside.
+fn load_value(scratch: &Scratch, value: &Value) -> Settings {
+    write_value(scratch, value);
+    let outcome = settings::load(scratch.path());
+    assert!(
+        !outcome.corrupt_backup,
+        "a readable file must not be moved aside"
+    );
+    outcome.settings
+}
+
+fn find<'a>(settings: &'a Settings, id: &str) -> &'a IndicatorSetting {
+    settings
+        .indicators
+        .iter()
+        .find(|item| item.id == id)
+        .expect("the indicator is present")
+}
+
+fn thresholds(settings: &Settings, id: &str) -> (Option<f32>, Option<f32>) {
+    let item = find(settings, id);
+    (item.warn, item.crit)
+}
+
+fn error(field: &str, code: &str, min: Option<f64>, max: Option<f64>) -> ValidationError {
+    ValidationError {
+        field: field.to_string(),
+        code: code.to_string(),
+        min,
+        max,
+    }
+}
+
+/// Applies `patch` to `current`, which must be rejected, and returns the error.
+fn rejected(current: &Settings, patch: &Value) -> ValidationError {
+    settings::apply_patch(current, &patch.to_string()).expect_err("the patch must be rejected")
+}
+
+/// Applies `patch` to `current`, which must be accepted, and returns the new settings.
+fn accepted(current: &Settings, patch: &Value) -> Settings {
+    settings::apply_patch(current, &patch.to_string()).expect("the patch must be accepted")
+}
+
+/// Names of the entries in `dir`, sorted.
+fn entry_names(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(dir)
+        .expect("read the directory")
+        .map(|entry| {
+            entry
+                .expect("directory entry")
+                .file_name()
+                .into_string()
+                .expect("UTF-8 file name")
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+// Defaults
+
+#[test]
+fn defaults_match_the_contract_example() {
+    let defaults = Settings::default();
+    assert_eq!(defaults.schema, 1);
+    assert_eq!(defaults.update_interval_s, 1);
+    assert!(defaults.start_at_login);
+    assert!(!defaults.crisp_icon);
+    assert_eq!(defaults.gpu_tray_mode, GpuTrayMode::Busiest);
+
+    let cpu = find(&defaults, "cpu");
+    assert!(cpu.visible);
+    assert_eq!(cpu.style_windows, "number");
+    assert_eq!(cpu.style_macos, "chart");
+    assert_eq!(cpu.warn, Some(70.0));
+    assert_eq!(cpu.crit, Some(90.0));
+    assert!(cpu.alert_color);
+    assert!(!cpu.keep_history_hidden);
+
+    let disk = find(&defaults, "disk:0");
+    assert_eq!(disk.style_windows, "bar");
+    assert_eq!(disk.style_macos, "read_write");
+
+    assert!(!defaults.latency.enabled);
+    assert_eq!(defaults.latency.target, "gateway");
+    assert!(!defaults.weather.enabled);
+    assert_eq!(defaults.weather.place, None);
+    assert!(!defaults.fps.enabled);
+    assert!(settings::validate(&defaults).is_ok());
+}
+
+#[test]
+fn default_indicators_follow_the_catalog() {
+    let defaults = Settings::default();
+    let ids: Vec<&str> = defaults
+        .indicators
+        .iter()
+        .map(|item| item.id.as_str())
+        .collect();
+    assert_eq!(ids, default_indicator_ids());
+
+    for item in &defaults.indicators {
+        let def = indicator(&item.id).expect("a catalog indicator");
+        assert_eq!(
+            item.visible, def.default_visible,
+            "visibility of {}",
+            item.id
+        );
+        assert_eq!(item.warn, def.default_warn, "warn of {}", item.id);
+        assert_eq!(item.crit, def.default_crit, "crit of {}", item.id);
+        assert!(item.alert_color, "alert color of {}", item.id);
+        assert!(!item.keep_history_hidden, "history of {}", item.id);
+
+        let windows = if def.module == Module::Disk {
+            "bar"
+        } else {
+            "number"
+        };
+        assert_eq!(item.style_windows, windows, "Windows style of {}", item.id);
+        assert!(windows_styles().contains(&item.style_windows.as_str()));
+
+        assert_eq!(
+            item.style_macos,
+            macos_styles(def.module)[0],
+            "macOS style of {}",
+            item.id
+        );
+        assert!(is_style_allowed_macos(&item.id, &item.style_macos));
+    }
+}
+
+#[test]
+fn default_disks_are_the_system_volume_in_slot_zero() {
+    let defaults = Settings::default();
+    assert_eq!(defaults.disks.len(), 1);
+    let disk = &defaults.disks[0];
+    assert_eq!(disk.slot, 0);
+    assert_eq!(disk.id, "");
+    assert_eq!(disk.label, "SSD");
+}
+
+#[test]
+fn missing_members_take_the_defaults() {
+    let parsed: Settings = serde_json::from_str("{}").expect("an empty object is valid");
+    assert_eq!(parsed, Settings::default());
+}
+
+// Missing file and store
+
+#[test]
+fn missing_file_gives_defaults_and_creates_nothing_until_a_store() {
+    let scratch = Scratch::new("missing");
+    let outcome = settings::load(scratch.path());
+    assert_eq!(outcome.settings, Settings::default());
+    assert!(!outcome.corrupt_backup);
+    assert!(!scratch.file().exists());
+
+    settings::store(scratch.path(), &outcome.settings).expect("store the defaults");
+    assert!(scratch.file().is_file());
+}
+
+#[test]
+fn store_creates_a_missing_directory() {
+    let scratch = Scratch::new("create-dir");
+    let nested = scratch.path().join("nested");
+    settings::store(&nested, &Settings::default()).expect("store into a new directory");
+    assert!(nested.join(SETTINGS_FILE).is_file());
+    assert_eq!(settings::load(&nested).settings, Settings::default());
+}
+
+#[test]
+fn store_then_load_round_trips() {
+    let scratch = Scratch::new("round-trip");
+    let mut settings = Settings {
+        update_interval_s: 3,
+        ..Default::default()
+    };
+    settings.start_at_login = false;
+    settings.crisp_icon = true;
+    settings.gpu_tray_mode = GpuTrayMode::PerGpu;
+    settings.indicators[CPU].visible = false;
+    settings.indicators.push(IndicatorSetting {
+        id: "disk:2".to_string(),
+        visible: true,
+        style_windows: "bar".to_string(),
+        style_macos: "read_write".to_string(),
+        warn: Some(75.0),
+        crit: Some(95.0),
+        alert_color: false,
+        keep_history_hidden: true,
+        ..Default::default()
+    });
+    settings.disks.push(DiskSetting {
+        slot: 2,
+        id: r"\\?\Volume{0b1c}\".to_string(),
+        label: "D:".to_string(),
+        ..Default::default()
+    });
+    settings.latency.enabled = true;
+    settings.latency.target = "1.1.1.1".to_string();
+    settings.weather.enabled = true;
+    settings.weather.place = Some(WeatherPlace {
+        name: "Lisboa".to_string(),
+        country: "PT".to_string(),
+        latitude: 38.72,
+        longitude: -9.14,
+        ..Default::default()
+    });
+    settings.fps.enabled = true;
+
+    settings::store(scratch.path(), &settings).expect("store");
+    let outcome = settings::load(scratch.path());
+    assert!(!outcome.corrupt_backup);
+    assert_eq!(outcome.settings, settings);
+}
+
+#[test]
+fn store_replaces_the_file_without_leaving_temporary_files() {
+    let scratch = Scratch::new("atomic");
+    settings::store(scratch.path(), &Settings::default()).expect("first store");
+
+    let changed = Settings {
+        update_interval_s: 5,
+        ..Default::default()
+    };
+    settings::store(scratch.path(), &changed).expect("second store");
+
+    assert_eq!(entry_names(scratch.path()), vec![SETTINGS_FILE.to_string()]);
+    assert_eq!(settings::load(scratch.path()).settings, changed);
+}
+
+#[test]
+fn store_rejects_invalid_settings_and_keeps_the_file() {
+    let scratch = Scratch::new("store-invalid");
+    settings::store(scratch.path(), &Settings::default()).expect("store the defaults");
+    let before = fs::read(scratch.file()).expect("read the stored file");
+
+    let broken = Settings {
+        update_interval_s: 0,
+        ..Default::default()
+    };
+    let err = settings::store(scratch.path(), &broken).expect_err("invalid settings are refused");
+    assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+    assert!(err.to_string().contains(r#""field":"update_interval_s""#));
+
+    assert_eq!(fs::read(scratch.file()).expect("read the file"), before);
+    assert_eq!(entry_names(scratch.path()), vec![SETTINGS_FILE.to_string()]);
+}
+
+// Clamp on load
+
+#[test]
+fn update_interval_is_clamped_on_load() {
+    let scratch = Scratch::new("interval");
+    let cases = [
+        (json!(0), 1),
+        (json!(-3), 1),
+        (json!(4), 4),
+        (json!(11), 10),
+        (json!(5_000_000_000u64), 10),
+    ];
+    for (stored, expected) in cases {
+        let mut value = default_value();
+        value["update_interval_s"] = stored.clone();
+        let loaded = load_value(&scratch, &value);
+        assert_eq!(loaded.update_interval_s, expected, "stored {stored}");
+    }
+}
+
+#[test]
+fn thresholds_are_clamped_to_their_range_on_load() {
+    let scratch = Scratch::new("thresholds");
+    let mut value = default_value();
+    set_thresholds(&mut value, "cpu", json!(150), json!(100));
+    set_thresholds(&mut value, "gtp", json!(150), json!(200));
+    set_thresholds(&mut value, "mem", json!(-5), json!(90));
+    let loaded = load_value(&scratch, &value);
+
+    assert_eq!(thresholds(&loaded, "cpu"), (Some(100.0), Some(100.0)));
+    assert_eq!(thresholds(&loaded, "gtp"), (Some(120.0), Some(120.0)));
+    assert_eq!(thresholds(&loaded, "mem"), (Some(0.0), Some(90.0)));
+}
+
+#[test]
+fn crit_below_warn_is_swapped_on_load() {
+    let scratch = Scratch::new("swap");
+    let mut value = default_value();
+    set_thresholds(&mut value, "cpu", json!(90), json!(70));
+    let loaded = load_value(&scratch, &value);
+    assert_eq!(thresholds(&loaded, "cpu"), (Some(70.0), Some(90.0)));
+}
+
+#[test]
+fn battery_rule_is_inverted_on_load() {
+    let scratch = Scratch::new("battery");
+    let mut value = default_value();
+    set_thresholds(&mut value, "bat", json!(10), json!(20));
+    let loaded = load_value(&scratch, &value);
+    assert_eq!(thresholds(&loaded, "bat"), (Some(20.0), Some(10.0)));
+}
+
+#[test]
+fn thresholds_follow_the_module_on_load() {
+    let scratch = Scratch::new("module-thresholds");
+    let mut value = default_value();
+    set_thresholds(&mut value, "cpu", json!(null), json!(90));
+    set_thresholds(&mut value, "net.down", json!(50), json!(null));
+    let loaded = load_value(&scratch, &value);
+
+    assert_eq!(thresholds(&loaded, "cpu"), (Some(70.0), Some(90.0)));
+    assert_eq!(thresholds(&loaded, "net.down"), (None, None));
+}
+
+#[test]
+fn styles_outside_the_allowed_set_take_the_default_on_load() {
+    let scratch = Scratch::new("styles-load");
+    let mut value = default_value();
+    indicator_mut(&mut value, "cpu")["style_windows"] = json!("rainbow");
+    indicator_mut(&mut value, "cpu")["style_macos"] = json!("read_write");
+    indicator_mut(&mut value, "disk:0")["style_windows"] = json!("rainbow");
+    let loaded = load_value(&scratch, &value);
+
+    assert_eq!(find(&loaded, "cpu").style_windows, "number");
+    assert_eq!(find(&loaded, "cpu").style_macos, "chart");
+    assert_eq!(find(&loaded, "disk:0").style_windows, "bar");
+}
+
+#[test]
+fn unknown_and_duplicate_indicators_are_dropped_on_load() {
+    let scratch = Scratch::new("indicator-drop");
+    let mut value = default_value();
+    let items = value["indicators"]
+        .as_array_mut()
+        .expect("indicators is an array");
+    let cpu_copy = items[CPU].clone();
+    items.push(json!({"id": "sensors", "visible": true}));
+    items.push(cpu_copy);
+    let loaded = load_value(&scratch, &value);
+
+    let ids: Vec<&str> = loaded
+        .indicators
+        .iter()
+        .map(|item| item.id.as_str())
+        .collect();
+    assert_eq!(ids, default_indicator_ids());
+}
+
+#[test]
+fn disks_are_clamped_on_load() {
+    let scratch = Scratch::new("disks-load");
+    let mut value = default_value();
+    value["disks"] = json!([
+        {"slot": 0, "id": "", "label": ""},
+        {"slot": 9, "id": "x", "label": "A"},
+        {"slot": 300, "id": "y", "label": "B"},
+        {"slot": 0, "id": "z", "label": "C"},
+        {"slot": 2, "id": "vol2", "label": "ABCDEF"},
+    ]);
+    let loaded = load_value(&scratch, &value);
+
+    let disks: Vec<(u8, &str, &str)> = loaded
+        .disks
+        .iter()
+        .map(|disk| (disk.slot, disk.id.as_str(), disk.label.as_str()))
+        .collect();
+    assert_eq!(disks, vec![(0, "", "SSD"), (2, "vol2", "ABCD")]);
+}
+
+#[test]
+fn disk_indicators_without_a_disk_are_dropped_on_load() {
+    let scratch = Scratch::new("disk-indicator-drop");
+    let mut value = default_value();
+    value["disks"] = json!([]);
+    let loaded = load_value(&scratch, &value);
+
+    assert!(loaded.disks.is_empty());
+    assert!(loaded.indicators.iter().all(|item| item.id != "disk:0"));
+    assert_eq!(loaded.indicators.len(), default_indicator_ids().len() - 1);
+}
+
+#[test]
+fn schema_weather_and_latency_are_clamped_on_load() {
+    let scratch = Scratch::new("misc-load");
+    let mut value = default_value();
+    value["schema"] = json!(2);
+    value["weather"] = json!({
+        "enabled": true,
+        "place": {"name": "Lisboa", "country": "PT", "latitude": 100.0, "longitude": -200.0}
+    });
+    value["latency"] = json!({"enabled": true, "target": "bad host"});
+    let loaded = load_value(&scratch, &value);
+
+    assert_eq!(loaded.schema, 1);
+    let place = loaded.weather.place.expect("the place is kept");
+    assert_eq!(place.latitude, 90.0);
+    assert_eq!(place.longitude, -180.0);
+    assert_eq!(loaded.latency.target, "gateway");
+}
+
+#[test]
+fn latency_target_is_cut_to_253_characters_on_load() {
+    let scratch = Scratch::new("target-length");
+    let mut value = default_value();
+    value["latency"]["target"] = json!("a".repeat(300));
+    let loaded = load_value(&scratch, &value);
+    assert_eq!(loaded.latency.target.chars().count(), 253);
+}
+
+// Validation on update
+
+#[test]
+fn interval_out_of_range_is_rejected_not_clamped() {
+    let defaults = Settings::default();
+    assert_eq!(
+        rejected(&defaults, &json!({"update_interval_s": 99})),
+        error("update_interval_s", "out_of_range", Some(1.0), Some(10.0))
+    );
+    assert_eq!(
+        accepted(&defaults, &json!({"update_interval_s": 10})).update_interval_s,
+        10
+    );
+}
+
+#[test]
+fn thresholds_are_range_checked_on_update() {
+    let defaults = Settings::default();
+    assert_eq!(
+        rejected(
+            &defaults,
+            &indicators_patch_with("cpu", json!(101), json!(101))
+        ),
+        error("indicators[0].warn", "out_of_range", Some(0.0), Some(100.0))
+    );
+    assert_eq!(
+        rejected(
+            &defaults,
+            &indicators_patch_with("gtp", json!(121), json!(121))
+        ),
+        error("indicators[2].warn", "out_of_range", Some(0.0), Some(120.0))
+    );
+    accepted(
+        &defaults,
+        &indicators_patch_with("gtp", json!(120), json!(120)),
+    );
+}
+
+#[test]
+fn null_threshold_on_a_thresholded_module_is_rejected() {
+    let defaults = Settings::default();
+    assert_eq!(
+        rejected(
+            &defaults,
+            &indicators_patch_with("cpu", json!(null), json!(90))
+        ),
+        error("indicators[0].warn", "invalid_value", None, None)
+    );
+}
+
+#[test]
+fn thresholds_on_a_module_without_them_are_rejected() {
+    let defaults = Settings::default();
+    assert_eq!(
+        rejected(
+            &defaults,
+            &indicators_patch_with("net.down", json!(50), json!(null))
+        ),
+        error("indicators[6].warn", "invalid_value", None, None)
+    );
+}
+
+#[test]
+fn crit_must_not_be_below_warn_on_update() {
+    let defaults = Settings::default();
+    assert_eq!(
+        rejected(
+            &defaults,
+            &indicators_patch_with("cpu", json!(60), json!(50))
+        ),
+        error("indicators[0].crit", "invalid_value", None, None)
+    );
+    accepted(
+        &defaults,
+        &indicators_patch_with("cpu", json!(50), json!(50)),
+    );
+}
+
+#[test]
+fn battery_crit_must_not_be_above_warn_on_update() {
+    let defaults = Settings::default();
+    assert_eq!(
+        rejected(
+            &defaults,
+            &indicators_patch_with("bat", json!(20), json!(30))
+        ),
+        error("indicators[9].crit", "invalid_value", None, None)
+    );
+    accepted(
+        &defaults,
+        &indicators_patch_with("bat", json!(20), json!(10)),
+    );
+}
+
+#[test]
+fn unknown_and_duplicate_indicators_are_rejected_on_update() {
+    let defaults = Settings::default();
+
+    let mut unknown = default_value();
+    unknown["indicators"][CPU]["id"] = json!("sensors");
+    assert_eq!(
+        rejected(&defaults, &json!({"indicators": unknown["indicators"]})),
+        error("indicators[0].id", "unknown_indicator", None, None)
+    );
+
+    let mut disk8 = default_value();
+    disk8["indicators"][DISK0]["id"] = json!("disk:8");
+    assert_eq!(
+        rejected(&defaults, &json!({"indicators": disk8["indicators"]})),
+        error("indicators[5].id", "unknown_indicator", None, None)
+    );
+
+    let mut duplicate = default_value();
+    let copy = duplicate["indicators"][CPU].clone();
+    duplicate["indicators"]
+        .as_array_mut()
+        .expect("indicators is an array")
+        .push(copy);
+    assert_eq!(
+        rejected(&defaults, &json!({"indicators": duplicate["indicators"]})),
+        error("indicators[11].id", "duplicate", None, None)
+    );
+}
+
+#[test]
+fn styles_must_be_allowed_on_update() {
+    let defaults = Settings::default();
+
+    let mut macos = default_value();
+    macos["indicators"][CPU]["style_macos"] = json!("read_write");
+    assert_eq!(
+        rejected(&defaults, &json!({"indicators": macos["indicators"]})),
+        error("indicators[0].style_macos", "invalid_value", None, None)
+    );
+
+    let mut windows = default_value();
+    windows["indicators"][CPU]["style_windows"] = json!("rainbow");
+    assert_eq!(
+        rejected(&defaults, &json!({"indicators": windows["indicators"]})),
+        error("indicators[0].style_windows", "invalid_value", None, None)
+    );
+
+    let mut columns = default_value();
+    columns["indicators"][CPU]["style_windows"] = json!("columns");
+    accepted(&defaults, &json!({"indicators": columns["indicators"]}));
+}
+
+#[test]
+fn disk_slots_are_0_to_7_on_update() {
+    let defaults = Settings::default();
+    assert_eq!(
+        rejected(
+            &defaults,
+            &json!({"disks": [{"slot": 8, "id": "", "label": "SSD"}]})
+        ),
+        error("disks[0].slot", "out_of_range", Some(0.0), Some(7.0))
+    );
+    assert_eq!(
+        rejected(
+            &defaults,
+            &json!({"disks": [{"slot": 255, "id": "", "label": "SSD"}]})
+        ),
+        error("disks[0].slot", "out_of_range", Some(0.0), Some(7.0))
+    );
+}
+
+#[test]
+fn at_most_eight_disks_with_unique_slots_on_update() {
+    let defaults = Settings::default();
+    let nine: Vec<Value> = (0..9)
+        .map(|index| json!({"slot": index % 8, "id": format!("v{index}"), "label": "D"}))
+        .collect();
+    assert_eq!(
+        rejected(&defaults, &json!({ "disks": nine })),
+        error("disks", "too_long", None, Some(8.0))
+    );
+    assert_eq!(
+        rejected(
+            &defaults,
+            &json!({"disks": [{"slot": 0, "id": "", "label": "SSD"}, {"slot": 0, "id": "b", "label": "D"}]})
+        ),
+        error("disks[1].slot", "duplicate", None, None)
+    );
+}
+
+#[test]
+fn disk_indicator_needs_a_matching_disk_on_update() {
+    let defaults = Settings::default();
+    assert_eq!(
+        rejected(&defaults, &json!({"disks": []})),
+        error("indicators[5].id", "unknown_indicator", None, None)
+    );
+}
+
+#[test]
+fn disk_labels_are_1_to_4_characters_on_update() {
+    let defaults = Settings::default();
+    assert_eq!(
+        rejected(
+            &defaults,
+            &json!({"disks": [{"slot": 0, "id": "", "label": ""}]})
+        ),
+        error("disks[0].label", "out_of_range", Some(1.0), Some(4.0))
+    );
+    assert_eq!(
+        rejected(
+            &defaults,
+            &json!({"disks": [{"slot": 0, "id": "", "label": "ABCDE"}]})
+        ),
+        error("disks[0].label", "too_long", None, Some(4.0))
+    );
+    accepted(
+        &defaults,
+        &json!({"disks": [{"slot": 0, "id": "", "label": "D:"}]}),
+    );
+}
+
+#[test]
+fn latency_target_is_checked_on_update() {
+    let defaults = Settings::default();
+    assert_eq!(
+        rejected(&defaults, &json!({"latency": {"target": ""}})),
+        error("latency.target", "invalid_value", None, None)
+    );
+    assert_eq!(
+        rejected(&defaults, &json!({"latency": {"target": "bad host"}})),
+        error("latency.target", "invalid_value", None, None)
+    );
+    assert_eq!(
+        rejected(&defaults, &json!({"latency": {"target": "a".repeat(254)}})),
+        error("latency.target", "too_long", None, Some(253.0))
+    );
+    accepted(&defaults, &json!({"latency": {"target": "192.168.1.1"}}));
+    accepted(&defaults, &json!({"latency": {"target": "2001:db8::1"}}));
+}
+
+#[test]
+fn weather_place_is_range_checked_on_update() {
+    let defaults = Settings::default();
+    assert_eq!(
+        rejected(
+            &defaults,
+            &json!({"weather": {"place": {"name": "X", "country": "Y", "latitude": 91.0, "longitude": 0.0}}})
+        ),
+        error(
+            "weather.place.latitude",
+            "out_of_range",
+            Some(-90.0),
+            Some(90.0)
+        )
+    );
+    assert_eq!(
+        rejected(
+            &defaults,
+            &json!({"weather": {"place": {"name": "X", "country": "Y", "latitude": 0.0, "longitude": -181.0}}})
+        ),
+        error(
+            "weather.place.longitude",
+            "out_of_range",
+            Some(-180.0),
+            Some(180.0)
+        )
+    );
+}
+
+#[test]
+fn enum_and_type_errors_name_the_field() {
+    let defaults = Settings::default();
+    assert_eq!(
+        rejected(&defaults, &json!({"update_interval_s": "fast"})),
+        error("update_interval_s", "invalid_value", None, None)
+    );
+    assert_eq!(
+        rejected(&defaults, &json!({"gpu_tray_mode": "per_disk"})),
+        error("gpu_tray_mode", "invalid_value", None, None)
+    );
+    assert_eq!(
+        rejected(
+            &defaults,
+            &json!({"indicators": [{"id": "cpu", "visible": "yes"}]})
+        ),
+        error("indicators[0]", "invalid_value", None, None)
+    );
+}
+
+#[test]
+fn patch_must_be_one_strict_json_object() {
+    let defaults = Settings::default();
+    for text in [
+        r#"{"update_interval_s":2,"update_interval_s":3}"#,
+        "[1]",
+        r#"{"crisp_icon":"#,
+    ] {
+        let err = settings::apply_patch(&defaults, text).expect_err("malformed patch");
+        assert_eq!(
+            err,
+            error("patch", "invalid_json", None, None),
+            "patch {text}"
+        );
+    }
+
+    let huge = format!(r#"{{"x":"{}"}}"#, "a".repeat(300 * 1024));
+    let err = settings::apply_patch(&defaults, &huge).expect_err("patch over the limit");
+    assert_eq!(err.code, "too_long");
+    assert_eq!(err.field, "patch");
+}
+
+#[test]
+fn patch_merges_objects_and_replaces_arrays() {
+    let current = Settings::default();
+    let with_latency = accepted(&current, &json!({"latency": {"enabled": true}}));
+    assert!(with_latency.latency.enabled);
+    assert_eq!(with_latency.latency.target, "gateway");
+
+    let with_place = accepted(
+        &with_latency,
+        &json!({"weather": {"enabled": true, "place": {"name": "Lisboa", "country": "PT", "latitude": 38.72, "longitude": -9.14}}}),
+    );
+    assert_eq!(
+        with_place
+            .weather
+            .place
+            .as_ref()
+            .map(|place| place.name.as_str()),
+        Some("Lisboa")
+    );
+
+    let cleared = accepted(&with_place, &json!({"weather": {"place": null}}));
+    assert_eq!(cleared.weather.place, None);
+    assert!(cleared.weather.enabled);
+
+    let cpu = find(&current, "cpu").clone();
+    let cpu_only = accepted(&cleared, &json!({ "indicators": [cpu] }));
+    assert_eq!(cpu_only.indicators.len(), 1);
+    assert!(cpu_only.latency.enabled);
+}
+
+#[test]
+fn rejected_patch_leaves_the_file_and_the_settings_unchanged() {
+    let scratch = Scratch::new("rejected-patch");
+    settings::store(scratch.path(), &Settings::default()).expect("store the defaults");
+    let before = fs::read(scratch.file()).expect("read the stored file");
+
+    let loaded = settings::load(scratch.path()).settings;
+    let snapshot = loaded.clone();
+    let err = settings::apply_patch(&loaded, r#"{"update_interval_s": 99}"#)
+        .expect_err("out of range must be rejected");
+    assert_eq!(
+        err,
+        error("update_interval_s", "out_of_range", Some(1.0), Some(10.0))
+    );
+    assert_eq!(loaded, snapshot);
+    assert_eq!(fs::read(scratch.file()).expect("read the file"), before);
+}
+
+// Unknown members
+
+#[test]
+fn unknown_members_are_ignored_on_read_and_kept_on_write() {
+    let scratch = Scratch::new("unknown");
+    let mut value = default_value();
+    value["future_top"] = json!({"nested": [1, 2]});
+    indicator_mut(&mut value, "cpu")["future_flag"] = json!(true);
+    value["disks"][0]["future_disk"] = json!("x");
+    value["latency"]["future_latency"] = json!(1);
+    let loaded = load_value(&scratch, &value);
+
+    assert!(find(&loaded, "cpu").visible);
+    assert_eq!(
+        loaded.extra.get("future_top"),
+        Some(&json!({"nested": [1, 2]}))
+    );
+
+    settings::store(scratch.path(), &loaded).expect("store");
+    let written: Value =
+        serde_json::from_slice(&fs::read(scratch.file()).expect("read the file")).expect("JSON");
+    assert_eq!(written["future_top"], json!({"nested": [1, 2]}));
+    assert_eq!(written["indicators"][CPU]["future_flag"], json!(true));
+    assert_eq!(written["disks"][0]["future_disk"], json!("x"));
+    assert_eq!(written["latency"]["future_latency"], json!(1));
+
+    let patched = accepted(&loaded, &json!({"crisp_icon": true}));
+    assert_eq!(
+        patched.extra.get("future_top"),
+        Some(&json!({"nested": [1, 2]}))
+    );
+}
+
+// Corrupt files
+
+#[test]
+fn invalid_json_moves_the_file_to_corrupt_and_loads_defaults() {
+    let scratch = Scratch::new("corrupt");
+    write_text(&scratch, r#"{"schema":1,"#);
+
+    let outcome = settings::load(scratch.path());
+    assert_eq!(outcome.settings, Settings::default());
+    assert!(outcome.corrupt_backup);
+    assert!(!scratch.file().exists());
+    assert_eq!(
+        fs::read_to_string(scratch.corrupt_file()).expect("the backup exists"),
+        r#"{"schema":1,"#
+    );
+}
+
+#[test]
+fn a_corrupt_file_overwrites_an_older_backup() {
+    let scratch = Scratch::new("corrupt-overwrite");
+    fs::write(scratch.corrupt_file(), "older backup").expect("write the older backup");
+    write_text(&scratch, "not json");
+
+    let outcome = settings::load(scratch.path());
+    assert!(outcome.corrupt_backup);
+    assert_eq!(
+        fs::read_to_string(scratch.corrupt_file()).expect("the backup exists"),
+        "not json"
+    );
+}
+
+#[test]
+fn wrong_shapes_and_repeated_keys_are_treated_as_corrupt() {
+    let scratch = Scratch::new("corrupt-shapes");
+    for text in [
+        "[1,2]",
+        r#"{"schema":1,"schema":1}"#,
+        r#"{"update_interval_s":"fast"}"#,
+    ] {
+        write_text(&scratch, text);
+        let outcome = settings::load(scratch.path());
+        assert_eq!(outcome.settings, Settings::default(), "file {text}");
+        assert!(outcome.corrupt_backup, "file {text}");
+    }
+}
