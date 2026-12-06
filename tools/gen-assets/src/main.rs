@@ -36,6 +36,9 @@ const ICO_SIZES: [u32; 9] = [16, 20, 24, 32, 40, 48, 64, 128, 256];
 const SMALL_MASTER_MAX: u32 = 32;
 /// Glyph mask sizes in px.
 const GLYPH_SIZES: [u32; 6] = [16, 20, 24, 32, 40, 48];
+/// Icon names (file stems in `ICON_DIR`) that are not rasterized. The design package keeps the SVG;
+/// the product does not ship it. weather removed by owner decision 2026-12-06; the design package itself is NOT edited.
+const EXCLUDED_ICONS: [&str; 1] = ["weather"];
 
 /// One generated file: its path relative to the root and its exact contents.
 struct Output {
@@ -143,11 +146,16 @@ fn generate(root: &Path) -> Result<Vec<Output>> {
 }
 
 /// Lists the icon SVGs sorted by path, so the output order is stable across runs.
+/// Icons named in `EXCLUDED_ICONS` are left out.
 fn icon_svgs(root: &Path) -> Result<Vec<PathBuf>> {
     let mut paths = Vec::new();
     for entry in fs::read_dir(root.join(ICON_DIR))? {
         let path = entry?.path();
-        if path.extension().is_some_and(|ext| ext == "svg") {
+        let excluded = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .is_some_and(|stem| EXCLUDED_ICONS.contains(&stem));
+        if path.extension().is_some_and(|ext| ext == "svg") && !excluded {
             paths.push(path);
         }
     }
@@ -221,10 +229,25 @@ mod tests {
             .filter(|output| output.path.starts_with(GLYPH_DIR))
             .collect();
 
-        assert_eq!(glyphs.len(), 11 * GLYPH_SIZES.len());
+        assert_eq!(glyphs.len(), 10 * GLYPH_SIZES.len());
         assert!(glyphs
             .iter()
             .any(|output| output.path == Path::new(GLYPH_DIR).join("cpu-16.png")));
+    }
+
+    #[test]
+    fn excluded_icons_produce_no_glyphs() {
+        let outputs = generate(&repo_root()).unwrap();
+
+        for name in EXCLUDED_ICONS {
+            assert!(
+                outputs
+                    .iter()
+                    .all(|output| !output.path.starts_with(GLYPH_DIR)
+                        || !output.path.to_string_lossy().contains(&format!("{name}-"))),
+                "{name} must not be rasterized"
+            );
+        }
     }
 
     #[test]

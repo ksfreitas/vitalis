@@ -2,15 +2,17 @@
 //!
 //! Adapters come from `D3DKMTEnumAdapters2`. The software adapter (the Microsoft Basic Render Driver)
 //! and adapters without a render engine are left out. Usage is the busiest engine node's running time
-//! over the wall-clock time since the previous usage read, so the first reading of an adapter has no
-//! usage. Video memory used is the resident bytes of the local (dedicated) segments; video memory total
+//! over the time since its own previous read (see `should_read_node` for the schedule). The first reading
+//! of an adapter has no usage. Video memory used is the resident bytes of the local (dedicated) segments;
+//! video memory total
 //! is the dedicated segment size. Temperature, clock and fan come from `KMTQAITYPE_ADAPTERPERFDATA`.
 //! Power is never reported: the driver gives a percentage of its maximum, not watts, and the spec
 //! forbids inventing a number (FR-003).
 //!
 //! Each reading is taken only when its flag is wanted (`GPU`, `GPU_VRAM`, `GPU_TEMP`, `GPU_DETAIL`).
-//! Usage is the expensive one: every engine node is one D3DKMT call of about 0.5 ms, so a usage read
-//! costs about one millisecond per engine node and is not repeated for the other readings.
+//! Usage is the expensive one: every engine node read is one D3DKMT call of about 0.5 ms. The 3D node is
+//! read on every tick and the other nodes less often, staggered (`should_read_node`); the GPU panel reads
+//! every node on every tick.
 //!
 //! Adapters are enumerated again every 30 seconds of monotonic time, and at once when a query reports a
 //! removed device, so GPUs that appear or disappear are followed without a restart. Slots 0 to 3 are
@@ -23,10 +25,11 @@ use std::ptr::from_mut;
 use windows_sys::Wdk::Graphics::Direct3D::{
     D3DKMTCloseAdapter, D3DKMTEnumAdapters2, D3DKMTQueryAdapterInfo, D3DKMTQueryStatistics,
     D3DKMT_ADAPTERINFO, D3DKMT_ADAPTERREGISTRYINFO, D3DKMT_CLOSEADAPTER, D3DKMT_ENUMADAPTERS2,
-    D3DKMT_QUERYADAPTERINFO, D3DKMT_QUERYSTATISTICS, D3DKMT_QUERYSTATISTICS_ADAPTER,
-    D3DKMT_QUERYSTATISTICS_NODE, D3DKMT_QUERYSTATISTICS_SEGMENT, D3DKMT_SEGMENTSIZEINFO,
-    KMTQAITYPE_ADAPTERPERFDATA, KMTQAITYPE_ADAPTERPERFDATA_CAPS, KMTQAITYPE_ADAPTERREGISTRYINFO,
-    KMTQAITYPE_ADAPTERTYPE, KMTQAITYPE_GETSEGMENTSIZE, KMTQUERYADAPTERINFOTYPE,
+    D3DKMT_NODEMETADATA, D3DKMT_QUERYADAPTERINFO, D3DKMT_QUERYSTATISTICS,
+    D3DKMT_QUERYSTATISTICS_ADAPTER, D3DKMT_QUERYSTATISTICS_NODE, D3DKMT_QUERYSTATISTICS_SEGMENT,
+    D3DKMT_SEGMENTSIZEINFO, DXGK_ENGINE_TYPE_3D, KMTQAITYPE_ADAPTERPERFDATA,
+    KMTQAITYPE_ADAPTERPERFDATA_CAPS, KMTQAITYPE_ADAPTERREGISTRYINFO, KMTQAITYPE_ADAPTERTYPE,
+    KMTQAITYPE_GETSEGMENTSIZE, KMTQAITYPE_NODEMETADATA, KMTQUERYADAPTERINFOTYPE,
 };
 use windows_sys::Win32::Foundation::{LUID, STATUS_DEVICE_REMOVED, STATUS_INVALID_HANDLE};
 
@@ -70,6 +73,8 @@ unsafe impl Pod for D3DKMT_SEGMENTSIZEINFO {}
 unsafe impl Pod for D3DKMT_QUERYSTATISTICS {}
 unsafe impl Pod for AdapterPerfData {}
 unsafe impl Pod for AdapterPerfDataCaps {}
+// SAFETY: the node metadata is a node ordinal, a u32 engine type and UTF-16 units, so zero is valid.
+unsafe impl Pod for D3DKMT_NODEMETADATA {}
 
 /// A zero-filled value of a `Pod` type.
 fn zeroed<T: Pod>() -> T {
@@ -170,16 +175,34 @@ fn query_statistics(stats: &mut D3DKMT_QUERYSTATISTICS) -> Result<(), NtStatus> 
 /// Reads one structure of an adapter with D3DKMTQueryAdapterInfo; `kind` says which one.
 fn query_adapter_info<T: Pod>(adapter: u32, kind: KMTQUERYADAPTERINFOTYPE) -> Result<T, NtStatus> {
     let mut data: T = zeroed();
+    query_adapter_info_into(adapter, kind, &mut data)?;
+    Ok(data)
+}
+
+/// Runs D3DKMTQueryAdapterInfo into `data`. The structure may hold an input on entry, such as a node ordinal.
+fn query_adapter_info_into<T: Pod>(
+    adapter: u32,
+    kind: KMTQUERYADAPTERINFOTYPE,
+    data: &mut T,
+) -> Result<(), NtStatus> {
     let mut query = D3DKMT_QUERYADAPTERINFO {
         hAdapter: adapter,
         Type: kind,
-        pPrivateDriverData: from_mut(&mut data).cast(),
+        pPrivateDriverData: from_mut(data).cast(),
         PrivateDriverDataSize: size_of::<T>() as u32,
     };
     // SAFETY: the driver writes at most PrivateDriverDataSize bytes, which is the size of `data`.
     let status = unsafe { D3DKMTQueryAdapterInfo(&mut query) };
-    status_result(status)?;
-    Ok(data)
+    status_result(status)
+}
+
+/// Engine type of one node (D3DKMT_NODEMETADATA), or `None` when the query fails. It is read when an
+/// adapter is opened, and the usage state keeps the answer for as long as the node count is the same.
+fn node_engine_type(adapter: u32, node: u32) -> Option<i32> {
+    let mut meta: D3DKMT_NODEMETADATA = zeroed();
+    meta.NodeOrdinalAndAdapterIndex = node;
+    query_adapter_info_into(adapter, KMTQAITYPE_NODEMETADATA, &mut meta).ok()?;
+    Some(meta.NodeData.EngineType)
 }
 
 /// Engine node and segment counts of an adapter, from D3DKMT_QUERYSTATISTICS_ADAPTER.
@@ -264,19 +287,15 @@ struct Adapter {
     kind: GpuKind,
     /// Dedicated (local) video memory in bytes, from the segment size query.
     dedicated_bytes: Option<u64>,
-    nodes: u32,
     segments: u32,
     caps: Option<AdapterPerfDataCaps>,
-    /// Monotonic time of the previous usage read and the running time of each node at that time.
-    previous: Option<(u64, Vec<Option<i64>>)>,
-    /// A buffer that the next usage read fills, recycled from the previous one so that a tick does not
-    /// allocate.
-    spare: Vec<Option<i64>>,
+    /// The usage state: the read count and, for each engine node, its kind, last reading and held percent.
+    usage: UsageState,
 }
 
 /// Reads the static facts of an enumerated adapter. Returns `None` for an adapter that is not a GPU
 /// (the software adapter, or one without a render engine); the handle closes then.
-fn open_adapter(handle: AdapterHandle, luid: LUID) -> Option<Adapter> {
+fn open_adapter(handle: AdapterHandle, luid: LUID, carried: UsageState) -> Option<Adapter> {
     let type_bits = query_adapter_info::<u32>(handle.0, KMTQAITYPE_ADAPTERTYPE).ok();
     if type_bits.is_some_and(is_excluded_type) {
         return None;
@@ -292,6 +311,11 @@ fn open_adapter(handle: AdapterHandle, luid: LUID) -> Option<Adapter> {
     let caps =
         query_adapter_info::<AdapterPerfDataCaps>(handle.0, KMTQAITYPE_ADAPTERPERFDATA_CAPS).ok();
     let (nodes, segments) = adapter_counts(luid).unwrap_or((0, 0));
+    let nodes = nodes.min(MAX_NODES);
+    // The engine types are queried only when there is no carried state for this node count.
+    let usage = usage_for_nodes(carried, nodes, |node| {
+        is_3d_engine(node_engine_type(handle.0, node), node)
+    });
     Some(Adapter {
         handle,
         luid,
@@ -300,11 +324,9 @@ fn open_adapter(handle: AdapterHandle, luid: LUID) -> Option<Adapter> {
         name,
         kind: classify_kind(type_bits),
         dedicated_bytes,
-        nodes: nodes.min(MAX_NODES),
         segments: segments.min(MAX_SEGMENTS),
         caps,
-        previous: None,
-        spare: Vec::new(),
+        usage,
     })
 }
 
@@ -363,37 +385,153 @@ fn clock_mhz(core_hz: Option<u64>, memory_hz: Option<u64>) -> Option<f32> {
         .map(|hz| (hz as f64 / 1_000_000.0) as f32)
 }
 
-/// Usage in percent of the busiest engine node over `elapsed_ms`, clamped to 0 to 100.
+/// Usage reads of an engine node that is not the 3D engine happen on every this many ticks.
+const OTHER_NODE_PERIOD: u64 = 4;
+
+/// One engine node as the usage schedule sees it: its index in the adapter and whether it is the 3D engine.
+#[derive(Clone, Copy)]
+struct NodeSlot {
+    index: u32,
+    render_3d: bool,
+}
+
+/// The usage state of one engine node: its engine kind, its last good reading and its held percentage.
+#[derive(Clone, Copy, Default)]
+struct EngineNode {
+    render_3d: bool,
+    last: Option<(u64, i64)>,
+    percent: Option<f32>,
+}
+
+/// The usage state of one adapter: the usage read count and one entry per engine node.
+#[derive(Default)]
+struct UsageState {
+    tick: u64,
+    nodes: Vec<EngineNode>,
+}
+
+impl UsageState {
+    /// A fresh state with one node per item; each item says whether the node is the 3D engine.
+    fn new(render_3d: impl IntoIterator<Item = bool>) -> Self {
+        UsageState {
+            tick: 0,
+            nodes: render_3d
+                .into_iter()
+                .map(|render_3d| EngineNode {
+                    render_3d,
+                    last: None,
+                    percent: None,
+                })
+                .collect(),
+        }
+    }
+
+    /// Forgets every reading: the next usage read reads every node and gives no usage.
+    fn reset(&mut self) {
+        self.tick = 0;
+        for node in &mut self.nodes {
+            node.last = None;
+            node.percent = None;
+        }
+    }
+}
+
+/// Decides whether a usage read on `tick` reads one engine node. The 3D node is read on every tick. Any
+/// other node is read on every `OTHER_NODE_PERIOD`-th tick, offset by its index so that the reads spread
+/// over the ticks. The first tick reads every node, and so does the detail (`detail` true).
+fn should_read_node(node: NodeSlot, tick: u64, detail: bool) -> bool {
+    if detail || tick == 0 || node.render_3d {
+        return true;
+    }
+    tick.wrapping_add(u64::from(node.index)) % OTHER_NODE_PERIOD == 0
+}
+
+/// Usage in percent of one engine node over the time since its previous reading, clamped to 0 to 100.
 ///
-/// `before` and `after` hold each node's running time in 100 ns units, `None` where its query failed.
-/// A node whose counter went backwards was reset, and a node without two readings is left out. The
-/// result is `None` when no time has elapsed, when the node counts differ, or when no node has a valid
-/// pair of readings.
-fn usage_from_running_times(
-    before: &[Option<i64>],
-    after: &[Option<i64>],
-    elapsed_ms: u64,
-) -> Option<f32> {
-    if elapsed_ms == 0 || before.len() != after.len() {
+/// `before` is the node's previous reading: its monotonic time in milliseconds and its running time in
+/// 100 ns units. The result is `None` when no time has passed, or when the running time went backwards
+/// (the counter was reset).
+fn node_percent(before: (u64, i64), now_ms: u64, running_100ns: i64) -> Option<f32> {
+    let (before_ms, before_running) = before;
+    let elapsed_ms = now_ms.saturating_sub(before_ms);
+    if elapsed_ms == 0 {
+        return None;
+    }
+    let delta = running_100ns.checked_sub(before_running)?;
+    if delta < 0 {
         return None;
     }
     let window_100ns = elapsed_ms as f64 * HUNDRED_NS_PER_MS;
-    let mut busiest: Option<f64> = None;
-    for (old, new) in before.iter().zip(after) {
-        let (Some(old), Some(new)) = (*old, *new) else {
-            continue;
-        };
-        let Some(delta) = new.checked_sub(old) else {
-            continue;
-        };
-        if delta < 0 {
-            // The counter went backwards: it was reset, so this node has no delta.
-            continue;
+    Some((delta as f64 / window_100ns * 100.0).clamp(0.0, 100.0) as f32)
+}
+
+/// Records one usage read of a node. A good reading gives the node a percentage from its last good reading
+/// and becomes the new last one. A failed read leaves no percentage on this tick and keeps the last good
+/// reading, so that the next delta spans the whole time since it.
+fn record_node_read(node: &mut EngineNode, now_ms: u64, running_100ns: Option<i64>) {
+    match running_100ns {
+        Some(running) => {
+            node.percent = node
+                .last
+                .and_then(|before| node_percent(before, now_ms, running));
+            node.last = Some((now_ms, running));
         }
-        let percent = delta as f64 / window_100ns * 100.0;
-        busiest = Some(busiest.map_or(percent, |best| best.max(percent)));
+        None => node.percent = None,
     }
-    busiest.map(|percent| percent.clamp(0.0, 100.0) as f32)
+}
+
+/// The busiest engine node: the maximum of the percentages that the nodes hold, fresh or held. `None` when
+/// no node has a percentage.
+fn busiest_percent(nodes: &[EngineNode]) -> Option<f32> {
+    nodes
+        .iter()
+        .filter_map(|node| node.percent)
+        .reduce(f32::max)
+}
+
+/// One usage read of an adapter. The nodes that `should_read_node` selects are read with `running_of`, which
+/// gives the running time of a node in 100 ns units or the status of its failed query; the other nodes keep
+/// their held percentage. Returns the busiest node, or `None` when no node has a percentage.
+fn update_usage(
+    usage: &mut UsageState,
+    now_ms: u64,
+    detail: bool,
+    mut running_of: impl FnMut(u32) -> Result<i64, NtStatus>,
+) -> Option<f32> {
+    let tick = usage.tick;
+    usage.tick = usage.tick.wrapping_add(1);
+    for (index, node) in usage.nodes.iter_mut().enumerate() {
+        let slot = NodeSlot {
+            index: index as u32,
+            render_3d: node.render_3d,
+        };
+        if should_read_node(slot, tick, detail) {
+            record_node_read(node, now_ms, running_of(slot.index).ok());
+        }
+    }
+    busiest_percent(&usage.nodes)
+}
+
+/// True when an engine type is the 3D engine. When the type is unknown, the first two nodes count as 3D.
+fn is_3d_engine(engine: Option<i32>, index: u32) -> bool {
+    match engine {
+        Some(engine) => engine == DXGK_ENGINE_TYPE_3D,
+        None => index < 2,
+    }
+}
+
+/// The usage state of an adapter with `count` nodes. The carried state is kept when it has the same node
+/// count, so that a re-enumeration keeps the readings. Otherwise a fresh state is made, and `render_3d` says
+/// for each node whether it is the 3D engine.
+fn usage_for_nodes(
+    carried: UsageState,
+    count: u32,
+    mut render_3d: impl FnMut(u32) -> bool,
+) -> UsageState {
+    if carried.nodes.len() == count as usize {
+        return carried;
+    }
+    UsageState::new((0..count).map(&mut render_3d))
 }
 
 /// Resident bytes of the local segments, summed: the memory the driver keeps in video memory, which
@@ -468,36 +606,39 @@ struct Reading {
 /// read. A reading that was not asked for stays `None`, and its query is not made.
 fn read_adapter(adapter: &mut Adapter, reads: Reads, now_ms: u64) -> Reading {
     let mut lost = false;
+    let luid = adapter.luid;
 
-    // Usage: one call per engine node. Node 0 also gives the core clock of the detail.
+    // Usage: the nodes that `should_read_node` selects. Node 0 also gives the core clock of the detail
+    // when it is read on its own.
     let mut usage = None;
     let mut core_hz = None;
     if reads.usage {
-        let mut running = std::mem::take(&mut adapter.spare);
-        running.clear();
-        for node in 0..adapter.nodes {
-            match query_node(adapter.luid, node) {
+        usage = update_usage(
+            &mut adapter.usage,
+            now_ms,
+            reads.detail,
+            |node| match query_node(luid, node) {
                 Ok(sample) => {
                     if node == 0 {
                         core_hz = Some(sample.frequency_hz);
                     }
-                    running.push(Some(sample.running_100ns));
+                    Ok(sample.running_100ns)
                 }
                 Err(status) => {
                     lost |= is_device_lost(status);
-                    running.push(None);
+                    Err(status)
                 }
+            },
+        );
+    } else {
+        // Not wanted: the readings are forgotten, so that the next usage read starts over (it reads every
+        // node and gives no usage) instead of averaging over the time in between.
+        adapter.usage.reset();
+        if reads.detail && !adapter.usage.nodes.is_empty() {
+            match query_node(luid, 0) {
+                Ok(sample) => core_hz = Some(sample.frequency_hz),
+                Err(status) => lost |= is_device_lost(status),
             }
-        }
-        if let Some((before_ms, before)) = adapter.previous.take() {
-            usage = usage_from_running_times(&before, &running, now_ms.saturating_sub(before_ms));
-            adapter.spare = before;
-        }
-        adapter.previous = Some((now_ms, running));
-    } else if reads.detail && adapter.nodes > 0 {
-        match query_node(adapter.luid, 0) {
-            Ok(sample) => core_hz = Some(sample.frequency_hz),
-            Err(status) => lost |= is_device_lost(status),
         }
     }
 
@@ -579,8 +720,8 @@ fn static_info(adapter: &Adapter) -> GpuInfo {
     }
 }
 
-/// Samples the GPUs. It keeps the adapter handles open between calls, and the node running times of
-/// the last sample for the usage delta. Handles close when the sampler is dropped.
+/// Samples the GPUs. It keeps the adapter handles open between calls, and the usage state of each engine
+/// node (its last running time and its held percentage). Handles close when the sampler is dropped.
 #[derive(Default)]
 pub struct GpuSampler {
     adapters: Vec<Adapter>,
@@ -608,7 +749,8 @@ impl GpuSampler {
 
     /// Reads every GPU, and only the readings that `wanted` asks for: usage (`GPU`), video memory
     /// (`GPU_VRAM`), temperature (`GPU_TEMP`) and the core clock and fan speed (`GPU_DETAIL`). Usage is
-    /// the change since the previous usage read. `now_mono_ms` is the shell's monotonic clock. A removed
+    /// the busiest engine node; each node is read on the schedule of `should_read_node`, and the others
+    /// keep their held value. `now_mono_ms` is the shell's monotonic clock. A removed
     /// GPU leaves the list in the same call; `NoHardware` is returned when no GPU is present.
     pub fn sample(&mut self, wanted: SourceSet, now_mono_ms: u64) -> Sampled<GpuReading> {
         let reads = Reads::of(wanted);
@@ -650,29 +792,31 @@ impl GpuSampler {
     /// Replaces the adapter list with a fresh enumeration. Slots of adapters that are still present
     /// are kept, and the node running times of each adapter carry over, so the next usage is a delta.
     fn refresh(&mut self) {
+        let mut old = std::mem::take(&mut self.adapters);
         let opened: Vec<Adapter> = enumerate_adapters()
             .unwrap_or_default()
             .into_iter()
-            .filter_map(|(handle, luid)| open_adapter(handle, luid))
+            .filter_map(|(handle, luid)| {
+                // The usage state moves to the new entry, so that the readings carry over.
+                let key = luid_key(luid);
+                let carried = old
+                    .iter_mut()
+                    .find(|candidate| candidate.key == key)
+                    .map(|candidate| std::mem::take(&mut candidate.usage))
+                    .unwrap_or_default();
+                open_adapter(handle, luid, carried)
+            })
             .collect();
         let mut present: Vec<u64> = opened.iter().map(|adapter| adapter.key).collect();
         present.sort_unstable();
         let table = assign_slots(&self.remembered, &present);
 
-        let mut old = std::mem::take(&mut self.adapters);
         let mut next: Vec<Adapter> = Vec::new();
         for mut adapter in opened {
             let Some(&(_, slot)) = table.iter().find(|(key, _)| *key == adapter.key) else {
                 continue;
             };
             adapter.slot = slot;
-            if let Some(previous) = old
-                .iter_mut()
-                .find(|candidate| candidate.key == adapter.key)
-                .and_then(|candidate| candidate.previous.take())
-            {
-                adapter.previous = Some(previous);
-            }
             next.push(adapter);
         }
         next.sort_unstable_by_key(|adapter| adapter.slot);
@@ -710,81 +854,303 @@ mod tests {
         started.elapsed().as_millis() as u64
     }
 
-    // Usage from running-time deltas. One millisecond is 10,000 units of 100 ns, so 100 ms of
-    // wall-clock time is 1,000,000 units.
+    // Cadence of the usage reads. The 3D node is read on every tick; any other node on every
+    // fourth tick, staggered by its index; the first read reads every node; the detail reads all.
 
-    #[test]
-    fn usage_is_the_busiest_node() {
-        let before = [Some(0), Some(0), Some(0)];
-        let after = [Some(100_000), Some(500_000), Some(200_000)];
-        // The nodes are at 10, 50 and 20 percent; the GPU usage is the maximum.
-        assert_usage(usage_from_running_times(&before, &after, 100), 50.0);
+    /// Running time, in 100 ns units, of a node busy `percent` per cent of the time from zero to `now_ms`.
+    /// One millisecond is 10,000 units, so a steady rate is `percent * ms * 100`.
+    fn steady_running(percent: i64, now_ms: u64) -> i64 {
+        percent * now_ms as i64 * 100
+    }
+
+    fn node(index: u32, render_3d: bool) -> NodeSlot {
+        NodeSlot { index, render_3d }
     }
 
     #[test]
-    fn usage_is_the_running_time_delta_over_wall_clock() {
-        assert_usage(
-            usage_from_running_times(&[Some(1_000)], &[Some(251_000)], 100),
-            25.0,
-        );
+    fn three_d_nodes_are_read_on_every_tick() {
+        for tick in 1..=12 {
+            assert!(should_read_node(node(0, true), tick, false), "tick {tick}");
+            assert!(should_read_node(node(7, true), tick, false), "tick {tick}");
+        }
     }
 
     #[test]
-    fn idle_node_has_zero_usage() {
-        assert_usage(
-            usage_from_running_times(&[Some(7_000)], &[Some(7_000)], 100),
-            0.0,
-        );
+    fn other_nodes_are_read_every_fourth_tick() {
+        // Node 1 is read when (tick + 1) % 4 == 0: on ticks 3 and 7 within 1 to 8.
+        let reads: Vec<u64> = (1..=8)
+            .filter(|&tick| should_read_node(node(1, false), tick, false))
+            .collect();
+        assert_eq!(reads, vec![3, 7]);
     }
 
     #[test]
-    fn usage_is_clamped_to_one_hundred_percent() {
-        // Several queues of one node can run at once, so the running time can exceed wall-clock time.
-        assert_usage(
-            usage_from_running_times(&[Some(0)], &[Some(5_000_000)], 100),
-            100.0,
-        );
+    fn other_nodes_are_staggered_so_each_tick_reads_only_a_share() {
+        // Eight other nodes, each read once in four ticks: two of them on each tick, never all eight.
+        for tick in 1..=4 {
+            let reads = (1..=8)
+                .filter(|&index| should_read_node(node(index, false), tick, false))
+                .count();
+            assert_eq!(reads, 2, "tick {tick}");
+        }
     }
 
     #[test]
-    fn zero_elapsed_time_gives_no_usage() {
-        assert_eq!(
-            usage_from_running_times(&[Some(0)], &[Some(100_000)], 0),
-            None
-        );
+    fn every_other_node_is_read_once_in_four_ticks() {
+        for index in 1..=8 {
+            let reads = (1..=4)
+                .filter(|&tick| should_read_node(node(index, false), tick, false))
+                .count();
+            assert_eq!(reads, 1, "node {index}");
+        }
     }
 
     #[test]
-    fn counter_reset_gives_no_usage() {
-        // A counter that went backwards was reset or the adapter was replaced: there is no delta.
-        assert_eq!(
-            usage_from_running_times(&[Some(5_000)], &[Some(1_000)], 100),
-            None
-        );
+    fn the_first_tick_reads_every_node() {
+        assert!(should_read_node(node(0, false), 0, false));
+        assert!(should_read_node(node(1, false), 0, false));
+        assert!(should_read_node(node(5, false), 0, false));
     }
 
     #[test]
-    fn a_reset_node_is_left_out_of_the_maximum() {
-        let before = [Some(5_000), Some(0)];
-        let after = [Some(1_000), Some(100_000)];
-        assert_usage(usage_from_running_times(&before, &after, 100), 10.0);
+    fn the_detail_reads_every_node_on_every_tick() {
+        for tick in 0..=8 {
+            assert!(should_read_node(node(1, false), tick, true), "tick {tick}");
+            assert!(should_read_node(node(3, false), tick, true), "tick {tick}");
+        }
     }
 
     #[test]
-    fn a_node_without_two_readings_gives_no_usage() {
-        assert_eq!(
-            usage_from_running_times(&[None], &[Some(100_000)], 100),
-            None
-        );
-        assert_eq!(usage_from_running_times(&[Some(0)], &[None], 100), None);
+    fn the_first_usage_read_reads_every_node_and_gives_no_usage() {
+        let mut state = UsageState::new([true, false, false]);
+        let mut calls = 0;
+        let usage = update_usage(&mut state, 0, false, |_| {
+            calls += 1;
+            Ok(0)
+        });
+        assert_eq!(calls, 3);
+        assert_eq!(usage, None);
     }
 
     #[test]
-    fn a_change_in_node_count_gives_no_usage() {
-        assert_eq!(
-            usage_from_running_times(&[Some(0)], &[Some(0), Some(0)], 100),
-            None
-        );
+    fn usage_reads_per_tick_follow_the_schedule() {
+        // One 3D node and eight other nodes. Tick 0 reads all nine; ticks 1 to 4 read the 3D node
+        // and two others each, so each other node is read once in those four ticks.
+        let mut state =
+            UsageState::new([true, false, false, false, false, false, false, false, false]);
+        update_usage(&mut state, 0, false, |_| Ok(0));
+        let mut total = 0;
+        for tick in 1..=4 {
+            let mut calls = 0;
+            update_usage(&mut state, tick * 1_000, false, |_| {
+                calls += 1;
+                Ok(0)
+            });
+            assert_eq!(calls, 3, "tick {tick}");
+            total += calls;
+        }
+        assert_eq!(total, 12);
+    }
+
+    #[test]
+    fn the_detail_reads_every_node_on_every_usage_read() {
+        let mut state = UsageState::new([true, false, false, false, false]);
+        update_usage(&mut state, 0, true, |_| Ok(0));
+        for tick in 1..=4 {
+            let mut calls = 0;
+            update_usage(&mut state, tick * 1_000, true, |_| {
+                calls += 1;
+                Ok(0)
+            });
+            assert_eq!(calls, 5, "tick {tick}");
+        }
+    }
+
+    #[test]
+    fn a_reset_makes_the_next_usage_read_a_first_read() {
+        let mut state = UsageState::new([true, false]);
+        update_usage(&mut state, 0, false, |_| Ok(0));
+        update_usage(&mut state, 1_000, false, |_| Ok(1_000_000));
+        state.reset();
+        let mut calls = 0;
+        let usage = update_usage(&mut state, 2_000, false, |_| {
+            calls += 1;
+            Ok(2_000_000)
+        });
+        assert_eq!(calls, 2);
+        assert_eq!(usage, None);
+    }
+
+    #[test]
+    fn a_carried_state_is_kept_only_for_the_same_node_count() {
+        let mut carried = UsageState::new([true, false, false]);
+        carried.tick = 5;
+        let kept = usage_for_nodes(carried, 3, |_| false);
+        assert_eq!(kept.tick, 5);
+
+        let mut carried = UsageState::new([true, false, false]);
+        carried.tick = 5;
+        let fresh = usage_for_nodes(carried, 4, |index| index == 0);
+        assert_eq!(fresh.tick, 0);
+        assert_eq!(fresh.nodes.len(), 4);
+        assert!(fresh.nodes[0].render_3d && !fresh.nodes[1].render_3d);
+    }
+
+    #[test]
+    fn the_3d_engine_is_the_render_engine_and_unknown_nodes_fall_back_to_the_first_two() {
+        // DXGK_ENGINE_TYPE_3D is 1; DXGK_ENGINE_TYPE_COPY is 6.
+        assert!(is_3d_engine(Some(1), 5));
+        assert!(!is_3d_engine(Some(6), 0));
+        assert!(is_3d_engine(None, 0));
+        assert!(is_3d_engine(None, 1));
+        assert!(!is_3d_engine(None, 2));
+    }
+
+    // The delta of one node is taken over its own elapsed time, and its value is held between reads.
+
+    #[test]
+    fn node_percent_is_the_delta_over_the_nodes_own_elapsed_time() {
+        // Four seconds between readings and one second of running time: 25 %.
+        assert_usage(node_percent((1_000, 5_000_000), 5_000, 15_000_000), 25.0);
+    }
+
+    #[test]
+    fn the_same_running_time_is_a_different_percentage_over_a_different_interval() {
+        assert_usage(node_percent((0, 0), 1_000, 10_000_000), 100.0);
+        assert_usage(node_percent((0, 0), 4_000, 10_000_000), 25.0);
+    }
+
+    #[test]
+    fn node_percent_is_clamped_to_one_hundred_percent() {
+        assert_usage(node_percent((0, 0), 100, 5_000_000), 100.0);
+    }
+
+    #[test]
+    fn an_idle_node_has_zero_percent() {
+        assert_usage(node_percent((0, 7_000), 100, 7_000), 0.0);
+    }
+
+    #[test]
+    fn no_elapsed_time_gives_no_percent() {
+        assert_eq!(node_percent((7, 0), 7, 100), None);
+    }
+
+    #[test]
+    fn a_reset_counter_gives_no_percent() {
+        // A running time that went backwards was reset: there is no delta.
+        assert_eq!(node_percent((0, 5_000), 1_000, 1_000), None);
+    }
+
+    #[test]
+    fn the_first_reading_of_a_node_gives_no_percent_and_becomes_the_last_reading() {
+        let mut node = EngineNode {
+            render_3d: false,
+            last: None,
+            percent: None,
+        };
+        record_node_read(&mut node, 0, Some(1_000));
+        assert_eq!(node.percent, None);
+        assert_eq!(node.last, Some((0, 1_000)));
+    }
+
+    #[test]
+    fn the_busiest_percentage_skips_nodes_without_a_value() {
+        let nodes = [
+            EngineNode {
+                render_3d: true,
+                last: None,
+                percent: Some(20.0),
+            },
+            EngineNode {
+                render_3d: false,
+                last: None,
+                percent: None,
+            },
+            EngineNode {
+                render_3d: false,
+                last: None,
+                percent: Some(55.0),
+            },
+        ];
+        assert_usage(busiest_percent(&nodes), 55.0);
+        assert_eq!(busiest_percent(&nodes[1..2]), None);
+    }
+
+    #[test]
+    fn a_burst_on_a_staggered_node_is_averaged_over_its_read_interval() {
+        // Node 1 is busy at 100 % from 2 s to 3 s only. Its readings are at 0 s and at 3 s (ticks 0 and 3).
+        let busy = |node: u32, now_ms: u64| -> i64 {
+            if node == 1 {
+                now_ms.min(3_000).saturating_sub(2_000) as i64 * 10_000
+            } else {
+                0
+            }
+        };
+        let mut state = UsageState::new([true, false]);
+        let mut read_at =
+            |now_ms: u64| update_usage(&mut state, now_ms, false, |node| Ok(busy(node, now_ms)));
+        assert_eq!(read_at(0), None);
+        read_at(1_000);
+        read_at(2_000);
+        // The 1 s burst is one third of the 3 s since the last reading, and it is kept, not lost.
+        assert_usage(read_at(3_000), 100.0 / 3.0);
+        // Node 1 is not due on ticks 4 to 6: its value is held.
+        assert_usage(read_at(4_000), 100.0 / 3.0);
+        read_at(5_000);
+        read_at(6_000);
+        // On tick 7 its 4 s window (3 s to 7 s) holds no burst.
+        assert_usage(read_at(7_000), 0.0);
+    }
+
+    #[test]
+    fn reported_usage_is_the_maximum_of_the_fresh_and_the_held_percentages() {
+        // Node 0 (3D) is busy 10 %, node 1 is busy 40 %. Node 1 is read on tick 3 only, then held.
+        let steady = |node: u32, now_ms: u64| {
+            if node == 0 {
+                steady_running(10, now_ms)
+            } else {
+                steady_running(40, now_ms)
+            }
+        };
+        let mut state = UsageState::new([true, false]);
+        let mut read_at =
+            |now_ms: u64| update_usage(&mut state, now_ms, false, |node| Ok(steady(node, now_ms)));
+        read_at(0);
+        assert_usage(read_at(1_000), 10.0);
+        read_at(2_000);
+        assert_usage(read_at(3_000), 40.0);
+        assert_usage(read_at(4_000), 40.0);
+    }
+
+    #[test]
+    fn a_failed_read_leaves_no_value_and_keeps_the_last_good_reading() {
+        let steady = |node: u32, now_ms: u64| {
+            if node == 0 {
+                steady_running(10, now_ms)
+            } else {
+                steady_running(40, now_ms)
+            }
+        };
+        let mut state = UsageState::new([true, false]);
+        let mut read_at = |now_ms: u64, fail_node_one: bool| {
+            update_usage(&mut state, now_ms, false, |node| {
+                if fail_node_one && node == 1 {
+                    Err(-1)
+                } else {
+                    Ok(steady(node, now_ms))
+                }
+            })
+        };
+        read_at(0, false);
+        read_at(1_000, false);
+        read_at(2_000, false);
+        // Node 1 is due on tick 3 and its read fails: it has no value on that tick.
+        assert_usage(read_at(3_000, true), 10.0);
+        read_at(4_000, false);
+        read_at(5_000, false);
+        read_at(6_000, false);
+        // Its next read, on tick 7, is over 7 s from its last good reading at 0 s.
+        assert_usage(read_at(7_000, false), 40.0);
     }
 
     // Slot assignment: stable across an adapter leaving and returning.
