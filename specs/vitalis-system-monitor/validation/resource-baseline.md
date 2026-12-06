@@ -1,6 +1,6 @@
 # Resource baseline
 
-Status: Windows measurements of T084 are recorded (2026-12-06, last section). SC-001 and SC-004 are measured; the closed-panel half of SC-005 is measured; SC-008 is run at the current scale (125 %); SC-006 and the real-scale part of SC-008 need the owner; SC-002 and the open-panel half of SC-005 wait for W3. T117 still covers the full Windows validation (24-hour run, locked-session checks). Per-criterion status: [windows-checklist.md](windows-checklist.md).
+Status: Windows measurements of T084 are recorded (2026-12-06, last section). SC-001 and SC-004 are measured; the closed-panel half of SC-005 is measured; SC-008 is run at the current scale (125 %); SC-006 and the real-scale part of SC-008 need the owner; W3 code is committed; SC-002 and the open-panel half of SC-005 are not measured yet: the 2026-12-06 runs were taken with the desktop locked (the clock was paused) and are invalid. The owner repeats them unlocked (see windows-checklist.md, Session state of 2026-12-06). T117 still covers the full Windows validation (24-hour run, locked-session checks). Per-criterion status: [windows-checklist.md](windows-checklist.md).
 
 ## Purpose
 
@@ -103,10 +103,10 @@ This procedure is owner-only. The script cannot lock the session by itself. The 
 | Criterion | Procedure | Windows result | macOS result |
 |---|---|---|---|
 | SC-001: idle CPU and private memory over 10 minutes; no sampling with every indicator disabled | Procedure SC-001 | Recorded (5-minute run; the no-sampling clause has no instrumentation, see the last section) | Not run (needs a Mac) |
-| SC-002: private memory returns within 2 MiB after a panel or settings closes | Procedure SC-002 | Not run (no panel or settings window before W3) | Not run (needs a Mac) |
+| SC-002: private memory returns within 2 MiB after a panel or settings closes | Procedure SC-002 | Not run (W3 is committed; the 2026-12-06 runs were taken with the desktop locked and are invalid; owner repeats unlocked) | Not run (needs a Mac) |
 | SC-003: memory and history storage within 2 MiB after 7 days | Procedure SC-003 | Not run - needs owner (7 days) | Not run (needs a Mac) |
 | SC-004: optional readings never raise idle CPU | Procedure SC-004 | Not run (indicator costs recorded; optional readings not run) | Not run (needs a Mac) |
-| SC-005: EcoQoS on with no panel open, off with a panel open | Procedure SC-005 | Not run (closed-panel half Pass; panel-open half needs W3) | Not run (needs a Mac) |
+| SC-005: EcoQoS on with no panel open, off with a panel open | Procedure SC-005 | Not run (closed-panel half Pass; panel-open half not measured yet (2026-12-06 reading was taken in a locked session; see windows-checklist.md)) | Not run (needs a Mac) |
 | SC-006: no timer wakeups beyond one per minute while locked or the screens are off | Procedure SC-006 | Not run - needs owner (pause logic verified by unit tests only) | Not run (needs a Mac) |
 
 SC-005 is marked Windows-only in the spec. Its macOS cell stays in the table so every criterion has the same columns.

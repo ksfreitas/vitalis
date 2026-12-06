@@ -23,11 +23,13 @@ Machine and build for this part: KSDESK, the same Windows build and CPU as above
 - **Vitalis paused at start in every run made in that state.** `vitalis.log` has `clock paused` 41 to 55 ms after `first-run hint shown` in three of three runs: the GPU panel run, the control cost run, and a run of the older `build-pl1` binary. A paused tick means no sampling, no latency probe and no frame-rate session. The T084 runs, made with the screen on, have no such line.
 - **Consequence.** The steps that need the unlocked desktop (SC-004 optional readings, SC-009 panel timing, SC-011 settings UI, a panel screenshot, the SC-005 panel-open record) are `Not run - needs owner` with this reason. The runs made in the paused state are kept, marked as invalid, in `validation\runs\T096-gpu-panel-2026-12-06.md` and `validation\runs\SC-004-T112-control-2026-12-06.md`. The owner has to unlock the session and wake the screen, then the scripts in `tools\windows\validate\` can be run again.
 
-**Findings to act on (all open 2026-12-06):**
+**Findings to act on (2026-12-06):**
 
-- (a) Clock paused seen after the panel opened on an unlocked session. Under investigation. Open 2026-12-06.
-- (b) `--exit-after` does not fire while the clock is paused (problem 6). Open 2026-12-06.
+- (a) Clock paused seen after the panel opened on an unlocked session. Investigated 2026-12-06: no defect found. The pause at start is the initial value of GUID_SESSION_DISPLAY_STATUS (0 = display off), delivered 37 to 55 ms after start; the earlier log did not say which signal paused the clock. The log now has one line per transition: `clock paused: reason=<lock|display|suspend> code=<n>`. The unlocked case is not confirmed by a run: the session was locked when it was reproduced. Owner check: screen on and session unlocked, `Vitalis.exe --exit-after 30` with `VITALIS_DATA_DIR=<temp>` and `VITALIS_NO_LOGIN_ITEM=1`: expect no `clock paused` line.
+- (b) `--exit-after` does not fire while the clock is paused (problem 6). Fixed in e7b0bf2: the deadline has its own timer.
 - (c) Private memory 67.1 MiB average with the GPU panel open (`runs\T096-gpu-panel-2026-12-06.md`), against 10.6 MiB average (last sample 10.5 MiB) with no panel in the paused control run (`runs\SC-004-T112-control-2026-12-06.md`). Re-measure after the panel closes (SC-002) with the session unlocked. Open 2026-12-06.
+- (d) Lock state at start is not queried: if Vitalis starts while the session is locked and the screen is still on, the clock runs until the screen turns off or a lock event arrives (possible fix: `WTSQuerySessionInformation` with `WTSSessionInfoEx` at registration). Open, low priority.
+- (e) Open item 4 of this checklist (whether `GUID_SESSION_DISPLAY_STATUS` fires on a plain screens-off) is still unresolved.
 
 ## Problems found (product code not edited)
 
@@ -37,7 +39,7 @@ Machine and build for this part: KSDESK, the same Windows build and CPU as above
 4. **Screens-off event source is unconfirmed.** `native\windows\Vitalis\Host\PowerEvents.cpp` subscribes to `GUID_SESSION_DISPLAY_STATUS` for display off, not to `GUID_CONSOLE_DISPLAY_STATE`. Whether the first one fires on a plain screens-off (not only on lock) is not verified here; the owner's screens-off run for SC-006 must confirm it.
 5. **Unexplained extra Vitalis process.** During the breakdown batch the helper's guard saw a Vitalis process at about 11:14 that was not its own (B3 to B6 were refused and then rerun, with the guard now waiting up to 30 s for a clear slot). A process was seen again once at 11:25:57 and was gone by 11:26:02. No duplicate-process warning appeared in any measured run, and the source was not identified (possibly the parallel VitalisSettings work).
 
-6. **`--exit-after` does not fire while the clock is paused.** The exit timer is checked in the tick handler (`native\windows\Vitalis\Host\App.cpp`, `OnTick`, `exitAtMs_`). A paused clock keeps the process running past its timer, so the diagnostic runs of 2026-12-06 that were paused did not exit and had to be stopped by the helper. The product behavior when the user runs the app is not changed by this, but automated runs must not assume the timer.
+6. **`--exit-after` does not fire while the clock is paused.** The exit timer is checked in the tick handler (`native\windows\Vitalis\Host\App.cpp`, `OnTick`, `exitAtMs_`). A paused clock keeps the process running past its timer, so the diagnostic runs of 2026-12-06 that were paused did not exit and had to be stopped by the helper. The product behavior when the user runs the app is not changed by this, but automated runs must not assume the timer. Fixed in e7b0bf2 (the deadline has its own timer).
 7. **Superseded 2026-12-06: the provider exists since 99424e8; the run used an older build. Re-run with `tools\windows\validate\walk-uia.ps1` on a current build.** Original observation (older build): ~~The panel exposes no UI Automation children. The GPU panel window (`Vitalis.Panel`) has one unnamed pane and no child elements, so neither the GPU columns nor the range selector can be checked through UI Automation. The UIA provider (T094) is not started.~~
 8. **Panel open time in the debug path: 153.6 ms** for the GPU panel, in one sample (log line `panel: opened gpu in 153.6 ms`, 2026-12-06 19:42, paused session). This is above the 150 ms budget, but it is one sample, measured from the debug open call and not from a hover, in a paused session. It is not an SC-009 result.
 9. **Closed 2026-12-06: plan.md was corrected; latency and frame rate are wired in daf02ac.** Original note: ~~plan.md, T112 note is out of date. It says latency and frame rate are not wired into `crates\vitalis-sensors\src\windows\mod.rs`. The code wires them now (`windows\mod.rs` lines 242 to 253, `crates\vitalis-core\src\engine.rs` lines 303 to 304, `planner.rs` lines 72 to 78). Not changed here.~~
@@ -63,7 +65,7 @@ Machine and build for this part: KSDESK, the same Windows build and CPU as above
 
 **Status.** `Not run`.
 
-**Evidence.** No panel or settings window exists in this build: `OnPopupOpen`, `OnPopupClose`, `OnOpenSettings` are stubs in `native\windows\Vitalis\Host\App.cpp` (W3 and W4). The one-time sampling load is visible in the data: about +2 MiB from the hidden baseline (8.5 MiB) to any run with a visible indicator (10.4 to 10.7 MiB, averages), see resource-baseline.md, Table 2.
+**Evidence.** ~~No panel or settings window exists in this build: `OnPopupOpen`, `OnPopupClose`, `OnOpenSettings` are stubs in `native\windows\Vitalis\Host\App.cpp` (W3 and W4).~~ Superseded 2026-12-06: the panels, the settings window launch and click and keyboard open exist at HEAD (`App.cpp` OnPopupOpen, OnPopupClose, OnOpenSettings and OnSelect have bodies). The SC-002 measurement itself is not run, see "Session state of 2026-12-06". The one-time sampling load is visible in the data: about +2 MiB from the hidden baseline (8.5 MiB) to any run with a visible indicator (10.4 to 10.7 MiB, averages), see resource-baseline.md, Table 2.
 
 ## SC-003: memory and history storage over seven days
 
@@ -98,7 +100,7 @@ Machine and build for this part: KSDESK, the same Windows build and CPU as above
 **Evidence.**
 - Closed panel: `validation\runs\SC-005-closed-2026-12-06.md`, EcoQoS "On (EcoQoS execution-speed throttling; ControlMask 0x5, StateMask 0x5)" at start and end. Run A reads the same at start and end.
 - Log of run A: `efficiency: ecoqos-requested, throttled`.
-- Panel-open half: `OnPopupOpen` is a stub, so `SetPanelOpen(true)` is not reached in this build.
+- ~~Panel-open half: `OnPopupOpen` is a stub, so `SetPanelOpen(true)` is not reached in this build.~~ Superseded 2026-12-06: `OnPopupOpen` has a body at HEAD. The panel-open reading is in the Status above and is not a Pass.
 
 ## SC-006: no timer wakeups beyond one per minute while locked or the screens are off
 
