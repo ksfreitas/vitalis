@@ -190,9 +190,15 @@ impl Sampler for WindowsSampler {
             sample.network = Some(self.network.sample());
         }
 
+        // Usage, video memory, temperature and the panel's clock and fan each have a flag. The GPU
+        // sampler reads only what `wanted` asks for, so the flags are passed on as they are.
         let gpu_detail = wanted.contains(SourceSet::GPU_DETAIL);
-        if gpu_detail || wanted.contains(SourceSet::GPU) {
-            sample.gpu = Some(self.gpu.sample(gpu_detail, now_mono_ms));
+        let gpu_wanted = wanted.contains(SourceSet::GPU)
+            || wanted.contains(SourceSet::GPU_VRAM)
+            || wanted.contains(SourceSet::GPU_TEMP)
+            || gpu_detail;
+        if gpu_wanted {
+            sample.gpu = Some(self.gpu.sample(wanted, now_mono_ms));
         }
 
         // The thermal query stays open only while the source is wanted (architecture Decision 11).

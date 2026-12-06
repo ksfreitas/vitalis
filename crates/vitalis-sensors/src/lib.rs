@@ -26,9 +26,9 @@ pub enum Reason {
     UnsupportedOs = 4,
     /// The volume's physical disk is disconnected.
     DiskDisconnected = 5,
-    /// The network is unreachable (weather, latency).
+    /// The network is unreachable (latency).
     Offline = 6,
-    /// The source is enabled but has no input, for example weather without a city.
+    /// The source is enabled but has no input, for example a required setting that is empty.
     NotConfigured = 7,
     /// The driver does not report a field the reading needs.
     DriverMissingField = 8,
@@ -77,10 +77,14 @@ impl SourceSet {
     pub const DISK_IO: SourceSet = SourceSet(1 << 4);
     /// Interface counters and the connection kind.
     pub const NETWORK: SourceSet = SourceSet(1 << 5);
-    /// GPU usage, video memory and temperature.
+    /// GPU usage (the `gpu` indicator). It walks every engine node, the costly part of the GPU source.
     pub const GPU: SourceSet = SourceSet(1 << 6);
-    /// GPU clocks, power and fan speed (panel only).
+    /// GPU core clock and fan speed (panel only). Fills `clock_mhz` and `fan_rpm` of `gpu`.
     pub const GPU_DETAIL: SourceSet = SourceSet(1 << 7);
+    /// Video memory used and total (the `vram` indicator and the GPU panel).
+    pub const GPU_VRAM: SourceSet = SourceSet(1 << 13);
+    /// GPU temperature (the `gtp` indicator and the GPU panel).
+    pub const GPU_TEMP: SourceSet = SourceSet(1 << 14);
     /// Temperature sensors (hottest and every zone).
     pub const THERMAL: SourceSet = SourceSet(1 << 8);
     /// Battery charge and power source.
@@ -263,13 +267,13 @@ pub struct GpuInfo {
     pub name: String,
     /// Integrated or discrete.
     pub kind: GpuKind,
-    /// Busy percentage, computed by the sampler from the difference between two calls.
+    /// Busy percentage, computed by the sampler from the difference between two calls. Only with `GPU`.
     pub usage_pct: Option<f32>,
-    /// Video memory in use.
+    /// Video memory in use. Only with `GPU_VRAM`.
     pub vram_used_bytes: Option<u64>,
-    /// Video memory capacity.
+    /// Video memory capacity. In a sample, only with `GPU_VRAM`; the probe always reports it.
     pub vram_total_bytes: Option<u64>,
-    /// Temperature in degrees Celsius.
+    /// Temperature in degrees Celsius. Only with `GPU_TEMP`.
     pub temperature_c: Option<f32>,
     /// Core clock in MHz. Only with `GPU_DETAIL`.
     pub clock_mhz: Option<f32>,
@@ -351,7 +355,8 @@ pub struct FpsReading {
 
 /// One tick's readings. Each field is `Some` exactly when its source was requested in that tick, and
 /// then holds the reading or the reason it is unavailable. `CPU` and `CPU_DETAIL` both fill `cpu`,
-/// `DISK_SPACE` and `DISK_IO` both fill `disk`, and `GPU` and `GPU_DETAIL` both fill `gpu`.
+/// `DISK_SPACE` and `DISK_IO` both fill `disk`, and `GPU`, `GPU_VRAM`, `GPU_TEMP` and `GPU_DETAIL`
+/// all fill `gpu`, each with its own fields of [`GpuInfo`].
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Sample {
     pub cpu: Option<Sampled<CpuReading>>,
@@ -435,7 +440,7 @@ pub trait Sampler {
 mod tests {
     use super::*;
 
-    const ALL_SOURCES: [SourceSet; 13] = [
+    const ALL_SOURCES: [SourceSet; 15] = [
         SourceSet::CPU,
         SourceSet::CPU_DETAIL,
         SourceSet::MEMORY,
@@ -444,6 +449,8 @@ mod tests {
         SourceSet::NETWORK,
         SourceSet::GPU,
         SourceSet::GPU_DETAIL,
+        SourceSet::GPU_VRAM,
+        SourceSet::GPU_TEMP,
         SourceSet::THERMAL,
         SourceSet::BATTERY,
         SourceSet::PROCESSES,
@@ -474,7 +481,18 @@ mod tests {
             );
             all.insert(source);
         }
-        assert_eq!(all.0.count_ones(), 13);
+        assert_eq!(all.0.count_ones(), 15);
+    }
+
+    #[test]
+    fn gpu_flags_are_separate_sources() {
+        // Usage, video memory and temperature each have a flag, so that a tick reads only the
+        // GPU values that a visible indicator or the open GPU panel needs.
+        assert!(!SourceSet::GPU.contains(SourceSet::GPU_VRAM));
+        assert!(!SourceSet::GPU.contains(SourceSet::GPU_TEMP));
+        assert!(!SourceSet::GPU_VRAM.contains(SourceSet::GPU_TEMP));
+        assert_eq!(SourceSet::GPU_VRAM.0, 1 << 13);
+        assert_eq!(SourceSet::GPU_TEMP.0, 1 << 14);
     }
 
     #[test]

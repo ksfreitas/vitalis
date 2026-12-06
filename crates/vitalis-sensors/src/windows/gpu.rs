@@ -2,11 +2,15 @@
 //!
 //! Adapters come from `D3DKMTEnumAdapters2`. The software adapter (the Microsoft Basic Render Driver)
 //! and adapters without a render engine are left out. Usage is the busiest engine node's running time
-//! over the wall-clock time since the previous call, so the first reading of an adapter has no usage.
-//! Video memory used is the committed bytes of the local (dedicated) segments; video memory total is the
-//! dedicated segment size. Temperature, clock and fan come from `KMTQAITYPE_ADAPTERPERFDATA`. Power is
-//! never reported: the driver gives a percentage of its maximum, not watts, and the spec forbids
-//! inventing a number (FR-003).
+//! over the wall-clock time since the previous usage read, so the first reading of an adapter has no
+//! usage. Video memory used is the resident bytes of the local (dedicated) segments; video memory total
+//! is the dedicated segment size. Temperature, clock and fan come from `KMTQAITYPE_ADAPTERPERFDATA`.
+//! Power is never reported: the driver gives a percentage of its maximum, not watts, and the spec
+//! forbids inventing a number (FR-003).
+//!
+//! Each reading is taken only when its flag is wanted (`GPU`, `GPU_VRAM`, `GPU_TEMP`, `GPU_DETAIL`).
+//! Usage is the expensive one: every engine node is one D3DKMT call of about 0.5 ms, so a usage read
+//! costs about one millisecond per engine node and is not repeated for the other readings.
 //!
 //! Adapters are enumerated again every 30 seconds of monotonic time, and at once when a query reports a
 //! removed device, so GPUs that appear or disappear are followed without a restart. Slots 0 to 3 are
@@ -26,7 +30,7 @@ use windows_sys::Wdk::Graphics::Direct3D::{
 };
 use windows_sys::Win32::Foundation::{LUID, STATUS_DEVICE_REMOVED, STATUS_INVALID_HANDLE};
 
-use crate::{GpuInfo, GpuKind, GpuReading, Reason, Sampled};
+use crate::{GpuInfo, GpuKind, GpuReading, Reason, Sampled, SourceSet};
 
 /// Most GPUs reported to the core (FR-016 and US-004: up to four).
 const MAX_GPUS: usize = 4;
@@ -210,10 +214,10 @@ fn query_node(luid: LUID, node: u32) -> Result<NodeSample, NtStatus> {
     })
 }
 
-/// Aperture flag and committed bytes of one memory segment. Aperture 0 is local (dedicated) memory.
+/// Aperture flag and resident bytes of one memory segment. Aperture 0 is local (dedicated) memory.
 struct SegmentSample {
     aperture: u32,
-    committed: u64,
+    resident: u64,
 }
 
 /// Reads one memory segment with D3DKMT_QUERYSTATISTICS_SEGMENT.
@@ -227,7 +231,7 @@ fn query_segment(luid: LUID, segment: u32) -> Result<SegmentSample, NtStatus> {
     let info = unsafe { stats.QueryResult.SegmentInformation };
     Ok(SegmentSample {
         aperture: info.Aperture,
-        committed: info.BytesCommitted,
+        resident: info.BytesResident,
     })
 }
 
@@ -263,8 +267,11 @@ struct Adapter {
     nodes: u32,
     segments: u32,
     caps: Option<AdapterPerfDataCaps>,
-    /// Monotonic time of the previous sample and the running time of each node at that time.
+    /// Monotonic time of the previous usage read and the running time of each node at that time.
     previous: Option<(u64, Vec<Option<i64>>)>,
+    /// A buffer that the next usage read fills, recycled from the previous one so that a tick does not
+    /// allocate.
+    spare: Vec<Option<i64>>,
 }
 
 /// Reads the static facts of an enumerated adapter. Returns `None` for an adapter that is not a GPU
@@ -297,6 +304,7 @@ fn open_adapter(handle: AdapterHandle, luid: LUID) -> Option<Adapter> {
         segments: segments.min(MAX_SEGMENTS),
         caps,
         previous: None,
+        spare: Vec::new(),
     })
 }
 
@@ -388,19 +396,56 @@ fn usage_from_running_times(
     busiest.map(|percent| percent.clamp(0.0, 100.0) as f32)
 }
 
-/// Committed bytes of the local segments, summed. `None` when a segment query failed (the sum would
-/// undercount) or when the adapter reports no local segment.
-fn local_committed(segments: &[Result<SegmentSample, NtStatus>]) -> Option<u64> {
+/// Resident bytes of the local segments, summed: the memory the driver keeps in video memory, which
+/// is the figure Task Manager's "Dedicated GPU memory" follows (spec FR-003). `None` when a segment
+/// query failed (the sum would undercount) or when the adapter reports no local segment. Every item is
+/// consumed, so a failing query does not stop the others from being read.
+fn local_resident(
+    segments: impl IntoIterator<Item = Result<SegmentSample, NtStatus>>,
+) -> Option<u64> {
     let mut total = 0u64;
     let mut has_local = false;
+    let mut complete = true;
     for segment in segments {
-        let sample = segment.as_ref().ok()?;
-        if sample.aperture == 0 {
-            total = total.saturating_add(sample.committed);
-            has_local = true;
+        match segment {
+            Ok(sample) if sample.aperture == 0 => {
+                total = total.saturating_add(sample.resident);
+                has_local = true;
+            }
+            Ok(_) => {}
+            Err(_) => complete = false,
         }
     }
-    has_local.then_some(total)
+    (complete && has_local).then_some(total)
+}
+
+/// The GPU readings that one sample asks for, from the GPU flags of `SourceSet`.
+#[derive(Clone, Copy)]
+struct Reads {
+    /// Usage: every engine node is read.
+    usage: bool,
+    /// Video memory: the segments are read.
+    vram: bool,
+    /// Temperature: the performance data is read.
+    temperature: bool,
+    /// Core clock and fan (the panel): the performance data, and node 0 when usage is not read.
+    detail: bool,
+}
+
+impl Reads {
+    fn of(wanted: SourceSet) -> Reads {
+        Reads {
+            usage: wanted.contains(SourceSet::GPU),
+            vram: wanted.contains(SourceSet::GPU_VRAM),
+            temperature: wanted.contains(SourceSet::GPU_TEMP),
+            detail: wanted.contains(SourceSet::GPU_DETAIL),
+        }
+    }
+
+    /// True when the performance data is needed: for the temperature, and for the clock and fan.
+    fn needs_performance_data(self) -> bool {
+        self.temperature || self.detail
+    }
 }
 
 /// True when the adapter list is due again: never read, `ENUMERATION_INTERVAL_MS` after the last read,
@@ -419,46 +464,67 @@ struct Reading {
     lost: bool,
 }
 
-/// Reads one GPU. Updates the usage state of the adapter for the next sample.
-fn read_adapter(adapter: &mut Adapter, detail: bool, now_ms: u64) -> Reading {
+/// Reads one GPU, as far as `reads` asks. Updates the usage state of the adapter for the next usage
+/// read. A reading that was not asked for stays `None`, and its query is not made.
+fn read_adapter(adapter: &mut Adapter, reads: Reads, now_ms: u64) -> Reading {
     let mut lost = false;
 
-    let nodes: Vec<Result<NodeSample, NtStatus>> = (0..adapter.nodes)
-        .map(|node| query_node(adapter.luid, node))
-        .collect();
-    lost |= nodes
-        .iter()
-        .any(|node| matches!(node, Err(status) if is_device_lost(*status)));
-    let running: Vec<Option<i64>> = nodes
-        .iter()
-        .map(|node| node.as_ref().ok().map(|sample| sample.running_100ns))
-        .collect();
-    let core_hz = nodes
-        .first()
-        .and_then(|node| node.as_ref().ok())
-        .map(|sample| sample.frequency_hz);
-    let usage = match adapter.previous.take() {
-        Some((before_ms, before)) => {
-            usage_from_running_times(&before, &running, now_ms.saturating_sub(before_ms))
+    // Usage: one call per engine node. Node 0 also gives the core clock of the detail.
+    let mut usage = None;
+    let mut core_hz = None;
+    if reads.usage {
+        let mut running = std::mem::take(&mut adapter.spare);
+        running.clear();
+        for node in 0..adapter.nodes {
+            match query_node(adapter.luid, node) {
+                Ok(sample) => {
+                    if node == 0 {
+                        core_hz = Some(sample.frequency_hz);
+                    }
+                    running.push(Some(sample.running_100ns));
+                }
+                Err(status) => {
+                    lost |= is_device_lost(status);
+                    running.push(None);
+                }
+            }
         }
-        None => None,
-    };
-    adapter.previous = Some((now_ms, running));
-
-    let perf = match query_perf_data(adapter.handle.0) {
-        Ok(perf) => Some(perf),
-        Err(status) => {
-            lost |= is_device_lost(status);
-            None
+        if let Some((before_ms, before)) = adapter.previous.take() {
+            usage = usage_from_running_times(&before, &running, now_ms.saturating_sub(before_ms));
+            adapter.spare = before;
         }
+        adapter.previous = Some((now_ms, running));
+    } else if reads.detail && adapter.nodes > 0 {
+        match query_node(adapter.luid, 0) {
+            Ok(sample) => core_hz = Some(sample.frequency_hz),
+            Err(status) => lost |= is_device_lost(status),
+        }
+    }
+
+    let perf = if reads.needs_performance_data() {
+        match query_perf_data(adapter.handle.0) {
+            Ok(perf) => Some(perf),
+            Err(status) => {
+                lost |= is_device_lost(status);
+                None
+            }
+        }
+    } else {
+        None
     };
 
-    let segments: Vec<Result<SegmentSample, NtStatus>> = (0..adapter.segments)
-        .map(|segment| query_segment(adapter.luid, segment))
-        .collect();
-    lost |= segments
-        .iter()
-        .any(|segment| matches!(segment, Err(status) if is_device_lost(*status)));
+    // Video memory: every segment is read, so that a failed query is seen and the value is unknown.
+    let vram_used_bytes = if reads.vram {
+        local_resident((0..adapter.segments).map(|segment| {
+            let result = query_segment(adapter.luid, segment);
+            if let Err(status) = result {
+                lost |= is_device_lost(status);
+            }
+            result
+        }))
+    } else {
+        None
+    };
 
     let has_fan = adapter.caps.is_some_and(|caps| caps.max_fan_rpm > 0);
     let info = GpuInfo {
@@ -466,17 +532,25 @@ fn read_adapter(adapter: &mut Adapter, detail: bool, now_ms: u64) -> Reading {
         name: adapter.name.clone(),
         kind: adapter.kind,
         usage_pct: usage,
-        vram_used_bytes: local_committed(&segments),
-        vram_total_bytes: adapter.dedicated_bytes.filter(|bytes| *bytes > 0),
-        temperature_c: perf.and_then(|perf| temperature_from_deci(perf.temperature_deci_c)),
-        clock_mhz: if detail {
+        vram_used_bytes,
+        vram_total_bytes: if reads.vram {
+            adapter.dedicated_bytes.filter(|bytes| *bytes > 0)
+        } else {
+            None
+        },
+        temperature_c: if reads.temperature {
+            perf.and_then(|perf| temperature_from_deci(perf.temperature_deci_c))
+        } else {
+            None
+        },
+        clock_mhz: if reads.detail {
             clock_mhz(core_hz, perf.map(|perf| perf.memory_frequency_hz))
         } else {
             None
         },
         // The driver reports a percentage of the maximum, not watts (see the module comment).
         power_w: None,
-        fan_rpm: if detail && has_fan {
+        fan_rpm: if reads.detail && has_fan {
             perf.map(|perf| perf.fan_rpm as f32)
         } else {
             None
@@ -532,10 +606,12 @@ impl GpuSampler {
         (Ok(()), self.adapters.iter().map(static_info).collect())
     }
 
-    /// Reads every GPU. `detail` adds the core clock and the fan speed (GPU_DETAIL). `now_mono_ms` is
-    /// the shell's monotonic clock; usage is the change since the previous call. A removed GPU leaves
-    /// the list in the same call; `NoHardware` is returned when no GPU is present.
-    pub fn sample(&mut self, detail: bool, now_mono_ms: u64) -> Sampled<GpuReading> {
+    /// Reads every GPU, and only the readings that `wanted` asks for: usage (`GPU`), video memory
+    /// (`GPU_VRAM`), temperature (`GPU_TEMP`) and the core clock and fan speed (`GPU_DETAIL`). Usage is
+    /// the change since the previous usage read. `now_mono_ms` is the shell's monotonic clock. A removed
+    /// GPU leaves the list in the same call; `NoHardware` is returned when no GPU is present.
+    pub fn sample(&mut self, wanted: SourceSet, now_mono_ms: u64) -> Sampled<GpuReading> {
+        let reads = Reads::of(wanted);
         if enumeration_due(self.last_enumeration_ms, now_mono_ms) {
             self.last_enumeration_ms = Some(now_mono_ms);
             self.refresh();
@@ -543,7 +619,7 @@ impl GpuSampler {
         let mut readings: Vec<Reading> = self
             .adapters
             .iter_mut()
-            .map(|adapter| read_adapter(adapter, detail, now_mono_ms))
+            .map(|adapter| read_adapter(adapter, reads, now_mono_ms))
             .collect();
         if readings.iter().any(|reading| reading.lost) {
             self.last_enumeration_ms = Some(now_mono_ms);
@@ -796,23 +872,27 @@ mod tests {
         assert_eq!(clock_mhz(None, None), None);
     }
 
+    // VRAM used is the resident bytes of the local segments. Committed and resident bytes differ on
+    // both GPUs (spike: NVIDIA 939 MiB committed, 2269 MiB resident), so the tests use resident values
+    // that differ from any committed figure.
+
     #[test]
-    fn vram_used_sums_the_local_segments_only() {
+    fn vram_used_sums_the_resident_bytes_of_the_local_segments_only() {
         let segments = [
             Ok(SegmentSample {
                 aperture: 0,
-                committed: 100,
+                resident: 300,
             }),
             Ok(SegmentSample {
                 aperture: 1,
-                committed: 900,
+                resident: 9_000,
             }),
             Ok(SegmentSample {
                 aperture: 0,
-                committed: 50,
+                resident: 70,
             }),
         ];
-        assert_eq!(local_committed(&segments), Some(150));
+        assert_eq!(local_resident(segments), Some(370));
     }
 
     #[test]
@@ -820,20 +900,38 @@ mod tests {
         let segments = [
             Ok(SegmentSample {
                 aperture: 0,
-                committed: 100,
+                resident: 300,
             }),
             Err(0xC000_000D_u32 as i32),
         ];
-        assert_eq!(local_committed(&segments), None);
+        assert_eq!(local_resident(segments), None);
     }
 
     #[test]
     fn vram_used_is_unknown_without_a_local_segment() {
         let segments = [Ok(SegmentSample {
             aperture: 1,
-            committed: 900,
+            resident: 9_000,
         })];
-        assert_eq!(local_committed(&segments), None);
+        assert_eq!(local_resident(segments), None);
+    }
+
+    #[test]
+    fn each_gpu_flag_reads_only_its_own_queries() {
+        let usage = Reads::of(SourceSet::GPU);
+        assert!(usage.usage && !usage.vram && !usage.temperature && !usage.detail);
+        let vram = Reads::of(SourceSet::GPU_VRAM);
+        assert!(!vram.usage && vram.vram && !vram.temperature && !vram.detail);
+        let temperature = Reads::of(SourceSet::GPU_TEMP);
+        assert!(!temperature.usage && !temperature.vram && temperature.temperature);
+        assert!(!temperature.detail);
+        let detail = Reads::of(SourceSet::GPU_DETAIL);
+        assert!(!detail.usage && !detail.vram && !detail.temperature && detail.detail);
+        // Temperature, clock and fan come from the performance data; usage needs the engine walk.
+        assert!(!usage.needs_performance_data());
+        assert!(!vram.needs_performance_data());
+        assert!(temperature.needs_performance_data());
+        assert!(detail.needs_performance_data());
     }
 
     #[test]
@@ -843,6 +941,48 @@ mod tests {
         assert!(enumeration_due(Some(0), 30_000));
         // The monotonic clock went backwards: read again.
         assert!(enumeration_due(Some(60_000), 10));
+    }
+
+    /// Live check: each GPU flag fills its own fields and leaves the others `None`.
+    #[test]
+    fn live_gpu_flags_fill_only_their_fields() {
+        let started = Instant::now();
+        let mut sampler = GpuSampler::new();
+        let (probe, infos) = sampler.probe();
+        assert_eq!(probe, Ok(()));
+        assert!(!infos.is_empty(), "no GPU was found");
+
+        // Usage needs a baseline, so the first call only sets it.
+        let _ = sampler.sample(SourceSet::GPU, elapsed_ms(started));
+        std::thread::sleep(Duration::from_millis(200));
+
+        let usage = sampler
+            .sample(SourceSet::GPU, elapsed_ms(started))
+            .expect("a usage reading");
+        for gpu in &usage.gpus {
+            assert!(gpu.usage_pct.is_some(), "usage of {}", gpu.name);
+            assert!(gpu.vram_used_bytes.is_none() && gpu.vram_total_bytes.is_none());
+            assert!(gpu.temperature_c.is_none() && gpu.clock_mhz.is_none());
+            assert!(gpu.fan_rpm.is_none() && gpu.power_w.is_none());
+        }
+
+        let vram = sampler
+            .sample(SourceSet::GPU_VRAM, elapsed_ms(started))
+            .expect("a video memory reading");
+        for gpu in &vram.gpus {
+            assert!(gpu.usage_pct.is_none(), "usage read without GPU");
+            assert!(gpu.vram_total_bytes.is_some_and(|bytes| bytes > 0));
+            assert!(gpu.vram_used_bytes.is_some(), "vram of {}", gpu.name);
+            assert!(gpu.temperature_c.is_none() && gpu.clock_mhz.is_none());
+        }
+
+        let temperature = sampler
+            .sample(SourceSet::GPU_TEMP, elapsed_ms(started))
+            .expect("a temperature reading");
+        for gpu in &temperature.gpus {
+            assert!(gpu.usage_pct.is_none() && gpu.vram_used_bytes.is_none());
+            assert!(gpu.vram_total_bytes.is_none() && gpu.clock_mhz.is_none());
+        }
     }
 
     /// Live check on this machine: an NVIDIA RTX 4080 SUPER and an AMD Radeon integrated GPU.
@@ -868,10 +1008,10 @@ mod tests {
         }
 
         // The first reading only sets the baseline for the usage delta.
-        let _ = sampler.sample(false, elapsed_ms(started));
+        let _ = sampler.sample(SourceSet::GPU, elapsed_ms(started));
         std::thread::sleep(Duration::from_millis(200));
         let reading = sampler
-            .sample(false, elapsed_ms(started))
+            .sample(SourceSet::GPU, elapsed_ms(started))
             .expect("a GPU reading after the probe");
         assert_eq!(reading.gpus.len(), infos.len());
         for gpu in &reading.gpus {

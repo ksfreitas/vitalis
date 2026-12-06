@@ -118,7 +118,7 @@ impl FakeSampler {
         self
     }
 
-    /// Scripts the GPU readings, one entry per requested tick.
+    /// Scripts the GPU readings, one entry per tick in which any GPU flag is requested.
     pub fn script_gpu(&mut self, entries: Vec<Sampled<GpuReading>>) -> &mut Self {
         self.gpu.replace(entries);
         self
@@ -280,7 +280,12 @@ impl Sampler for FakeSampler {
         if wanted.contains(SourceSet::NETWORK) {
             sample.network = Some(self.next_network());
         }
-        if wanted.contains(SourceSet::GPU) || wanted.contains(SourceSet::GPU_DETAIL) {
+        // Any GPU flag fills the one gpu reading, and the script advances once per such tick.
+        if wanted.contains(SourceSet::GPU)
+            || wanted.contains(SourceSet::GPU_VRAM)
+            || wanted.contains(SourceSet::GPU_TEMP)
+            || wanted.contains(SourceSet::GPU_DETAIL)
+        {
             sample.gpu = Some(self.gpu.next_or_unscripted());
         }
         if wanted.contains(SourceSet::THERMAL) {
@@ -459,6 +464,73 @@ mod tests {
 
         let gpu_detail = fake.sample(SourceSet::GPU_DETAIL, 0);
         assert_eq!(gpu_detail.gpu, Some(Ok(GpuReading { gpus: Vec::new() })));
+    }
+
+    #[test]
+    fn gpu_vram_alone_fills_the_gpu_reading() {
+        let mut fake = FakeSampler::new();
+        let reading = GpuReading {
+            gpus: vec![gpu(0, "Discrete")],
+        };
+        fake.script_gpu(vec![Ok(reading.clone())]);
+
+        let sample = fake.sample(SourceSet::GPU_VRAM, 0);
+
+        assert_eq!(sample.gpu, Some(Ok(reading)));
+    }
+
+    #[test]
+    fn gpu_temp_alone_fills_the_gpu_reading() {
+        let mut fake = FakeSampler::new();
+        let reading = GpuReading {
+            gpus: vec![gpu(0, "Discrete")],
+        };
+        fake.script_gpu(vec![Ok(reading.clone())]);
+
+        let sample = fake.sample(SourceSet::GPU_TEMP, 0);
+
+        assert_eq!(sample.gpu, Some(Ok(reading)));
+    }
+
+    #[test]
+    fn gpu_reading_is_none_when_no_gpu_flag_is_requested() {
+        let mut fake = FakeSampler::new();
+        fake.script_gpu(vec![Ok(GpuReading { gpus: Vec::new() })]);
+
+        let sample = fake.sample(SourceSet::CPU.union(SourceSet::MEMORY), 0);
+
+        assert_eq!(sample.gpu, None);
+    }
+
+    #[test]
+    fn gpu_script_advances_once_per_tick_in_which_any_gpu_flag_is_wanted() {
+        let mut fake = FakeSampler::new();
+        let first = GpuReading {
+            gpus: vec![gpu(0, "first")],
+        };
+        let second = GpuReading {
+            gpus: vec![gpu(0, "second")],
+        };
+        let third = GpuReading {
+            gpus: vec![gpu(0, "third")],
+        };
+        fake.script_gpu(vec![
+            Ok(first.clone()),
+            Ok(second.clone()),
+            Ok(third.clone()),
+        ]);
+
+        assert_eq!(fake.sample(SourceSet::GPU_VRAM, 0).gpu, Some(Ok(first)));
+        assert_eq!(
+            fake.sample(SourceSet::GPU_TEMP, 1_000).gpu,
+            Some(Ok(second))
+        );
+        let vram_and_temp = SourceSet::GPU_VRAM.union(SourceSet::GPU_TEMP);
+        assert_eq!(
+            fake.sample(vram_and_temp, 2_000).gpu,
+            Some(Ok(third.clone()))
+        );
+        assert_eq!(fake.sample(SourceSet::GPU, 3_000).gpu, Some(Ok(third)));
     }
 
     #[test]
