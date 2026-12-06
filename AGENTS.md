@@ -4,21 +4,25 @@
 
 Vitalis is a lightweight system monitor for the Windows notification area and the macOS menu bar. The Rust core in `crates/` holds all platform-free logic and the C ABI. The native shells in `native/` draw the surfaces and own the operating-system events.
 
-The feature is planned in `specs/vitalis-system-monitor/`. Windows comes first, and the macOS phases run later on a Mac. Nothing is verified on hardware until its validation record says so.
+The feature is specified in `specs/vitalis-system-monitor/` and built in this repository, Windows first. The macOS phases run later on a Mac. Nothing is verified on hardware until its validation record says so.
 
 ## Project map
 
-- `crates/vitalis-core/`: settings, catalog, planner, thresholds, formatting, history, optional network logic and the C ABI.
-- `crates/vitalis-sensors/`: the `Sampler` trait, the Windows and macOS samplers and the fake sampler used by tests.
+- `crates/vitalis-core/`: settings, catalog, planner, thresholds, formatting, history, the update-check logic and the C ABI.
+- `crates/vitalis-sensors/`: the `Sampler` trait, the Windows samplers, the fake sampler used by tests and the macOS samplers (not built yet).
 - `include/`: the hand-written C header, checked against the Rust ABI by a contract test.
-- `native/windows/`: the resident Win32 app, the UI-free `Platform/` library and the WinUI 3 settings app.
-- `native/macos/`: the Swift and AppKit app (macOS phases).
+- `api.md`: the consumer reference of the C ABI.
+- `native/windows/`: the resident Win32 app (`Vitalis/`), the UI-free `Platform/` library, the WinUI 3 settings app (`VitalisSettings/`), the string files (`Strings/`) and the native tests (`Tests/`).
+- `native/macos/`: the Swift and AppKit app (macOS phases, not built yet).
 - `design/vitalis-design-system/`: the design package, the visual standard. Generated code comes from it through `tools/`, and generated files are not edited by hand.
 - `specs/vitalis-system-monitor/`: specification, architecture, contracts, plan and validation records.
 - `adr/`: architecture decision records, named `NNNN-slug.md`.
-- `docs/`: the user guide.
+- `docs/user-guide.md`: the user guide.
 - `licenses/`: licenses and provenance of dependencies and assets.
-- `packaging/`, `scripts/`, `tools/`, `.github/workflows/`: packaging, build scripts, generators, test scripts and CI.
+- `packaging/windows/`: `build-app.ps1` (app folder and release zip), `Install-Vitalis.ps1`, `Uninstall-Vitalis.ps1` and `Test-InstallRoundTrip.ps1`. `packaging/macos/` comes with the macOS phases.
+- `scripts/build-windows.ps1`: MSBuild of the native solution and `tests.exe`.
+- `tools/`: the generators `gen-tokens` and `gen-assets` (build-time, not shipped), and `tools/windows/` with the build and validation scripts, including `tools/windows/validate/`.
+- `.github/workflows/`: `windows.yml` and `macos.yml`.
 
 ## Development guidance
 
@@ -29,7 +33,7 @@ The feature is planned in `specs/vitalis-system-monitor/`. Windows comes first, 
 - **Design package as standard.** `design/vitalis-design-system/` defines the surfaces, tokens, tray rules and tone. Its `README.md` wins over component files, and component files win over comments in the token files. Do not copy art, names, layouts or text from another monitor, and do not ship font files.
 - **One thread per core handle.** A shell calls one core handle from one thread. The core starts no thread of its own. The only extra threads are the optional readings, and only while they are enabled.
 - **The ABI is a contract.** `include/vitalis_core.h` and the Rust structs change together, and the header contract test must pass. Struct sizes and field offsets are part of the ABI. The per-tick path passes binary data only; JSON is for cold calls.
-- **Network only with an ADR.** The planned network uses are the update check and the ICMP latency probe. Write the ADR before any code that makes a request. No other network call is allowed.
+- **Network only with an ADR.** The network uses are the update check and the ICMP latency probe (ADR 0006). Write the ADR before any code that makes a request. No other network call is allowed.
 - **Open-source dependencies only.** Every dependency and redistributed asset gets its license and provenance recorded in `licenses/` in the same change. Native operating-system APIs are platform facilities, not dependencies.
 - **No elevation, drivers or services.** Vitalis never needs administrator rights, never installs a kernel driver and never keeps a service running (FR-032).
 - **Private macOS APIs are optional.** IOReport and the HID temperature services are private APIs. Each needs an ADR, and each must report an unavailable state when it fails.

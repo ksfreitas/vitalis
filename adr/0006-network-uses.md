@@ -75,4 +75,8 @@ Item 4 names the ICMP echoes as the latency probe's traffic. When the latency ta
 - **Backoff.** The backoff applies to the probe as a whole, so to its echoes and to its name lookups. Up to two failed probes in a row, the interval between probes is 10 s. From the third failed probe on, it doubles with each further failure: 20 s after the third, 40 s after the fourth, and 60 s after the fifth and each later one. A failed lookup counts as a failed probe. One successful probe returns the interval to 10 s. A new target or a new start probes at once and begins the count again.
 - **What leaves the machine.** The DNS query carries the host name the user typed. It goes to the DNS servers that the machine uses, which see the name and the client address, as with any DNS query.
 - **Verification.** The SC-014 capture of a session must show these DNS queries when latency is enabled with a host name target, and none when the target is `gateway` or an IPv4 address or when latency is off. The capture is recorded under `validation/` only after it is run (T112, not yet run).
+
+## Amendment 2026-12-06: end state
+
+Two network uses remain: the update check (item 1) and the ICMP latency probe (item 4), with the DNS lookup of a host name described above. Weather and geocoding (items 2 and 3) were removed before any release, so they never shipped.
 </content>

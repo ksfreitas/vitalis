@@ -2,62 +2,499 @@
 
 ## Purpose
 
-This page is the consumer-facing reference for the C ABI of `vitalis-core`, which the Windows and macOS shells call. The header is [`include/vitalis_core.h`](include/vitalis_core.h), and the contract behind it is in [`specs/vitalis-system-monitor/contracts.md`](specs/vitalis-system-monitor/contracts.md). The ABI version is `1` (`VT_CORE_ABI_VERSION`).
+This page is the consumer reference for the C ABI of `vitalis-core`, which the Windows shell calls and the macOS shell will call. The header is [`include/vitalis_core.h`](include/vitalis_core.h). The header is the source of truth: this page describes it, and where the header is silent it says what the Rust code does. The contract behind the ABI is in [`specs/vitalis-system-monitor/contracts.md`](specs/vitalis-system-monitor/contracts.md), and the JSON formats are defined there, not here.
 
-This page is a skeleton. Each section below is filled in from the header and the contract when the matching part of the ABI is implemented.
+The header contract test, [`crates/vitalis-core/tests/header_contract.rs`](crates/vitalis-core/tests/header_contract.rs), checks the names, prototypes, constants, struct layouts and status values of the header against the Rust exports. Any change to the header or to `ffi.rs` must keep that test passing.
+
+## ABI version
+
+- `VT_CORE_ABI_VERSION` is `1` in the header. `vt_abi_version()` returns the same value from the library.
+- A shell compares the two at start-up, before it uses any other call.
+- Additive changes keep version 1. Any other change bumps the version and needs an ADR (see `contracts.md`).
+- `vt_core_version()` returns the crate version as a static string. It is for diagnostics only; use the ABI version to check compatibility.
 
 ## Status codes
 
-Not yet defined: the return codes will be listed here with their meaning once the header defines them.
+Every function that returns `VtStatus` returns one of these values. `ffi.rs` maps each core error to one code.
 
-## Types
+| Code | Value | When it is returned |
+|---|---|---|
+| `VT_OK` | 0 | The call succeeded. |
+| `VT_ERR_INVALID_ARGUMENT` | 1 | A required pointer is NULL. A text is not UTF-8, is longer than its limit or is empty where it must not be. A module code or an activity value is unknown. A series list is empty. `range_s` is 0. The options object is malformed, misses a key or has an unknown key. The running version of an update answer cannot be parsed, or its body is longer than 1 MiB. |
+| `VT_ERR_INVALID_HANDLE` | 2 | The pointer is not a live handle from `vt_create`. The pointer is not read. |
+| `VT_ERR_VALIDATION` | 3 | `vt_settings_update` rejected the patch. The error object is in `out_error_or_null` when that pointer is not NULL. |
+| `VT_ERR_IO` | 4 | A file the call needs cannot be written (`vt_settings_update`), or the history file is not open (`vt_history_query`). |
+| `VT_ERR_PANIC` | 5 | A panic was caught inside the core. It did not unwind into the caller. |
+| `VT_ERR_UNSUPPORTED` | 6 | `vt_tick` and `vt_history_query` on the settings role. `vt_create` for the resident role in a build that has no sampler for its platform. This is the case for the core built for macOS in this repository, because the macOS sampler is planned. |
 
-Not yet defined: the structs and enums, such as the frame and reading types, will be listed here with their sizes and field offsets.
+Limits enforced by `ffi.rs`:
+
+| Input | Limit |
+|---|---|
+| Options JSON of `vt_create` | 64 KiB |
+| Text arguments: patch, series list, module code, separators | 64 KiB each |
+| HTTP body of `vt_update_evaluate` | 1 MiB |
+
+A text longer than its limit is `VT_ERR_INVALID_ARGUMENT`. The scan of a text never reads past its limit.
+
+## Reason codes
+
+`VtReading.reason` holds one of these values. It is `VT_REASON_NONE` (0) when the reading is available. The shells map the codes to their own words. The English strings in the Windows app are shown for reference.
+
+| Code | Value | English string of the Windows app |
+|---|---|---|
+| `VT_REASON_NONE` | 0 | (available) |
+| `VT_REASON_NO_HARDWARE` | 1 | Hardware not found |
+| `VT_REASON_NO_SENSOR` | 2 | Sensor not available |
+| `VT_REASON_NEEDS_PERF_LOG_USERS` | 3 | Requires the Performance Log Users group |
+| `VT_REASON_UNSUPPORTED_OS` | 4 | Operating system not supported |
+| `VT_REASON_DISK_DISCONNECTED` | 5 | Disk disconnected |
+| `VT_REASON_OFFLINE` | 6 | Offline |
+| `VT_REASON_NOT_CONFIGURED` | 7 | Target not configured |
+| `VT_REASON_DRIVER_MISSING_FIELD` | 8 | Driver does not report this value |
+
+## Enumerations
+
+`VtActivity`:
+
+| Name | Value | Meaning |
+|---|---|---|
+| `VT_ACTIVE` | 0 | Sampling runs. |
+| `VT_PAUSED` | 1 | Sampling stops, history is flushed and a gap is recorded. |
+
+`VtState` (`VtReading.state`):
+
+| Name | Value | Meaning |
+|---|---|---|
+| `VT_STATE_NORMAL` | 0 | Below the warning threshold. |
+| `VT_STATE_WARNING` | 1 | At or above the warning threshold (at or below, for battery). |
+| `VT_STATE_CRITICAL` | 2 | At or above the critical threshold (at or below, for battery). |
+| `VT_STATE_UNAVAILABLE` | 3 | The reading is not available; `reason` says why. |
+| `VT_STATE_NO_THRESHOLDS` | 4 | The indicator has no thresholds. Used for the network rates. |
+
+`VtUnit` (`VtReading.unit`, and the unit of the panel hero value):
+
+| Name | Value | Name | Value |
+|---|---|---|---|
+| `VT_UNIT_NONE` | 0 | `VT_UNIT_RPM` | 7 |
+| `VT_UNIT_PERCENT` | 1 | `VT_UNIT_FPS` | 8 |
+| `VT_UNIT_BYTES` | 2 | `VT_UNIT_MILLISECONDS` | 9 |
+| `VT_UNIT_BYTES_PER_S` | 3 | `VT_UNIT_SECONDS` | 10 |
+| `VT_UNIT_CELSIUS` | 4 | | |
+| `VT_UNIT_HERTZ` | 5 | | |
+| `VT_UNIT_WATTS` | 6 | | |
+
+## Structs
+
+### `VtCore`
+
+An opaque handle. The caller receives a pointer from `vt_create` and releases it with `vt_destroy`. The header declares it as an incomplete type.
+
+### `VtBuffer`
+
+```c
+typedef struct VtBuffer { const uint8_t* data; size_t len; } VtBuffer;
+```
+
+On a 64-bit build the struct is 16 bytes: `data` at offset 0 and `len` at offset 8. A call that writes a buffer clears it first. On failure the buffer stays empty (`data` NULL, `len` 0). Release every buffer the core wrote with `vt_buffer_free`; see [Buffers](#buffers).
+
+### `VtReading`
+
+```c
+typedef struct VtReading { ... } VtReading;   /* 64 bytes */
+```
+
+One reading of the layout. The header asserts that it is 64 bytes, and the contract test checks each offset.
+
+| Offset | Size | Field | Type | Meaning |
+|---|---|---|---|---|
+| 0 | 2 | `slot` | `uint16_t` | Index into the layout from `vt_layout`. |
+| 2 | 1 | `state` | `uint8_t` | `VtState`. |
+| 3 | 1 | `unit` | `uint8_t` | `VtUnit`. |
+| 4 | 1 | `changed` | `uint8_t` | 1 when the text, the state or the columns changed since the previous frame. |
+| 5 | 1 | `unit_letter` | `uint8_t` | `K`, `M` or `G` for the network rates, shown with the number. 0 otherwise. |
+| 6 | 1 | `reason` | `uint8_t` | `VtReason`. 0 when the reading is available. |
+| 7 | 1 | `reserved` | `uint8_t` | 0. |
+| 8 | 4 | `value` | `float` | The value in `unit`. NaN when unavailable. |
+| 12 | 4 | `level` | `float` | 0 to 1, for the bar style. |
+| 16 | 20 | `columns` | `float[5]` | The last five samples, 0 to 1, oldest first. |
+| 36 | 8 | `tray_text` | `char[8]` | NUL-terminated number without the unit letter, for example `53`. |
+| 44 | 20 | `long_text` | `char[20]` | NUL-terminated text with the unit, for example `14,4 GiB`. 19 characters at most. |
+
+The number format follows `vt_set_locale`.
+
+### `VtFrame`
+
+```c
+typedef struct VtFrame {
+  uint32_t revision;
+  uint32_t layout_revision;
+  uint32_t flags;
+  uint32_t count;
+  const VtReading* readings;
+} VtFrame;
+```
+
+| Offset | Field | Meaning |
+|---|---|---|
+| 0 | `revision` | Increases with each tick. |
+| 4 | `layout_revision` | Changes when the layout must be read again with `vt_layout`. |
+| 8 | `flags` | Bits, listed below. |
+| 12 | `count` | Number of readings in `readings`. |
+| 16 | `readings` | Pointer to `count` readings. Valid until the next `vt_tick` or `vt_destroy` on the same handle. |
+
+The struct is 24 bytes on a 64-bit build and 20 bytes on a 32-bit build. The `readings` pointer is at offset 16 on both.
+
+`flags`:
+
+| Value | Name | Meaning |
+|---|---|---|
+| 1 | (reserved) | The first bit, counted from 1, is reserved and never set. The header calls it "bit 1". |
+| 2 | `VT_FRAME_CAPABILITIES_CHANGED` | `capabilities.json` was rewritten. Read `vt_capabilities`. |
+| 4 | `VT_FRAME_STATE_DIRTY` | The state has changes that are not written yet. |
+
+## Conventions
+
+### Threading
+
+- One thread per handle. A shell calls a given handle from one thread only. Calls on the same handle never overlap across threads. This includes `vt_destroy`.
+- Handles are not shared between threads. A shell may create handles on several threads, because the registry of live handles is protected by a mutex.
+- The core records the thread that created a handle. Debug builds assert, in the core's methods, that calls run on that thread, and a failed assertion is reported as `VT_ERR_PANIC`. Release builds do not check it, so the rule is the shell's responsibility.
+- The core starts no thread of its own. The optional readings, latency and frame rate, each run a worker thread only while they are enabled.
+
+### Unwinding
+
+Every export is `extern "C"` and runs inside a panic guard. A panic is reported as `VT_ERR_PANIC`. It never unwinds into the caller.
+
+### Strings
+
+- All strings are UTF-8.
+- Input strings are NUL-terminated. A NULL pointer is `VT_ERR_INVALID_ARGUMENT`, except for `vt_set_panel`, where NULL closes the panel.
+- Byte buffers passed in (`vt_update_evaluate`) carry an explicit length.
+- `vt_core_version()` returns a static string. Do not free it.
+
+### Handles
+
+- `vt_create` returns a handle that the caller owns. `vt_destroy` releases it and flushes history and state.
+- A pointer that is not a live handle is `VT_ERR_INVALID_HANDLE`, and the pointer is not read. A second `vt_destroy` on the same pointer does nothing, as long as the address has not been reused by a new handle.
+- After `vt_destroy`, the handle, every frame from it and every pointer into its frames are invalid.
+
+### Frames
+
+- `vt_tick` writes a pointer to a frame in `*out`. The frame and its readings are owned by the core.
+- They stay valid until the next `vt_tick` or `vt_destroy` on the same handle. Copy what you need before then.
+
+### Buffers
+
+- A `VtBuffer` written by the core is owned by the caller. Release it exactly once with `vt_buffer_free`. Do not read its data after it is freed.
+- Call `vt_buffer_free` on every buffer a successful call wrote, including a buffer with `len` 0. A buffer that a failed call left empty is safe to pass to `vt_buffer_free` as well; the call does nothing.
+- `vt_buffer_free` clears the struct, so a second call on the same struct does nothing.
+
+### Output parameters
+
+The output buffers, and the output pointers of `vt_create` and `vt_tick`, are cleared when the call starts. A call that fails leaves them empty or NULL. The byte written by `vt_take_first_run_hint` is set only on success.
+
+## Versioning
+
+- The ABI version is `VT_CORE_ABI_VERSION`, currently 1, and `vt_abi_version()` returns it.
+- The JSON documents carry their own `schema` field in `settings.json` and `state.json`. The schema is 1.
+- Additive changes keep version 1. Any other change, such as a changed struct, status value or function signature, bumps the version and needs an ADR (see `contracts.md`).
 
 ## Lifecycle
 
-Not yet defined: the create, configure and destroy calls will be described here in the order a shell must use them.
+A shell uses the handle in this order:
 
-## Hot path
+1. Check `vt_abi_version()` against the header.
+2. Call `vt_create` with the options JSON. The resident role samples and owns history and state. The settings role reads settings and capabilities only.
+3. Call `vt_layout` and keep the layout. Read it again when `layout_revision` changes.
+4. On a timer, call `vt_tick` with the monotonic clock, the wall clock and the UTC offset in minutes. Read the frame.
+5. Call `vt_set_panel` when a panel opens or closes, and `vt_set_activity` when the session locks, the display turns off or the system sleeps.
+6. Call `vt_destroy` on the same thread when the shell exits. It flushes history and state.
 
-Not yet defined: the per-tick call and the lifetime of the frame it returns will be described here.
+A settings process uses steps 1, 2, 6 and the settings calls. It does not call `vt_tick`.
 
-## Cold paths
+`VT_FRAME_CAPABILITIES_CHANGED` and `VT_FRAME_STATE_DIRTY` are described in the `VtFrame` flags above.
 
-Not yet defined: the calls below return JSON or typed buffers that the shell frees with `vt_buffer_free`.
+## Functions
 
-### Layout
+The header declares 20 exported functions. They are listed here in the order of the header, grouped by use.
 
-Not yet defined: the layout call and its JSON will be described here.
+### `vt_abi_version`
 
-### Panel
+```c
+uint32_t vt_abi_version(void);
+```
 
-Not yet defined: the panel selection and panel detail calls will be described here.
+Returns the ABI version of the library (1). It never fails and needs no handle.
 
-### History
+### `vt_core_version`
 
-Not yet defined: the history query and its binary encoding will be described here.
+```c
+const char* vt_core_version(void);
+```
 
-### Capabilities
+Returns the crate version as a static NUL-terminated UTF-8 string. Do not free it.
 
-Not yet defined: the capabilities JSON and its probe results will be described here.
+### `vt_create`
 
-## Settings
+```c
+VtStatus vt_create(const char* options_json, VtCore** out);
+```
 
-Not yet defined: the settings calls, such as `vt_settings_update` and `vt_settings_reload`, and their typed validation errors will be described here.
+Creates a handle and writes it to `*out`. `*out` is NULL until the call succeeds. The options are a JSON object with five keys, all required. Unknown keys are refused:
 
-## Optional network
+```json
+{"data_dir": "C:\\Users\\me\\AppData\\Local\\Vitalis", "role": "resident",
+ "decimal_sep": ",", "group_sep": ".", "os": "windows"}
+```
 
-Not yet defined: the request and response pairs for the optional features will be described here, each one only after its ADR is accepted.
+| Key | Values | Meaning |
+|---|---|---|
+| `data_dir` | an absolute folder path | Where `settings.json`, `state.json`, `history.vtr`, `capabilities.json` and the log are kept. Must not be empty. |
+| `role` | `resident`, `settings` | `resident` samples, owns history and state, and needs a sampler. `settings` reads settings and capabilities only. |
+| `decimal_sep` | non-empty text | Decimal separator of the formatted numbers. |
+| `group_sep` | non-empty text | Group separator of the formatted numbers. |
+| `os` | `windows`, `macos` | Platform the shell runs on. |
 
-### Update
+Returns `VT_ERR_INVALID_ARGUMENT` for a NULL pointer, an options object that does not parse, a missing or unknown key, or an empty `data_dir` or separator. Returns `VT_ERR_UNSUPPORTED` for the resident role in a build without a sampler for its platform. The sampler is chosen by the build, not by `os`.
 
-Not yet defined: `vt_update_request` (the release check URL, empty while not configured) and `vt_update_evaluate` will be described here.
+### `vt_destroy`
 
-## Diagnostics
+```c
+void vt_destroy(VtCore* core);
+```
 
-Not yet defined: the diagnostic ring and the call that drains it will be described here.
+Releases the handle and flushes history and state. NULL and a pointer that is not live are ignored. Call it on the owner thread.
 
-## Threading rules
+### `vt_tick`
 
-Not yet defined: the one-thread-per-handle rule and the shutdown order will be described here in full.
+```c
+VtStatus vt_tick(VtCore* core, uint64_t mono_ms, int64_t wall_ms, int32_t utc_offset_min, const VtFrame** out);
+```
+
+Samples once and writes the frame to `*out`. `*out` is NULL until the call succeeds.
+
+- `mono_ms`: the shell's monotonic clock in milliseconds. Calls must come in clock order. A clock that goes back is treated as a reset.
+- `wall_ms`: Unix time in milliseconds.
+- `utc_offset_min`: the local UTC offset in minutes, used for "today" and the day totals.
+
+The planner samples only what the visible indicators, the open panel and the enabled optional readings need. Hidden indicators are not sampled unless their history is kept. Returns `VT_ERR_UNSUPPORTED` on the settings role. The frame stays valid until the next tick or `vt_destroy` (see [Frames](#frames)).
+
+### `vt_set_activity`
+
+```c
+VtStatus vt_set_activity(VtCore* core, VtActivity activity);
+```
+
+Sets `VT_ACTIVE` or `VT_PAUSED`. Any other value is `VT_ERR_INVALID_ARGUMENT`. `VT_PAUSED` flushes history and records a gap, so the paused time is shown as a gap and not interpolated. Returning to `VT_ACTIVE` does not replay the missed time; the next tick samples the present.
+
+### `vt_set_panel`
+
+```c
+VtStatus vt_set_panel(VtCore* core, const char* module_or_null);
+```
+
+Sets the open panel to a module code: `cpu`, `gpu`, `mem`, `disk`, `net`, `tmp` or `bat`. NULL closes the panel. An unknown code is `VT_ERR_INVALID_ARGUMENT`, and the open panel does not change. While a panel is open, its own sources and its process list are sampled.
+
+### `vt_set_locale`
+
+```c
+VtStatus vt_set_locale(VtCore* core, const char* decimal_sep, const char* group_sep);
+```
+
+Sets the decimal and group separators used by the formatted text (`long_text` and the JSON texts). Both must be non-empty. The initial values come from `vt_create`.
+
+### `vt_layout`
+
+```c
+VtStatus vt_layout(VtCore* core, VtBuffer* out);
+```
+
+Writes the tray layout as JSON to `*out`. Free it with `vt_buffer_free`. The shape is in `contracts.md` ("`vt_layout` response"). Each slot names an indicator, its label, its style and its module. `slot` in `VtReading` indexes this list.
+
+### `vt_panel_details`
+
+```c
+VtStatus vt_panel_details(VtCore* core, VtBuffer* out);
+```
+
+Writes the JSON of the open panel to `*out`. Free it with `vt_buffer_free`. With no panel open the JSON is `{"module": null}`.
+
+The envelope has the keys `module`, `hero`, `subtitle`, `numbers` and `processes`. `hero` has `value`, `unit`, `text` and `state`. `numbers` is a list of `{key, text}` entries. Each module uses its own keys, for example `user`, `system`, `efficiency_cores` and `performance_cores` for the processor, `app`, `cached`, `free`, `commit` and `swap` for memory, and `down`, `up`, `today_down`, `today_up` and `latency` for the network. `processes` holds at most four entries, for the processor, graphics, memory and disk panels. The full shape and an example are in `contracts.md`.
+
+### `vt_history_query`
+
+```c
+VtStatus vt_history_query(VtCore* core, const char* series_csv, uint32_t range_s, uint32_t bars, VtBuffer* out);
+```
+
+Writes a binary history response to `*out`. Free it with `vt_buffer_free`.
+
+- `series_csv`: a comma-separated list of series keys, for example `cpu.user,cpu.system`. The keys are listed in `contracts.md` ("Series"). An unknown key reads as a gap.
+- `range_s`: the length of the range in seconds, ending at the wall-clock time of the last successful `vt_tick`. Before the first successful tick that time is Unix time 0, so call this only after a tick. 0 is `VT_ERR_INVALID_ARGUMENT`. Ranges longer than 7 days use the 7-day tier.
+- `bars`: the number of bars, clamped to 1 to 2000.
+
+The core picks the smallest tier that covers the range: 10-second buckets up to 1 hour, 1-minute buckets up to 24 hours and 10-minute buckets up to 7 days.
+
+The response is little-endian and has this layout:
+
+| Part | Layout |
+|---|---|
+| Header, 24 bytes | `u32 bars`, `u32 series`, `i64 start_wall_ms`, `u32 step_ms`, `u32 reserved` (0) |
+| Series blocks | For each series in request order: `bars` pairs of `f32 avg`, `f32 max`. NaN marks a gap. |
+| Period peaks | One `f32 period_peak` per series, in request order. |
+
+The settings role returns `VT_ERR_UNSUPPORTED`. If the history file is not open, the call returns `VT_ERR_IO`.
+
+### `vt_capabilities`
+
+```c
+VtStatus vt_capabilities(VtCore* core, VtBuffer* out);
+```
+
+Writes the capabilities as JSON to `*out`, in the same shape as `capabilities.json`. Free it with `vt_buffer_free`. The shape is in `contracts.md`.
+
+### `vt_settings_get`
+
+```c
+VtStatus vt_settings_get(VtCore* core, VtBuffer* out);
+```
+
+Writes the current settings as JSON to `*out`. Free it with `vt_buffer_free`. The field names are the ones in `settings.json` in `contracts.md`. The core keeps keys it does not know and writes them back unchanged.
+
+### `vt_settings_update`
+
+```c
+VtStatus vt_settings_update(VtCore* core, const char* patch_json, VtBuffer* out_error_or_null);
+```
+
+Applies a JSON patch to the settings.
+
+- The patch is an RFC 7386 JSON merge patch. An object merges key by key. Any other value, including an array, replaces the value it targets. So a patch of `indicators` replaces the whole list. Send the whole array.
+- The result is validated. On success the core writes `settings.json` atomically (a temporary file and a rename) and takes the new settings.
+- On `VT_ERR_VALIDATION`, a non-NULL `out_error_or_null` receives the error object. Free it with `vt_buffer_free`.
+- `out_error_or_null` is cleared on every call.
+- `VT_ERR_IO` means the settings file could not be written. The previous settings stay in force.
+
+The error object:
+
+```json
+{"field": "indicators[2].warn", "code": "out_of_range", "min": 0, "max": 100}
+```
+
+`field` is the path of the field that failed. `code` is one of these values:
+
+| Code | Meaning |
+|---|---|
+| `out_of_range` | A number is outside its range. `min` and `max` are present. |
+| `invalid_value` | A value has the wrong type or is not allowed by the rules of its field. |
+| `duplicate` | A disk slot or a disk id appears twice. |
+| `unknown_indicator` | An indicator id is not in the catalog. |
+| `invalid_json` | The patch is not one JSON object, or it has repeated keys or trailing data. |
+| `too_long` | The patch or the disk list is longer than its limit. |
+
+The ranges and the defaults are in `contracts.md` ("settings.json").
+
+### `vt_settings_reload`
+
+```c
+VtStatus vt_settings_reload(VtCore* core);
+```
+
+Reloads `settings.json` from disk, for example after the settings process wrote it. Stored values are clamped to their ranges, as on the first load. A file that is not valid JSON is moved to `settings.json.corrupt`, and the defaults are used. The layout is rebuilt, and its revision goes up, only when the content changed.
+
+### `vt_update_request`
+
+```c
+VtStatus vt_update_request(VtCore* core, VtBuffer* out_url);
+```
+
+Writes the URL of the release check to `out_url`. Free it with `vt_buffer_free`.
+
+The URL is `https://api.github.com/repos/<owner>/<repo>/releases/latest`. The repository is a build constant, `UPDATE_REPOSITORY` in `crates/vitalis-core/src/net/update.rs`. In the repository as it stands, the constant is empty. Then the buffer is empty, the status is `VT_OK`, and the shell makes no request and shows "not configured". See [ADR 0006](adr/0006-network-uses.md) for when the request is made.
+
+### `vt_update_evaluate`
+
+```c
+VtStatus vt_update_evaluate(VtCore* core, uint16_t http_status, const uint8_t* body, size_t len, int64_t now_ms, VtBuffer* out_json);
+```
+
+Passes the HTTP answer of the release check back to the core and writes the outcome as JSON to `out_json`. Free it with `vt_buffer_free`.
+
+- `http_status`: the HTTP status of the answer.
+- `body`: the response body. It may be NULL only when `len` is 0.
+- `len`: the body length. A body longer than 1 MiB is `VT_ERR_INVALID_ARGUMENT`.
+- `now_ms`: Unix time in milliseconds, used for the cache.
+
+The outcome JSON has four keys:
+
+| Key | Meaning |
+|---|---|
+| `status` | `update_available`, `up_to_date`, `not_configured`, `rate_limited` (HTTP 403 or 429), `not_found` (HTTP 404, or a draft or pre-release), or `error` (any other status, or a body that is not a usable release). |
+| `latest` | The latest version without the `v` prefix, for `update_available` and `up_to_date`. Otherwise null. |
+| `release_url` | The release page, built by the core from the validated tag. Set for `update_available` only. |
+| `cache` | The `update_cache` object for `state.json`, or null when no request was evaluated. The resident role stores it. |
+
+The shell never downloads or installs anything. See [ADR 0006](adr/0006-network-uses.md).
+
+### `vt_take_first_run_hint`
+
+```c
+VtStatus vt_take_first_run_hint(VtCore* core, uint8_t* out_show);
+```
+
+Writes 1 to `*out_show` once per install, then 0. The flag is stored in `state.json`. A shell calls it only when it can show the hint, because the call records that the hint was taken. A NULL `out_show` is `VT_ERR_INVALID_ARGUMENT`.
+
+### `vt_diagnostics_drain`
+
+```c
+VtStatus vt_diagnostics_drain(VtCore* core, VtBuffer* out);
+```
+
+Writes the pending diagnostic events to `*out` as JSON lines, oldest first, and empties the list. Free it with `vt_buffer_free`. Each line is one JSON object with `seq` (a counter that keeps counting across drains), `wall_ms`, `level` (`info`, `warn` or `error`), `code` and `message`. The list keeps at most 256 events; when it is full, the oldest event is dropped.
+
+### `vt_buffer_free`
+
+```c
+void vt_buffer_free(VtBuffer* buffer);
+```
+
+Releases a buffer the core wrote and clears its fields. A NULL pointer is ignored. A buffer with `len` 0 is released without freeing any bytes. Call it once for each buffer written. Do not pass a buffer the caller allocated.
+
+## Output buffers by function
+
+Every function with an output `VtBuffer` writes the bytes into a buffer the core allocates. The caller frees the buffer with `vt_buffer_free`. The rules are in [Buffers](#buffers) under Conventions.
+
+| Function | Output | Format |
+|---|---|---|
+| `vt_layout` | tray layout | JSON |
+| `vt_panel_details` | open panel | JSON |
+| `vt_history_query` | history | binary (see above) |
+| `vt_capabilities` | hardware and permissions | JSON |
+| `vt_settings_get` | settings | JSON |
+| `vt_settings_update` | error object, on validation failure | JSON |
+| `vt_update_request` | release check URL | text |
+| `vt_update_evaluate` | outcome | JSON |
+| `vt_diagnostics_drain` | events | JSON lines |
+
+## Cold-path JSON
+
+The per-tick path passes binary data only. JSON is used by the calls above that are not on the tick. The documents themselves are defined in [`specs/vitalis-system-monitor/contracts.md`](specs/vitalis-system-monitor/contracts.md):
+
+- `vt_layout`: the layout document, with `layout_revision`, `slots`, and each slot's `indicator`, `label`, `style`, `module` and `alert_color`.
+- `vt_panel_details`: the panel envelope and the keys of each module.
+- `vt_settings_get` and `settings.json`: the settings and their ranges.
+- `vt_capabilities` and `capabilities.json`: modules, GPUs, volumes and the frame-rate reading.
+- `vt_history_query`: the binary history layout, the series keys and the file format of `history.vtr`.
+- `state.json`: the first-run flag, today's network totals and the update cache.
+
+The shapes of the update outcome and the diagnostic lines are in the function sections above, because `contracts.md` does not define them.
+
+## Threading rules in short
+
+1. One thread per handle, from `vt_create` to `vt_destroy`.
+2. Calls on one handle never overlap across threads.
+3. A frame and its readings are valid until the next tick or `vt_destroy`.
+4. Buffers are valid until `vt_buffer_free`.
+
+Shutdown order: stop the tick timer, call `vt_destroy` on the owner thread, then release any buffers still held. Buffers are independent of the handle, so they can be freed after `vt_destroy`.

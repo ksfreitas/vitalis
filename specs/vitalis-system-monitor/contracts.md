@@ -29,7 +29,7 @@ Purpose: one stable vocabulary for indicators, series, units and states, shared 
 
 Network labels (Windows, from 2026-12-06): the label is `DN` or `UP` and the direction comes from the indicator id. The shell draws the arrow as a solid vector shape; the core never sends an arrow character. The reading's `unit_letter` (`K`, `M` or `G`, binary: KiB/s, MiB/s, GiB/s) is shown by the shell in the number row, glued to `tray_text` (for example `25K`, `181K`, `2M`). The label never carries the unit letter.
 
-**Series** (history keys; one history ring per key): `cpu.user`, `cpu.system`, `gpu.<n>.usage`, `gpu.<n>.vram`, `gpu.<n>.temp`, `gpu.fps`, `mem.used`, `mem.app`, `mem.compressed` (macOS) or `mem.cached` (Windows), `mem.wired` (macOS) or `mem.commit` (Windows), `disk.<id>.used`, `disk.<id>.read`, `disk.<id>.write`, `net.rx`, `net.tx`, `net.latency`, `tmp.max`, `bat.charge`. `<n>` is the GPU slot 0 to 3; `<id>` is the stable disk id.
+**Series** (history keys; one history ring per key): `cpu.user`, `cpu.system`, `gpu.<n>.usage`, `gpu.<n>.vram`, `gpu.<n>.temp`, `gpu.fps`, `mem.used`, `mem.app`, `mem.compressed` (macOS) or `mem.cached` (Windows), `mem.wired` (macOS) or `mem.commit` (Windows), `disk.<id>.used`, `disk.<id>.read`, `disk.<id>.write`, `net.rx`, `net.tx`, `net.latency`, `tmp.max`, `bat.charge`. `<n>` is the GPU slot 0 to 3; `<id>` is the stable volume id, the `volume_id` of the panel details.
 
 **Units** (`VtUnit`): `0 none`, `1 percent`, `2 bytes`, `3 bytes_per_s`, `4 celsius`, `5 hertz`, `6 watts`, `7 rpm`, `8 fps`, `9 milliseconds`, `10 seconds`.
 
@@ -71,7 +71,7 @@ Disk:
 | Field | Type | Notes |
 |---|---|---|
 | `slot` | int | 0 to 7, matches indicator `disk:<slot>` |
-| `id` | string | Windows: volume GUID path (`\\?\Volume{…}\`); macOS: volume UUID |
+| `id` | string | Windows: volume GUID path (`\\?\Volume{…}\`), empty for the system volume (resolved at runtime); macOS: volume UUID |
 | `label` | string | 1 to 4 characters shown on the tray; default `SSD` for the system volume, drive letter with colon otherwise |
 
 Validation rules: unknown fields are ignored on read and preserved on write (forward compatibility, unlike telaviva-oled which treats them as corruption); out-of-range values are clamped on load; invalid JSON moves the file to `settings.json.corrupt` and loads defaults; a write is rejected with a typed error and leaves the file unchanged.
@@ -89,7 +89,7 @@ Example:
     {"id": "cpu", "visible": true, "style_windows": "number", "style_macos": "chart", "warn": 70, "crit": 90, "alert_color": true, "keep_history_hidden": false},
     {"id": "disk:0", "visible": true, "style_windows": "bar", "style_macos": "read_write", "warn": 70, "crit": 90, "alert_color": true, "keep_history_hidden": false}
   ],
-  "disks": [{"slot": 0, "id": "\\\\?\\Volume{0b1c…}\\", "label": "SSD"}],
+  "disks": [{"slot": 0, "id": "", "label": "SSD"}],
   "latency": {"enabled": false, "target": "gateway"},  "fps": {"enabled": false}
 }
 ```
@@ -237,6 +237,11 @@ void      vt_buffer_free(VtBuffer* buffer);
  "processes": [{"name": "Navegador", "value": 17.7, "text": "17,7%"}]}
 ```
 
+Additive fields of version 1 (no other key changes):
+
+- Disk panel, each entry of `disks`: `volume_id` is the id of the history series of that disk (`disk.<volume_id>.used`, `.read` and `.write`). For the system disk, whose `id` in settings is the empty string, it is the real volume id. The key is omitted when no volume matches the setting.
+- GPU panel, top level: `fps_reason` is the reason code as an integer from 1 to 8 (1 `no_hardware`, 2 `no_sensor`, 3 `needs_perf_log_users`, 4 `unsupported_os`, 5 `disk_disconnected`, 6 `offline`, 7 `not_configured`, 8 `driver_missing_field`). It is present only while the frame-rate option is on and the latest frame-rate reading is unavailable; then `numbers` has no `fps` entry.
+
 `vt_history_query` binary response, little-endian. Fixed header: `u32 bars`, `u32 series`, `i64 start_wall_ms`, `u32 step_ms`, `u32 reserved`. Then all series blocks, one after another, in series order: each series block is `bars` pairs of `f32 avg`, `f32 max` (NaN = gap). Then one `f32 period_peak` per series, in series order, after the last series block.
 
 Errors: `vt_settings_update` returns `VT_ERR_VALIDATION` and, when `out_error_or_null` is given, `{"field": "indicators[2].warn", "code": "out_of_range", "min": 0, "max": 100}`.
@@ -261,8 +266,9 @@ Command line: `VitalisSettings.exe [--page general|indicators|disks|optional|abo
 
 ### ICMP latency
 
-- Windows `IcmpSendEcho2` (no administrator rights), macOS `socket(AF_INET, SOCK_DGRAM, IPPROTO_ICMP)`; 32-byte payload, 1 s timeout, one probe every 10 s while enabled. Target `gateway` resolves to the next hop of the default route on each change of network.
+- Windows `IcmpSendEcho2` (no administrator rights), macOS `socket(AF_INET, SOCK_DGRAM, IPPROTO_ICMP)`; 32-byte payload, 1 s timeout, one probe every 10 s while enabled (the backoff below applies while probes fail). Target `gateway` resolves to the next hop of the default route on each change of network.
 - Result: milliseconds, or "—" with reason `offline` after 3 consecutive timeouts.
+- Backoff: after one or two failed probes in a row, the next probe follows 10 s later. From the third failed probe on, that wait doubles with each further failure: 20 s after the third, 40 s after the fourth, and 60 s (the cap) from the fifth on. One successful probe returns the wait to 10 s. A failed host-name lookup counts as a failed probe.
 
 ## State Transitions
 
@@ -297,8 +303,10 @@ UNAVAILABLE --device arrives | permission granted--> AVAILABLE   (capabilities.j
 OFF --enabled in Settings--> STARTING --resources acquired--> RUNNING
 STARTING --permission missing--> UNAVAILABLE(reason)
 RUNNING --3 failures--> DEGRADED("—", backoff) --success--> RUNNING
-any --disabled in Settings--> OFF   (thread, ETW session or timer released; no residue)
+any --disabled in Settings, or no longer requested by the tick plan--> OFF
 ```
+
+Release on OFF. Latency: the worker is released shortly after the probe is disabled. It ends by itself after at most one echo or one DNS lookup in flight, and the tick thread never waits for it. Frame rate: the ETW session is stopped and its consumer thread is joined before the disable call returns.
 
 **Indicator state**
 

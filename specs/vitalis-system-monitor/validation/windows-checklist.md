@@ -15,6 +15,14 @@ Status values: `Not run`, `Pass`, `Fail`, `Not run - needs owner`. `Recorded` is
 | Tools | Windows PowerShell 5.1.26100.9818; `tools\windows\measure-idle.ps1`; `tools\windows\run-vitalis-idle.ps1` (one measured session, fresh data folder, log captured) |
 | Run files | `validation\runs\*.md`; breakdown settings in `validation\runs\settings\` |
 
+## Session state of 2026-12-06 (T096, T108, T112 automated run)
+
+Machine and build for this part: KSDESK, the same Windows build and CPU as above. Display scale 125 % (AppliedDPI 120, read from the registry). The binaries used are the Release package `dist\Vitalis\Vitalis.exe` (SHA-256 `5B25D86905044A41A38F4B0E03DC27707E9BF70944D61E67078E33621C466872`, written 18:58:48) and `dist\Vitalis\VitalisSettings.exe` (SHA-256 `D41C1E1E741BAFDD44408968B60AE786C8E91CFFB736782809284A2AB2AAB9F4`). The T084 binary `native\windows\build-mvp` no longer exists in the tree.
+
+- **The desktop was not available from about 19:35 local time.** `LogonUI.exe` was running, a full-screen capture of the primary display averaged 0.7 of 255 (black) at 19:52 and again at 19:54, and the System log has Kernel-Power session transitions 43 to 45 at 19:34:57 and 45 to 46 at 19:35:57. Whether the session was locked, the display was off or both could not be told apart without elevation. The session stayed active in `quser`. In the control run the foreground process was `LockApp` (the Windows lock screen), so the session was locked; whether the display was also off could not be told apart without elevation.
+- **Vitalis paused at start in every run made in that state.** `vitalis.log` has `clock paused` 41 to 55 ms after `first-run hint shown` in three of three runs: the GPU panel run, the control cost run, and a run of the older `build-pl1` binary. A paused tick means no sampling, no latency probe and no frame-rate session. The T084 runs, made with the screen on, have no such line.
+- **Consequence.** The steps that need the unlocked desktop (SC-004 optional readings, SC-009 panel timing, SC-011 settings UI, a panel screenshot, the SC-005 panel-open record) are `Not run - needs owner` with this reason. The runs made in the paused state are kept, marked as invalid, in `validation\runs\T096-gpu-panel-2026-12-06.md` and `validation\runs\SC-004-T112-control-2026-12-06.md`. The owner has to unlock the session and wake the screen, then the scripts in `tools\windows\validate\` can be run again.
+
 ## Problems found (product code not edited)
 
 1. **No sensor-read counter.** SC-001 asks that all-disabled indicators cause no sampling "verified by instrumentation". The code has no read counter, so that clause cannot be verified. The CPU evidence (run SC-004-B1) and the planner rule (hidden indicators need no sources, `crates\vitalis-core\src\planner.rs`) are the only evidence.
@@ -22,6 +30,11 @@ Status values: `Not run`, `Pass`, `Fail`, `Not run - needs owner`. `Recorded` is
 3. **Largest CPU cost is the GPU source.** At the default settings the GPU indicator alone accounts for about 14 ms of CPU per one-second tick, while the other five indicators together cost about 2 ms per tick (CPU 0.5, net 1.0, mem and disk 0.8). Optimize there first (see resource-baseline.md, Table 2).
 4. **Screens-off event source is unconfirmed.** `native\windows\Vitalis\Host\PowerEvents.cpp` subscribes to `GUID_SESSION_DISPLAY_STATUS` for display off, not to `GUID_CONSOLE_DISPLAY_STATE`. Whether the first one fires on a plain screens-off (not only on lock) is not verified here; the owner's screens-off run for SC-006 must confirm it.
 5. **Unexplained extra Vitalis process.** During the breakdown batch the helper's guard saw a Vitalis process at about 11:14 that was not its own (B3 to B6 were refused and then rerun, with the guard now waiting up to 30 s for a clear slot). A process was seen again once at 11:25:57 and was gone by 11:26:02. No duplicate-process warning appeared in any measured run, and the source was not identified (possibly the parallel VitalisSettings work).
+
+6. **`--exit-after` does not fire while the clock is paused.** The exit timer is checked in the tick handler (`native\windows\Vitalis\Host\App.cpp`, `OnTick`, `exitAtMs_`). A paused clock keeps the process running past its timer, so the diagnostic runs of 2026-12-06 that were paused did not exit and had to be stopped by the helper. The product behavior when the user runs the app is not changed by this, but automated runs must not assume the timer.
+7. **The panel exposes no UI Automation children.** The GPU panel window (`Vitalis.Panel`) has one unnamed pane and no child elements, so neither the GPU columns nor the range selector can be checked through UI Automation. The UIA provider (T094) is not started.
+8. **Panel open time in the debug path: 153.6 ms** for the GPU panel, in one sample (log line `panel: opened gpu in 153.6 ms`, 2026-12-06 19:42, paused session). This is above the 150 ms budget, but it is one sample, measured from the debug open call and not from a hover, in a paused session. It is not an SC-009 result.
+9. **plan.md, T112 note is out of date.** It says latency and frame rate are not wired into `crates\vitalis-sensors\src\windows\mod.rs`. The code wires them now (`windows\mod.rs` lines 242 to 253, `crates\vitalis-core\src\engine.rs` lines 303 to 304, `planner.rs` lines 72 to 78). Not changed here.
 
 ## SC-001: idle CPU and private memory
 
@@ -62,7 +75,9 @@ Status values: `Not run`, `Pass`, `Fail`, `Not run - needs owner`. `Recorded` is
 
 **Procedure.** resource-baseline.md, Procedure SC-004.
 
-**Status.** `Not run` (partial). Indicator costs are recorded; the optional readings (frame rate, latency) are not measured.
+**Status.** `Not run - needs owner` for the optional readings (frame rate, latency). Indicator costs from T084 are recorded (Pass for the "never raises" part, see the evidence). The T112 runs of 2026-12-06 are invalid: the tick was paused (see "Session state of 2026-12-06"). Frame rate and latency have no measured cost yet.
+
+**T112 run of 2026-12-06 (control only, invalid).** `validation\runs\SC-004-T112-control-2026-12-06.md`: 2 min, default settings, EcoQoS checked, `clock paused` in the log, CPU 0.00 %. The latency and frame-rate runs (`validation\runs\settings\T112-latency-gateway.json`, `T112-fps-on.json`) were not made, because a paused tick does not request either reading. Run them with the unlocked desktop using `tools\windows\validate\run-optional-cost.ps1`.
 
 **Evidence.** Per-indicator costs (2-minute runs, 1 s interval, CPU % of one logical CPU, average): all hidden 0.00 (B1); CPU only 0.05 (B2); net down and up 0.10 (B3); GPU only 1.39 (B4); mem and disk:0 0.08 (B5); six defaults at 5 s 0.30 (B6). The six-indicator default at 1 s was 1.42 (run A). All subsets are at or below the default, so none raised CPU. The disabled-from-full-set check (default minus one indicator) was not run. Details: resource-baseline.md, Table 2.
 
@@ -72,7 +87,7 @@ Status values: `Not run`, `Pass`, `Fail`, `Not run - needs owner`. `Recorded` is
 
 **Procedure.** resource-baseline.md, Procedure SC-005: a 1-minute run with `-CheckEcoQoS` and no panel; then the same with a panel open for the whole run.
 
-**Status.** `Not run`. Closed-panel half: Pass. Panel-open half: Not run (waits for W3).
+**Status.** `Not run - needs owner` for the panel-open half to be recorded unlocked. Closed-panel half: Pass (T084, unlocked). Panel-open half: observed 2026-12-06 in the paused session, EcoQoS "Off (explicitly disabled)" at start and end with the GPU panel open (`validation\runs\T096-gpu-panel-2026-12-06.md`); the closed-panel reading of the same package in the same paused session was "On" at start and end (`validation\runs\SC-004-T112-control-2026-12-06.md`). These two readings are not a Pass until repeated with the desktop unlocked.
 
 **Evidence.**
 - Closed panel: `validation\runs\SC-005-closed-2026-12-06.md`, EcoQoS "On (EcoQoS execution-speed throttling; ControlMask 0x5, StateMask 0x5)" at start and end. Run A reads the same at start and end.
@@ -120,11 +135,14 @@ Status values: `Not run`, `Pass`, `Fail`, `Not run - needs owner`. `Recorded` is
 
 **Criterion.** A panel opens within 150 ms of hover and shows the selected history range, including the 7-day range, immediately.
 
-**Procedure.** Not run in T084 (panels are W3).
+**Procedure.** T096 (2026-12-06): debug open of the GPU panel with `--debug-open-panel gpu`, the open time from the log (`panel: opened gpu ... ms`, measured in the app from the open call to the first paint), and a real hover over a tray icon by the owner.
 
-**Status.** `Not run`.
+**Status.** `Not run - needs owner` (real hover, Narrator and Accessibility Insights, 7-day range check, unlocked timing). The timing row below is an observation, not a result.
 
-**Evidence.** Panel code is a stub (`App.cpp`, `OnPopupOpen`).
+**Evidence.**
+- 2026-12-06 19:42, `validation\runs\T096-gpu-panel-2026-12-06.md`: `panel: opened gpu in 153.6 ms` (one sample, paused session; above 150 ms; see problem 8). The UI Automation tree has no panel content (problem 7), so the range selector and the 7-day range could not be read or selected.
+- Not run: the real hover over a tray icon (needs the owner at the desktop), Narrator, Accessibility Insights.
+- Not run: the GPU columns visually. The screenshot step of `tools\windows\validate\run-panel-check.ps1` was added after this run and needs the unlocked desktop.
 
 ## SC-010: history survives app and system restarts
 
@@ -140,9 +158,9 @@ Status values: `Not run`, `Pass`, `Fail`, `Not run - needs owner`. `Recorded` is
 
 **Criterion.** Every module, style, threshold, disk selection and alert-color option in Settings changes the indicator within one update interval and survives an app restart.
 
-**Procedure.** Not run in T084 (Settings window is W4). The settings file contract is exercised by the breakdown runs: the six hand-written `settings.json` files were read without the corrupt-file fallback (see the run notes, "Corrupt files: none").
+**Procedure.** Not run in T084 (Settings window is W4). T108 (2026-12-06) was planned as UI Automation on `VitalisSettings.exe` (toggle, style, threshold and alert-colour controls on the Indicators page), measuring the time from the change to the resident log line `layout applied, revision N`, then a restart check. It was not run, see Status. The settings file contract is exercised by the breakdown runs: the six hand-written `settings.json` files were read without the corrupt-file fallback (see the run notes, "Corrupt files: none").
 
-**Status.** `Not run`.
+**Status.** `Not run - needs owner` (the Settings UI needs the unlocked desktop; the T108 UI run was not made on 2026-12-06). The settings-file evidence below is from T084.
 
 **Evidence.** `validation\runs\settings\*.json`. Each breakdown run file records the settings hash, "Corrupt files: none", and the number of "tray icon added" log lines, which equals the visible indicators (B1 0, B2 1, B3 2, B4 1, B5 2, B6 6; the default run A 6).
 
@@ -150,9 +168,9 @@ Status values: `Not run`, `Pass`, `Fail`, `Not run - needs owner`. `Recorded` is
 
 **Criterion.** Every interface string exists in pt-BR and en-US, and no string is shown untranslated.
 
-**Procedure.** Strings parity test (`native\windows\Tests\strings_parity_tests.cpp`) and a visual check of every string (owner).
+**Procedure.** Strings parity test (`native\windows\Tests\strings_parity_tests.cpp`) and a visual check of every string (owner). T108 (2026-12-06) ran the automated part: `tests.exe strings` and a key comparison of the .resw files, in `validation\runs\SC-012-strings-2026-12-06.md`.
 
-**Status.** `Not run`.
+**Status.** `Not run - needs owner` for the visual check of every string. The automated part passed on 2026-12-06: `tests.exe strings` 14 tests run, 0 failed, and the pt-BR and en-US .resw files have the same 240 keys with no empty value (`validation\runs\SC-012-strings-2026-12-06.md`).
 
 **Evidence.** The 10 strings tests (`strings_resw_*`, from `strings_parity_tests.cpp`) are in the 226-test run, which had 0 failures. The visual check of every string was not done.
 
@@ -170,8 +188,8 @@ Status values: `Not run`, `Pass`, `Fail`, `Not run - needs owner`. `Recorded` is
 
 **Criterion.** A network capture over a full session shows only the update check, plus latency traffic when, and only when, latency is enabled.
 
-**Procedure.** Network capture over a full session (owner), with latency disabled.
+**Procedure.** Network capture over a full session (owner), with latency disabled. `pktmon` needs elevation, and this session is not elevated.
 
-**Status.** `Not run`.
+**Status.** `Not run - needs owner` (pktmon capture, elevated). Latency-on traffic was not observed on 2026-12-06 either: the latency run needs the unlocked desktop (a paused tick does not start the probe).
 
 **Evidence.** Not measured in T084.

@@ -146,11 +146,11 @@ Task IDs are sequential. `[P]` marks tasks that touch different files with no or
 - [x] T082 [US11] Show the first-run pin hint (FR-015) as a tray balloon when `vt_take_first_run_hint` returns 1.
 - [x] T083 [P] [US8] Write `tools/windows/measure-idle.ps1` (CPU time, private bytes and Explorer CPU over N minutes; timer wakeups while locked) and `specs/vitalis-system-monitor/validation/resource-baseline.md`.
 - [x] T084 [US8] Run the MVP on this machine and record SC-001, SC-005, SC-006 and SC-008 (at the current scale) in the validation files.
-- [ ] T147 [US2] Network tray icon layout of 2026-12-06 (DN/UP label, vector arrow, unit letter in the number row, 4x7/3x5 pixel glyphs): catalog, TrayModel, TrayRenderer, PixelMaster, gen-assets, IndicatorsModel, tests, goldens
+- [x] T147 [US2] Network tray icon layout of 2026-12-06 (DN/UP label, vector arrow, unit letter in the number row, 4x7/3x5 pixel glyphs): catalog, TrayModel, TrayRenderer, PixelMaster, gen-assets, IndicatorsModel, tests, goldens
 
 **Checkpoint**: ✋ MVP: live tray icons with states, efficiency mode and pausing, measured.
 
-**Notes**: Done except the owner-only items. MVP verified by running `Vitalis.exe --exit-after` with a temp data dir (`VITALIS_DATA_DIR`, and `VITALIS_NO_LOGIN_ITEM=1` so the Run key is never written during tests): 6 icons added, first-run hint shown, EcoQoS on, second instance exits 0. Solution builds with `msbuild native\windows\Vitalis.sln /p:Configuration=Release /p:Platform=x64 /restore` (MSBuild at `C:\Program Files\Microsoft Visual Studio\2022\Community\MSBuild\Current\Bin\MSBuild.exe`); parallel agents use `/p:VitalisBuildRoot=...build-<name>\`; `Tests.vcxproj` alone does not build (uses `$(SolutionDir)`). The pixel master covers digits only (the design package has no label bitmaps); labels in crisp mode are drawn by the vector renderer. IconCache does not pin icons because `Shell_NotifyIcon` copies them. Tray golden tests run at 125% scale on this machine; real scale changes (SC-008) and lock/screen-off wakeups (SC-006) are `Not run - needs owner` in `validation/windows-checklist.md`. Measured baseline in `validation/resource-baseline.md` (recorded, not Pass: no fixed budget). Resident panel integration (T088, T089, T106) is in place; 3 tray renderer goldens for the network icons were generated late (see git log). T147 was added on 2026-12-06 from the owner's updated design package (network tray icons); it is open and not ticked.
+**Notes**: Done except the owner-only items. MVP verified by running `Vitalis.exe --exit-after` with a temp data dir (`VITALIS_DATA_DIR`, and `VITALIS_NO_LOGIN_ITEM=1` so the Run key is never written during tests): 6 icons added, first-run hint shown, EcoQoS on, second instance exits 0. Solution builds with `msbuild native\windows\Vitalis.sln /p:Configuration=Release /p:Platform=x64 /restore` (MSBuild at `C:\Program Files\Microsoft Visual Studio\2022\Community\MSBuild\Current\Bin\MSBuild.exe`); parallel agents use `/p:VitalisBuildRoot=...build-<name>\`; `Tests.vcxproj` alone does not build (uses `$(SolutionDir)`). The pixel master covers digits only (the design package has no label bitmaps); labels in crisp mode are drawn by the vector renderer. IconCache does not pin icons because `Shell_NotifyIcon` copies them. Tray golden tests run at 125% scale on this machine; real scale changes (SC-008) and lock/screen-off wakeups (SC-006) are `Not run - needs owner` in `validation/windows-checklist.md`. Measured baseline in `validation/resource-baseline.md` (recorded, not Pass: no fixed budget). Resident panel integration (T088, T089, T106) is in place; 3 tray renderer goldens for the network icons were generated late (see git log). T147 (network tray icons of 2026-12-06, from the owner's updated design package) is done in commit 9ececaa, with its goldens.
 
 ## Phase W3: Panels (US-003, US-004, US-013) ⏰ (~20h)
 
@@ -164,14 +164,14 @@ Task IDs are sequential. `[P]` marks tasks that touch different files with no or
 - [x] T090 [US3] Implement `native/windows/Vitalis/Panels/PanelLayouts.{h,cpp}` for CPU, Memory, Disk (all monitored disks) and Network (day totals, latency line when enabled).
 - [x] T091 [US4] Add the GPU panel layout: 1 to 4 GPUs with fixed series colors, per-GPU numbers, overlapping-line chart, processes with a GPU badge, frame rate line when enabled.
 - [x] T092 [P] [US3] Add Temperature, Battery and Weather layouts (CPU pattern; weather condition and attribution text). (weather part removed)
-- [x] T093 [US3] Implement the range selector (app-drawn buttons, arrow keys, 2 px focus ring), chart hover readout, period peak, history queries on range change, and reduced motion from `SPI_GETCLIENTAREAANIMATION`.
-- [ ] T094 [US13] Implement `native/windows/Vitalis/Panels/PanelAccessibility.{h,cpp}` (UI Automation fragment provider: texts, range buttons, chart summary with time window, process rows).
+- [x] T093 [US3] Implement the range selector (app-drawn buttons, arrow keys, 2 px focus ring), chart hover readout, period peak, history queries on range change. Reduced motion (FR-036): the panels and charts have no animation at all (`ChartRenderer.h` and `ChartGeometry.h` say so), so the rule holds because there is nothing to reduce; the helper that would read `SPI_GETCLIENTAREAANIMATION` is not called anywhere.
+- [x] T094 [US13] Implement `native/windows/Vitalis/Panels/PanelAccessibility.{h,cpp}` (UI Automation fragment provider: texts, range buttons, chart summary with time window, process rows).
 - [x] T095 [P] [US12] Add panel strings to both `Resources.resw` files and extend the parity test.
 - [ ] T096 [US3] Validate on this machine: SC-009 hover timing (logged with `QueryPerformanceCounter`), both GPUs in the GPU panel, Narrator and Accessibility Insights pass; record in `validation/windows-checklist.md`.
 
 **Checkpoint**: ✋ Panels complete and accessible.
 
-**Notes**: In progress (code done for all panels except accessibility). Done: core panel details (`panel.rs`), chart geometry and renderer, PanelWindow with the hover state machine (`PanelController`), range selector, chart hover readout, panel layouts for CPU, Memory, Disk, Network, GPU, Temperature and Battery (shared base `ModulePanelContent`, `CodedPanelContent`), strings per area in `Panels*.resw`. The DWM transient backdrop was dropped (the window was invisible on Windows 11 build 26300): rounded corners plus a solid surface. Known issues: panels are clipped on the right and bottom at 125% display scale (PanelWindow DPI sizing: the 340 DIP width and the content height are not scaled consistently); the system disk panel chart has no series key because `panel.rs` does not emit `volume_id` for the system disk (id empty); the GPU panel lacks the note for frame rate enabled but unavailable (the core sends no reason); Disk rows select by mouse only. Visual checks were made only through occasional screenshots when the session was unlocked. Not started: T094 (UI Automation provider) and T096 (validation: SC-009 timing, Narrator and Accessibility Insights are owner-only). Weather was removed from the system on 2026-12-06 by owner decision.
+**Notes**: In progress. Code is done for all panels, including the UI Automation provider (`PanelAccessibility.cpp`, commit 99424e8), and the core sends `disks[].volume_id` and `fps_reason`, which the shells read. Open: T096 on this machine (SC-009 timing, both GPUs, Narrator and Accessibility Insights); Narrator and Accessibility Insights are owner-only, and the 125% clipping and the mouse-only disk rows noted earlier are not re-checked. The UI Automation run of 2026-12-06 (`validation/runs/T096-gpu-panel-2026-12-06.md`) used a build older than the provider (the dist was built at 18:58), so the panel showed an empty pane; it must be re-run on a current build with `tools/windows/validate/walk-uia.ps1`. The DWM transient backdrop was dropped because the window was invisible on Windows 11 build 26300, so the panel uses rounded corners and a solid surface. Weather was removed from the system on 2026-12-06 by owner decision.
 
 ## Phase W4: Settings application (US-005, US-006, US-007, US-012) ⏰ (~22h)
 
@@ -205,19 +205,21 @@ Task IDs are sequential. `[P]` marks tasks that touch different files with no or
 
 **Checkpoint**: ✋ Optional readings complete and measured.
 
-**Notes**: In progress. Done and unit-tested but NOT wired into `crates/vitalis-sensors/src/windows/mod.rs`: `latency.rs` (T109: worker thread only while enabled, ICMP every 10 s, offline after 3 failures; resolving a host name uses `GetAddrInfoW` DNS traffic which ADR 0006 does not list: needs an amendment before SC-014) and `fps_etw.rs` (T110: session `Vitalis-FPS`, DxgKrnl event 0xb8, foreground pid filter, ClientContext 2; live run showed fps 0 because the foreground app emitted no 0xb8; Chromium-style GPU-process presenters may be missed). Wiring hooks are marked `// W5:` in `windows/mod.rs` and `tests/windows_smoke.rs::latency_and_frame_rate_report_their_reasons` pins the stub reasons and must change. T112 (cost measurement and pktmon capture) not started. T111 removed with weather. Weather was removed from the system on 2026-12-06 by owner decision.
+**Notes**: In progress. The latency probe (T109) and the frame-rate session (T110) are wired in daf02ac (the samplers were added in 3e23017) through `WindowsSampler` (`crates/vitalis-sensors/src/windows/mod.rs`) and `crates/vitalis-core/src/planner.rs`, and run only while the tick plan requests them. Host-name targets are resolved with `GetAddrInfoW`, which ADR 0006 covers by its 2026-12-06 amendment. The frame-rate reading is not validated on hardware: an earlier live run got no present events from the foreground app, and Chromium-style GPU-process presenters may be missed. Open: T112. The cost of each optional reading is not measured yet (SC-004), and the `pktmon` capture (SC-014) is not run; no value is recorded. The automated runs of 2026-12-06 were invalid because the desktop session was locked (the app pauses its clock then). The settings files and scripts for the runs are in `validation/runs/settings` and `tools/windows/validate`; the owner runs them with the session unlocked. `pktmon` needs elevation, so it is also an owner run. T111 was removed with weather.
 
-## Phase W6: Windows packaging and validation (US-007, US-008) ⏳ (~10h)
+## Phase W6: Windows packaging and validation (US-007, US-008) ⏰ (~10h)
 
 **Goal**: an installable Windows build and a full validation record.
 
-- [ ] T113 Write `scripts/build-windows.ps1` adapted from telaviva-oled (toolchain checks for VS 17.14 and SDK 10.0.26100, Rust build, msbuild, `tests.exe`).
-- [ ] T114 Write `packaging/windows/build-app.ps1`: `dist/Vitalis/` with both executables and the pruned Windows App SDK runtime, deterministic `Vitalis-<version>-win-x64.zip` and SHA-256.
-- [ ] T115 [P] Write `packaging/windows/Install-Vitalis.ps1` and `Uninstall-Vitalis.ps1` adapted from telaviva-oled (per user, Start menu shortcut, Run value, `-RemoveUserData`).
-- [ ] T116 Extend `.github/workflows/windows.yml` with the native job: msbuild, `tests.exe`, packaging, install and uninstall round trip, Run value removed.
+- [x] T113 Write `scripts/build-windows.ps1` adapted from telaviva-oled (toolchain checks for VS 17.14 and SDK 10.0.26100, Rust build, msbuild, `tests.exe`).
+- [x] T114 Write `packaging/windows/build-app.ps1`: `dist/Vitalis/` with both executables and the pruned Windows App SDK runtime, deterministic `Vitalis-<version>-win-x64.zip` and SHA-256.
+- [x] T115 [P] Write `packaging/windows/Install-Vitalis.ps1` and `Uninstall-Vitalis.ps1` adapted from telaviva-oled (per user, Start menu shortcut, Run value, `-RemoveUserData`).
+- [x] T116 Extend `.github/workflows/windows.yml` with the native job: msbuild, `tests.exe`, packaging, install and uninstall round trip, Run value removed.
 - [ ] T117 [US8] Run the full Windows validation in `validation/windows-checklist.md` and `resource-baseline.md`: SC-001 to SC-014 Windows items, including 100% to 250% scale, a 24-hour run plus the simulated 7-day check, lock and sleep wakeups, restart history (SC-010).
 
 **Checkpoint**: ✋ Windows complete and validated.
+
+**Notes**: The build, package, install and uninstall scripts and the native job of `windows.yml` are committed (commit f89c520). The CI native job has not run on GitHub Actions yet. T117 (the full Windows validation, SC-001 to SC-014) is open, and several of its items are owner-only, as recorded in `validation/windows-checklist.md`.
 
 ## Phase M1: macOS samplers (US-001, US-004, US-006) ⏳ (~16h) — run on a Mac (status: Not run, deferred to a Mac by owner decision)
 
@@ -340,3 +342,14 @@ S1 Setup ─► S2 Foundational ─► S3 History ─┬─► S4 Network core �
 ## Progress Tracking
 
 ⏳ Not Started · ⏰ In Progress · ✅ Completed — update phase markers and add a **Notes** line under each phase as work proceeds (deviations, spike results, measured values).
+
+Status at commit 9ececaa. A task counts as implemented when its code is committed and its automated tests pass. A task whose own text needs a hardware run stays open until a validation record marks it done.
+
+- S1 to S4 ✅; W1 ✅.
+- W2 ⏰: implemented. Open in `validation/windows-checklist.md`: SC-005 (panel-open half), SC-006 and SC-008 at real scales (the last two are owner-only).
+- W3 ⏰: implemented. Open: T096 (SC-009 timing, both GPUs, Narrator and Accessibility Insights; owner-only for the screen readers).
+- W4 ⏰: implemented. Open: T108 (SC-011, SC-012).
+- W5 ⏰: T109 and T110 implemented and wired. Open: T112 (SC-004 cost, SC-014 capture).
+- W6 ⏰: T113 to T116 implemented. Open: T117 (full Windows validation). The CI native job has not run on GitHub Actions yet.
+- M1 to M3 ⏳: not run; they run on a Mac.
+- Polish ⏳: T142 to T146 open; it runs after W6 for the Windows release.

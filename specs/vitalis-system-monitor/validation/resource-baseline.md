@@ -163,3 +163,15 @@ CPU per tick = average % of one core x tick interval (s) / 100. Private memory i
 - Each configuration ran once, for 2 minutes (5 minutes for run A and the Explorer baseline). Differences below about 0.1 % are inside the 15.6 ms tick quantization and the run-to-run spread.
 - SC-001 says 10 minutes; run A is 5 minutes, as the T084 instruction set. A 10-minute repeat, `run-vitalis-idle.ps1 -Minutes 10 -CheckEcoQoS`, is still needed for the record.
 - Four breakdown runs (B3 to B6) were first refused by the helper's guard: a Vitalis process that was not the run's own was seen right after B2 ended. They were rerun after the helper was changed to wait up to 30 s for a clear slot. No measured run has a duplicate-process warning. The source of that process is not known (see windows-checklist.md, problem 5).
+
+### Optional readings, 2026-12-06 (T112): not valid yet
+
+Procedure: `tools\windows\validate\run-optional-cost.ps1` runs `measure-idle.ps1 -CheckEcoQoS` for 2 minutes at 1 s, after a 20 s warm-up, with the Release package `dist\Vitalis\Vitalis.exe` (SHA-256 `5B25D86905044A41A38F4B0E03DC27707E9BF70944D61E67078E33621C466872`). Around the window it records the Vitalis-FPS ETW session, the TCP connections and UDP endpoints of the process, the system-wide ICMP counters, the foreground process and the CPU seconds of the process.
+
+| Run file | Configuration | Result | Status |
+|---|---|---|---|
+| `runs\SC-004-T112-control-2026-12-06.md` | defaults, no optional reading | CPU 0.00 % of one core; `clock paused` in the log | Invalid: the interactive session was locked or its display was off, so the tick did not run for the window |
+| latency on (`runs\settings\T112-latency-gateway.json`) | ICMP echo to the gateway every 10 s | not run | Not run - needs owner (unlocked desktop) |
+| frame rate on (`runs\settings\T112-fps-on.json`) | ETW session `Vitalis-FPS` | not run | Not run - needs owner (unlocked desktop) |
+
+The cost of latency and frame rate is not measured. The indicator costs in Table 2 are from T084, with the screen on. The paused-tick finding and its evidence are in windows-checklist.md, "Session state of 2026-12-06".

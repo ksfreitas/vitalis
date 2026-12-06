@@ -2,7 +2,7 @@
 
 ## Summary
 
-Vitalis is a planned lightweight system monitor for Windows 10 22H2, Windows 11 (x64) and macOS 14 or later on Apple Silicon. A Rust core owns the platform-free logic: settings, the metric catalog, thresholds and states, number formatting, history, daily totals and the logic of the optional network features. It also exports the C ABI. A sibling Rust crate owns the platform samplers. Each platform has a thin native shell that owns the clock, the operating-system surfaces, power and session events, and HTTP.
+Vitalis is a lightweight system monitor for Windows 10 22H2, Windows 11 (x64) and macOS 14 or later on Apple Silicon. The shared core and the Windows app are built; the macOS shell is planned (phases M1 to M3). A Rust core owns the platform-free logic: settings, the metric catalog, thresholds and states, number formatting, history, daily totals and the logic of the optional network features. It also exports the C ABI. A sibling Rust crate owns the platform samplers. Each platform has a thin native shell that owns the clock, the operating-system surfaces, power and session events, and HTTP.
 
 On Windows the always-running process is plain Win32 with Direct2D and no XAML. The WinUI 3 settings window runs in its own process, which exists only while the window is open. On macOS one Swift and AppKit process hosts the menu bar items, the popovers and a SwiftUI settings window.
 
@@ -32,7 +32,7 @@ Implementation follows the plan. Nothing is verified on hardware until its valid
 13. **Sources are public APIs, plus two private macOS APIs.** Windows uses public APIs only. macOS adds IOReport and the HID temperature services, which are recorded in an ADR.
 14. **Conventions come from telaviva-oled.** A Cargo workspace, `adr/`, en-US documentation and commits, and the MIT license. The phasing rule of this feature replaces its platform-parity rule.
 
-ADRs 0001 to 0007 (planned, plan tasks T009 to T013) record decisions 1, 3, 4, 5, 6, 12 and 13.
+ADRs 0001 to 0007 (plan tasks T009 to T013) record decisions 1, 3, 4, 5, 6, 12 and 13. ADR 0008 records the Windows context menu (FR-025), which no numbered decision covers. All eight are Accepted; see the ADR index under Implementation notes.
 
 ## Component Structure
 
@@ -65,6 +65,77 @@ ADRs 0001 to 0007 (planned, plan tasks T009 to T013) record decisions 1, 3, 4, 5
 - No fixed resource budget is set. Lightness is the minimum possible, and each result is measured against a recorded baseline.
 - On Windows each indicator is one square tray icon, and the system decides the icon size.
 - Hardware and resource results are recorded only after a run, per platform.
+
+## Implementation notes
+
+Status 2026-12-06. Built: the shared core and the C ABI (`crates/`, `include/`), the Windows resident app and the WinUI 3 settings app (`native/windows/`), the Windows packaging and the CI native job. Not built: the macOS shell and the macOS samplers. These notes state what the code does. Hardware and resource results are in `specs/vitalis-system-monitor/validation/`.
+
+### Processes and IPC (Windows)
+
+- `Vitalis.exe` has one message window, of class `Vitalis.Resident`, guarded by the mutex `Local\Vitalis.Resident`. A second start posts `Vitalis.OpenSettings` to that window and exits. Each panel is a `Vitalis.Panel` window, created when the panel opens and destroyed when it closes.
+- `VitalisSettings.exe` has its own single-instance mutex, `Local\Vitalis.Settings`. It is unpackaged and self-contained, pinned to Windows App SDK 2.5.1 and C++/WinRT 3.0.260818.1. The resident project references only the C++/WinRT headers (for `Windows.Data.Json`), so only the settings process loads XAML.
+- The settings messages are registered once per process in `Platform/SettingsIpc`: `Vitalis.SettingsChanged` (to the resident window), `Vitalis.CapabilitiesChanged` (broadcast to top-level windows) and `Vitalis.OpenSettings` (wParam is the settings page index). `Vitalis.PanelA11yRequest` is a fourth registered message, used inside the resident process to carry UI Automation requests to a panel window.
+
+### C ABI
+
+- The header declares 20 exported functions, and `ffi.rs` exports the same 20. The header contract test checks them.
+- The weather exports were removed before any release, so neither the header nor `ffi.rs` has them.
+- Frame flag bit 1 held `VT_FRAME_WEATHER_DUE` before the weather removal. It is reserved and never set.
+- `VtReading` is 64 bytes, with `long_text[20]` (ADR 0004 amendment).
+
+### UI Automation (Windows)
+
+- The panel root provider (`Panels/PanelAccessibility`) is created at the first `WM_GETOBJECT` for the UI Automation root object. While no client asks, no provider exists.
+- Its content comes from the pure model `Platform/PanelA11yModel` (`PanelA11yBuilder`), which `tests.exe` checks without a window. The model builds the accessible items and the chart summary, and a fingerprint of them.
+- Events are raised only while a client listens (`UiaClientsAreListening`). A change of the structure (the number or the roles of the items) is raised at once. A change of text alone is throttled to one event per 5 s (`kA11yTextIntervalMs`), and a change held back by the interval is raised later.
+
+### Panel geometry (Windows)
+
+`Platform/PanelSizing` holds the pure functions of a hover panel: the width in DIP (340, from the design), the conversion of DIP to pixels at a DPI, the rounding of the height, the taskbar edge from the monitor and work-area rectangles, and `PlacePanel`, which places the panel beside the icon on the side away from the taskbar. `tests.exe` checks them without a display.
+
+### Tray icons and settings (Windows)
+
+- The resident app reads the "crisp icon" setting from `settings.json` at start and after a settings change, and passes it to `TrayHost::SetCrispIcon`.
+- In crisp mode at 16 px, a network icon whose text the pixel tables cover is drawn whole by the pixel master: the arrow and `DN` or `UP` come from `DrawNetLabel16`, and the value from `DrawNetNumber16`. Other network icons use vector drawing. This extends the amendment to decision 7 in `specs/vitalis-system-monitor/architecture.md`.
+- The network icon proportions in `native/windows/Platform/TrayRenderer.cpp` (arrow, label and number rows) match the amendment to decision 7.
+
+### Latency and frame rate (Windows, optional)
+
+- The latency worker (`crates/vitalis-sensors/src/windows/latency.rs`) sends one echo every 10 s, with a 32-byte payload and a 1 s timeout. From the third failed probe on, each further failure doubles the interval, up to 60 s, and one reply resets it. Disabling sets a stop flag and returns at once. Dropping the probe waits for the worker for at most 2 s and then detaches it. Latency does not use the HTTPS flow of Data Flows item 5. The host name lookup and its rules are in the ADR 0006 amendments.
+- The frame-rate session (`crates/vitalis-sensors/src/windows/fps_etw.rs`) is the real-time ETW session `Vitalis-FPS` on `Microsoft-Windows-DxgKrnl`. It exists only between enabling and disabling. Disabling stops the session on the calling thread and joins the consumer thread.
+
+### Packaging and CI (Windows)
+
+- `scripts/build-windows.ps1` runs MSBuild on `native/windows/Vitalis.sln` (targets `Vitalis`, `VitalisSettings` and `Tests`), then `tests.exe`. The `BuildRustCore` target runs `tools/windows/build-rust.ps1`, so cargo builds the core inside MSBuild.
+- `packaging/windows/build-app.ps1` packages the last build without running MSBuild. It writes `dist/Vitalis`, removes the Windows App SDK files that the settings process never loads (an explicit list), and writes the release zip with its `.sha256` file. The zip is deterministic: entries are sorted ordinally, the timestamps are fixed, and `Install-Vitalis.ps1` and `Uninstall-Vitalis.ps1` sit at its root.
+- `Install-Vitalis.ps1` and `Uninstall-Vitalis.ps1` install per user. `Test-InstallRoundTrip.ps1` runs the install and the uninstall in scratch folders and a scratch registry key.
+- `.github/workflows/windows.yml` (windows-2022) has two jobs. `rust` runs the format check, clippy with `-D warnings` and the workspace tests. `native` runs `build-windows.ps1`, `build-app.ps1`, two round trips of `Test-InstallRoundTrip.ps1`, and uploads the zip and its `.sha256`. `.github/workflows/macos.yml` runs the Rust job on macos-14.
+
+### Generators and tools
+
+- `tools/gen-tokens` writes `native/windows/Platform/Tokens.h` and `native/macos/Vitalis/Tokens.swift` from `design/vitalis-design-system/tokens.json`.
+- `tools/gen-assets` writes `native/windows/Platform/PixelMasterData.h`. Its inputs are `design/vitalis-design-system/assets/Tray/digits-3x5.json` and `tools/gen-assets/data/net-glyphs.json`, which holds the 4 × 7 digits, the letters and the arrows of the network icon and must carry a provenance note.
+- Both generators are build-time tools and are not shipped.
+- `tools/windows/` holds `build-rust.ps1`, `resw-to-rc.ps1`, `measure-idle.ps1`, `accuracy-check.ps1`, `update-golden.ps1`, `run-vitalis-idle.ps1`, and the checks in `tools/windows/validate/` (`run-optional-cost.ps1`, `run-panel-check.ps1`, `walk-uia.ps1`). The plan's `check-dll-exports.ps1` was not created, because no DLL is produced.
+
+### Source layout differences from the plan
+
+- There is no `Panels/PanelLayouts`. Each module has its own panel content class (`Panels/CpuPanelContent`, `GpuPanelContent`, `MemoryPanelContent`, `DiskPanelContent`, `NetworkPanelContent`, `TemperaturePanelContent`, `BatteryPanelContent`), built by `PanelContentFactory` on the shared base `ModulePanelContent`.
+- The strings are one `.resw` file per area and language (for example `Settings.Indicators.resw` and `Panels.Gpu.resw`), plus `Resources.resw`, not one file per language.
+- `Host/` holds `App`, `CoreBridge`, `MessageWindow`, `TrayHost`, `PowerEvents` and `TrayMenuStyle`, the context menu of ADR 0008.
+- `Platform/` also holds units the plan does not list, among them `PanelSizing`, `PanelA11yModel`, `GpuPanelModel`, `ChartGeometry`, `ChartReadout`, `RangeSelection`, `ProcessRows`, `WindowSizing`, `Win32Efficiency` and `UpdateChecker`.
+- `crates/vitalis-core/src/` also has `engine.rs` and `panel.rs`. `panel.rs` ranks the processes of a panel and keeps at most four of them.
+
+### ADR index
+
+- 0001: Two-process Windows shell with Win32 Direct2D panels (Accepted; amended 2026-12-06).
+- 0002: Platform samplers in a separate Rust crate (Accepted).
+- 0003: The shell owns the clock and the core is synchronous (Accepted).
+- 0004: Binary hot path and JSON cold path in the C ABI (Accepted; amended 2026-12-05).
+- 0005: Persistent history in a fixed-size tiered round-robin file (Accepted; amended 2026-12-06).
+- 0006: Network use limited to the update check and the ICMP latency probe (Accepted; amended 2026-12-06).
+- 0007: Private IOReport and IOHIDEventSystemClient APIs for macOS readings (Accepted; macOS not built).
+- 0008: Tray context menu, a native menu with the undocumented dark-mode opt-in (Accepted).
 
 ## CodeAdvisor Conventions
 

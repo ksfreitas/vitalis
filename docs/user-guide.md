@@ -1,0 +1,274 @@
+# Vitalis user guide
+
+This guide describes the Windows app as it is in this repository. The macOS app is planned and is not covered here.
+
+**Status.** The Windows app is implemented. Its checks on hardware are not finished. The validation records in [`specs/vitalis-system-monitor/validation/`](../specs/vitalis-system-monitor/validation/) show which checks have run and what they found. Anything this guide describes that is not in those records is marked **not verified yet**.
+
+## What Vitalis is
+
+Vitalis is a small system monitor for the Windows notification area, next to the clock. Each enabled indicator is one square icon. It shows one live reading: processor, graphics, memory, disk, network download, network upload, temperature or battery.
+
+Hovering over an icon, or moving keyboard focus to it, opens a panel. The panel shows the current value and a history chart. For the processor, graphics, memory and disk, it also lists the processes that use the resource most.
+
+Vitalis has no main window. Settings, About and Quit are in the tray menu, which opens with a right-click on an icon.
+
+Vitalis is built to be light. It reads only what a visible indicator or an open panel needs. A disabled indicator is not sampled, has no timer, writes no history and makes no network request. The measured cost is recorded in [`validation/resource-baseline.md`](../specs/vitalis-system-monitor/validation/resource-baseline.md).
+
+## Requirements
+
+- Windows 10 version 22H2 or Windows 11, 64-bit.
+- No administrator rights. Vitalis does not install a driver or a service.
+
+## Install
+
+Vitalis is distributed as a zip file and a SHA-256 file. No release has been published yet.
+
+1. Download `Vitalis-<version>-win-x64.zip` and `Vitalis-<version>-win-x64.zip.sha256`.
+2. Check the zip. In PowerShell, run `Get-FileHash -Algorithm SHA256 .\Vitalis-<version>-win-x64.zip`. Compare the hash with the first word in the `.sha256` file.
+3. Extract the zip to a folder of your choice.
+4. In the extracted folder, run the installer:
+
+   ```powershell
+   powershell -NoProfile -ExecutionPolicy Bypass -File .\Install-Vitalis.ps1
+   ```
+
+   Add `-Start` to start Vitalis when the install finishes.
+
+The installer works for your user account only:
+
+- It copies the app to `%LOCALAPPDATA%\Programs\Vitalis`. `-InstallDir` chooses another folder, which must be inside your user profile.
+- It creates a Start menu shortcut named Vitalis. `-NoStartMenuShortcut` skips it.
+- It adds the Vitalis value to the `HKCU` Run key, which starts the app at sign-in. `-NoRunValue` skips it.
+
+Running the installer again upgrades the files in place. It keeps the sign-in choice you made in the app.
+
+The zip is not code-signed yet, so Windows may show a warning about an unknown publisher.
+
+### Start at sign-in
+
+Vitalis starts at sign-in after a first install. To turn that off, open **Settings**, go to the **General** page and clear **Start with Windows**. The app adds or removes its startup entry the next time it starts or reloads its settings.
+
+### Uninstall
+
+From the install folder (by default `%LOCALAPPDATA%\Programs\Vitalis`), run:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\Uninstall-Vitalis.ps1
+```
+
+The uninstaller stops Vitalis and removes the program files, the Start menu shortcut and the sign-in entry. It keeps your settings, history and log in `%LOCALAPPDATA%\Vitalis`. Add `-RemoveUserData` to delete that folder too.
+
+## Show the icons on Windows 11
+
+Windows 11 can hide new notification area icons. The first time Vitalis has icons to show, it displays a message that says so. To make the icons visible, use either of these:
+
+- Open **Settings > Personalization > Taskbar > Other system tray icons** and turn Vitalis on. This is the path the Vitalis message gives.
+- Open the hidden icons menu next to the clock and drag the Vitalis icon to the taskbar.
+
+## Indicators
+
+Each indicator has its own icon. The label is at the top and the reading is below it.
+
+| Indicator | Tray label | Shows | On by default | Warning / critical |
+|---|---|---|---|---|
+| Processor | `CPU` | total usage | yes | 70% / 90% |
+| Graphics | `GPU`, or `GPU0` to `GPU3` | usage of the busiest GPU, or of each GPU | yes | 70% / 90% |
+| GPU temperature | `GTP` | hottest GPU temperature | no | 80 °C / 90 °C |
+| Video memory | `VRAM` | video memory used, busiest GPU | no | 70% / 90% |
+| Memory | `MEM` | used | yes | 70% / 90% |
+| Disk | `SSD`, or your own label | occupied space | yes, for the system disk | 70% / 90% |
+| Network download | `DN` | received rate | yes | none |
+| Network upload | `UP` | sent rate | yes | none |
+| Temperature | `TMP` | hottest sensor | no | 80 °C / 95 °C |
+| Battery | `BAT` | charge | yes, when the PC has a battery | 20% / 10%, at or below |
+
+The battery thresholds are inverted: the warning applies at 20% or less, and the critical state at 10% or less. You can change the thresholds of each indicator in **Settings > Indicators**.
+
+Up to eight disks can be monitored. Disk 0 is the system volume. See [Disks](#disks).
+
+### Icon styles
+
+Each indicator can use one of three styles, chosen in **Settings > Indicators > Style**:
+
+- **Number**: the label and the number.
+- **Bar**: the label and a horizontal bar that shows the level.
+- **Columns**: the label and the last five samples as columns.
+
+The network icons show the value with a unit letter glued to the number, in the same size: `K` is KiB/s, `M` is MiB/s and `G` is GiB/s. For example, `25K` is 25 KiB/s. The arrow in front of `DN` or `UP` is drawn by the app.
+
+Units are binary (KiB, MiB, GiB). Numbers use the decimal separator of your system language.
+
+### Colors and state words
+
+- A value at or above the warning threshold takes the warning color. A value at or above the critical threshold takes the critical color. For the battery, the comparison is at or below.
+- Only the number changes color. The label does not.
+- The state is also written in words, in the tooltip and in the panel:
+  - **Normal**: below the warning threshold.
+  - **Warning**: at or above the warning threshold.
+  - **Critical**: at or above the critical threshold.
+  - **Unavailable**: the reading cannot be taken. The panel gives the reason.
+  - **No alert**: the rates (network) have no thresholds.
+- **Color the value on alert** in **Settings > Indicators** turns the color off for one indicator. The state words stay.
+
+## Hover panels
+
+Hover over an indicator, or move keyboard focus to it, to open its panel. The panel closes 200 ms after the pointer leaves both the icon and the panel.
+
+Every panel has:
+
+- the current value and its state word;
+- secondary numbers;
+- a history chart with the range buttons **1 hour**, **6 hours**, **12 hours** (the default), **24 hours** and **7 days**. Hovering over the chart shows the time and the value of each series at that point;
+- **Period peak**, the highest value in the selected range.
+
+The CPU, graphics, memory and disk panels also list the four processes that use the resource most. A process list is collected only while its panel is open.
+
+| Panel | What it shows | Chart |
+|---|---|---|
+| Processor | Total usage, user and system. Efficiency and performance core usage on processors that have both kinds. Frequency and temperature when available. Process list. | stacked bars |
+| Graphics | Up to four GPUs in one panel. Each has its name, its kind (Integrated or Discrete), usage, memory used and total, and temperature, clock, power and fan when the driver reports them. The frame rate row appears when that reading is on. Process list. | one line per GPU |
+| Memory | The used percentage, and the numbers **In use**, **Cached**, **Free**, **Committed** and **Page file**. Process list. | stacked bars |
+| Disk | Occupied space, free space (**available**), **Read** and **Write** rates. Process list. | mirrored bars: read above the axis, write below |
+| Network | Download and upload rates, the connection type (Wi-Fi, Ethernet, Cellular or Other connection), the connected state, **Today** received and sent totals, and **Latency** when that reading is on. | mirrored bars: received above, sent below |
+| Temperature | The hottest reading, **Zone 1** to **Zone 8** when they are reported, and the maximum. | stacked bars |
+| Battery | Charge, **On AC power** or **On battery**, **Charging**, **Time remaining**, and the alert rule. | stacked bars |
+
+The totals on the network panel start at zero at local midnight. They are kept across restarts.
+
+The network panel does not list processes. Per-process network traffic is not built yet, so that space shows the day totals.
+
+### Keyboard
+
+- Move focus to an indicator to open its panel.
+- **Tab** moves between the range buttons and the chart. **Shift+Tab** moves backward.
+- **Left** and **Right** move between the range buttons. **Home** and **End** go to the first and the last one.
+- **Space** or **Enter** selects the range button that has focus.
+- **Esc** closes the panel.
+- The disk rows do not respond to the keyboard in this build.
+
+## Settings
+
+Open Settings from the tray menu: right-click the Vitalis icon and choose **Settings**. Settings is a separate window with five pages: **General**, **Indicators**, **Disks**, **Optional** and **About**. The window can be resized. It runs only while it is open.
+
+### General
+
+- **Start with Windows**: start at sign-in. See [Install](#install).
+- **Update interval**: 1 to 10 seconds, 1 by default. The note in the app says that a higher interval makes the app lighter, and that the tray values refresh at this rate.
+- **Crisp icon (100% scale)**: draws the icon numbers with a hand-set pixel font at 100% scale, which is sharper at that size. It applies only at 100% scale. Values with three digits use the vector drawing.
+- **GPU tray mode**: **Busiest GPU in one icon** (the default), or **One icon per GPU**. The second option needs two or more GPUs.
+
+### Indicators
+
+- **Preview**: the tray as it looks on a **Light taskbar** and on a **Dark taskbar**.
+- **Order and appearance**: one row per indicator, with **Show in the tray**, **Style**, the **Warning** and **Critical** thresholds, **Color the value on alert**, **Keep history while hidden**, and buttons to move the indicator up or down.
+- **Keep history while hidden**: a hidden indicator is not shown, but its history is still recorded. Off by default. While it is on, the indicator is sampled although it is not shown.
+
+If a value is not accepted, Settings shows the reason and keeps the previous value.
+
+### Disks
+
+- The list shows each monitored disk with its **Indicator** (`disk:0` to `disk:7`), its **Label** and its **Volume**. Each disk indicator shows the disk in the same slot on the tray.
+- A label has 1 to 4 characters.
+- Disk 0 is the system volume, with the label `SSD`. It can point to another volume, but it cannot be removed.
+- **Add disk** adds a volume, up to eight disks in total. **Remove** takes a disk out of monitoring.
+- A disk that is disconnected shows as unavailable. It returns with its settings when it is connected again.
+
+### Optional
+
+The optional readings are described in [Optional readings](#optional-readings).
+
+### About
+
+- The version and the MIT license of Vitalis.
+- **Updates**: opening About checks for a newer release. **Check for updates** runs the check again. Vitalis reports a newer version and offers the release page. It never downloads or installs anything. See [Privacy and network use](#privacy-and-network-use).
+- In a build with no release repository set, About shows **Updates are not configured** and sends no request. This is the state of the repository today.
+- **Licenses**: **Show licenses folder** opens the folder with the licenses of the third-party components.
+
+## Optional readings
+
+Two readings are optional. Both are off by default. Each one costs something, so turn one on only when you need it.
+
+### Frame rate (GPU)
+
+- **Settings > Optional > Measure frame rate**.
+- Windows only. It shows the frames per second of the app in the foreground, in the graphics panel.
+- It needs your account in the **Performance Log Users** group. Settings shows the one-time command for this. Run it in an administrator Command Prompt, then sign out of Windows and sign in again. Vitalis itself never asks for administrator rights.
+- While it is on, Vitalis runs an event trace session and a worker thread to count the frames. When it is off, neither exists.
+- Settings shows the reason when the reading is not available: the group is missing, or the operating system is not supported.
+
+### Latency
+
+- **Settings > Optional > Measure latency**.
+- The target is the **Default gateway**, the router of your local network, or a **Host** that you type: a host name or an IP address.
+- While it is on, Vitalis sends one echo every 10 seconds, with the ICMP protocol. It needs no administrator rights.
+- For a host name, Vitalis first asks the DNS servers of your PC for its address. Those servers see the name. See [Privacy and network use](#privacy-and-network-use).
+- If the target does not answer, the reading shows a dash. Vitalis then waits longer between probes, up to one minute, until one probe succeeds.
+
+Settings says the optional readings **cost a little more CPU and, for latency, use the network**. The cost of each reading is not measured yet (SC-004 in the validation checklist).
+
+## Resource use
+
+Vitalis follows one rule: a disabled indicator or optional reading costs nothing. In practice:
+
+- A hidden indicator is not sampled, unless **Keep history while hidden** is on.
+- The process lists are collected only while a panel that shows them is open.
+- The optional readings are off by default and have no timer or session while off.
+- The app asks Windows to run it in efficiency mode while no panel is open. The check for the closed-panel state passed on the development PC. The check for the open-panel state is not verified yet.
+- While the session is locked, the screens are off or the PC sleeps, Vitalis pauses sampling and drawing, and it resumes without catching up. The pause logic is built and covered by unit tests. The screens-off trigger, and the wakeup count during a lock, are not verified yet.
+
+The numbers are in the validation records, not in this guide.
+
+## Privacy and network use
+
+Vitalis makes network requests in two cases only.
+
+1. **Update check.** When About opens, and when you choose **Check for updates**. Vitalis asks GitHub for the latest release of the Vitalis repository. The request has only a generic `User-Agent` with the app version. It carries no account, token or device identifier. As with any request, GitHub sees your IP address. In a build with no repository set, no request is made.
+2. **Latency**, only while it is on. The echoes go to the default gateway or to the host you typed. For a host name, your DNS servers resolve the name first, and they see it. An echo to a host outside your network leaves your network.
+
+Vitalis has no other network use. A new one would need a new decision record first. [ADR 0006](../adr/0006-network-uses.md) lists the two uses. A network capture of a full session would confirm this, and it has not been run yet (SC-014).
+
+### Files on your PC
+
+Vitalis keeps its files in `%LOCALAPPDATA%\Vitalis`:
+
+| File | Contents |
+|---|---|
+| `settings.json` | Your choices in Settings. |
+| `state.json` | The first-run message flag, today's network totals and the result of the last update check. |
+| `history.vtr` | The recorded history, for up to 7 days. A fixed-size file. |
+| `capabilities.json` | The sensors, GPUs and disks that Vitalis found. |
+| `vitalis.log` | The diagnostic log. The previous log is kept as `vitalis.log.1`. Each log is up to 1 MiB. |
+| `*.corrupt` | A file that could not be read, moved aside. Vitalis then starts with the defaults, or with a new history. |
+
+To remove your data, quit Vitalis and delete the folder. Or run the uninstaller with `-RemoveUserData`. Without the folder, Vitalis starts with the defaults and an empty history.
+
+## Accessibility
+
+- Each panel exposes its content to UI Automation, so a screen reader can read its items. The panel header reads the module name, the value and the state word. The charts state their time window. This is implemented.
+- The tray tooltip gives each indicator its name, its value and its state word.
+- The keyboard use of the panels is described in [Keyboard](#keyboard).
+- The Narrator and Accessibility Insights checks are **not verified yet**. They need a run by the owner.
+
+## Troubleshooting
+
+**An icon is missing.** Check that **Show in the tray** is on for it in **Settings > Indicators**. Then check the hidden icons menu next to the clock. See [Show the icons on Windows 11](#show-the-icons-on-windows-11).
+
+**A value shows a dash, or Unavailable.** Open the panel. It gives the reason. The reasons include **Hardware not found**, **Sensor not available**, **Driver does not report this value**, **Disk disconnected**, **Offline**, **Target not configured** and **Operating system not supported**.
+
+**GPU temperature is unavailable.** Vitalis reads the GPU temperature through the Windows graphics driver interface. A driver that does not report a temperature leaves the value unavailable.
+
+**Temperature (TMP) is unavailable.** Windows did not expose a thermal zone that Vitalis accepts. Vitalis accepts only readings from 20 to 125 °C.
+
+**Frame rate is unavailable.** Run the command shown in **Settings > Optional** in an administrator Command Prompt, then sign out of Windows and sign in again.
+
+**Latency shows a dash.** The target does not answer, or the PC is offline. For a host name, check the name in **Settings > Optional**.
+
+**A settings change was not saved.** Settings shows why. The previous value is kept.
+
+**Vitalis does not start at sign-in.** Check **Start with Windows** in **Settings > General**. Then run the installer again from the extracted zip.
+
+**Collecting the log.** The log is `%LOCALAPPDATA%\Vitalis\vitalis.log`, and the previous one is `vitalis.log.1`. Check what the file contains before you share it. If a settings or history file was damaged, its `.corrupt` copy is in the same folder.
+
+## macOS
+
+The macOS app is planned for a later phase. It uses the same core and settings as the Windows app. It is not built or verified yet, so this guide does not describe it.

@@ -44,3 +44,7 @@ The design package says the system draws only the frame and Vitalis draws the pa
 - The settings live preview needs the tray renderer in a shared static library. The preview shows sample values, not live readings, as the design package mockups do.
 - Accessibility is provided by hand. A small UI Automation fragment provider exposes the panel's text items, chart summary, range buttons and process rows (FR-036). The range selector is app-drawn and uses the 2 px `focus` ring. The architecture records an incomplete hand-written provider as a risk, to be checked with an Accessibility Insights checklist before the Windows phases close.
 - The idle cost of the resident process is a claim to record only after a measured run (SC-001). This record does not establish it.
+
+## Amendment 2026-12-06: panel frame
+
+The panel does not use the system transient backdrop (`DWMWA_SYSTEMBACKDROP_TYPE`) that the sub-decision above names. Its client area is filled with the `surface` color on every system, and DWM rounds the corners (`DWMWA_WINDOW_CORNER_PREFERENCE`, round) on Windows 11 22H2 and later. The reason is recorded in the code: with an extended frame and a transparent client, the panel's Direct2D content did not show (`native/windows/Vitalis/Panels/PanelWindow.cpp`, `ApplyWindowAttributes`). The original text above is kept unchanged.
