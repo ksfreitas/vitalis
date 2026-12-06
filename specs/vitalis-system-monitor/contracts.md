@@ -22,10 +22,13 @@ Purpose: one stable vocabulary for indicators, series, units and states, shared 
 | `vram` | gpu | `VRAM` | video memory used % (busiest) | no | 70 / 90 |
 | `mem` | mem | `MEM` | used % | yes | 70 / 90 |
 | `disk:<slot>` | disk | `SSD` (system volume) or user label, up to 4 characters | occupied % | slot 0 yes | 70 / 90 |
-| `net.down` | net | `↓` + `K`/`M`/`G` | received rate | yes | none |
-| `net.up` | net | `↑` + `K`/`M`/`G` | sent rate | yes | none |
+| `net.down` | net | `DN` (the arrow is drawn by the shell) | received rate | yes | none |
+| `net.up` | net | `UP` (the arrow is drawn by the shell) | sent rate | yes | none |
 | `tmp` | tmp | `TMP` | hottest sensor °C | no | 80 / 95 |
 | `bat` | bat | `BAT` | charge % (inverted) | yes when a battery exists | 20 / 10 (at or below) |
+
+Network labels (Windows, from 2026-12-06): the label is `DN` or `UP` and the direction comes from the indicator id. The shell draws the arrow as a solid vector shape; the core never sends an arrow character. The reading's `unit_letter` (`K`, `M` or `G`, binary: KiB/s, MiB/s, GiB/s) is shown by the shell in the number row, glued to `tray_text` (for example `25K`, `181K`, `2M`). The label never carries the unit letter.
+
 **Series** (history keys; one history ring per key): `cpu.user`, `cpu.system`, `gpu.<n>.usage`, `gpu.<n>.vram`, `gpu.<n>.temp`, `gpu.fps`, `mem.used`, `mem.app`, `mem.compressed` (macOS) or `mem.cached` (Windows), `mem.wired` (macOS) or `mem.commit` (Windows), `disk.<id>.used`, `disk.<id>.read`, `disk.<id>.write`, `net.rx`, `net.tx`, `net.latency`, `tmp.max`, `bat.charge`. `<n>` is the GPU slot 0 to 3; `<id>` is the stable disk id.
 
 **Units** (`VtUnit`): `0 none`, `1 percent`, `2 bytes`, `3 bytes_per_s`, `4 celsius`, `5 hertz`, `6 watts`, `7 rpm`, `8 fps`, `9 milliseconds`, `10 seconds`.
@@ -163,13 +166,13 @@ typedef struct VtReading {
   uint8_t  state;         /* VtState */
   uint8_t  unit;          /* VtUnit */
   uint8_t  changed;       /* 1 if text, state or columns changed since the previous frame */
-  uint8_t  unit_letter;   /* 'K','M','G' for network tray labels, 0 otherwise */
+  uint8_t  unit_letter;   /* 'K','M','G' for network readings, shown with the number; 0 otherwise */
   uint8_t  reason;        /* unavailable reason code, 0 if available */
   uint8_t  reserved;
   float    value;         /* NaN when unavailable */
   float    level;         /* 0..1 for the bar style */
   float    columns[5];    /* last five samples, 0..1, oldest first */
-  char     tray_text[8];  /* NUL-terminated, e.g. "53", "100", "25" */
+  char     tray_text[8];  /* NUL-terminated number without the unit letter, e.g. "53", "100", "25" */
   char     long_text[20]; /* NUL-terminated, e.g. "14,4 GiB", "25 KiB/s" */
 } VtReading;               /* 64 bytes, checked by the header contract test */
 

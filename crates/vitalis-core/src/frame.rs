@@ -41,7 +41,8 @@ pub struct VtReading {
     pub unit: u8,
     /// 1 when the tray text, state, unit letter or columns differ from the previous frame.
     pub changed: u8,
-    /// `b'K'`, `b'M'` or `b'G'` for network tray labels, 0 otherwise.
+    /// `b'K'`, `b'M'` or `b'G'` for network readings, 0 otherwise. The shell shows the letter in the
+    /// number row, glued to `tray_text`; the label of a network slot is `DN` or `UP`, without it.
     pub unit_letter: u8,
     /// Unavailable reason code (`Reason::code`), 0 when the reading is available.
     pub reason: u8,
@@ -1167,7 +1168,7 @@ mod tests {
         );
         assert_eq!(
             labels(&layout),
-            ["CPU", "GPU", "MEM", "SSD", "↓", "↑", "BAT"]
+            ["CPU", "GPU", "MEM", "SSD", "DN", "UP", "BAT"]
         );
         let styles: Vec<&str> = layout.slots.iter().map(|s| s.style.as_str()).collect();
         assert_eq!(
@@ -1191,7 +1192,7 @@ mod tests {
         let layout = Layout::build(&Settings::default(), &probe, true, 1);
         assert!(!layout.slots.iter().any(|s| s.indicator == "bat"));
         assert!(!layout.slots.iter().any(|s| s.indicator == "mem"));
-        assert_eq!(labels(&layout), ["CPU", "GPU", "SSD", "↓", "↑"]);
+        assert_eq!(labels(&layout), ["CPU", "GPU", "SSD", "DN", "UP"]);
     }
 
     #[test]
@@ -1253,7 +1254,7 @@ mod tests {
         let layout = Layout::build(&settings, &probe, true, 1);
         assert_eq!(
             labels(&layout),
-            ["CPU", "GPU0", "GPU1", "GTP", "VRAM", "MEM", "SSD", "↓", "↑", "BAT"]
+            ["CPU", "GPU0", "GPU1", "GTP", "VRAM", "MEM", "SSD", "DN", "UP", "BAT"]
         );
     }
 
@@ -1547,8 +1548,8 @@ mod tests {
         let mut fake = FakeSampler::new();
         fake.script_network_counters(7, &[(0, 0), (1_048_576, 0)]);
         let layout = layout_of(vec![
-            slot("net.down", Module::Net, "↓"),
-            slot("net.up", Module::Net, "↑"),
+            slot("net.down", Module::Net, "DN"),
+            slot("net.up", Module::Net, "UP"),
         ]);
         let mut engine = FrameEngine::new();
         run(&mut engine, &layout, &fake.sample(SourceSet::NETWORK, 0), 0);
@@ -1569,7 +1570,7 @@ mod tests {
 
     #[test]
     fn network_rate_ignores_interfaces_whose_counter_decreased() {
-        let layout = layout_of(vec![slot("net.down", Module::Net, "↓")]);
+        let layout = layout_of(vec![slot("net.down", Module::Net, "DN")]);
         let mut engine = FrameEngine::new();
         run(
             &mut engine,
@@ -1652,7 +1653,7 @@ mod tests {
 
     #[test]
     fn rate_columns_are_normalized_by_the_window_maximum() {
-        let layout = layout_of(vec![slot("net.down", Module::Net, "↓")]);
+        let layout = layout_of(vec![slot("net.down", Module::Net, "DN")]);
         let mut engine = FrameEngine::new();
         run(&mut engine, &layout, &net_sample(&[(1, 0)]), 0);
         run(&mut engine, &layout, &net_sample(&[(1, 1024)]), 1000);

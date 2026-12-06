@@ -74,7 +74,7 @@ Write each test before the code it checks and see it fail first, as the plan req
 
 ## Version
 
-- The version has one source: the `version` field in `crates/vitalis-core/Cargo.toml`.
+- The version has one source: the `version` field in `[workspace.package]` of the root `Cargo.toml`, which `crates/vitalis-core` inherits (`version.workspace = true`).
 - Its copies are checked by `crates/vitalis-core/tests/version_consistency.rs`: `native/windows/Vitalis/app.manifest` (written as `X.Y.Z.0`) and `native/macos/Vitalis/Info.plist`. The test skips files that do not exist yet.
 - Cargo updates `Cargo.lock`. Do not edit it by hand.
 - On a release, rename `## Unreleased` in `CHANGELOG.md` to the version heading and open a new empty `## Unreleased` section.

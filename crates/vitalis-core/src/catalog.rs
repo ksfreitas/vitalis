@@ -210,8 +210,10 @@ pub fn indicator(id: &str) -> Option<IndicatorDef> {
                 false,
                 Unit::Percent,
             ),
-            "net.down" => (Module::Net, "↓", true, None, None, false, Unit::BytesPerS),
-            "net.up" => (Module::Net, "↑", true, None, None, false, Unit::BytesPerS),
+            // Windows tray labels (the macOS menu bar is unaffected). The shell draws the arrow for
+            // the direction and puts the unit letter in the number row, so the label is plain text.
+            "net.down" => (Module::Net, "DN", true, None, None, false, Unit::BytesPerS),
+            "net.up" => (Module::Net, "UP", true, None, None, false, Unit::BytesPerS),
             "tmp" => (
                 Module::Tmp,
                 "TMP",
@@ -403,7 +405,7 @@ mod tests {
         (
             "net.down",
             Module::Net,
-            "↓",
+            "DN",
             true,
             None,
             None,
@@ -413,7 +415,7 @@ mod tests {
         (
             "net.up",
             Module::Net,
-            "↑",
+            "UP",
             true,
             None,
             None,
@@ -476,6 +478,17 @@ mod tests {
             assert_eq!(def.default_crit, crit, "default crit of {id}");
             assert_eq!(def.inverted, inverted, "inverted flag of {id}");
             assert_eq!(def.value_unit, unit, "value unit of {id}");
+        }
+    }
+
+    #[test]
+    fn network_labels_are_dn_and_up_in_ascii() {
+        // The direction is carried by the id. The shell draws the arrow, so the label has no arrow
+        // character; the unit letter is not part of the label either (it is `unit_letter`).
+        for (id, expected) in [("net.down", "DN"), ("net.up", "UP")] {
+            let def = indicator(id).unwrap_or_else(|| panic!("missing indicator {id}"));
+            assert_eq!(def.label, expected, "label of {id}");
+            assert!(def.label.is_ascii(), "label of {id} must be ASCII");
         }
     }
 
