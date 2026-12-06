@@ -1,0 +1,206 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" ToolsVersion="17.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup Label="NuGet">
+    <!-- Tell NuGet this is PackageReference style -->
+    <RestoreProjectStyle>PackageReference</RestoreProjectStyle>
+
+    <!-- Tell NuGet we're a native project -->
+    <NuGetTargetMoniker>native,Version=v0.0</NuGetTargetMoniker>
+
+    <!-- Tell NuGet we target Windows, using the WindowsTargetPlatformVersion below -->
+    <NuGetTargetPlatformIdentifier>Windows</NuGetTargetPlatformIdentifier>
+    <NuGetTargetPlatformVersion>$(WindowsTargetPlatformVersion)</NuGetTargetPlatformVersion>
+  </PropertyGroup>
+  <PropertyGroup Label="Globals">
+    <CppWinRTOptimized>true</CppWinRTOptimized>
+    <CppWinRTRootNamespaceAutoMerge>true</CppWinRTRootNamespaceAutoMerge>
+    <MinimalCoreWin>true</MinimalCoreWin>
+    <ProjectGuid>{A0665AFB-E899-4611-BF67-78F3AE40EB17}</ProjectGuid>
+    <ProjectName>VitalisSettings</ProjectName>
+    <RootNamespace>VitalisSettings</RootNamespace>
+    <!-- $(TargetName) matches $(RootNamespace), so VitalisSettings.exe and VitalisSettings.winmd share a name. -->
+    <TargetName>$(RootNamespace)</TargetName>
+    <DefaultLanguage>en-US</DefaultLanguage>
+    <!-- Keep the Windows Store application type: it wires the XAML compile passes into the C++ build. Needs the VS "C++ WinUI app development tools" component. -->
+    <ApplicationType>Windows Store</ApplicationType>
+    <ApplicationTypeRevision>10.0</ApplicationTypeRevision>
+    <MinimumVisualStudioVersion>16.0</MinimumVisualStudioVersion>
+    <AppContainerApplication>false</AppContainerApplication>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+    <!-- Windows 10 22H2 is supported (Q7), so the minimum is 10.0.19045.0 here; telaviva-oled uses 10.0.22000.0. -->
+    <WindowsTargetPlatformMinVersion>10.0.19045.0</WindowsTargetPlatformMinVersion>
+    <UseWinUI>true</UseWinUI>
+    <!-- NuGet restore asks for win10-x64 with the Windows Store application type and win-x64 otherwise, so both are listed; ARM64 is a later feature. -->
+    <RuntimeIdentifiers>win10-x64;win-x64</RuntimeIdentifiers>
+    <EnableMsixTooling>true</EnableMsixTooling>
+    <!-- Unpackaged and self-contained: the Windows App SDK runtime ships next to VitalisSettings.exe, so no bootstrap runs. -->
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <WindowsAppSDKBootstrapInitialize>false</WindowsAppSDKBootstrapInitialize>
+    <AppxPackage>false</AppxPackage>
+    <WindowsPackageType>None</WindowsPackageType>
+    <!-- The check applies only to packages.config projects; its task does not load under this MSBuild (MSB4036).
+         Microsoft.WindowsAppSDK has the same packages.config-only check, whose inline task cannot compile without a .NET SDK;
+         PackageReference restore already pulls in transitive dependencies. -->
+    <WindowsAppSDKMLVerifyTransitiveDependencies>false</WindowsAppSDKMLVerifyTransitiveDependencies>
+    <WindowsAppSDKVerifyTransitiveDependencies>false</WindowsAppSDKVerifyTransitiveDependencies>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.5.1" />
+    <PackageReference Include="Microsoft.Windows.CppWinRT" Version="3.0.260818.1" />
+  </ItemGroup>
+
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <PlatformToolset>v143</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+    <DesktopCompatible>true</DesktopCompatible>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)'=='Debug'" Label="Configuration">
+    <UseDebugLibraries>true</UseDebugLibraries>
+    <LinkIncremental>true</LinkIncremental>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)'=='Release'" Label="Configuration">
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <LinkIncremental>false</LinkIncremental>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <PropertyGroup>
+    <AppxPriInitialPath>
+    </AppxPriInitialPath>
+  </PropertyGroup>
+  <ImportGroup Label="ExtensionSettings">
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+
+  <!-- Cargo output folder for the Rust core: target\release or target\debug at the repository root. -->
+  <PropertyGroup Condition="'$(Configuration)'=='Release'">
+    <RustProfileDir>release</RustProfileDir>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)'=='Debug'">
+    <RustProfileDir>debug</RustProfileDir>
+  </PropertyGroup>
+
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <PrecompiledHeader>Use</PrecompiledHeader>
+      <PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile>
+      <PrecompiledHeaderOutputFile>$(IntDir)pch.pch</PrecompiledHeaderOutputFile>
+      <WarningLevel>Level4</WarningLevel>
+      <AdditionalOptions>%(AdditionalOptions) /bigobj</AdditionalOptions>
+      <!-- Removes the XAML-generated wWinMain so main.cpp can take the single-instance check before XAML starts. -->
+      <PreprocessorDefinitions>DISABLE_XAML_GENERATED_MAIN;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <!-- pch.h is found from this folder; Platform headers are included as "Platform/...". StringIds.h is generated into $(IntDir)Generated. -->
+      <AdditionalIncludeDirectories>$(IntDir)Generated;$(MSBuildThisFileDirectory);$(MSBuildThisFileDirectory)..;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <ResourceCompile>
+      <!-- VitalisSettings.rc includes the generated Strings.rc, which is written to $(IntDir)Generated. -->
+      <AdditionalIncludeDirectories>$(IntDir)Generated;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ResourceCompile>
+    <Link>
+      <!-- Win32 GUI subsystem: the entry point is wWinMain, not main. -->
+      <SubSystem>Windows</SubSystem>
+      <!-- Same Rust core link settings as Vitalis.vcxproj. -->
+      <AdditionalDependencies>vitalis_core.lib;ws2_32.lib;userenv.lib;ntdll.lib;bcrypt.lib;advapi32.lib;kernel32.lib;dbghelp.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalLibraryDirectories>$(MSBuildThisFileDirectory)..\..\..\target\$(RustProfileDir);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)'=='Debug'">
+    <ClCompile>
+      <PreprocessorDefinitions>_DEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)'=='Release'">
+    <ClCompile>
+      <PreprocessorDefinitions>NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <Link>
+      <EnableCOMDATFolding>true</EnableCOMDATFolding>
+      <OptimizeReferences>true</OptimizeReferences>
+    </Link>
+  </ItemDefinitionGroup>
+
+  <!-- Wildcards pick up files added later, so new pages and sources need no project edit. -->
+  <ItemGroup>
+    <ClInclude Include="*.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="*.cpp" />
+    <!-- Generated by the XAML compile pass; it holds the wWinMain that DISABLE_XAML_GENERATED_MAIN removes. -->
+    <ClCompile Include="$(GeneratedFilesDir)module.g.cpp" />
+  </ItemGroup>
+  <!-- pch.cpp creates the precompiled header; Update changes its metadata without adding a second copy of the file. -->
+  <ItemGroup>
+    <ClCompile Update="pch.cpp">
+      <PrecompiledHeader>Create</PrecompiledHeader>
+    </ClCompile>
+  </ItemGroup>
+  <!-- Each XAML page's code files depend on its .xaml file, so the XAML compiler generates its binding code (.g.hpp).
+       %(Filename) of X.xaml.cpp is X.xaml, which gives the dependency for every page without a per-page edit. -->
+  <ItemGroup>
+    <ClCompile Update="*.xaml.cpp">
+      <DependentUpon>%(Filename)</DependentUpon>
+    </ClCompile>
+    <ClInclude Update="*.xaml.h">
+      <DependentUpon>%(Filename)</DependentUpon>
+    </ClInclude>
+  </ItemGroup>
+  <ItemGroup>
+    <ApplicationDefinition Include="App.xaml" />
+    <Page Include="*.xaml" Exclude="App.xaml">
+      <SubType>Designer</SubType>
+    </Page>
+  </ItemGroup>
+  <ItemGroup>
+    <Midl Include="*.idl">
+      <SubType>Code</SubType>
+    </Midl>
+  </ItemGroup>
+  <ItemGroup>
+    <Manifest Include="app.manifest" />
+  </ItemGroup>
+  <!-- Application icon and version information. -->
+  <ItemGroup>
+    <ResourceCompile Include="VitalisSettings.rc" />
+  </ItemGroup>
+  <!-- Strings are optional until the first .resw lands, so the build does not fail on a missing folder. -->
+  <ItemGroup Condition="Exists('Strings')">
+    <PRIResource Include="Strings\**\*.resw" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Platform\Platform.vcxproj">
+      <Project>{A387D18E-3715-4D6B-9B7A-559E9C79D28B}</Project>
+    </ProjectReference>
+  </ItemGroup>
+
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+
+  <!-- Builds vitalis_core.lib before compiling; cargo skips the work when the Rust sources did not change.
+       IgnoreStandardErrorWarningFormat keeps rustc warnings out of the MSBuild warning count, so native warnings stay visible.
+       A non-zero exit code still fails the build. Same target as Vitalis.vcxproj. -->
+  <Target Name="BuildRustCore" BeforeTargets="ClCompile">
+    <Exec Command="powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)..\..\..\tools\windows\build-rust.ps1&quot; -Configuration $(Configuration)" IgnoreStandardErrorWarningFormat="true" />
+  </Target>
+  <!-- Generates StringIds.h and Strings.rc from every .resw file of each language (Resources.resw and the area files),
+       before the resource and C++ compilers run. Same target as Vitalis.vcxproj; the inputs are wildcards so that a new
+       area file triggers the step. Inputs and Outputs let MSBuild skip the step while the outputs are newer. -->
+  <Target Name="GenerateStringResources" BeforeTargets="ResourceCompile;ClCompile"
+          Inputs="$(SolutionDir)Strings\pt-BR\*.resw;$(SolutionDir)Strings\en-US\*.resw"
+          Outputs="$(IntDir)Generated\StringIds.h;$(IntDir)Generated\Strings.rc">
+    <MakeDir Directories="$(IntDir)Generated" />
+    <Exec Command="powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(SolutionDir)..\..\tools\windows\resw-to-rc.ps1&quot; -StringsDir &quot;$(SolutionDir)Strings&quot; -OutputDir &quot;$(IntDir)Generated&quot;" />
+  </Target>
+</Project>

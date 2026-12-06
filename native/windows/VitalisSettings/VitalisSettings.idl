@@ -1,0 +1,41 @@
+// Runtime classes of VitalisSettings.exe. The App class is generated from App.xaml.
+namespace VitalisSettings
+{
+    // Settings window. Implementation-only members (SetPage, PlaceOnTrayMonitor) are reached through get_self.
+    [default_interface]
+    runtimeclass SettingsWindow : Microsoft.UI.Xaml.Window
+    {
+        SettingsWindow();
+    }
+
+    // Pages shown as the content of the settings window. Each one is a placeholder until its task fills it in.
+    [default_interface]
+    runtimeclass GeneralPage : Microsoft.UI.Xaml.Controls.Page
+    {
+        GeneralPage();
+    }
+
+    [default_interface]
+    runtimeclass IndicatorsPage : Microsoft.UI.Xaml.Controls.Page
+    {
+        IndicatorsPage();
+    }
+
+    [default_interface]
+    runtimeclass DisksPage : Microsoft.UI.Xaml.Controls.Page
+    {
+        DisksPage();
+    }
+
+    [default_interface]
+    runtimeclass OptionalPage : Microsoft.UI.Xaml.Controls.Page
+    {
+        OptionalPage();
+    }
+
+    [default_interface]
+    runtimeclass AboutPage : Microsoft.UI.Xaml.Controls.Page
+    {
+        AboutPage();
+    }
+}

@@ -1,0 +1,56 @@
+<Page
+    x:Class="VitalisSettings.IndicatorsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!-- Text is set in code from Str(id). The rows of indicators are built in code (IndicatorsPage.xaml.cpp).
+         Padding 24 is kSpace6 of Platform/Tokens.h; the card and text styles are the theme resources of the window. -->
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="24,8,24,24"
+                  AutomationProperties.LandmarkType="Main">
+        <StackPanel Spacing="8">
+            <TextBlock x:Name="TitleText" Style="{ThemeResource TitleTextBlockStyle}"
+                       TextWrapping="Wrap" Margin="0,0,0,8"
+                       AutomationProperties.HeadingLevel="Level1" />
+
+            <InfoBar x:Name="ErrorBar" Severity="Error" IsOpen="False" IsClosable="True" />
+
+            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1" CornerRadius="4" Padding="16,12">
+                <StackPanel Spacing="12">
+                    <TextBlock x:Name="PreviewHeading" Style="{ThemeResource BodyStrongTextBlockStyle}"
+                               AutomationProperties.HeadingLevel="Level2" />
+
+                    <StackPanel Spacing="4">
+                        <TextBlock x:Name="LightCaption" Style="{ThemeResource CaptionTextBlockStyle}"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <Border x:Name="LightSwatch" CornerRadius="4" Padding="12,8">
+                            <StackPanel Spacing="8">
+                                <StackPanel x:Name="LightIcons16" Orientation="Horizontal" Spacing="4" />
+                                <StackPanel x:Name="LightIcons32" Orientation="Horizontal" Spacing="4" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <StackPanel Spacing="4">
+                        <TextBlock x:Name="DarkCaption" Style="{ThemeResource CaptionTextBlockStyle}"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <Border x:Name="DarkSwatch" CornerRadius="4" Padding="12,8">
+                            <StackPanel Spacing="8">
+                                <StackPanel x:Name="DarkIcons16" Orientation="Horizontal" Spacing="4" />
+                                <StackPanel x:Name="DarkIcons32" Orientation="Horizontal" Spacing="4" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <TextBlock x:Name="PreviewEmpty" Style="{ThemeResource CaptionTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" Visibility="Collapsed" />
+                </StackPanel>
+            </Border>
+
+            <TextBlock x:Name="ListHeading" Style="{ThemeResource BodyStrongTextBlockStyle}"
+                       Margin="0,16,0,0" AutomationProperties.HeadingLevel="Level2" />
+            <StackPanel x:Name="RowsPanel" Spacing="8" />
+        </StackPanel>
+    </ScrollViewer>
+</Page>

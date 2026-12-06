@@ -1,0 +1,33 @@
+<Window
+    x:Class="VitalisSettings.SettingsWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!-- Text is set in code from Str(id) (Strings.h). The pages are shown as the NavigationView content.
+         Only the layout lives here; the default and minimum window sizes are set in SettingsWindow.xaml.cpp. -->
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- The title bar is part of the content, so the Mica backdrop shows through it, as in Windows Settings. -->
+        <TitleBar x:Name="AppTitleBar" Grid.Row="0" />
+
+        <NavigationView x:Name="Nav" Grid.Row="1"
+                        PaneDisplayMode="Left"
+                        OpenPaneLength="200"
+                        IsSettingsVisible="False"
+                        IsBackButtonVisible="Collapsed"
+                        IsPaneToggleButtonVisible="False"
+                        XYFocusKeyboardNavigation="Enabled">
+            <NavigationView.MenuItems>
+                <NavigationViewItem x:Name="GeneralItem" />
+                <NavigationViewItem x:Name="IndicatorsItem" />
+                <NavigationViewItem x:Name="DisksItem" />
+                <NavigationViewItem x:Name="OptionalItem" />
+                <NavigationViewItem x:Name="AboutItem" />
+            </NavigationView.MenuItems>
+        </NavigationView>
+    </Grid>
+</Window>
