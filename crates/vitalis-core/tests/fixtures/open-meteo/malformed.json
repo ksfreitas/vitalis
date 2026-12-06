@@ -1,0 +1,8 @@
+{
+  "latitude": -23.54,
+  "longitude": -46.64,
+  "utc_offset_seconds": -10800,
+  "current": {
+    "time": "2026-12-05T10:15",
+    "temperature_2m": 24.6,
+    "weather_code": 0,
