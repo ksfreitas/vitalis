@@ -2,8 +2,8 @@
 //!
 //! [`WindowsSampler`] is the [`Sampler`] of this platform. It owns one sampler per source, calls only
 //! the ones whose flags are in `wanted` (architecture Decisions 3, 4 and 11), and answers the
-//! capability probe. The optional readings (latency and frame rate) are marked `// W5:` until their
-//! sources exist.
+//! capability probe. The optional readings (latency and frame rate) start only while the tick plan
+//! requests them and stop when it stops requesting them (FR-029, contracts.md "Optional reading").
 
 pub mod battery;
 pub mod cpu;
@@ -16,22 +16,17 @@ pub mod network;
 pub mod processes;
 pub mod thermal;
 
-use std::iter::once;
-use std::ptr::null_mut;
-
-use windows_sys::Win32::Foundation::LocalFree;
-use windows_sys::Win32::Security::Authorization::ConvertStringSidToSidW;
-use windows_sys::Win32::Security::CheckTokenMembership;
-
 use self::battery::BatterySampler;
 use self::cpu::CpuSampler;
 use self::disk::DiskSampler;
+use self::fps_etw::{is_performance_log_users_member, FpsSampler};
 use self::gpu::GpuSampler;
+use self::latency::LatencySampler;
 use self::memory::MemorySampler;
 use self::network::NetworkSampler;
 use self::processes::ProcessSampler;
 use self::thermal::ThermalSampler;
-use crate::{ProbeResult, Reason, Sample, Sampled, Sampler, SourceSet};
+use crate::{FpsReading, ProbeResult, Reason, Sample, Sampled, Sampler, SourceSet};
 
 /// The Windows sampler: one sampler per source, the capability probe, and the settings of the
 /// optional readings that the shell switches on.
@@ -46,11 +41,19 @@ pub struct WindowsSampler {
     thermal: ThermalSampler,
     battery: BatterySampler,
     processes: ProcessSampler,
+    /// The latency probe (T109). Its worker thread runs only while LATENCY is requested with a valid target.
+    latency: LatencySampler,
+    /// True while the latency probe is started. A tick without the source then makes no call.
+    latency_running: bool,
+    /// The frame-rate consumer (T110). Its ETW session runs only while FPS is requested and the switch is on.
+    fps: FpsSampler,
+    /// True while the frame-rate session is requested and started. A tick without the source makes no call.
+    fps_running: bool,
     /// The frame-rate permission, checked on first need and kept until the next `probe`.
     permission: Option<Sampled<()>>,
-    /// The latency host set by the shell. Only stored until the prober exists (W5, T109).
+    /// The latency host set by the shell, kept for [`WindowsSampler::latency_target`].
     latency_target: Option<String>,
-    /// The frame-rate switch set by the shell. Only stored until the ETW consumer exists (W5, T110).
+    /// The frame-rate switch set by the shell.
     fps_enabled: bool,
 }
 
@@ -62,7 +65,8 @@ impl Default for WindowsSampler {
 
 impl WindowsSampler {
     /// Creates the samplers. Nothing is read or opened here, except that the network sampler
-    /// registers its interface-change notification.
+    /// registers its interface-change notification. The latency probe and the frame-rate session are
+    /// created idle: no thread, handle or session exists until a tick requests them.
     pub fn new() -> Self {
         WindowsSampler {
             cpu: CpuSampler::new(),
@@ -74,6 +78,10 @@ impl WindowsSampler {
             thermal: ThermalSampler::new(),
             battery: BatterySampler::new(),
             processes: ProcessSampler::new(),
+            latency: LatencySampler::new(),
+            latency_running: false,
+            fps: FpsSampler::new(),
+            fps_running: false,
             permission: None,
             latency_target: None,
             fps_enabled: false,
@@ -105,34 +113,42 @@ impl WindowsSampler {
         status
     }
 
-    /// The frame-rate source's status, for the probe (`T` is `()`) and for a sample (`T` is the
-    /// reading). It needs the permission. The ETW consumer is not written yet, so with the permission
-    /// the source reports `NoSensor`.
-    fn frame_rate_status<T>(&mut self) -> Sampled<T> {
-        self.frame_rate_permission()?;
-        // W5: T110 replaces this with the ETW session of fps_etw.rs. That session runs only while
-        // `fps_enabled` is set and FPS is wanted.
-        Err(Reason::NoSensor)
+    /// The latency source's status: `Ok` for a valid target, else `NotConfigured`. It sends nothing.
+    fn latency_status(&self) -> Sampled<()> {
+        if self.latency.target_is_valid() {
+            Ok(())
+        } else {
+            Err(Reason::NotConfigured)
+        }
     }
-}
 
-/// True when the calling token belongs to Performance Log Users (S-1-5-32-559). A failed check counts
-/// as "not a member", so the frame rate reports that the group is needed rather than claiming to work.
-fn is_performance_log_users_member() -> bool {
-    let sid_text: Vec<u16> = "S-1-5-32-559".encode_utf16().chain(once(0)).collect();
-    let mut sid: *mut core::ffi::c_void = null_mut();
-    // SAFETY: `sid_text` is a NUL-terminated wide string that lives across the call. On success the
-    // SID is allocated by LocalAlloc and released below.
-    if unsafe { ConvertStringSidToSidW(sid_text.as_ptr(), &mut sid) } == 0 {
-        return false;
+    /// Starts or stops the latency probe so that it runs while `requested` is true. The probe is not
+    /// started again while it runs, so a tick that keeps requesting it costs one bool check.
+    fn set_latency_running(&mut self, requested: bool) {
+        if requested != self.latency_running {
+            self.latency_running = requested;
+            self.latency.set_enabled(requested);
+        }
     }
-    let mut member: i32 = 0;
-    // SAFETY: a null token asks for the calling thread's effective token, and `sid` is valid until
-    // LocalFree below.
-    let checked = unsafe { CheckTokenMembership(null_mut(), sid, &mut member) };
-    // SAFETY: `sid` was allocated by ConvertStringSidToSidW, which is released with LocalFree.
-    unsafe { LocalFree(sid) };
-    checked != 0 && member != 0
+
+    /// Starts or stops the frame-rate session so that it runs while `requested` is true, and only with the
+    /// permission. Without the permission no session is started and the reason is kept for the reading.
+    /// A failed start is not retried on each tick: the session is retried only after a stop and a new start.
+    fn set_frame_rate_running(&mut self, requested: bool) {
+        let on = requested && self.frame_rate_permission().is_ok();
+        if on != self.fps_running {
+            self.fps_running = on;
+            self.fps.set_enabled(on);
+        }
+    }
+
+    /// The frame-rate reading for a tick that requests it. Without the permission the reason is
+    /// `NeedsPerfLogUsers`. Otherwise the reading comes from the session, which reports `NotConfigured` while
+    /// the switch is off, or the reason of a failed start.
+    fn frame_rate_reading(&mut self) -> Sampled<FpsReading> {
+        self.frame_rate_permission()?;
+        self.fps.latest()
+    }
 }
 
 impl Sampler for WindowsSampler {
@@ -141,6 +157,8 @@ impl Sampler for WindowsSampler {
         self.permission = None;
         let (gpu, gpus) = self.gpu.probe();
         let (disk, volumes) = self.disk.probe();
+        // The frame rate is available when the permission is. The session is not started by the probe.
+        let frame_rate_permission = self.frame_rate_permission();
         ProbeResult {
             cpu: self.cpu.probe(),
             memory: self.memory.probe(),
@@ -152,12 +170,12 @@ impl Sampler for WindowsSampler {
             // The process list has no probe. A failed list query gives an empty list rather than a
             // reason (processes.rs), so the source is always available.
             processes: Ok(()),
-            // W5: T109 replaces this with the latency prober of latency.rs, which needs a target.
-            latency: Err(Reason::NotConfigured),
-            fps: self.frame_rate_status(),
+            // The latency probe sends nothing here: an invalid target is the only unavailable case.
+            latency: self.latency_status(),
+            fps: frame_rate_permission,
             gpus,
             volumes,
-            frame_rate_permission: self.frame_rate_permission(),
+            frame_rate_permission,
         }
     }
 
@@ -221,25 +239,127 @@ impl Sampler for WindowsSampler {
             self.processes.release();
         }
 
+        // The optional readings run only while the plan requests them (FR-029). A latency target that is
+        // not valid starts no probe and reads `NotConfigured`.
         if wanted.contains(SourceSet::LATENCY) {
-            // W5: T109 replaces this with the ICMP prober of latency.rs. It runs only while LATENCY
-            // is wanted and a target is set.
-            sample.latency = Some(Err(Reason::NotConfigured));
+            let valid = self.latency_status().is_ok();
+            self.set_latency_running(valid);
+            sample.latency = Some(if valid {
+                self.latency.latest()
+            } else {
+                Err(Reason::NotConfigured)
+            });
+        } else {
+            self.set_latency_running(false);
         }
-        if wanted.contains(SourceSet::FPS) {
-            // W5: T110 replaces this with the ETW consumer of fps_etw.rs.
-            sample.fps = Some(self.frame_rate_status());
+
+        // The frame-rate session runs only while the switch is on and FPS is requested.
+        let frame_rate_requested = wanted.contains(SourceSet::FPS);
+        self.set_frame_rate_running(frame_rate_requested && self.fps_enabled);
+        if frame_rate_requested {
+            sample.fps = Some(self.frame_rate_reading());
         }
         sample
     }
 
     fn set_latency_target(&mut self, target: &str) {
-        // W5: T109 reads this host when it builds the prober. Until then the value is only stored.
         self.latency_target = Some(target.to_owned());
+        self.latency.set_target(target);
     }
 
     fn set_fps_enabled(&mut self, enabled: bool) {
-        // W5: T110 starts and stops the ETW consumer on this switch. Until then the value is only stored.
         self.fps_enabled = enabled;
+        if !enabled {
+            // Switching off releases the session at once, so that no residue waits for the next tick.
+            self.set_frame_rate_running(false);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The latency probe runs only while LATENCY is requested, and it stops when the request ends.
+    #[test]
+    fn latency_probe_runs_only_while_latency_is_requested() {
+        let mut sampler = WindowsSampler::new();
+        sampler.set_latency_target("127.0.0.1");
+        sampler.sample(SourceSet::CPU, 0);
+        assert!(
+            !sampler.latency.is_running(),
+            "no probe while LATENCY is not requested"
+        );
+
+        sampler.sample(SourceSet::LATENCY, 0);
+        assert!(
+            sampler.latency.is_running(),
+            "the probe runs while LATENCY is requested"
+        );
+
+        sampler.sample(SourceSet::empty(), 0);
+        assert!(
+            !sampler.latency.is_running(),
+            "the probe stops when LATENCY is no longer requested"
+        );
+    }
+
+    /// An invalid host is a reason code, and no probe is started for it.
+    #[test]
+    fn latency_with_an_invalid_target_starts_no_probe() {
+        let mut sampler = WindowsSampler::new();
+        sampler.set_latency_target("bad host");
+        let sample = sampler.sample(SourceSet::LATENCY, 0);
+        assert_eq!(sample.latency, Some(Err(Reason::NotConfigured)));
+        assert!(!sampler.latency.is_running());
+        assert_eq!(sampler.latency_status(), Err(Reason::NotConfigured));
+    }
+
+    /// Without the permission the frame-rate session is never started, so this test needs no ETW.
+    #[test]
+    fn frame_rate_session_is_not_started_without_the_permission() {
+        let mut sampler = WindowsSampler::new();
+        sampler.permission = Some(Err(Reason::NeedsPerfLogUsers));
+        sampler.set_fps_enabled(true);
+        let sample = sampler.sample(SourceSet::FPS, 0);
+        assert_eq!(sample.fps, Some(Err(Reason::NeedsPerfLogUsers)));
+        assert!(!sampler.fps.is_running());
+    }
+
+    /// With the switch off, a requested frame rate reads its reason and starts no session.
+    #[test]
+    fn frame_rate_session_is_not_started_while_the_switch_is_off() {
+        let mut sampler = WindowsSampler::new();
+        sampler.permission = Some(Ok(()));
+        let sample = sampler.sample(SourceSet::FPS, 0);
+        assert_eq!(sample.fps, Some(Err(Reason::NotConfigured)));
+        assert!(!sampler.fps.is_running());
+    }
+
+    /// Starts the real frame-rate session through the sampler. It needs Performance Log Users, so it
+    /// is not part of a normal run.
+    #[test]
+    #[ignore = "starts a real ETW session; needs Performance Log Users; run with --test-threads=1"]
+    fn live_frame_rate_session_follows_the_tick_plan() {
+        let mut sampler = WindowsSampler::new();
+        sampler.set_fps_enabled(true);
+        sampler.sample(SourceSet::CPU, 0);
+        assert!(
+            !sampler.fps.is_running(),
+            "no session while FPS is not requested"
+        );
+
+        let sample = sampler.sample(SourceSet::FPS, 0);
+        assert!(matches!(sample.fps, Some(Ok(_))), "{:?}", sample.fps);
+        assert!(
+            sampler.fps.is_running(),
+            "the session runs while FPS is requested"
+        );
+
+        sampler.sample(SourceSet::CPU, 0);
+        assert!(
+            !sampler.fps.is_running(),
+            "the session stops when FPS is not requested"
+        );
     }
 }

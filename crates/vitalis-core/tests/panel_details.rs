@@ -6,7 +6,8 @@ mod common;
 
 use common::{resident_options, SharedFake, TempDir, BASE_WALL_MS};
 use serde_json::{json, Value};
-use vitalis_core::catalog::Module;
+use vitalis_core::catalog::{self, Module};
+use vitalis_core::history::query::decode;
 use vitalis_core::panel::details_json;
 use vitalis_core::{Core, CoreOptions};
 use vitalis_sensors::{
@@ -93,6 +94,15 @@ fn keys_of(list: &Value) -> Vec<String> {
         .iter()
         .map(|entry| entry["key"].as_str().expect("a key").to_owned())
         .collect()
+}
+
+/// True when the history of `series` has a recorded value in the 240 seconds that end at test second `second`.
+fn history_has_samples(core: &Core, series: &str, second: u64) -> bool {
+    let bytes = core
+        .history_query(series, 240, 24, wall(second))
+        .expect("history query");
+    let result = decode(&bytes).expect("decodable response");
+    result.avg[0].iter().any(|value| !value.is_nan())
 }
 
 /// A process with the given CPU share, memory and I/O rate, and no GPU share.
@@ -568,6 +578,82 @@ fn disk_panel_hero_subtitle_rates_processes_and_every_monitored_disk() {
     );
 }
 
+#[test]
+fn disk_panel_system_disk_carries_the_volume_id_of_its_history_series() {
+    // The system disk has the empty id in settings, but its history series is keyed by the volume id that
+    // the sampler reports (frame.rs resolves the empty id to the system volume). The panel must send that id.
+    let dir = TempDir::new("panel-disk-volume-id");
+    let fake = SharedFake::new();
+    const SYSTEM_VOLUME: &str = "\\\\?\\Volume{0b1c2d3e-0000-4000-8000-000000000001}\\";
+    let volumes = vec![
+        VolumeInfo {
+            id: SYSTEM_VOLUME.to_owned(),
+            mount: "C:\\".to_owned(),
+            name: "Windows".to_owned(),
+            system: true,
+            connected: true,
+            total_bytes: 100 * GIB,
+            free_bytes: Some(60 * GIB),
+            physical_disk: Some(0),
+        },
+        VolumeInfo {
+            id: "vol-d".to_owned(),
+            mount: "D:\\".to_owned(),
+            name: "Dados".to_owned(),
+            system: false,
+            connected: true,
+            total_bytes: 500 * GIB,
+            free_bytes: Some(400 * GIB),
+            physical_disk: Some(1),
+        },
+    ];
+    fake.with(|f| {
+        f.script_disk(vec![Ok(DiskReading {
+            volumes: volumes.clone(),
+            io: vec![DiskIoCounters {
+                physical_disk: 0,
+                read_bytes: 0,
+                write_bytes: 0,
+            }],
+        })]);
+    });
+    let mut core = core_in(&dir, &fake, ",", ".");
+    patch(
+        &mut core,
+        json!({"disks": [
+            {"slot": 0, "id": "", "label": "SSD"},
+            {"slot": 1, "id": "vol-d", "label": "HD"}
+        ]}),
+    );
+    let details = details_after(&mut core, Module::Disk, 2);
+
+    let disks = details["disks"].as_array().expect("a list");
+    assert_eq!(
+        disks[0]["id"],
+        json!(""),
+        "the system disk keeps the empty id"
+    );
+    assert_eq!(
+        disks[0]["volume_id"],
+        json!(SYSTEM_VOLUME),
+        "the system disk sends the volume id of its history series"
+    );
+    assert_eq!(disks[1]["id"], json!("vol-d"), "an extra disk keeps its id");
+    assert_eq!(disks[1]["volume_id"], json!("vol-d"));
+
+    // The keys built from the volume ids are the keys the history writer records under.
+    let system_key = catalog::series_disk(SYSTEM_VOLUME, "used");
+    assert!(
+        history_has_samples(&core, &system_key, 2),
+        "{system_key} has the system volume's samples"
+    );
+    assert!(history_has_samples(
+        &core,
+        &catalog::series_disk("vol-d", "used"),
+        2
+    ));
+}
+
 /// One KiB as f64, for the I/O rates of the process list.
 const KIB_F: f64 = 1024.0;
 
@@ -740,6 +826,60 @@ fn gpu_frame_rate_line_appears_only_when_frame_rate_is_enabled() {
     let enabled = details(&core);
     assert_eq!(
         text_of(&enabled["numbers"], "fps").as_deref(),
+        Some("27 fps")
+    );
+}
+
+#[test]
+fn gpu_panel_sends_the_reason_when_frame_rate_is_on_and_unavailable() {
+    let dir = TempDir::new("panel-gpu-fps-reason");
+    let fake = SharedFake::new();
+    fake.with(|f| {
+        f.script_gpu(vec![Ok(GpuReading {
+            gpus: vec![gpu_info_for_test(0)],
+        })]);
+        f.script_fps(vec![Err(Reason::NeedsPerfLogUsers)]);
+    });
+    let mut core = core_in(&dir, &fake, ",", ".");
+    let off = details_after(&mut core, Module::Gpu, 1);
+    assert!(
+        off.get("fps_reason").is_none(),
+        "no reason while frame rate is off"
+    );
+
+    patch(&mut core, json!({"fps": {"enabled": true}}));
+    tick_at(&mut core, 2);
+    let needs_group = details(&core);
+    assert_eq!(
+        needs_group["fps_reason"],
+        json!(Reason::NeedsPerfLogUsers.code()),
+        "frame rate on and unavailable: the reason code"
+    );
+    assert!(
+        text_of(&needs_group["numbers"], "fps").is_none(),
+        "no frame rate number without a reading"
+    );
+
+    fake.with(|f| {
+        f.script_fps(vec![Err(Reason::UnsupportedOs)]);
+    });
+    tick_at(&mut core, 3);
+    assert_eq!(
+        details(&core)["fps_reason"],
+        json!(Reason::UnsupportedOs.code())
+    );
+
+    fake.with(|f| {
+        f.script_fps(vec![Ok(FpsReading { fps: 27.0 })]);
+    });
+    tick_at(&mut core, 4);
+    let working = details(&core);
+    assert!(
+        working.get("fps_reason").is_none(),
+        "no reason while the reading works"
+    );
+    assert_eq!(
+        text_of(&working["numbers"], "fps").as_deref(),
         Some("27 fps")
     );
 }

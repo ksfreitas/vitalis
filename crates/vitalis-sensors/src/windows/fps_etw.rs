@@ -575,6 +575,11 @@ impl FpsSampler {
         }
     }
 
+    /// True while the session and its consumer thread exist, which is between a successful start and the stop.
+    pub fn is_running(&self) -> bool {
+        self.session.is_some()
+    }
+
     /// The frame rate of the foreground process, in frames per second. Call it once per tick.
     ///
     /// Returns `NotConfigured` while the reading is off, the reason of a failed start, or `UnsupportedOs`
@@ -863,7 +868,7 @@ mod tests {
 
     /// Needs membership of Performance Log Users and starts a real ETW session for about 3 seconds.
     #[test]
-    #[ignore = "starts a real ETW session; needs Performance Log Users"]
+    #[ignore = "starts a real ETW session; needs Performance Log Users; run with --test-threads=1"]
     fn live_session_reads_and_leaves_no_residue() {
         let mut sampler = FpsSampler::new();
         sampler.set_enabled(true);

@@ -4,12 +4,19 @@
 //! it sends one ICMP echo every 10 s with a 32-byte payload and a 1 s timeout, through `IcmpSendEcho2`,
 //! which needs no administrator rights. The target is `gateway`, the next hop of the route the stack uses
 //! (`GetBestRoute2`, a table lookup that sends nothing, re-read before every probe), an IPv4 literal, or a
-//! host name (`GetAddrInfoW`, IPv4 only, kept until the target changes; a failed lookup is retried at the
-//! next probe).
+//! host name (`GetAddrInfoW`, IPv4 only, kept for `DNS_TTL`; a failed lookup is not kept, so the next probe
+//! asks again). ADR 0006 (amendment of 2026-12-06) covers the name lookup.
 //!
 //! The reading is `Ok(LatencyReading { ms })` after a reply. Three probes in a row without a reply give
-//! `Err(Reason::Offline)`, and a later reply restores the reading. The worker sleeps on a `Condvar`, so
-//! disabling wakes it at once and joins it: no thread, ICMP handle or timer remains afterwards.
+//! `Err(Reason::Offline)`, and a later reply restores the reading. From the third failed probe on, the interval
+//! between probes doubles with each further failure, up to 60 s ([`next_interval`]), and a reply returns it to
+//! 10 s. A failed name lookup is a failed probe, so the lookup is backed off the same way.
+//!
+//! The worker sleeps on a `Condvar`. Disabling sets a flag, wakes the worker and returns without waiting. The
+//! worker then closes its ICMP handle and ends by itself, after at most one echo or one name lookup in flight.
+//! Enabling again while that worker is still running takes it over, so there is never a second worker, and a
+//! generation number keeps the results of the old session out of the new one. Only [`Drop`] waits, for at most
+//! [`DROP_WAIT`], and then detaches the worker, which holds nothing but its own `Arc`s.
 
 use std::iter::once;
 use std::mem::size_of;
@@ -41,8 +48,22 @@ const PROBE_TIMEOUT_MS: u32 = 1_000;
 /// Payload of one echo, 32 bytes as ADR 0006 fixes it.
 const PAYLOAD: [u8; 32] = [0x61; 32];
 
+/// How long the address of a host name is kept before the name is looked up again (ADR 0006, amendment of
+/// 2026-12-06). A host that moves is found after at most this long.
+const DNS_TTL: Duration = Duration::from_secs(300);
+
 /// Consecutive failed probes after which the reading is `offline` (contracts.md, "ICMP latency").
 const OFFLINE_AFTER: u32 = 3;
+
+/// Consecutive failed probes from which the interval between probes doubles with each further failure (ADR
+/// 0006, amendment of 2026-12-06). Below this count the interval stays at its base value.
+const BACKOFF_AFTER: u32 = 3;
+
+/// The longest interval between two probes while they fail.
+const BACKOFF_CAP: Duration = Duration::from_secs(60);
+
+/// How long [`Drop`] waits for a worker that is still in an echo or a lookup, before it detaches the worker.
+const DROP_WAIT: Duration = Duration::from_secs(2);
 
 /// The longest host name accepted, in characters (the DNS limit).
 const MAX_TARGET_LEN: usize = 253;
@@ -95,6 +116,19 @@ impl LatencyState {
     }
 }
 
+/// The interval to wait before the next probe, given the number of failed probes in a row. Up to two failures
+/// it is `base`. From the third failure on it doubles with each further failure (20 s, 40 s), up to
+/// [`BACKOFF_CAP`], which it keeps from the fifth failure on. A base above the cap is not shortened. Pure, so
+/// that the rule is tested without the network.
+fn next_interval(consecutive_failures: u32, base: Duration) -> Duration {
+    if consecutive_failures < BACKOFF_AFTER {
+        return base;
+    }
+    let doublings = consecutive_failures - (BACKOFF_AFTER - 1);
+    let factor = 1u32.checked_shl(doublings).unwrap_or(u32::MAX);
+    base.saturating_mul(factor).min(BACKOFF_CAP.max(base))
+}
+
 /// True when `target` is `gateway`, an IPv4 address or a host name. A host name has labels of letters,
 /// digits and hyphens, of 1 to 63 characters, without a leading or trailing hyphen. IPv6 literals are
 /// not accepted, because the probe is IPv4 only.
@@ -130,6 +164,9 @@ trait Pinger {
 
 /// Creates the pinger inside the worker thread. The pinger holds a raw handle, which cannot cross threads.
 type MakePinger = Arc<dyn Fn() -> Box<dyn Pinger> + Send + Sync>;
+
+/// The host-name lookup of the worker: the first IPv4 address of a name, or `None`. Tests substitute a fake.
+type Lookup = Arc<dyn Fn(&str) -> Option<Ipv4Addr> + Send + Sync>;
 
 /// The ICMP echo of `IcmpSendEcho2`. One handle lives as long as the worker thread and is closed when the
 /// thread ends. A handle that failed to open makes every echo fail, which the reading shows as offline.
@@ -278,23 +315,47 @@ fn lookup_ipv4(host: &str) -> Option<Ipv4Addr> {
     address
 }
 
-/// The address a target means for one probe. `gateway` is looked up on every call. A host name is looked up
-/// again only when it differs from the name in `cache`, so the name service is not asked every 10 s. A failed
-/// lookup is retried on the next probe.
-fn resolve(target: &str, cache: &mut Option<(String, Ipv4Addr)>) -> Option<ResolvedTarget> {
+/// The address of the host name that the probe last looked up, and when the lookup started. The address is
+/// used only within [`DNS_TTL`] of `resolved_at`.
+#[derive(Debug, Clone, PartialEq)]
+struct ResolvedName {
+    name: String,
+    address: Ipv4Addr,
+    resolved_at: Instant,
+}
+
+/// The address a target means for one probe. `gateway` is read from the routing table on every call, and an
+/// IPv4 literal needs no lookup. A host name is looked up through `lookup` (the platform resolver in the
+/// product) unless the address kept for it is still within [`DNS_TTL`]. A failed lookup is not kept, so the
+/// next probe asks again. The lookup is a parameter so that the TTL rules are tested without the name service.
+fn resolve(
+    target: &str,
+    cache: &mut Option<ResolvedName>,
+    now: Instant,
+    lookup: &dyn Fn(&str) -> Option<Ipv4Addr>,
+) -> Option<ResolvedTarget> {
     if target.eq_ignore_ascii_case(GATEWAY) {
         return resolve_gateway().map(|address| ResolvedTarget { address });
     }
     if let Ok(address) = target.parse::<Ipv4Addr>() {
         return Some(ResolvedTarget { address });
     }
-    if let Some((name, address)) = cache.as_ref() {
-        if name == target {
-            return Some(ResolvedTarget { address: *address });
+    if let Some(kept) = cache.as_ref() {
+        if kept.name == target && now.saturating_duration_since(kept.resolved_at) < DNS_TTL {
+            return Some(ResolvedTarget {
+                address: kept.address,
+            });
         }
     }
-    let address = lookup_ipv4(target)?;
-    *cache = Some((target.to_owned(), address));
+    // A name that changed or whose address expired is dropped before the lookup, so an old address is never
+    // used past its TTL, even when the new lookup fails.
+    *cache = None;
+    let address = lookup(target)?;
+    *cache = Some(ResolvedName {
+        name: target.to_owned(),
+        address,
+        resolved_at: now,
+    });
     Some(ResolvedTarget { address })
 }
 
@@ -302,11 +363,45 @@ fn resolve(target: &str, cache: &mut Option<(String, Ipv4Addr)>) -> Option<Resol
 /// gets no reply.
 fn probe_once(
     target: &str,
-    cache: &mut Option<(String, Ipv4Addr)>,
+    cache: &mut Option<ResolvedName>,
+    now: Instant,
     pinger: &mut dyn Pinger,
+    lookup: &dyn Fn(&str) -> Option<Ipv4Addr>,
 ) -> Option<f32> {
-    let resolved = resolve(target, cache)?;
+    let resolved = resolve(target, cache, now, lookup)?;
     pinger.ping(&resolved, PROBE_TIMEOUT_MS)
+}
+
+/// One probe, with a panic inside it turned into a failed probe. A panic therefore never ends the worker
+/// without the worker deciding so.
+fn probe_contained(
+    target: &str,
+    cache: &mut Option<ResolvedName>,
+    pinger: &mut dyn Pinger,
+    lookup: &dyn Fn(&str) -> Option<Ipv4Addr>,
+) -> Option<f32> {
+    catch_unwind(AssertUnwindSafe(|| {
+        probe_once(target, cache, Instant::now(), pinger, lookup)
+    }))
+    .unwrap_or(None)
+}
+
+/// The pinger of a worker whose real pinger could not be created. Every echo fails, so the reading shows
+/// offline.
+struct NoPinger;
+
+impl Pinger for NoPinger {
+    fn ping(&mut self, _target: &ResolvedTarget, _timeout_ms: u32) -> Option<f32> {
+        None
+    }
+}
+
+/// Creates the pinger of a worker. A panic in the factory gives [`NoPinger`].
+fn create_pinger(make_pinger: &MakePinger) -> Box<dyn Pinger> {
+    match catch_unwind(AssertUnwindSafe(|| make_pinger())) {
+        Ok(pinger) => pinger,
+        Err(_) => Box::new(NoPinger),
+    }
 }
 
 /// Creates the ICMP pinger of the running platform.
@@ -322,15 +417,18 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// The settings and the result that the shell and the worker share. One mutex guards them all. The worker
 /// releases it before every echo, so the shell never waits for a probe in flight.
 struct Control {
-    /// True from `set_enabled(true)` until `set_enabled(false)`.
+    /// True from `set_enabled(true)` until `set_enabled(false)`. A worker ends at its next check after that.
     enabled: bool,
-    /// Set by `set_enabled(false)`. The worker returns at its next check.
-    stop: bool,
+    /// True from the start of a worker until the worker decides to end. The worker clears it under the same lock
+    /// in which it decides, so `set_enabled(true)` either finds a worker that will still see the new session or
+    /// starts a new one, and never finds a worker that has already decided to end.
+    running: bool,
     /// The host to probe, as the shell set it. `gateway` until the shell sets another.
     target: String,
     /// False when `target` is not valid. The reading is then `NotConfigured` and nothing is sent.
     target_valid: bool,
-    /// Counts the target changes, so that an echo in flight for an old target is not recorded.
+    /// Counts the target changes and the enables. An echo or a lookup that started under an older value is not
+    /// recorded, and the worker drops its kept address and probes at once when the value changes.
     generation: u64,
     state: LatencyState,
 }
@@ -338,7 +436,8 @@ struct Control {
 /// What the shell and the worker share.
 struct Shared {
     control: Mutex<Control>,
-    /// Wakes the worker when it is stopped. Its sleep also ends at the next probe time.
+    /// Wakes the worker when the probe is disabled, enabled again or retargeted. Its sleep also ends at the
+    /// next probe time.
     wake: Condvar,
 }
 
@@ -346,8 +445,10 @@ struct Shared {
 pub struct LatencySampler {
     shared: Arc<Shared>,
     make_pinger: MakePinger,
+    lookup: Lookup,
     interval: Duration,
-    /// The worker thread. `Some` only between `set_enabled(true)` and `set_enabled(false)`.
+    /// The handle of the last worker started. Only [`Drop`] waits for it. Starting a worker again replaces the
+    /// handle, which detaches a previous worker that had already decided to end.
     worker: Option<JoinHandle<()>>,
 }
 
@@ -364,13 +465,18 @@ impl LatencySampler {
         LatencySampler::with_parts(Arc::new(icmp_pinger), PROBE_INTERVAL)
     }
 
-    /// The probe with an injected pinger and interval, so that tests can run the real worker.
+    /// The probe with an injected pinger and interval, and the platform's name lookup.
     fn with_parts(make_pinger: MakePinger, interval: Duration) -> Self {
+        LatencySampler::with_lookup(make_pinger, Arc::new(lookup_ipv4), interval)
+    }
+
+    /// The probe with an injected pinger, name lookup and interval, so that tests can run the real worker.
+    fn with_lookup(make_pinger: MakePinger, lookup: Lookup, interval: Duration) -> Self {
         LatencySampler {
             shared: Arc::new(Shared {
                 control: Mutex::new(Control {
                     enabled: false,
-                    stop: false,
+                    running: false,
                     target: GATEWAY.to_owned(),
                     target_valid: true,
                     generation: 0,
@@ -379,64 +485,70 @@ impl LatencySampler {
                 wake: Condvar::new(),
             }),
             make_pinger,
+            lookup,
             interval,
             worker: None,
         }
     }
 
-    /// Sets the host to probe: `gateway`, an IPv4 address or a host name. It applies from the next probe.
-    /// A new target clears the reading, because it describes the old host.
+    /// Sets the host to probe: `gateway`, an IPv4 address or a host name. A new target clears the reading,
+    /// because it describes the old host, and it is probed at once rather than after a backed-off wait.
     pub fn set_target(&mut self, target: &str) {
-        let mut control = lock(&self.shared.control);
-        if control.target == target {
-            return;
+        {
+            let mut control = lock(&self.shared.control);
+            if control.target == target {
+                return;
+            }
+            control.target = target.to_owned();
+            control.target_valid = is_valid_target(target);
+            control.generation = control.generation.wrapping_add(1);
+            control.state = LatencyState::new();
         }
-        control.target = target.to_owned();
-        control.target_valid = is_valid_target(target);
-        control.generation = control.generation.wrapping_add(1);
-        control.state = LatencyState::new();
+        self.shared.wake.notify_all();
     }
 
-    /// Starts or stops the probe. Starting while it runs does nothing. Stopping joins the worker, so no
-    /// thread, ICMP handle or timer remains when this returns.
+    /// Starts or stops the probe. Starting while it runs does nothing. Stopping does not wait: it sets a flag
+    /// and wakes the worker, which closes its ICMP handle and ends by itself after at most one echo or one name
+    /// lookup in flight. Starting again while that worker still runs takes it over, so there is never a second
+    /// worker. The reading of a new start is not the old session's.
     pub fn set_enabled(&mut self, enabled: bool) {
         if !enabled {
             {
                 let mut control = lock(&self.shared.control);
                 control.enabled = false;
-                control.stop = true;
                 control.state = LatencyState::new();
             }
             self.shared.wake.notify_all();
-            self.join_worker();
             return;
         }
-        if self
-            .worker
-            .as_ref()
-            .is_some_and(|worker| !worker.is_finished())
-        {
-            return;
-        }
-        // A worker that ended by itself (after a panic) is reaped here before a new one starts.
-        self.join_worker();
-        {
+        let worker_running = {
             let mut control = lock(&self.shared.control);
+            if control.enabled {
+                return;
+            }
             control.enabled = true;
-            control.stop = false;
+            control.generation = control.generation.wrapping_add(1);
             control.state = LatencyState::new();
+            std::mem::replace(&mut control.running, true)
+        };
+        self.shared.wake.notify_all();
+        if worker_running {
+            return;
         }
         let shared = Arc::clone(&self.shared);
         let make_pinger = Arc::clone(&self.make_pinger);
+        let lookup = Arc::clone(&self.lookup);
         let interval = self.interval;
         let spawned = thread::Builder::new()
             .name("vitalis-latency".to_owned())
-            .spawn(move || worker_main(shared, make_pinger, interval));
+            .spawn(move || worker_main(shared, make_pinger, lookup, interval));
         match spawned {
+            // The handle of an earlier worker is dropped here. That worker had already decided to end.
             Ok(worker) => self.worker = Some(worker),
             Err(_) => {
-                // Without a thread there are no replies, so the reading shows offline.
+                // Without a thread there are no replies, so the reading shows offline until the next start.
                 let mut control = lock(&self.shared.control);
+                control.running = false;
                 for _ in 0..OFFLINE_AFTER {
                     control.state.on_result(None);
                 }
@@ -457,69 +569,101 @@ impl LatencySampler {
         control.state.reading()
     }
 
-    /// Waits for the worker to end. Its panics are already contained, so the join result is not needed.
-    fn join_worker(&mut self) {
-        if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
-        }
+    /// True when the target is `gateway`, an IPv4 address or a valid host name. The shell starts no probe for an
+    /// invalid target. Nothing is sent by this call.
+    pub fn target_is_valid(&self) -> bool {
+        lock(&self.shared.control).target_valid
+    }
+
+    /// True while the probe is enabled, that is between `set_enabled(true)` and `set_enabled(false)`. After a
+    /// disable the worker may still be ending for a moment, as described at [`set_enabled`](Self::set_enabled).
+    pub fn is_running(&self) -> bool {
+        lock(&self.shared.control).enabled
     }
 }
 
+// Dropping the probe stops it and waits for its worker for at most DROP_WAIT. A worker still in an echo or a
+// lookup after that is detached: it owns only Arc clones and ends by itself.
 impl Drop for LatencySampler {
     fn drop(&mut self) {
         self.set_enabled(false);
-    }
-}
-
-/// The body of the worker thread. A panic inside the probe ends it and shows the reading as offline. The
-/// next `set_enabled(true)` starts a new worker.
-fn worker_main(shared: Arc<Shared>, make_pinger: MakePinger, interval: Duration) {
-    let outcome = catch_unwind(AssertUnwindSafe(|| {
-        let mut pinger = make_pinger();
-        run_probes(&shared, pinger.as_mut(), interval);
-    }));
-    if outcome.is_err() {
-        let mut control = lock(&shared.control);
-        for _ in 0..OFFLINE_AFTER {
-            control.state.on_result(None);
+        if let Some(worker) = self.worker.take() {
+            let deadline = Instant::now() + DROP_WAIT;
+            while !worker.is_finished() && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(5));
+            }
+            if worker.is_finished() {
+                let _ = worker.join();
+            }
         }
     }
 }
 
-/// Probes until stopped. Each probe is due `interval` after the previous one, so the cadence does not
-/// drift with the probe time. A probe that runs late is not made up for.
-fn run_probes(shared: &Shared, pinger: &mut dyn Pinger, interval: Duration) {
-    let mut cache: Option<(String, Ipv4Addr)> = None;
+/// The body of the worker thread. It ends only when the probe is disabled. The pinger is closed before the
+/// worker is marked as ended, so the worker holds no ICMP handle once it no longer counts as running. A
+/// worker that finds the probe enabled again while it closes its pinger goes on with a new one.
+fn worker_main(shared: Arc<Shared>, make_pinger: MakePinger, lookup: Lookup, interval: Duration) {
+    loop {
+        {
+            let mut pinger = create_pinger(&make_pinger);
+            run_probes(&shared, pinger.as_mut(), &*lookup, interval);
+        }
+        let mut control = lock(&shared.control);
+        if !control.enabled {
+            control.running = false;
+            return;
+        }
+    }
+}
+
+/// Probes until the probe is disabled. Each probe is due `interval` after the previous one, stretched by
+/// [`next_interval`] while probes fail, so the cadence does not drift with the probe time. A probe that runs
+/// late is not made up for. A new target or a new enable drops the kept address and probes at once.
+fn run_probes(
+    shared: &Shared,
+    pinger: &mut dyn Pinger,
+    lookup: &dyn Fn(&str) -> Option<Ipv4Addr>,
+    interval: Duration,
+) {
+    let mut cache: Option<ResolvedName> = None;
+    let mut generation = lock(&shared.control).generation;
     let mut next_probe = Instant::now();
     loop {
-        // The stop flag is checked under the lock, so a stop that arrives between two checks is not missed.
+        // The enabled flag and the generation are checked under the lock, so a change between two checks is
+        // not missed.
         let control = lock(&shared.control);
         let (control, _timed_out) = shared
             .wake
             .wait_timeout_while(
                 control,
                 next_probe.saturating_duration_since(Instant::now()),
-                |control| !control.stop,
+                |control| control.enabled && control.generation == generation,
             )
             .unwrap_or_else(PoisonError::into_inner);
-        if control.stop {
+        if !control.enabled {
             return;
+        }
+        if control.generation != generation {
+            generation = control.generation;
+            cache = None;
+            next_probe = Instant::now();
         }
         let target = control.target.clone();
         let valid = control.target_valid;
-        let generation = control.generation;
         drop(control);
 
-        if valid {
-            // No lock is held during the echo, so the shell can change the settings meanwhile.
-            let result = probe_once(&target, &mut cache, pinger);
-            let mut control = lock(&shared.control);
-            if control.generation == generation && !control.stop {
+        // No lock is held during the echo or the lookup, so the shell never waits for them.
+        let outcome = valid.then(|| probe_contained(&target, &mut cache, pinger, lookup));
+        let mut control = lock(&shared.control);
+        if let Some(result) = outcome {
+            if control.generation == generation && control.enabled {
                 control.state.on_result(result);
             }
         }
+        let delay = next_interval(control.state.consecutive_failures, interval);
+        drop(control);
 
-        next_probe += interval;
+        next_probe += delay;
         let now = Instant::now();
         if next_probe < now {
             next_probe = now;
@@ -530,6 +674,7 @@ fn run_probes(shared: &Shared, pinger: &mut dyn Pinger, interval: Duration) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc::{channel, Receiver, Sender};
 
@@ -628,6 +773,32 @@ mod tests {
         condition()
     }
 
+    /// A factory that hands out one [`StepPinger`] and counts its calls in `created`.
+    fn step_factory(
+        created: &Arc<AtomicUsize>,
+        started: Sender<()>,
+        answers: Receiver<Option<f32>>,
+    ) -> MakePinger {
+        let created = Arc::clone(created);
+        let slot = Mutex::new(Some(StepPinger { started, answers }));
+        Arc::new(move || -> Box<dyn Pinger> {
+            created.fetch_add(1, Ordering::SeqCst);
+            let pinger = lock(&slot).take().expect("the step pinger is created once");
+            Box::new(pinger)
+        })
+    }
+
+    /// A name lookup that announces each call on `entered` and blocks until `release` is dropped.
+    fn blocking_lookup(entered: Sender<()>, release: Receiver<()>) -> Lookup {
+        let entered = Mutex::new(entered);
+        let release = Mutex::new(release);
+        Arc::new(move |_host: &str| -> Option<Ipv4Addr> {
+            let _ = lock(&entered).send(());
+            let _ = lock(&release).recv();
+            None
+        })
+    }
+
     #[test]
     fn nothing_measured_yet_is_not_yet_a_failure() {
         let state = LatencyState::new();
@@ -692,6 +863,63 @@ mod tests {
     }
 
     #[test]
+    fn zero_to_two_failures_keep_the_base_interval() {
+        for failures in 0..=2 {
+            assert_eq!(
+                next_interval(failures, PROBE_INTERVAL),
+                Duration::from_secs(10),
+                "{failures} failures"
+            );
+        }
+    }
+
+    #[test]
+    fn the_third_failure_doubles_the_interval_to_20_s() {
+        assert_eq!(next_interval(3, PROBE_INTERVAL), Duration::from_secs(20));
+    }
+
+    #[test]
+    fn the_fourth_failure_doubles_the_interval_to_40_s() {
+        assert_eq!(next_interval(4, PROBE_INTERVAL), Duration::from_secs(40));
+    }
+
+    #[test]
+    fn the_fifth_and_later_failures_keep_the_interval_at_60_s() {
+        for failures in [5, 6, 100, u32::MAX] {
+            assert_eq!(
+                next_interval(failures, PROBE_INTERVAL),
+                Duration::from_secs(60),
+                "{failures} failures"
+            );
+        }
+    }
+
+    #[test]
+    fn a_base_interval_above_the_cap_is_not_shortened() {
+        assert_eq!(
+            next_interval(5, Duration::from_secs(90)),
+            Duration::from_secs(90)
+        );
+    }
+
+    #[test]
+    fn a_reply_resets_the_backoff_to_the_base_interval() {
+        let mut state = LatencyState::new();
+        for _ in 0..5 {
+            state.on_result(None);
+        }
+        assert_eq!(
+            next_interval(state.consecutive_failures, PROBE_INTERVAL),
+            Duration::from_secs(60)
+        );
+        state.on_result(Some(6.0));
+        assert_eq!(
+            next_interval(state.consecutive_failures, PROBE_INTERVAL),
+            PROBE_INTERVAL
+        );
+    }
+
+    #[test]
     fn targets_are_gateway_ipv4_or_host_names() {
         assert!(is_valid_target("gateway"));
         assert!(is_valid_target("GATEWAY"));
@@ -737,8 +965,11 @@ mod tests {
         sampler.set_enabled(true);
         assert!(wait_for(|| record.alive() == 1));
         sampler.set_enabled(false);
-        // The worker is joined before set_enabled returns, so its pinger and its handle are gone.
-        assert_eq!(record.alive(), 0);
+        // Disabling does not wait: the worker closes its pinger and ends on its own.
+        assert!(
+            wait_for(|| record.alive() == 0),
+            "the worker ends after disabling"
+        );
     }
 
     #[test]
@@ -757,7 +988,10 @@ mod tests {
             waited < Duration::from_millis(500),
             "disabling took {waited:?}"
         );
-        assert_eq!(record.alive(), 0);
+        assert!(
+            wait_for(|| record.alive() == 0),
+            "the worker ends after disabling"
+        );
     }
 
     #[test]
@@ -789,7 +1023,10 @@ mod tests {
         assert!(wait_for(|| record.addresses().len() >= 3));
         assert_eq!(record.created.load(Ordering::SeqCst), 1);
         sampler.set_enabled(false);
-        assert_eq!(record.alive(), 0);
+        assert!(
+            wait_for(|| record.alive() == 0),
+            "the worker ends after disabling"
+        );
     }
 
     #[test]
@@ -867,13 +1104,282 @@ mod tests {
     }
 
     #[test]
-    fn an_ip_literal_resolves_without_a_lookup() {
-        let mut cache = None;
+    fn disabling_returns_at_once_while_an_echo_is_in_flight() {
+        let created = Arc::new(AtomicUsize::new(0));
+        let (answers_tx, answers_rx) = channel();
+        let (started_tx, started_rx) = channel();
+        let mut sampler =
+            LatencySampler::with_parts(step_factory(&created, started_tx, answers_rx), SHORT);
+        sampler.set_target(&FIRST.to_string());
+        sampler.set_enabled(true);
+        started_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the echo started");
+
+        let started = Instant::now();
+        sampler.set_enabled(false);
+        let waited = started.elapsed();
+        assert!(
+            waited < Duration::from_millis(100),
+            "disabling took {waited:?} while an echo is in flight"
+        );
+        // The answer arrives after the disable: the worker sees the stop and ends by itself.
+        answers_tx.send(None).expect("the worker waits");
+    }
+
+    #[test]
+    fn disabling_returns_at_once_while_a_name_lookup_is_in_flight() {
+        let record = Arc::new(Record::default());
+        let (entered_tx, entered_rx) = channel();
+        let (release_tx, release_rx) = channel();
+        let mut sampler = LatencySampler::with_lookup(
+            fixed_factory(&record, Some(5.0)),
+            blocking_lookup(entered_tx, release_rx),
+            SHORT,
+        );
+        sampler.set_target("router.example");
+        sampler.set_enabled(true);
+        entered_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the lookup started");
+
+        let started = Instant::now();
+        sampler.set_enabled(false);
+        let waited = started.elapsed();
+        assert!(
+            waited < Duration::from_millis(100),
+            "disabling took {waited:?} while a lookup is in flight"
+        );
+        // Releasing the lookup lets the worker see the stop, close its pinger and end.
+        drop(release_tx);
+        assert!(
+            wait_for(|| record.alive() == 0),
+            "the worker ends after the lookup"
+        );
+    }
+
+    #[test]
+    fn re_enabling_while_the_old_echo_is_in_flight_keeps_one_worker() {
+        let created = Arc::new(AtomicUsize::new(0));
+        let (answers_tx, answers_rx) = channel();
+        let (started_tx, started_rx) = channel();
+        let mut sampler =
+            LatencySampler::with_parts(step_factory(&created, started_tx, answers_rx), SHORT);
+        sampler.set_target(&FIRST.to_string());
+        sampler.set_enabled(true);
+        started_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the first echo started");
+
+        // Disable and enable again while the first echo still waits for its answer.
+        sampler.set_enabled(false);
+        sampler.set_enabled(true);
+        // The late answer belongs to the old session and must not become the reading.
+        answers_tx.send(Some(100.0)).expect("the worker waits");
+        // The new session probes at once, on the same worker.
+        started_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the new session's echo started");
+        assert_eq!(created.load(Ordering::SeqCst), 1, "one worker, one pinger");
         assert_eq!(
-            resolve(&FIRST.to_string(), &mut cache),
+            sampler.latest(),
+            Err(Reason::NoSensor),
+            "the late answer is not recorded"
+        );
+
+        answers_tx.send(Some(7.0)).expect("the worker waits");
+        assert!(wait_for(|| sampler.latest().is_ok()));
+        assert_eq!(sampler.latest(), Ok(LatencyReading { ms: 7.0 }));
+        sampler.set_enabled(false);
+    }
+
+    #[test]
+    fn re_enabling_after_the_worker_has_ended_starts_exactly_one_new_worker() {
+        let record = Arc::new(Record::default());
+        let mut sampler = LatencySampler::with_parts(fixed_factory(&record, Some(5.0)), SHORT);
+        sampler.set_target(&FIRST.to_string());
+        sampler.set_enabled(true);
+        assert!(wait_for(|| record.alive() == 1));
+        sampler.set_enabled(false);
+        assert!(
+            wait_for(|| record.alive() == 0),
+            "the old worker ends by itself"
+        );
+
+        sampler.set_enabled(true);
+        assert!(wait_for(|| record.pings_to(FIRST) >= 2));
+        assert_eq!(record.created.load(Ordering::SeqCst), 2);
+        assert_eq!(record.alive(), 1, "exactly one live worker");
+        sampler.set_enabled(false);
+    }
+
+    #[test]
+    fn dropping_while_a_name_lookup_is_in_flight_returns_within_about_2_s() {
+        let record = Arc::new(Record::default());
+        let (entered_tx, entered_rx) = channel();
+        let (release_tx, release_rx) = channel();
+        let mut sampler = LatencySampler::with_lookup(
+            fixed_factory(&record, Some(5.0)),
+            blocking_lookup(entered_tx, release_rx),
+            SHORT,
+        );
+        sampler.set_target("router.example");
+        sampler.set_enabled(true);
+        entered_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the lookup started");
+
+        let started = Instant::now();
+        drop(sampler);
+        let waited = started.elapsed();
+        assert!(
+            waited >= Duration::from_millis(1_900) && waited < Duration::from_millis(2_500),
+            "dropping took {waited:?}"
+        );
+        // The detached worker ends by itself once the lookup returns.
+        drop(release_tx);
+        assert!(
+            wait_for(|| record.alive() == 0),
+            "the detached worker ends on its own"
+        );
+    }
+
+    /// A lookup that answers `FIRST` for the first call and `SECOND` for every later call.
+    fn first_then_second(calls: &Cell<u32>) -> impl Fn(&str) -> Option<Ipv4Addr> + '_ {
+        move |_name: &str| {
+            let call = calls.get();
+            calls.set(call + 1);
+            Some(if call == 0 { FIRST } else { SECOND })
+        }
+    }
+
+    #[test]
+    fn an_ip_literal_or_the_gateway_never_looks_a_name_up() {
+        let calls = Cell::new(0);
+        let lookup = |_: &str| {
+            calls.set(calls.get() + 1);
+            Some(SECOND)
+        };
+        let mut cache = None;
+        let now = Instant::now();
+        assert_eq!(
+            resolve(&FIRST.to_string(), &mut cache, now, &lookup),
             Some(ResolvedTarget { address: FIRST })
         );
-        assert_eq!(cache, None);
+        let _ = resolve("gateway", &mut cache, now, &lookup);
+        assert_eq!(
+            calls.get(),
+            0,
+            "no name lookup for a literal or the gateway"
+        );
+        assert!(
+            cache.is_none(),
+            "nothing is cached for a literal or the gateway"
+        );
+    }
+
+    #[test]
+    fn a_host_name_is_looked_up_once_within_its_ttl() {
+        let calls = Cell::new(0);
+        let lookup = first_then_second(&calls);
+        let mut cache = None;
+        let start = Instant::now();
+        assert_eq!(
+            resolve("router.example", &mut cache, start, &lookup),
+            Some(ResolvedTarget { address: FIRST })
+        );
+        // The next probe, 10 s later, uses the kept address.
+        let next = start + PROBE_INTERVAL;
+        assert_eq!(
+            resolve("router.example", &mut cache, next, &lookup),
+            Some(ResolvedTarget { address: FIRST })
+        );
+        assert_eq!(calls.get(), 1, "one lookup within the TTL");
+    }
+
+    #[test]
+    fn a_host_name_is_looked_up_again_once_its_ttl_has_passed() {
+        let calls = Cell::new(0);
+        let lookup = first_then_second(&calls);
+        let mut cache = None;
+        let start = Instant::now();
+        resolve("router.example", &mut cache, start, &lookup);
+        assert_eq!(
+            resolve("router.example", &mut cache, start + DNS_TTL, &lookup),
+            Some(ResolvedTarget { address: SECOND }),
+            "a host that moved is found after the TTL"
+        );
+        assert_eq!(calls.get(), 2);
+    }
+
+    #[test]
+    fn a_failed_lookup_is_not_kept_and_the_next_probe_asks_again() {
+        let calls = Cell::new(0);
+        let lookup = |_: &str| {
+            calls.set(calls.get() + 1);
+            None
+        };
+        let mut cache = None;
+        let start = Instant::now();
+        assert_eq!(resolve("nowhere.example", &mut cache, start, &lookup), None);
+        assert_eq!(
+            resolve(
+                "nowhere.example",
+                &mut cache,
+                start + PROBE_INTERVAL,
+                &lookup
+            ),
+            None
+        );
+        assert_eq!(calls.get(), 2);
+    }
+
+    #[test]
+    fn an_expired_address_is_not_used_when_the_new_lookup_fails() {
+        let calls = Cell::new(0);
+        let lookup = |_: &str| {
+            let call = calls.get();
+            calls.set(call + 1);
+            if call == 0 {
+                Some(FIRST)
+            } else {
+                None
+            }
+        };
+        let mut cache = None;
+        let start = Instant::now();
+        resolve("router.example", &mut cache, start, &lookup);
+        assert_eq!(
+            resolve("router.example", &mut cache, start + DNS_TTL, &lookup),
+            None,
+            "the old address is not used past its TTL"
+        );
+    }
+
+    #[test]
+    fn a_new_host_name_is_looked_up_at_once() {
+        let calls = Cell::new(0);
+        let lookup = |name: &str| {
+            calls.set(calls.get() + 1);
+            Some(if name == "first.example" {
+                FIRST
+            } else {
+                SECOND
+            })
+        };
+        let mut cache = None;
+        let start = Instant::now();
+        resolve("first.example", &mut cache, start, &lookup);
+        assert_eq!(
+            resolve(
+                "second.example",
+                &mut cache,
+                start + PROBE_INTERVAL,
+                &lookup
+            ),
+            Some(ResolvedTarget { address: SECOND })
+        );
+        assert_eq!(calls.get(), 2);
     }
 
     #[test]

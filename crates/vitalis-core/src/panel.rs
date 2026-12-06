@@ -309,7 +309,8 @@ fn cpu_panel(core: &Core) -> Value {
 }
 
 /// The GPU panel: the busiest GPU as the hero, one entry per GPU, the frame rate when it is on, and
-/// the processes across all GPUs with the slot of each.
+/// the processes across all GPUs with the slot of each. While frame rate is on and its reading is
+/// unavailable, the panel sends `fps_reason` with the reason code and no frame rate number.
 fn gpu_panel(core: &Core) -> Value {
     let settings = core.current_settings();
     let locale = core.current_locale();
@@ -352,11 +353,16 @@ fn gpu_panel(core: &Core) -> Value {
     };
 
     let mut numbers = Vec::new();
+    let mut fps_reason = None;
     if settings.fps.enabled {
-        if let Some(Ok(frames)) = sample.and_then(|sample| sample.fps.as_ref()) {
-            if frames.fps.is_finite() {
-                numbers.push(text_entry("fps", format::format_fps(frames.fps, locale)));
+        match sample.and_then(|sample| sample.fps.as_ref()) {
+            Some(Ok(frames)) => {
+                if frames.fps.is_finite() {
+                    numbers.push(text_entry("fps", format::format_fps(frames.fps, locale)));
+                }
             }
+            Some(Err(reason)) => fps_reason = Some(reason.code()),
+            None => {}
         }
     }
 
@@ -379,6 +385,9 @@ fn gpu_panel(core: &Core) -> Value {
     let mut panel = envelope(Module::Gpu, hero, Vec::new(), numbers, processes);
     panel["busiest_slot"] = json!(busiest_slot);
     panel["gpus"] = json!(gpus);
+    if let Some(code) = fps_reason {
+        panel["fps_reason"] = json!(code);
+    }
     panel
 }
 
@@ -577,11 +586,19 @@ fn disk_figures(core: &Core, slot: u8, volume: &VolumeInfo) -> (Value, Vec<Value
 
 /// One monitored disk of the `disks` list. A disk whose volume is missing or disconnected is
 /// unavailable, and keeps its id and label so that it comes back with its settings.
+///
+/// `volume_id` is the id that the history series of the disk use (`disk.<volume_id>.<field>`). The
+/// system disk has the empty id in settings, so the shell cannot build the key from `id`; the core
+/// sends the id of the volume it found. It is left out when no volume matches the setting.
 fn disk_entry(core: &Core, setting: &DiskSetting, volumes: &[VolumeInfo]) -> Value {
     let settings = core.current_settings();
     let locale = core.current_locale();
     let mut entry = json!({ "id": setting.id, "label": setting.label });
-    match volume_of(volumes, &setting.id).filter(|volume| volume.connected) {
+    let found = volume_of(volumes, &setting.id);
+    if let Some(volume) = found {
+        entry["volume_id"] = json!(volume.id);
+    }
+    match found.filter(|volume| volume.connected) {
         None => {
             entry["used_pct"] = json!(null);
             entry["state"] = json!(State::Unavailable.code());

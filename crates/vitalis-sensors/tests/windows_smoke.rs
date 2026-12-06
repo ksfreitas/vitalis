@@ -126,6 +126,8 @@ fn probe_reports_the_sources_of_this_machine() {
     assert_eq!(probe.network, Ok(()), "network");
     assert_eq!(probe.gpu, Ok(()), "gpu");
     assert_eq!(probe.processes, Ok(()), "processes");
+    // The default target is the gateway, which needs no lookup, so latency is available.
+    assert_eq!(probe.latency, Ok(()), "latency");
 
     // The reference machine has two GPUs; asking for one keeps the test valid on other machines.
     assert!(!probe.gpus.is_empty(), "at least one GPU is expected");
@@ -230,27 +232,66 @@ fn sources_that_were_not_requested_are_not_read() {
 }
 
 #[test]
-fn latency_and_frame_rate_report_their_reasons() {
+fn latency_reports_a_reason_for_an_invalid_host() {
+    let _serial = serial();
+    let start = Instant::now();
+    let mut sampler = WindowsSampler::new();
+    sampler.set_latency_target("bad host");
+    let sample = sampler.sample(SourceSet::LATENCY, now_ms(start));
+
+    assert_shape(&sample, SourceSet::LATENCY);
+    // An invalid host gives a reason code, not a number, and no echo is sent to it.
+    assert_eq!(sample.latency, Some(Err(Reason::NotConfigured)), "latency");
+}
+
+#[test]
+fn latency_to_localhost_reports_a_number() {
+    let _serial = serial();
+    let start = Instant::now();
+    let mut sampler = WindowsSampler::new();
+    sampler.set_latency_target("127.0.0.1");
+
+    // The first echo is sent when the probe starts, and its reply shows on a later sample. Only
+    // localhost is used, so the test needs no internet.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut reading = None;
+    while reading.is_none() && Instant::now() < deadline {
+        let sample = sampler.sample(SourceSet::LATENCY, now_ms(start));
+        assert_shape(&sample, SourceSet::LATENCY);
+        match sample.latency {
+            Some(Ok(value)) => reading = Some(value.ms),
+            _ => sleep(Duration::from_millis(50)),
+        }
+    }
+    let ms = reading.expect("the loopback echo was answered within 5 s");
+    assert!(
+        ms.is_finite() && (0.0..1_000.0).contains(&ms),
+        "loopback took {ms} ms"
+    );
+}
+
+#[test]
+fn frame_rate_reports_the_permission_reason_and_starts_nothing_while_off() {
     let _serial = serial();
     let start = Instant::now();
     let mut sampler = WindowsSampler::new();
     let probe = sampler.probe();
-    let optional = SourceSet::LATENCY.union(SourceSet::FPS);
-    let sample = sampler.sample(optional, now_ms(start));
-
-    assert_shape(&sample, optional);
-    // Until the W5 sources exist, latency has no target and frame rate has no consumer. The
-    // expected reasons change when T109 and T110 land; update this test with them.
+    // The probe reports the frame-rate status as the permission (contracts.md, needs_perf_log_users).
     assert_eq!(
-        sample.latency,
-        Some(Err(Reason::NotConfigured)),
-        "latency waits for T109"
+        probe.fps, probe.frame_rate_permission,
+        "fps follows the permission"
     );
-    let fps_reason = match probe.frame_rate_permission {
-        Ok(()) => Reason::NoSensor,
+
+    // The switch is off, so no ETW session is started. Without the permission the reason is
+    // needs_perf_log_users; with it, the reading is not configured. A foreground game with no
+    // permission problem reads 0 fps, which is a value and not a reason.
+    let sample = sampler.sample(SourceSet::FPS, now_ms(start));
+    assert_shape(&sample, SourceSet::FPS);
+    let expected = match probe.frame_rate_permission {
+        Ok(()) => Reason::NotConfigured,
         Err(reason) => reason,
     };
-    assert_eq!(sample.fps, Some(Err(fps_reason)), "fps reason");
+    assert_eq!(sample.fps, Some(Err(expected)), "fps reason");
 }
 
 #[test]
