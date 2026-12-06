@@ -453,7 +453,8 @@ mod tests {
             .map(|key| (*key).to_owned())
             .collect();
         keys.extend((0..5).map(|i| catalog::series_disk(&format!("d{i}"), "used")));
-        assert_eq!(keys.len(), 20);
+        // 14 static series and 5 disk series.
+        assert_eq!(keys.len(), 19);
 
         let start: i64 = 1_800_000_000;
         let end = start + 7 * DAY_S;
@@ -479,12 +480,12 @@ mod tests {
             max_pending <= keys.len() * PENDING_PER_SERIES,
             "pending buckets grew to {max_pending}"
         );
-        assert_eq!(store.file().series_keys().len(), 20);
-        // Header, index (10 bytes per entry plus the key) and CRC, then 20 blocks of
-        // 2808 records of 12 bytes each.
+        assert_eq!(store.file().series_keys().len(), keys.len());
+        // Header, index (10 bytes per entry plus the key) and CRC, then one block set per series:
+        // each set holds the records of every tier, 12 bytes each.
         let index_len: u64 = keys.iter().map(|key| 10 + key.len() as u64).sum();
         let records: u64 = TIER_SLOTS.iter().map(|&s| u64::from(s)).sum();
-        let expected = 64 + index_len + 4 + 20 * records * 12;
+        let expected = 64 + index_len + 4 + keys.len() as u64 * records * 12;
         assert_eq!(first_len, Some(expected));
         // The newest hour of tier 0 and the seven-day tier 2 hold data from the run. Tier 0
         // is a one-hour ring, so an older 10 s bucket has been overwritten by now.

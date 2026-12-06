@@ -10,8 +10,7 @@ use vitalis_core::catalog::{
     default_indicator_ids, indicator, is_style_allowed_macos, macos_styles, windows_styles, Module,
 };
 use vitalis_core::settings::{
-    self, DiskSetting, GpuTrayMode, IndicatorSetting, Settings, ValidationError, WeatherPlace,
-    SETTINGS_FILE,
+    self, DiskSetting, GpuTrayMode, IndicatorSetting, Settings, ValidationError, SETTINGS_FILE,
 };
 
 /// Positions of some indicators in the default list (catalog order).
@@ -177,8 +176,6 @@ fn defaults_match_the_contract_example() {
 
     assert!(!defaults.latency.enabled);
     assert_eq!(defaults.latency.target, "gateway");
-    assert!(!defaults.weather.enabled);
-    assert_eq!(defaults.weather.place, None);
     assert!(!defaults.fps.enabled);
     assert!(settings::validate(&defaults).is_ok());
 }
@@ -292,14 +289,6 @@ fn store_then_load_round_trips() {
     });
     settings.latency.enabled = true;
     settings.latency.target = "1.1.1.1".to_string();
-    settings.weather.enabled = true;
-    settings.weather.place = Some(WeatherPlace {
-        name: "Lisboa".to_string(),
-        country: "PT".to_string(),
-        latitude: 38.72,
-        longitude: -9.14,
-        ..Default::default()
-    });
     settings.fps.enabled = true;
 
     settings::store(scratch.path(), &settings).expect("store");
@@ -473,21 +462,14 @@ fn disk_indicators_without_a_disk_are_dropped_on_load() {
 }
 
 #[test]
-fn schema_weather_and_latency_are_clamped_on_load() {
+fn schema_and_latency_are_clamped_on_load() {
     let scratch = Scratch::new("misc-load");
     let mut value = default_value();
     value["schema"] = json!(2);
-    value["weather"] = json!({
-        "enabled": true,
-        "place": {"name": "Lisboa", "country": "PT", "latitude": 100.0, "longitude": -200.0}
-    });
     value["latency"] = json!({"enabled": true, "target": "bad host"});
     let loaded = load_value(&scratch, &value);
 
     assert_eq!(loaded.schema, 1);
-    let place = loaded.weather.place.expect("the place is kept");
-    assert_eq!(place.latitude, 90.0);
-    assert_eq!(place.longitude, -180.0);
     assert_eq!(loaded.latency.target, "gateway");
 }
 
@@ -620,7 +602,7 @@ fn unknown_and_duplicate_indicators_are_rejected_on_update() {
         .push(copy);
     assert_eq!(
         rejected(&defaults, &json!({"indicators": duplicate["indicators"]})),
-        error("indicators[11].id", "duplicate", None, None)
+        error("indicators[10].id", "duplicate", None, None)
     );
 }
 
@@ -737,35 +719,6 @@ fn latency_target_is_checked_on_update() {
 }
 
 #[test]
-fn weather_place_is_range_checked_on_update() {
-    let defaults = Settings::default();
-    assert_eq!(
-        rejected(
-            &defaults,
-            &json!({"weather": {"place": {"name": "X", "country": "Y", "latitude": 91.0, "longitude": 0.0}}})
-        ),
-        error(
-            "weather.place.latitude",
-            "out_of_range",
-            Some(-90.0),
-            Some(90.0)
-        )
-    );
-    assert_eq!(
-        rejected(
-            &defaults,
-            &json!({"weather": {"place": {"name": "X", "country": "Y", "latitude": 0.0, "longitude": -181.0}}})
-        ),
-        error(
-            "weather.place.longitude",
-            "out_of_range",
-            Some(-180.0),
-            Some(180.0)
-        )
-    );
-}
-
-#[test]
 fn enum_and_type_errors_name_the_field() {
     let defaults = Settings::default();
     assert_eq!(
@@ -814,22 +767,15 @@ fn patch_merges_objects_and_replaces_arrays() {
     assert!(with_latency.latency.enabled);
     assert_eq!(with_latency.latency.target, "gateway");
 
-    let with_place = accepted(
-        &with_latency,
-        &json!({"weather": {"enabled": true, "place": {"name": "Lisboa", "country": "PT", "latitude": 38.72, "longitude": -9.14}}}),
-    );
-    assert_eq!(
-        with_place
-            .weather
-            .place
-            .as_ref()
-            .map(|place| place.name.as_str()),
-        Some("Lisboa")
-    );
+    // A member patch keeps the sibling members of the object.
+    let with_target = accepted(&with_latency, &json!({"latency": {"target": "1.1.1.1"}}));
+    assert!(with_target.latency.enabled);
+    assert_eq!(with_target.latency.target, "1.1.1.1");
 
-    let cleared = accepted(&with_place, &json!({"weather": {"place": null}}));
-    assert_eq!(cleared.weather.place, None);
-    assert!(cleared.weather.enabled);
+    // A null removes the member, so the default applies.
+    let cleared = accepted(&with_target, &json!({"latency": {"target": null}}));
+    assert_eq!(cleared.latency.target, "gateway");
+    assert!(cleared.latency.enabled);
 
     let cpu = find(&current, "cpu").clone();
     let cpu_only = accepted(&cleared, &json!({ "indicators": [cpu] }));
@@ -886,6 +832,53 @@ fn unknown_members_are_ignored_on_read_and_kept_on_write() {
         patched.extra.get("future_top"),
         Some(&json!({"nested": [1, 2]}))
     );
+}
+
+#[test]
+fn older_weather_members_load_as_unknown_and_the_indicator_is_skipped() {
+    // A settings.json written before the weather feature was removed still has a top-level
+    // `weather` object and a `weather` entry in `indicators`. Both must load without error.
+    let scratch = Scratch::new("weather-compat");
+    let mut value = default_value();
+    let weather = json!({
+        "enabled": true,
+        "place": {"name": "Lisboa", "country": "PT", "latitude": 38.72, "longitude": -9.14}
+    });
+    value["weather"] = weather.clone();
+    value["indicators"]
+        .as_array_mut()
+        .expect("indicators is an array")
+        .push(json!({
+            "id": "weather",
+            "visible": true,
+            "style_windows": "number",
+            "style_macos": "glyph",
+            "warn": null,
+            "crit": null,
+            "alert_color": true,
+            "keep_history_hidden": false
+        }));
+    let loaded = load_value(&scratch, &value);
+
+    // The `weather` indicator is an unknown id now: it is dropped like any other.
+    let ids: Vec<&str> = loaded
+        .indicators
+        .iter()
+        .map(|item| item.id.as_str())
+        .collect();
+    assert_eq!(ids, default_indicator_ids());
+
+    // The top-level object is an unknown member: it is kept, and written back unchanged.
+    assert_eq!(loaded.extra.get("weather"), Some(&weather));
+    settings::store(scratch.path(), &loaded).expect("store");
+    let written: Value =
+        serde_json::from_slice(&fs::read(scratch.file()).expect("read the file")).expect("JSON");
+    assert_eq!(written["weather"], weather);
+    assert!(written["indicators"]
+        .as_array()
+        .expect("indicators is an array")
+        .iter()
+        .all(|item| item["id"] != "weather"));
 }
 
 // Corrupt files

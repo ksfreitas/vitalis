@@ -99,7 +99,7 @@ struct WireFile {
     fps: WireAvailability,
 }
 
-/// The eight modules, in the order of contracts.md.
+/// The seven modules, in the order of contracts.md.
 #[derive(Serialize)]
 struct WireModules {
     cpu: WireAvailability,
@@ -109,7 +109,6 @@ struct WireModules {
     net: WireAvailability,
     tmp: WireAvailability,
     bat: WireAvailability,
-    weather: WireAvailability,
 }
 
 /// `{"available": bool}`, with `"reason"` added when the source is unavailable.
@@ -170,8 +169,7 @@ pub fn reason_from_name(name: &str) -> Option<Reason> {
 
 /// Renders `probe` as the JSON of `capabilities.json`, stamped with `written_at_ms`.
 pub fn probe_to_json(probe: &ProbeResult, written_at_ms: i64) -> String {
-    let [cpu, gpu, mem, disk, net, tmp, bat, weather] =
-        module_statuses(probe).map(wire_availability);
+    let [cpu, gpu, mem, disk, net, tmp, bat] = module_statuses(probe).map(wire_availability);
     let file = WireFile {
         schema: SCHEMA_VERSION,
         written_at_ms,
@@ -183,7 +181,6 @@ pub fn probe_to_json(probe: &ProbeResult, written_at_ms: i64) -> String {
             net,
             tmp,
             bat,
-            weather,
         },
         gpus: gpu_rows(probe),
         volumes: volume_rows(probe),
@@ -242,9 +239,8 @@ pub fn changed(a: &ProbeResult, b: &ProbeResult) -> bool {
         || fps_status(a).is_ok() != fps_status(b).is_ok()
 }
 
-/// Availability of the eight modules, in the order of contracts.md. Weather is always available:
-/// its failures are reported per reading (`offline`, `not_configured`), not per module.
-fn module_statuses(probe: &ProbeResult) -> [Sampled<()>; 8] {
+/// Availability of the seven modules, in the order of contracts.md.
+fn module_statuses(probe: &ProbeResult) -> [Sampled<()>; 7] {
     [
         probe.cpu,
         probe.gpu,
@@ -253,7 +249,6 @@ fn module_statuses(probe: &ProbeResult) -> [Sampled<()>; 8] {
         probe.network,
         probe.thermal,
         probe.battery,
-        Ok(()),
     ]
 }
 
@@ -468,8 +463,7 @@ mod tests {
                 "disk": {"available": true},
                 "net": {"available": true},
                 "tmp": {"available": false, "reason": "no_sensor"},
-                "bat": {"available": false, "reason": "no_hardware"},
-                "weather": {"available": true}
+                "bat": {"available": false, "reason": "no_hardware"}
             },
             "gpus": [
                 {"slot": 0, "name": "AMD Radeon(TM) Graphics", "kind": "integrated",
@@ -500,7 +494,7 @@ mod tests {
         );
         assert_eq!(value["modules"]["cpu"], json!({"available": true}));
         assert!(value["modules"]["cpu"].get("reason").is_none());
-        assert_eq!(value["modules"]["weather"], json!({"available": true}));
+        assert!(value["modules"].get("weather").is_none());
     }
 
     #[test]
@@ -597,6 +591,31 @@ mod tests {
         assert_eq!(tmp.reason, None);
         assert!(parsed.module(Module::Bat).is_none());
         assert!(parsed.fps.available);
+    }
+
+    #[test]
+    fn older_capabilities_with_a_weather_entry_still_parse() {
+        // A capabilities.json written before the weather feature was removed still lists `weather`.
+        // The modules are read by name, so the unknown entry is ignored and the others are read.
+        let json = r#"{
+            "schema": 1,
+            "written_at_ms": 5,
+            "modules": {
+                "cpu": {"available": true},
+                "bat": {"available": false, "reason": "no_hardware"},
+                "weather": {"available": true}
+            },
+            "gpus": [],
+            "volumes": [],
+            "fps": {"available": false, "reason": "needs_perf_log_users"}
+        }"#;
+        let parsed = parse(json).expect("an older file with weather still parses");
+        assert!(parsed.module(Module::Cpu).unwrap().available);
+        assert_eq!(
+            parsed.module(Module::Bat).and_then(|status| status.reason),
+            Some(Reason::NoHardware)
+        );
+        assert_eq!(parsed.fps.reason, Some(Reason::NeedsPerfLogUsers));
     }
 
     #[test]

@@ -4,11 +4,11 @@
 
 use vitalis_core::catalog::{default_indicator_ids, Module};
 use vitalis_core::planner::{sources_for_indicator, Planner};
-use vitalis_core::settings::{DiskSetting, IndicatorSetting, Settings, WeatherPlace};
+use vitalis_core::settings::{DiskSetting, IndicatorSetting, Settings};
 use vitalis_sensors::SourceSet;
 
 /// Every module, in catalog order.
-const ALL_MODULES: [Module; 8] = [
+const ALL_MODULES: [Module; 7] = [
     Module::Cpu,
     Module::Gpu,
     Module::Mem,
@@ -16,11 +16,10 @@ const ALL_MODULES: [Module; 8] = [
     Module::Net,
     Module::Tmp,
     Module::Bat,
-    Module::Weather,
 ];
 
 /// Every panel choice: no panel, then each module.
-const PANELS: [Option<Module>; 9] = [
+const PANELS: [Option<Module>; 8] = [
     None,
     Some(Module::Cpu),
     Some(Module::Gpu),
@@ -29,7 +28,6 @@ const PANELS: [Option<Module>; 9] = [
     Some(Module::Net),
     Some(Module::Tmp),
     Some(Module::Bat),
-    Some(Module::Weather),
 ];
 
 /// The union of `sources`.
@@ -50,17 +48,6 @@ fn settings_with(visible: &[&str], kept: &[&str]) -> Settings {
     settings
 }
 
-/// A place for the weather reading.
-fn place() -> WeatherPlace {
-    WeatherPlace {
-        name: "Lisboa".to_string(),
-        country: "PT".to_string(),
-        latitude: 38.72,
-        longitude: -9.14,
-        ..Default::default()
-    }
-}
-
 /// The sources that a fresh planner requests on its first tick at time 0.
 fn first_tick(settings: &Settings, panel: Option<Module>) -> SourceSet {
     Planner::new().plan(settings, panel, 0)
@@ -70,23 +57,35 @@ fn first_tick(settings: &Settings, panel: Option<Module>) -> SourceSet {
 fn expected_value(id: &str) -> SourceSet {
     match id {
         "cpu" => SourceSet::CPU,
-        "gpu" | "gtp" | "vram" => SourceSet::GPU,
+        "gpu" => SourceSet::GPU,
+        "vram" => SourceSet::GPU_VRAM,
+        "gtp" => SourceSet::GPU_TEMP,
         "mem" => SourceSet::MEMORY,
         "disk:0" => set(&[SourceSet::DISK_SPACE, SourceSet::DISK_IO]),
         "net.down" | "net.up" => SourceSet::NETWORK,
         "tmp" => SourceSet::THERMAL,
         "bat" => SourceSet::BATTERY,
-        "weather" => SourceSet::empty(),
         other => panic!("no expectation for indicator {other}"),
     }
 }
 
 /// What an open panel for `module` adds on top of the indicators. Mem also needs its value source,
-/// since the panel shows the commit charge from it; the other panels list it explicitly.
+/// since the panel shows the commit charge from it; the other panels list it explicitly. The CPU
+/// panel also needs the thermal source for the temperature subtitle (FR-002), even when Tmp is hidden.
 fn expected_panel(module: Module) -> SourceSet {
     match module {
-        Module::Cpu => set(&[SourceSet::CPU_DETAIL, SourceSet::PROCESSES]),
-        Module::Gpu => set(&[SourceSet::GPU_DETAIL, SourceSet::GPU, SourceSet::PROCESSES]),
+        Module::Cpu => set(&[
+            SourceSet::CPU_DETAIL,
+            SourceSet::PROCESSES,
+            SourceSet::THERMAL,
+        ]),
+        Module::Gpu => set(&[
+            SourceSet::GPU,
+            SourceSet::GPU_VRAM,
+            SourceSet::GPU_TEMP,
+            SourceSet::GPU_DETAIL,
+            SourceSet::PROCESSES,
+        ]),
         Module::Mem => set(&[SourceSet::MEMORY, SourceSet::PROCESSES]),
         Module::Disk => set(&[
             SourceSet::DISK_SPACE,
@@ -96,7 +95,6 @@ fn expected_panel(module: Module) -> SourceSet {
         Module::Net => SourceSet::NETWORK,
         Module::Tmp => SourceSet::THERMAL,
         Module::Bat => SourceSet::BATTERY,
-        Module::Weather => SourceSet::empty(),
     }
 }
 
@@ -109,6 +107,33 @@ fn visible_indicators_select_their_sources() {
             expected_value(id),
             "visible {id}"
         );
+    }
+}
+
+#[test]
+fn each_gpu_indicator_requests_only_its_own_gpu_flag() {
+    // A tick reads usage for `gpu`, video memory for `vram` and temperature for `gtp`, and nothing
+    // else of the GPU: the usage walk of every engine is the expensive part, so `vram` and `gtp`
+    // must not request it.
+    let usage = settings_with(&["gpu"], &[]);
+    assert_eq!(first_tick(&usage, None), SourceSet::GPU);
+    let vram = settings_with(&["vram"], &[]);
+    assert_eq!(first_tick(&vram, None), SourceSet::GPU_VRAM);
+    let temperature = settings_with(&["gtp"], &[]);
+    assert_eq!(first_tick(&temperature, None), SourceSet::GPU_TEMP);
+    // Kept history of a hidden indicator asks for the same flag.
+    let kept = settings_with(&[], &["vram"]);
+    assert_eq!(first_tick(&kept, None), SourceSet::GPU_VRAM);
+    // The GPU panel asks for all three and the clock and fan detail.
+    let hidden = settings_with(&[], &[]);
+    let panel = first_tick(&hidden, Some(Module::Gpu));
+    for flag in [
+        SourceSet::GPU,
+        SourceSet::GPU_VRAM,
+        SourceSet::GPU_TEMP,
+        SourceSet::GPU_DETAIL,
+    ] {
+        assert!(panel.contains(flag), "panel misses {flag:?}");
     }
 }
 
@@ -165,6 +190,21 @@ fn open_panel_adds_its_panel_only_sources_and_processes() {
 }
 
 #[test]
+fn cpu_panel_requests_thermal_only_while_open_with_tmp_hidden() {
+    // FR-002: the Processor panel shows the package temperature, so it requests the thermal source
+    // although the Tmp indicator is hidden. Without the panel, a hidden Tmp requests nothing.
+    let hidden = settings_with(&[], &[]);
+    let mut planner = Planner::new();
+    assert!(!planner.plan(&hidden, None, 0).contains(SourceSet::THERMAL));
+    assert!(planner
+        .plan(&hidden, Some(Module::Cpu), 1_000)
+        .contains(SourceSet::THERMAL));
+    assert!(!planner
+        .plan(&hidden, None, 2_000)
+        .contains(SourceSet::THERMAL));
+}
+
+#[test]
 fn closing_the_panel_removes_its_sources() {
     let hidden = settings_with(&[], &[]);
     for module in ALL_MODULES {
@@ -188,7 +228,12 @@ fn open_panel_adds_to_visible_sources_and_leaves_them_when_closed() {
     let mut planner = Planner::new();
     assert_eq!(
         planner.plan(&visible_cpu, Some(Module::Cpu), 0),
-        set(&[SourceSet::CPU, SourceSet::CPU_DETAIL, SourceSet::PROCESSES])
+        set(&[
+            SourceSet::CPU,
+            SourceSet::CPU_DETAIL,
+            SourceSet::PROCESSES,
+            SourceSet::THERMAL
+        ])
     );
     assert_eq!(
         planner.plan(&visible_cpu, None, 1_000),
@@ -202,7 +247,12 @@ fn sources_for_indicator_adds_panel_sources_only_with_detail() {
     assert_eq!(sources_for_indicator("cpu", false), SourceSet::CPU);
     assert_eq!(
         sources_for_indicator("cpu", true),
-        set(&[SourceSet::CPU, SourceSet::CPU_DETAIL, SourceSet::PROCESSES])
+        set(&[
+            SourceSet::CPU,
+            SourceSet::CPU_DETAIL,
+            SourceSet::PROCESSES,
+            SourceSet::THERMAL
+        ])
     );
     assert_eq!(
         sources_for_indicator("disk:0", false),
@@ -213,8 +263,8 @@ fn sources_for_indicator_adds_panel_sources_only_with_detail() {
         SourceSet::NETWORK,
         "network has no process list"
     );
-    assert_eq!(sources_for_indicator("weather", true), SourceSet::empty());
-    for unknown in ["", "sensors", "disk:8", "disk:", "CPU"] {
+    // `weather` was removed from the catalog, so it is an unknown id that needs no source.
+    for unknown in ["", "sensors", "disk:8", "disk:", "CPU", "weather"] {
         assert_eq!(
             sources_for_indicator(unknown, true),
             SourceSet::empty(),
@@ -243,34 +293,6 @@ fn enabled_optional_readings_select_latency_and_fps() {
     assert_eq!(
         first_tick(&settings, None),
         set(&[SourceSet::LATENCY, SourceSet::FPS])
-    );
-}
-
-#[test]
-fn weather_needs_enabled_and_a_place_and_selects_no_sensor() {
-    let mut settings = settings_with(&[], &[]);
-    assert!(!Planner::weather_enabled(&settings), "off by default");
-
-    settings.weather.enabled = true;
-    assert!(
-        !Planner::weather_enabled(&settings),
-        "enabled without a place"
-    );
-    assert_eq!(first_tick(&settings, None), SourceSet::empty());
-
-    settings.weather.enabled = false;
-    settings.weather.place = Some(place());
-    assert!(
-        !Planner::weather_enabled(&settings),
-        "a place without enabled"
-    );
-
-    settings.weather.enabled = true;
-    assert!(Planner::weather_enabled(&settings));
-    assert_eq!(
-        first_tick(&settings, None),
-        SourceSet::empty(),
-        "weather has no sensor source"
     );
 }
 
@@ -374,7 +396,6 @@ fn all_hidden_and_no_optional_reading_samples_nothing() {
     // FR-029: with nothing enabled the planner asks for no source at all.
     let settings = settings_with(&[], &[]);
     assert!(!settings.latency.enabled && !settings.fps.enabled);
-    assert!(!Planner::weather_enabled(&settings));
     let mut planner = Planner::new();
     for tick in 0..5u64 {
         assert_eq!(
@@ -407,11 +428,11 @@ fn disk_slot_seven_selects_the_same_sources_as_slot_zero() {
 
 #[test]
 fn every_combination_selects_a_subset_of_what_is_enabled() {
-    // 11 indicators visible in every combination, 9 panel choices and the 3 optional readings on
-    // or off: 2^11 x 9 x 2^3 settings. A plan may ask only for what the enabled things need, and a
+    // 10 indicators visible in every combination, 8 panel choices and the 2 optional readings on
+    // or off: 2^10 x 8 x 2^2 settings. A plan may ask only for what the enabled things need, and a
     // fresh planner on its first tick asks for all of it.
     let ids = default_indicator_ids();
-    assert_eq!(ids.len(), 11);
+    assert_eq!(ids.len(), 10);
     for mask in 0u32..(1 << ids.len()) {
         let visible: Vec<&str> = ids
             .iter()
@@ -421,11 +442,9 @@ fn every_combination_selects_a_subset_of_what_is_enabled() {
             .collect();
         let mut settings = settings_with(&visible, &[]);
         for panel in PANELS {
-            for flags in 0u8..8 {
+            for flags in 0u8..4 {
                 settings.latency.enabled = flags & 1 != 0;
                 settings.fps.enabled = flags & 2 != 0;
-                settings.weather.enabled = flags & 4 != 0;
-                settings.weather.place = (flags & 4 != 0).then(place);
 
                 let mut needed = SourceSet::empty();
                 for id in &visible {

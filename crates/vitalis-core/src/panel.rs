@@ -1,13 +1,791 @@
 //! Panel state and details for the open panel window (`vt_set_panel`, `vt_panel_details`).
 //!
-//! Until the module panels land, [`details_json`] gives only the envelope with the open module.
+//! [`details_json`] gives the envelope of the open module (contracts.md): the hero value, a subtitle,
+//! the secondary numbers and the processes that use the resource. The GPU and Disk panels add their
+//! own lists. The core returns keys, codes and numbers; the texts are numbers and units formatted by
+//! `format.rs` with the locale, and the words belong to the shells. A value the platform does not
+//! give is left out, so the shell shows an em dash for it. A hero that cannot be computed has a null
+//! value, the unavailable state and the reason code.
 
-use serde_json::json;
+use serde_json::{json, Value};
+use vitalis_sensors::{
+    ConnectionKind, CoreTimes, GpuInfo, GpuKind, ProcessUsage, Reason, Sample, VolumeInfo,
+};
 
+use crate::catalog::{
+    self, Module, State, Unit, SERIES_CPU_SYSTEM, SERIES_CPU_USER, SERIES_MEM_USED, SERIES_NET_RX,
+    SERIES_NET_TX,
+};
 use crate::engine::Core;
+use crate::format::{self, Locale};
+use crate::frame::{self, KEY_CPU_USAGE};
+use crate::settings::{DiskSetting, Settings};
 
-/// The `vt_panel_details` JSON: `{"module": "<open module or null>"}`. The panel keys (`hero`,
-/// `subtitle`, `numbers`, `processes`) are added with the module panels.
+/// The processes of a panel list: the four that use the resource most.
+const PROCESS_LIMIT: usize = 4;
+/// The text of a value that is not available. It is the same em dash the tray uses.
+const UNAVAILABLE_TEXT: &str = "\u{2014}";
+
+/// What the panel details keep between ticks. The disk space source runs once a minute, and the CPU
+/// kinds need the counters of the previous tick, so both are kept here.
+#[derive(Debug, Default)]
+pub(crate) struct PanelState {
+    /// Cumulative counters of each logical core at the last tick that had them.
+    cores: Vec<CoreCounters>,
+    /// Usage of the efficiency and the performance cores at the last tick, in percent. `None` when
+    /// the processor has one kind of core or the last tick had no usable delta.
+    kinds: Option<(f32, f32)>,
+    /// The volumes of the last tick that listed any. Most ticks list none.
+    volumes: Vec<VolumeInfo>,
+}
+
+/// The cumulative counters of one logical core and its efficiency class.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct CoreCounters {
+    class: u8,
+    busy: u64,
+    idle: u64,
+}
+
+impl PanelState {
+    /// Keeps what the panel details need from the sample of one tick.
+    pub(crate) fn observe(&mut self, sample: &Sample) {
+        if let Some(Ok(cpu)) = &sample.cpu {
+            self.observe_cores(&cpu.cores);
+        }
+        if let Some(Ok(disk)) = &sample.disk {
+            if !disk.volumes.is_empty() {
+                self.volumes = disk.volumes.clone();
+            }
+        }
+    }
+
+    /// Forgets the per-core counters, so the next tick starts the CPU kinds again. The core calls it
+    /// when the open panel changes and when sampling resumes after a pause.
+    pub(crate) fn reset_cores(&mut self) {
+        self.cores.clear();
+        self.kinds = None;
+    }
+
+    /// The efficiency and performance usage of the last tick, when the processor has both kinds.
+    pub(crate) fn kinds(&self) -> Option<(f32, f32)> {
+        self.kinds
+    }
+
+    /// The volumes of the last tick that listed any.
+    pub(crate) fn volumes(&self) -> &[VolumeInfo] {
+        &self.volumes
+    }
+
+    /// Stores this tick's counters and computes the kinds from the change since the last tick. A
+    /// change in the number of cores (a processor that was added or removed) gives no kinds.
+    fn observe_cores(&mut self, cores: &[CoreTimes]) {
+        let now: Vec<CoreCounters> = cores
+            .iter()
+            .map(|core| CoreCounters {
+                class: core.efficiency_class,
+                busy: core.busy_ticks,
+                idle: core.idle_ticks,
+            })
+            .collect();
+        let before = std::mem::replace(&mut self.cores, now);
+        self.kinds = None;
+        if before.is_empty() || before.len() != self.cores.len() {
+            return;
+        }
+        let mut classes: Vec<u8> = self.cores.iter().map(|core| core.class).collect();
+        classes.sort_unstable();
+        classes.dedup();
+        if classes.len() < 2 {
+            return;
+        }
+        let lowest = class_usage(&before, &self.cores, classes[0]);
+        let highest = class_usage(&before, &self.cores, classes[classes.len() - 1]);
+        if let (Some(efficiency), Some(performance)) = (lowest, highest) {
+            self.kinds = Some((efficiency, performance));
+        }
+    }
+}
+
+/// Usage in percent of the cores of `class` over the change from `before` to `now`: busy time over
+/// busy plus idle time. A counter that went backwards adds nothing. `None` when no time passed.
+fn class_usage(before: &[CoreCounters], now: &[CoreCounters], class: u8) -> Option<f32> {
+    let (mut busy_total, mut time_total) = (0u64, 0u64);
+    for (old, new) in before.iter().zip(now) {
+        if new.class == class {
+            let busy = new.busy.saturating_sub(old.busy);
+            let idle = new.idle.saturating_sub(old.idle);
+            busy_total += busy;
+            time_total += busy + idle;
+        }
+    }
+    (time_total > 0).then(|| (100.0 * busy_total as f64 / time_total as f64) as f32)
+}
+
+/// The `vt_panel_details` JSON: the envelope of the open module, or `{"module": null}` when no panel
+/// is open. See the module documentation for the rules of the values.
 pub fn details_json(core: &Core) -> String {
-    json!({ "module": core.open_panel().map(|module| module.as_str()) }).to_string()
+    let value = match core.open_panel() {
+        None => json!({ "module": null }),
+        Some(Module::Cpu) => cpu_panel(core),
+        Some(Module::Gpu) => gpu_panel(core),
+        Some(Module::Mem) => memory_panel(core),
+        Some(Module::Disk) => disk_panel(core),
+        Some(Module::Net) => network_panel(core),
+        Some(Module::Tmp) => temperature_panel(core),
+        Some(Module::Bat) => battery_panel(core),
+    };
+    value.to_string()
+}
+
+/// The envelope shared by every module panel. The GPU and Disk panels add their lists to it.
+fn envelope(
+    module: Module,
+    hero: Value,
+    subtitle: Vec<Value>,
+    numbers: Vec<Value>,
+    processes: Vec<Value>,
+) -> Value {
+    json!({
+        "module": module.as_str(),
+        "hero": hero,
+        "subtitle": subtitle,
+        "numbers": numbers,
+        "processes": processes,
+    })
+}
+
+/// A hero with its value, unit, text and state.
+fn hero_value(unit: Unit, value: f32, text: String, state: State) -> Value {
+    json!({
+        "value": round1(f64::from(value)),
+        "unit": unit.code(),
+        "text": text,
+        "state": state.code(),
+    })
+}
+
+/// A hero that cannot be shown: a null value, the em dash, the unavailable state and the reason.
+fn hero_unavailable(unit: Unit, reason: Reason) -> Value {
+    json!({
+        "value": null,
+        "unit": unit.code(),
+        "text": UNAVAILABLE_TEXT,
+        "state": State::Unavailable.code(),
+        "reason": reason.code(),
+    })
+}
+
+/// A `{key, text}` entry of a subtitle or numbers list.
+fn text_entry(key: &str, text: String) -> Value {
+    json!({ "key": key, "text": text })
+}
+
+/// A `{key, code}` entry: a stable code that the shell maps to words.
+fn code_entry(key: &str, code: &str) -> Value {
+    json!({ "key": key, "code": code })
+}
+
+/// A process entry: its name, the number that ranks it and the text of that number.
+fn process_entry(name: &str, value: f64, text: String) -> Value {
+    json!({ "name": name, "value": round1(value), "text": text })
+}
+
+/// Rounds to one decimal place, so that the JSON carries `17.7` and not the noise of an f32.
+fn round1(value: f64) -> f64 {
+    (value * 10.0).round() / 10.0
+}
+
+/// The state of `value` under the thresholds of `indicator`, the same rule the tray uses.
+fn state_of(settings: &Settings, indicator: &str, value: f32) -> State {
+    match catalog::indicator(indicator) {
+        Some(def) => frame::thresholds_of(settings, indicator, &def).state(Some(value)),
+        None => State::NoThresholds,
+    }
+}
+
+/// The processes with the highest `rank`, at most [`PROCESS_LIMIT`], highest first. A process that
+/// has no rank, or a rank that is not a number, is left out.
+fn top_processes(
+    sample: Option<&Sample>,
+    rank: impl Fn(&ProcessUsage) -> Option<f64>,
+) -> Vec<&ProcessUsage> {
+    let Some(Ok(reading)) = sample.and_then(|sample| sample.processes.as_ref()) else {
+        return Vec::new();
+    };
+    let mut ranked: Vec<(f64, &ProcessUsage)> = reading
+        .top
+        .iter()
+        .filter_map(|process| {
+            rank(process)
+                .filter(|value| value.is_finite())
+                .map(|value| (value, process))
+        })
+        .collect();
+    ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
+    ranked
+        .into_iter()
+        .take(PROCESS_LIMIT)
+        .map(|(_, process)| process)
+        .collect()
+}
+
+/// The value when it is a number. The sensors report a missing value as NaN.
+fn finite(value: Option<f32>) -> Option<f32> {
+    value.filter(|value| value.is_finite())
+}
+
+/// The CPU panel: total usage, user and system, the kinds of core, frequency and temperature.
+fn cpu_panel(core: &Core) -> Value {
+    let settings = core.current_settings();
+    let locale = core.current_locale();
+    let sample = core.last_sample();
+    let cpu = sample.and_then(|sample| sample.cpu.as_ref());
+    let hero = match cpu {
+        // The usage is zero until the first delta exists, as the tray shows it.
+        Some(Ok(_)) => {
+            let usage = core.last_series_value(KEY_CPU_USAGE).unwrap_or(0.0);
+            hero_value(
+                Unit::Percent,
+                usage,
+                format::format_percent(usage, 0, locale),
+                state_of(settings, "cpu", usage),
+            )
+        }
+        Some(Err(reason)) => hero_unavailable(Unit::Percent, *reason),
+        None => hero_unavailable(Unit::Percent, Reason::NoSensor),
+    };
+
+    let mut subtitle = Vec::new();
+    if let Some(Ok(reading)) = cpu {
+        if let Some(mhz) = finite(reading.frequency_mhz) {
+            let hertz = f64::from(mhz) * 1e6;
+            subtitle.push(text_entry(
+                "frequency",
+                format::format_frequency_hz(hertz, locale),
+            ));
+        }
+    }
+    if let Some(Ok(thermal)) = sample.and_then(|sample| sample.thermal.as_ref()) {
+        if thermal.hottest_c.is_finite() {
+            subtitle.push(text_entry(
+                "temperature",
+                format::format_celsius(thermal.hottest_c, locale),
+            ));
+        }
+    }
+
+    let mut numbers = Vec::new();
+    if let Some(Ok(_)) = cpu {
+        for (key, series) in [("user", SERIES_CPU_USER), ("system", SERIES_CPU_SYSTEM)] {
+            if let Some(value) = core.last_series_value(series) {
+                numbers.push(text_entry(key, format::format_percent(value, 0, locale)));
+            }
+        }
+        if let Some((efficiency, performance)) = core.panel_state().and_then(|state| state.kinds())
+        {
+            numbers.push(text_entry(
+                "efficiency_cores",
+                format::format_percent(efficiency, 0, locale),
+            ));
+            numbers.push(text_entry(
+                "performance_cores",
+                format::format_percent(performance, 0, locale),
+            ));
+        }
+    }
+
+    let processes = top_processes(sample, |process| Some(f64::from(process.cpu_pct)))
+        .into_iter()
+        .map(|process| {
+            process_entry(
+                &process.name,
+                f64::from(process.cpu_pct),
+                format::format_percent(process.cpu_pct, 1, locale),
+            )
+        })
+        .collect();
+    envelope(Module::Cpu, hero, subtitle, numbers, processes)
+}
+
+/// The GPU panel: the busiest GPU as the hero, one entry per GPU, the frame rate when it is on, and
+/// the processes across all GPUs with the slot of each.
+fn gpu_panel(core: &Core) -> Value {
+    let settings = core.current_settings();
+    let locale = core.current_locale();
+    let sample = core.last_sample();
+    let mut busiest_slot = None;
+    let (hero, gpus) = match sample.and_then(|sample| sample.gpu.as_ref()) {
+        None => (
+            hero_unavailable(Unit::Percent, Reason::NoSensor),
+            Vec::new(),
+        ),
+        Some(Err(reason)) => (hero_unavailable(Unit::Percent, *reason), Vec::new()),
+        Some(Ok(reading)) => {
+            let busiest = reading
+                .gpus
+                .iter()
+                .filter_map(|gpu| finite(gpu.usage_pct).map(|usage| (usage, gpu.slot)))
+                .max_by(|a, b| a.0.total_cmp(&b.0));
+            let hero = match busiest {
+                Some((usage, slot)) => {
+                    busiest_slot = Some(slot);
+                    hero_value(
+                        Unit::Percent,
+                        usage,
+                        format::format_percent(usage, 0, locale),
+                        state_of(settings, "gpu", usage),
+                    )
+                }
+                None if reading.gpus.is_empty() => {
+                    hero_unavailable(Unit::Percent, Reason::NoHardware)
+                }
+                None => hero_unavailable(Unit::Percent, Reason::DriverMissingField),
+            };
+            let gpus = reading
+                .gpus
+                .iter()
+                .map(|gpu| gpu_entry(gpu, locale))
+                .collect();
+            (hero, gpus)
+        }
+    };
+
+    let mut numbers = Vec::new();
+    if settings.fps.enabled {
+        if let Some(Ok(frames)) = sample.and_then(|sample| sample.fps.as_ref()) {
+            if frames.fps.is_finite() {
+                numbers.push(text_entry("fps", format::format_fps(frames.fps, locale)));
+            }
+        }
+    }
+
+    let processes = top_processes(sample, |process| process.gpu_pct.map(f64::from))
+        .into_iter()
+        .map(|process| {
+            let share = process.gpu_pct.unwrap_or_default();
+            let mut entry = process_entry(
+                &process.name,
+                f64::from(share),
+                format::format_percent(share, 1, locale),
+            );
+            if let Some(slot) = process.gpu_slot {
+                entry["gpu_slot"] = json!(slot);
+            }
+            entry
+        })
+        .collect();
+
+    let mut panel = envelope(Module::Gpu, hero, Vec::new(), numbers, processes);
+    panel["busiest_slot"] = json!(busiest_slot);
+    panel["gpus"] = json!(gpus);
+    panel
+}
+
+/// One GPU of the GPU panel. A field the driver does not report is absent, and `fields` lists the
+/// fields that are present.
+fn gpu_entry(gpu: &GpuInfo, locale: &Locale) -> Value {
+    let kind = match gpu.kind {
+        GpuKind::Integrated => "integrated",
+        GpuKind::Discrete => "discrete",
+    };
+    let mut entry = json!({ "slot": gpu.slot, "name": gpu.name, "kind": kind });
+    let mut fields = Vec::new();
+    if let Some(usage) = finite(gpu.usage_pct) {
+        entry["usage"] = json!(round1(f64::from(usage)));
+        entry["usage_text"] = json!(format::format_percent(usage, 0, locale));
+        fields.push("usage");
+    }
+    if gpu.vram_used_bytes.is_some() || gpu.vram_total_bytes.is_some() {
+        fields.push("vram");
+    }
+    if let Some(used) = gpu.vram_used_bytes {
+        entry["vram_used_text"] = json!(format::format_bytes(used, locale));
+    }
+    if let Some(total) = gpu.vram_total_bytes {
+        entry["vram_total_text"] = json!(format::format_bytes(total, locale));
+    }
+    if let Some(celsius) = finite(gpu.temperature_c) {
+        entry["temperature_text"] = json!(format::format_celsius(celsius, locale));
+        fields.push("temperature");
+    }
+    if let Some(mhz) = finite(gpu.clock_mhz) {
+        entry["clock_text"] = json!(format::format_frequency_hz(f64::from(mhz) * 1e6, locale));
+        fields.push("clock");
+    }
+    if let Some(watts) = finite(gpu.power_w) {
+        entry["power_text"] = json!(format::format_watts(watts, locale));
+        fields.push("power");
+    }
+    if let Some(rpm) = finite(gpu.fan_rpm) {
+        entry["fan_text"] = json!(format::format_rpm(rpm, locale));
+        fields.push("fan");
+    }
+    entry["fields"] = json!(fields);
+    entry
+}
+
+/// The memory panel: used percentage as the hero; the app, cached and free memory; commit and swap
+/// only where the platform reports them; the processes by memory.
+fn memory_panel(core: &Core) -> Value {
+    let settings = core.current_settings();
+    let locale = core.current_locale();
+    let sample = core.last_sample();
+    let (hero, numbers) = match sample.and_then(|sample| sample.memory.as_ref()) {
+        None => (
+            hero_unavailable(Unit::Percent, Reason::NoSensor),
+            Vec::new(),
+        ),
+        Some(Err(reason)) => (hero_unavailable(Unit::Percent, *reason), Vec::new()),
+        Some(Ok(memory)) => {
+            let hero = match core.last_series_value(SERIES_MEM_USED) {
+                Some(used) => hero_value(
+                    Unit::Percent,
+                    used,
+                    format::format_percent(used, 0, locale),
+                    state_of(settings, "mem", used),
+                ),
+                None => hero_unavailable(Unit::Percent, Reason::DriverMissingField),
+            };
+            let mut numbers = vec![
+                text_entry("app", format::format_bytes(memory.used_bytes, locale)),
+                text_entry("cached", format::format_bytes(memory.cached_bytes, locale)),
+                text_entry("free", format::format_bytes(memory.available_bytes, locale)),
+            ];
+            if memory.commit_limit_bytes > 0 {
+                let text = format!(
+                    "{} / {}",
+                    format::format_bytes(memory.commit_used_bytes, locale),
+                    format::format_bytes(memory.commit_limit_bytes, locale)
+                );
+                numbers.push(text_entry("commit", text));
+            }
+            if memory.swap_total_bytes > 0 {
+                let text = format!(
+                    "{} / {}",
+                    format::format_bytes(memory.swap_used_bytes, locale),
+                    format::format_bytes(memory.swap_total_bytes, locale)
+                );
+                numbers.push(text_entry("swap", text));
+            }
+            (hero, numbers)
+        }
+    };
+    let processes = top_processes(sample, |process| Some(process.memory_bytes as f64))
+        .into_iter()
+        .map(|process| {
+            process_entry(
+                &process.name,
+                process.memory_bytes as f64,
+                format::format_bytes(process.memory_bytes, locale),
+            )
+        })
+        .collect();
+    envelope(Module::Mem, hero, Vec::new(), numbers, processes)
+}
+
+/// The disk panel: the occupied percentage of the first monitored disk as the hero, its free space,
+/// its read and write rates, the processes by I/O, and every monitored disk in `disks`.
+fn disk_panel(core: &Core) -> Value {
+    let settings = core.current_settings();
+    let locale = core.current_locale();
+    let sample = core.last_sample();
+    let volumes: &[VolumeInfo] = match core.panel_state() {
+        Some(state) => state.volumes(),
+        None => &[],
+    };
+    let (hero, subtitle, numbers) = match (
+        sample.and_then(|sample| sample.disk.as_ref()),
+        settings.disks.first(),
+    ) {
+        (Some(Err(reason)), _) => (
+            hero_unavailable(Unit::Percent, *reason),
+            Vec::new(),
+            Vec::new(),
+        ),
+        (Some(Ok(_)), Some(first)) => match volume_of(volumes, &first.id) {
+            Some(volume) if volume.connected => disk_figures(core, first.slot, volume),
+            _ => (
+                hero_unavailable(Unit::Percent, Reason::DiskDisconnected),
+                Vec::new(),
+                Vec::new(),
+            ),
+        },
+        _ => (
+            hero_unavailable(Unit::Percent, Reason::NoSensor),
+            Vec::new(),
+            Vec::new(),
+        ),
+    };
+
+    let disks: Vec<Value> = match sample.and_then(|sample| sample.disk.as_ref()) {
+        Some(Ok(_)) => settings
+            .disks
+            .iter()
+            .map(|setting| disk_entry(core, setting, volumes))
+            .collect(),
+        _ => Vec::new(),
+    };
+    let processes = top_processes(sample, |process| Some(process.io_bytes_per_s))
+        .into_iter()
+        .map(|process| {
+            process_entry(
+                &process.name,
+                process.io_bytes_per_s,
+                format::format_rate(process.io_bytes_per_s, locale),
+            )
+        })
+        .collect();
+    let mut panel = envelope(Module::Disk, hero, subtitle, numbers, processes);
+    panel["disks"] = json!(disks);
+    panel
+}
+
+/// The hero, subtitle and numbers of one connected volume.
+fn disk_figures(core: &Core, slot: u8, volume: &VolumeInfo) -> (Value, Vec<Value>, Vec<Value>) {
+    let settings = core.current_settings();
+    let locale = core.current_locale();
+    let indicator = format!("disk:{slot}");
+    let hero = match core.last_series_value(&catalog::series_disk(&volume.id, "used")) {
+        Some(used) => hero_value(
+            Unit::Percent,
+            used,
+            format::format_percent(used, 0, locale),
+            state_of(settings, &indicator, used),
+        ),
+        None => hero_unavailable(Unit::Percent, Reason::DriverMissingField),
+    };
+    let mut subtitle = Vec::new();
+    if let Some(free) = volume.free_bytes {
+        subtitle.push(text_entry("free", format::format_bytes(free, locale)));
+    }
+    let mut numbers = Vec::new();
+    if let Some(read) = core.last_series_value(&catalog::series_disk(&volume.id, "read")) {
+        numbers.push(text_entry(
+            "read",
+            format::format_rate(f64::from(read), locale),
+        ));
+    }
+    if let Some(write) = core.last_series_value(&catalog::series_disk(&volume.id, "write")) {
+        numbers.push(text_entry(
+            "write",
+            format::format_rate(f64::from(write), locale),
+        ));
+    }
+    (hero, subtitle, numbers)
+}
+
+/// One monitored disk of the `disks` list. A disk whose volume is missing or disconnected is
+/// unavailable, and keeps its id and label so that it comes back with its settings.
+fn disk_entry(core: &Core, setting: &DiskSetting, volumes: &[VolumeInfo]) -> Value {
+    let settings = core.current_settings();
+    let locale = core.current_locale();
+    let mut entry = json!({ "id": setting.id, "label": setting.label });
+    match volume_of(volumes, &setting.id).filter(|volume| volume.connected) {
+        None => {
+            entry["used_pct"] = json!(null);
+            entry["state"] = json!(State::Unavailable.code());
+            entry["reason"] = json!(Reason::DiskDisconnected.code());
+        }
+        Some(volume) => {
+            let indicator = format!("disk:{}", setting.slot);
+            match core.last_series_value(&catalog::series_disk(&volume.id, "used")) {
+                Some(used) => {
+                    entry["used_pct"] = json!(round1(f64::from(used)));
+                    entry["state"] = json!(state_of(settings, &indicator, used).code());
+                }
+                None => {
+                    entry["used_pct"] = json!(null);
+                    entry["state"] = json!(State::Unavailable.code());
+                    entry["reason"] = json!(Reason::DriverMissingField.code());
+                }
+            }
+            if let Some(free) = volume.free_bytes {
+                entry["free_text"] = json!(format::format_bytes(free, locale));
+            }
+            let read = core.last_series_value(&catalog::series_disk(&volume.id, "read"));
+            if let Some(read) = read {
+                entry["read_text"] = json!(format::format_rate(f64::from(read), locale));
+            }
+            let write = core.last_series_value(&catalog::series_disk(&volume.id, "write"));
+            if let Some(write) = write {
+                entry["write_text"] = json!(format::format_rate(f64::from(write), locale));
+            }
+        }
+    }
+    entry
+}
+
+/// The volume of a disk setting: the system volume for the empty id, otherwise the one with that id.
+fn volume_of<'v>(volumes: &'v [VolumeInfo], id: &str) -> Option<&'v VolumeInfo> {
+    if id.is_empty() {
+        volumes.iter().find(|volume| volume.system)
+    } else {
+        volumes.iter().find(|volume| volume.id == id)
+    }
+}
+
+/// The network panel: the download rate as the hero, the connection kind and the connected flag,
+/// the rates, the day totals and latency when enabled. It has no process list.
+fn network_panel(core: &Core) -> Value {
+    let settings = core.current_settings();
+    let locale = core.current_locale();
+    let sample = core.last_sample();
+    let (hero, subtitle, numbers) = match sample.and_then(|sample| sample.network.as_ref()) {
+        None => (
+            hero_unavailable(Unit::BytesPerS, Reason::NoSensor),
+            Vec::new(),
+            Vec::new(),
+        ),
+        Some(Err(reason)) => (
+            hero_unavailable(Unit::BytesPerS, *reason),
+            Vec::new(),
+            Vec::new(),
+        ),
+        Some(Ok(network)) => {
+            let down = core.last_series_value(SERIES_NET_RX).unwrap_or(0.0);
+            let up = core.last_series_value(SERIES_NET_TX).unwrap_or(0.0);
+            let hero = hero_value(
+                Unit::BytesPerS,
+                down,
+                format::format_rate(f64::from(down), locale),
+                state_of(settings, "net.down", down),
+            );
+            let subtitle = vec![
+                code_entry("connection", connection_code(network.connection)),
+                json!({ "key": "connected", "value": network.connected }),
+            ];
+            let mut numbers = vec![
+                text_entry("down", format::format_rate(f64::from(down), locale)),
+                text_entry("up", format::format_rate(f64::from(up), locale)),
+            ];
+            if let Some(today) = core.day_totals() {
+                numbers.push(text_entry(
+                    "today_down",
+                    format::format_bytes(today.rx_bytes, locale),
+                ));
+                numbers.push(text_entry(
+                    "today_up",
+                    format::format_bytes(today.tx_bytes, locale),
+                ));
+            }
+            if settings.latency.enabled {
+                numbers.push(text_entry("latency", latency_text(sample, locale)));
+            }
+            (hero, subtitle, numbers)
+        }
+    };
+    envelope(Module::Net, hero, subtitle, numbers, Vec::new())
+}
+
+/// The latency text: milliseconds, or the em dash while no reading exists.
+fn latency_text(sample: Option<&Sample>, locale: &Locale) -> String {
+    match sample.and_then(|sample| sample.latency.as_ref()) {
+        Some(Ok(latency)) if latency.ms.is_finite() => format::format_millis(latency.ms, locale),
+        _ => UNAVAILABLE_TEXT.to_owned(),
+    }
+}
+
+/// The code of a connection kind, which the shell maps to a word.
+fn connection_code(kind: ConnectionKind) -> &'static str {
+    match kind {
+        ConnectionKind::Unknown => "unknown",
+        ConnectionKind::Ethernet => "ethernet",
+        ConnectionKind::Wifi => "wifi",
+        ConnectionKind::Cellular => "cellular",
+        ConnectionKind::Other => "other",
+    }
+}
+
+/// The temperature panel: the hottest zone as the hero and one number per zone. It has no processes.
+fn temperature_panel(core: &Core) -> Value {
+    let settings = core.current_settings();
+    let locale = core.current_locale();
+    let (hero, numbers) = match core
+        .last_sample()
+        .and_then(|sample| sample.thermal.as_ref())
+    {
+        None => (
+            hero_unavailable(Unit::Celsius, Reason::NoSensor),
+            Vec::new(),
+        ),
+        Some(Err(reason)) => (hero_unavailable(Unit::Celsius, *reason), Vec::new()),
+        Some(Ok(thermal)) => {
+            let hottest = thermal.hottest_c;
+            let hero = if hottest.is_finite() {
+                hero_value(
+                    Unit::Celsius,
+                    hottest,
+                    format::format_celsius(hottest, locale),
+                    state_of(settings, "tmp", hottest),
+                )
+            } else {
+                hero_unavailable(Unit::Celsius, Reason::DriverMissingField)
+            };
+            let numbers = thermal
+                .zones
+                .iter()
+                .enumerate()
+                .filter(|(_, zone)| zone.is_finite())
+                .map(|(index, zone)| {
+                    text_entry(
+                        &format!("zone_{index}"),
+                        format::format_celsius(*zone, locale),
+                    )
+                })
+                .collect();
+            (hero, numbers)
+        }
+    };
+    envelope(Module::Tmp, hero, Vec::new(), numbers, Vec::new())
+}
+
+/// The battery panel: the charge as the hero (inverted thresholds), the charging code as the subtitle
+/// and the time remaining. It has no processes.
+fn battery_panel(core: &Core) -> Value {
+    let settings = core.current_settings();
+    let locale = core.current_locale();
+    let (hero, subtitle, numbers) = match core
+        .last_sample()
+        .and_then(|sample| sample.battery.as_ref())
+    {
+        None => (
+            hero_unavailable(Unit::Percent, Reason::NoSensor),
+            Vec::new(),
+            Vec::new(),
+        ),
+        Some(Err(reason)) => (
+            hero_unavailable(Unit::Percent, *reason),
+            Vec::new(),
+            Vec::new(),
+        ),
+        Some(Ok(battery)) => {
+            let charge = battery.percent;
+            let hero = if charge.is_finite() {
+                hero_value(
+                    Unit::Percent,
+                    charge,
+                    format::format_percent(charge, 0, locale),
+                    state_of(settings, "bat", charge),
+                )
+            } else {
+                hero_unavailable(Unit::Percent, Reason::DriverMissingField)
+            };
+            let state_code = if battery.charging {
+                "charging"
+            } else if battery.on_ac {
+                "on_ac"
+            } else {
+                "on_battery"
+            };
+            let subtitle = vec![code_entry("charging", state_code)];
+            let mut numbers = Vec::new();
+            if let Some(seconds) = battery.seconds_remaining {
+                let text = format::format_duration_s(u64::from(seconds));
+                numbers.push(text_entry("time_remaining", text));
+            }
+            (hero, subtitle, numbers)
+        }
+    };
+    envelope(Module::Bat, hero, subtitle, numbers, Vec::new())
 }

@@ -9,13 +9,10 @@ use serde_json::{json, Value};
 use std::fs;
 use vitalis_core::capabilities;
 use vitalis_core::catalog::Module;
-use vitalis_core::frame::{VT_FRAME_CAPABILITIES_CHANGED, VT_FRAME_WEATHER_DUE};
+use vitalis_core::frame::VT_FRAME_CAPABILITIES_CHANGED;
 use vitalis_core::settings::{self, Settings};
 use vitalis_core::{Core, CoreError};
-use vitalis_sensors::{FpsReading, LatencyReading, Reason, SourceSet};
-
-/// The Open-Meteo answer of a clear day (tests/fixtures/open-meteo/ok_clear.json: 24.6 degrees).
-const OK_CLEAR: &[u8] = include_bytes!("fixtures/open-meteo/ok_clear.json");
+use vitalis_sensors::{FpsReading, LatencyReading, SourceSet};
 
 /// Monotonic milliseconds of test second `second`.
 fn mono(second: u64) -> u64 {
@@ -93,9 +90,6 @@ fn hide_all(core: &mut Core) {
     }
     set_settings(core, json!({ "indicators": settings["indicators"] }));
 }
-
-const LISBOA: &str =
-    r#"{"name": "Lisboa", "country": "Portugal", "latitude": 38.7223, "longitude": -9.1393}"#;
 
 #[test]
 fn default_settings_tick_returns_one_reading_per_layout_slot() {
@@ -192,22 +186,13 @@ fn an_open_panel_adds_its_sources_and_closing_it_removes_them() {
 }
 
 #[test]
-fn disabled_latency_fps_and_weather_make_no_requests_and_raise_no_weather_flag() {
+fn disabled_latency_and_fps_make_no_requests() {
     let dir = TempDir::new("optional-off");
     let fake = SharedFake::new();
     let mut core = resident(&dir, &fake);
     for second in 0..3 {
-        let (flags, _) = tick(&mut core, second);
-        assert_eq!(flags & VT_FRAME_WEATHER_DUE, 0, "weather is off by default");
+        tick(&mut core, second);
     }
-
-    // Weather enabled without a place is still off: no place, no request.
-    set_settings(
-        &mut core,
-        json!({"weather": {"enabled": true, "place": null}}),
-    );
-    let (flags, _) = tick(&mut core, 3);
-    assert_eq!(flags & VT_FRAME_WEATHER_DUE, 0);
 
     for wanted in fake.requests() {
         assert!(!wanted.contains(SourceSet::LATENCY), "{wanted:?}");
@@ -243,88 +228,6 @@ fn enabled_latency_and_fps_are_requested_and_their_settings_reach_the_sampler() 
     });
     assert_eq!(target.as_deref(), Some("gateway"));
     assert!(fps_enabled);
-}
-
-#[test]
-fn weather_is_due_on_the_first_tick_then_only_after_the_answer_and_its_interval() {
-    let dir = TempDir::new("weather-due");
-    let fake = SharedFake::new();
-    let mut core = resident(&dir, &fake);
-    set_settings(
-        &mut core,
-        json!({"weather": {"enabled": true, "place": serde_json::from_str::<Value>(LISBOA).expect("place")}}),
-    );
-    set_visible(&mut core, "weather", true);
-    assert!(core
-        .weather_request_url()
-        .expect("a place is set")
-        .contains("latitude=38.7223&longitude=-9.1393"));
-
-    let (first, _) = tick(&mut core, 0);
-    assert_ne!(
-        first & VT_FRAME_WEATHER_DUE,
-        0,
-        "the first tick asks for the forecast"
-    );
-    let slot = slot_of(&core, "weather").expect("the weather slot is shown");
-    assert_eq!(
-        core.readings()[slot].reason,
-        Reason::Offline.code(),
-        "no answer yet"
-    );
-
-    let (second, _) = tick(&mut core, 1);
-    assert_eq!(
-        second & VT_FRAME_WEATHER_DUE,
-        0,
-        "the request is still in flight"
-    );
-
-    core.weather_response(200, OK_CLEAR, wall(2));
-    tick(&mut core, 3);
-    let reading = core.readings()[slot];
-    assert!(
-        (reading.value - 24.6).abs() < 0.01,
-        "the answer is shown: {}",
-        reading.value
-    );
-
-    let (early, _) = tick(&mut core, 2 + 1_799);
-    assert_eq!(early & VT_FRAME_WEATHER_DUE, 0, "not due before 30 minutes");
-    let (due, _) = tick(&mut core, 2 + 1_800);
-    assert_ne!(
-        due & VT_FRAME_WEATHER_DUE,
-        0,
-        "due 30 minutes after the answer"
-    );
-}
-
-#[test]
-fn a_failed_weather_answer_waits_five_minutes_before_asking_again() {
-    let dir = TempDir::new("weather-backoff");
-    let fake = SharedFake::new();
-    let mut core = resident(&dir, &fake);
-    set_settings(
-        &mut core,
-        json!({"weather": {"enabled": true, "place": serde_json::from_str::<Value>(LISBOA).expect("place")}}),
-    );
-
-    let (first, _) = tick(&mut core, 0);
-    assert_ne!(first & VT_FRAME_WEATHER_DUE, 0);
-    core.weather_response(500, b"", wall(1));
-
-    let (early, _) = tick(&mut core, 1 + 299);
-    assert_eq!(
-        early & VT_FRAME_WEATHER_DUE,
-        0,
-        "backoff: not yet five minutes"
-    );
-    let (due, _) = tick(&mut core, 1 + 300);
-    assert_ne!(
-        due & VT_FRAME_WEATHER_DUE,
-        0,
-        "five minutes after the failure"
-    );
 }
 
 #[test]

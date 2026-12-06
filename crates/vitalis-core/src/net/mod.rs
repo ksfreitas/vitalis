@@ -1,5 +1,3 @@
-//! Optional network features: update check, weather and geocoding.
+//! Optional network features: the update check.
 
-pub mod geocode;
 pub mod update;
-pub mod weather;

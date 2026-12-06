@@ -8,8 +8,8 @@
 
 use crate::catalog::{
     self, gpu_label, series_disk, series_gpu, IndicatorDef, Module, State, Unit, SERIES_BAT_CHARGE,
-    SERIES_CPU_SYSTEM, SERIES_CPU_USER, SERIES_MEM_CACHED, SERIES_MEM_COMMIT, SERIES_MEM_USED,
-    SERIES_NET_RX, SERIES_NET_TX, SERIES_TMP_MAX, SERIES_WEATHER_TEMP,
+    SERIES_CPU_SYSTEM, SERIES_CPU_USER, SERIES_GPU_FPS, SERIES_MEM_CACHED, SERIES_MEM_COMMIT,
+    SERIES_MEM_USED, SERIES_NET_LATENCY, SERIES_NET_RX, SERIES_NET_TX, SERIES_TMP_MAX,
 };
 use crate::format::{copy_to_fixed, long_text, net_tray, tray_text, Locale};
 use crate::settings::{DiskSetting, GpuTrayMode, Settings};
@@ -21,8 +21,8 @@ use vitalis_sensors::{
     Sampled, VolumeInfo,
 };
 
-/// `VtFrame.flags`: the weather request is due, so the shell calls `vt_weather_request`.
-pub const VT_FRAME_WEATHER_DUE: u32 = 1;
+// `VtFrame.flags` bit 1 (value 1) is reserved. Do not reuse it without a new contract version.
+
 /// `VtFrame.flags`: `capabilities.json` was rewritten.
 pub const VT_FRAME_CAPABILITIES_CHANGED: u32 = 2;
 /// `VtFrame.flags`: the state file has changes that are not written yet.
@@ -109,16 +109,6 @@ pub struct LayoutSlot {
     pub disk_slot: Option<u8>,
 }
 
-/// The weather reading of one tick. `temperature_c` is `None` when the fetch failed or is still
-/// pending; `reason` then says why (`Offline` when no reason is given).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct WeatherReading {
-    /// Outside temperature in degrees Celsius, when known.
-    pub temperature_c: Option<f32>,
-    /// Why the temperature is unknown.
-    pub reason: Option<Reason>,
-}
-
 /// Everything [`FrameEngine::compute`] needs for one tick.
 #[derive(Clone, Copy, Debug)]
 pub struct FrameInput<'a> {
@@ -134,10 +124,8 @@ pub struct FrameInput<'a> {
     pub mono_ms: u64,
     /// Decimal and group separators of the numbers.
     pub locale: &'a Locale,
-    /// Extra `VT_FRAME_*` flags set by the core (weather due, capabilities changed, state dirty).
+    /// Extra `VT_FRAME_*` flags set by the core (capabilities changed, state dirty).
     pub flags: u32,
-    /// The weather reading, or `None` when the weather source was not sampled this tick.
-    pub weather: Option<WeatherReading>,
 }
 
 /// Number of samples in each slot's column history.
@@ -208,11 +196,7 @@ impl Layout {
             let Some(def) = catalog::indicator(&setting.id) else {
                 continue;
             };
-            let available = match def.module {
-                Module::Weather => settings.weather.enabled && settings.weather.place.is_some(),
-                module => module_available(probe, module),
-            };
-            if !available {
+            if !module_available(probe, def.module) {
                 continue;
             }
             let style = if os_is_windows {
@@ -396,8 +380,71 @@ impl Default for FrameEngine {
     }
 }
 
+/// The modules whose history a tick keeps (FR-022d), with the optional readings that are enabled.
+///
+/// A panel-only source can be sampled while its indicator is hidden, and then the frame publishes
+/// series values that no shown indicator needs. A series is recorded only when some indicator of its
+/// module is visible or has `keep_history_hidden`. `gpu.fps` and `net.latency` also need their
+/// optional reading to be enabled (FR-029).
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct KeptHistory {
+    /// One bit per module, at position `module as u8`: set when an indicator of it is kept.
+    modules: u8,
+    fps: bool,
+    latency: bool,
+}
+
+impl KeptHistory {
+    /// The kept modules and optional readings of `settings`.
+    pub(crate) fn of(settings: &Settings) -> Self {
+        let mut kept = KeptHistory {
+            modules: 0,
+            fps: settings.fps.enabled,
+            latency: settings.latency.enabled,
+        };
+        for item in &settings.indicators {
+            if !(item.visible || item.keep_history_hidden) {
+                continue;
+            }
+            if let Some(def) = catalog::indicator(&item.id) {
+                kept.modules |= 1_u8 << (def.module as u8);
+            }
+        }
+        kept
+    }
+
+    /// True when the history of series `key`, such as `tmp.max`, is recorded on this tick. A key
+    /// whose module is unknown is not recorded.
+    pub(crate) fn keeps(&self, key: &str) -> bool {
+        let Some(module) = series_module(key) else {
+            return false;
+        };
+        let module_kept = (self.modules & (1_u8 << (module as u8))) != 0;
+        match key {
+            SERIES_GPU_FPS => self.fps && module_kept,
+            SERIES_NET_LATENCY => self.latency && module_kept,
+            _ => module_kept,
+        }
+    }
+}
+
+/// The module of a history series key: the part before the first dot, so `tmp` for `tmp.max`.
+/// `None` when that part is no module.
+fn series_module(key: &str) -> Option<Module> {
+    match key.split('.').next()? {
+        "cpu" => Some(Module::Cpu),
+        "gpu" => Some(Module::Gpu),
+        "mem" => Some(Module::Mem),
+        "disk" => Some(Module::Disk),
+        "net" => Some(Module::Net),
+        "tmp" => Some(Module::Tmp),
+        "bat" => Some(Module::Bat),
+        _ => None,
+    }
+}
+
 /// Memory key of the last CPU usage percentage. It is not a series.
-const KEY_CPU_USAGE: &str = "cpu.usage";
+pub(crate) const KEY_CPU_USAGE: &str = "cpu.usage";
 
 /// What one tick's samples give each source. `None` means the source was not sampled this tick, so
 /// its slots keep their previous readings.
@@ -412,7 +459,6 @@ struct Stage<'s> {
     gpu: Option<Sampled<&'s [GpuInfo]>>,
     thermal: Option<Sampled<f32>>,
     battery: Option<Sampled<f32>>,
-    weather: Option<Sampled<f32>>,
 }
 
 /// What a slot shows in one frame: its unit, thresholds and the value or the reason it is missing.
@@ -425,7 +471,7 @@ struct Shown {
 
 impl FrameEngine {
     /// The last valid value published under `key`.
-    fn last_value(&self, key: &str) -> Option<f32> {
+    pub(crate) fn last_value(&self, key: &str) -> Option<f32> {
         self.last_values
             .iter()
             .find(|(name, _)| name == key)
@@ -501,15 +547,6 @@ impl FrameEngine {
         if let Some(Ok(percent)) = battery {
             self.publish_series(SERIES_BAT_CHARGE, percent);
         }
-        let weather = input
-            .weather
-            .map(|weather| match (weather.temperature_c, weather.reason) {
-                (Some(celsius), _) => Ok(celsius),
-                (None, reason) => Err(reason.unwrap_or(Reason::Offline)),
-            });
-        if let Some(Ok(celsius)) = weather {
-            self.publish_series(SERIES_WEATHER_TEMP, celsius);
-        }
         Stage {
             cpu,
             memory,
@@ -518,7 +555,6 @@ impl FrameEngine {
             gpu,
             thermal,
             battery,
-            weather,
         }
     }
 
@@ -710,16 +746,10 @@ impl FrameEngine {
                     ..previous
                 },
                 None => {
-                    // Weather stays "offline" until its first answer arrives.
-                    let reason = if def.module == Module::Weather {
-                        Reason::Offline
-                    } else {
-                        Reason::NoSensor
-                    };
                     let shown = Shown {
                         unit: def.value_unit,
                         thresholds,
-                        outcome: Err(reason),
+                        outcome: Err(Reason::NoSensor),
                     };
                     self.publish(index, shown, input.locale, false)
                 }
@@ -786,8 +816,7 @@ fn disk_slot_of(id: &str) -> Option<u8> {
     id.strip_prefix("disk:")?.parse().ok()
 }
 
-/// Whether the probe says `module` can be sampled. Weather has no probe entry; the caller decides
-/// for it, so this returns `false` for it.
+/// Whether the probe says `module` can be sampled.
 fn module_available(probe: &ProbeResult, module: Module) -> bool {
     let status = match module {
         Module::Cpu => &probe.cpu,
@@ -797,7 +826,6 @@ fn module_available(probe: &ProbeResult, module: Module) -> bool {
         Module::Net => &probe.network,
         Module::Tmp => &probe.thermal,
         Module::Bat => &probe.battery,
-        Module::Weather => return false,
     };
     status.is_ok()
 }
@@ -986,13 +1014,16 @@ fn slot_source(
             .map(|net| net.map(|(rx, tx)| if slot.indicator == "net.up" { tx } else { rx })),
         Module::Tmp => stage.thermal,
         Module::Bat => stage.battery,
-        Module::Weather => stage.weather,
     }
 }
 
 /// Thresholds of an indicator from the user's settings, with the catalog's direction and the
 /// catalog defaults when the settings have no entry for it.
-fn thresholds_of(settings: &Settings, indicator: &str, def: &IndicatorDef) -> Thresholds {
+pub(crate) fn thresholds_of(
+    settings: &Settings,
+    indicator: &str,
+    def: &IndicatorDef,
+) -> Thresholds {
     match settings.indicators.iter().find(|item| item.id == indicator) {
         Some(item) => Thresholds {
             warn: item.warn,
@@ -1053,7 +1084,7 @@ fn differs(previous: &VtReading, current: &VtReading) -> bool {
 mod tests {
     use super::*;
     use crate::catalog::{Module, State};
-    use crate::settings::{DiskSetting, GpuTrayMode, IndicatorSetting, WeatherPlace};
+    use crate::settings::{DiskSetting, GpuTrayMode, IndicatorSetting};
     use vitalis_sensors::fake::FakeSampler;
     use vitalis_sensors::{
         BatteryReading, ConnectionKind, CpuReading, DiskReading, GpuInfo, GpuKind, GpuReading,
@@ -1249,27 +1280,6 @@ mod tests {
     }
 
     #[test]
-    fn weather_slot_only_when_enabled_with_a_place() {
-        let mut settings = Settings::default();
-        for item in settings.indicators.iter_mut() {
-            if item.id == "weather" {
-                item.visible = true;
-            }
-        }
-        let probe = ProbeResult::default();
-        let layout = Layout::build(&settings, &probe, true, 1);
-        assert!(!layout.slots.iter().any(|s| s.indicator == "weather"));
-
-        settings.weather.enabled = true;
-        settings.weather.place = Some(WeatherPlace {
-            name: "Lisboa".to_owned(),
-            ..WeatherPlace::default()
-        });
-        let layout = Layout::build(&settings, &probe, true, 1);
-        assert_eq!(labels(&layout).last().map(String::as_str), Some("EXT"));
-    }
-
-    #[test]
     fn layout_json_has_the_contract_shape() {
         let layout = Layout {
             revision: 7,
@@ -1337,7 +1347,6 @@ mod tests {
             mono_ms,
             locale: &locale,
             flags: 0,
-            weather: None,
         };
         engine.compute(&input);
         engine.readings().to_vec()
@@ -1459,7 +1468,6 @@ mod tests {
 
     #[test]
     fn frame_flag_constants_match_the_header() {
-        assert_eq!(VT_FRAME_WEATHER_DUE, 1);
         assert_eq!(VT_FRAME_CAPABILITIES_CHANGED, 2);
         assert_eq!(VT_FRAME_STATE_DIRTY, 4);
     }
@@ -1847,12 +1855,11 @@ mod tests {
             probe: &probe,
             mono_ms: 0,
             locale: &locale,
-            flags: VT_FRAME_WEATHER_DUE | VT_FRAME_STATE_DIRTY,
-            weather: None,
+            flags: VT_FRAME_STATE_DIRTY,
         };
         let mut engine = FrameEngine::new();
         let frame = engine.compute(&input);
-        assert_eq!(frame.flags, VT_FRAME_WEATHER_DUE | VT_FRAME_STATE_DIRTY);
+        assert_eq!(frame.flags, VT_FRAME_STATE_DIRTY);
         assert_eq!(frame.count, 1);
         assert_eq!(frame.layout_revision, 1);
     }
@@ -1967,47 +1974,6 @@ mod tests {
     }
 
     #[test]
-    fn weather_reading_maps_temperature_and_reasons() {
-        let settings = Settings::default();
-        let probe = ProbeResult::default();
-        let locale = Locale::default();
-        let layout = layout_of(vec![slot("weather", Module::Weather, "EXT")]);
-        let sample = Sample::default();
-        let mut engine = FrameEngine::new();
-        let mut tick = |weather: Option<WeatherReading>| {
-            let input = FrameInput {
-                settings: &settings,
-                layout: &layout,
-                sample: &sample,
-                probe: &probe,
-                mono_ms: 0,
-                locale: &locale,
-                flags: 0,
-                weather,
-            };
-            engine.compute(&input);
-            engine.readings().to_vec()
-        };
-
-        let online = tick(Some(WeatherReading {
-            temperature_c: Some(23.1),
-            reason: None,
-        }));
-        assert_eq!(online[0].state, State::NoThresholds.code());
-        assert_eq!(online[0].unit, Unit::Celsius.code());
-        assert_eq!(text(&online[0].tray_text), "23");
-        assert_eq!(text(&online[0].long_text), "23°");
-
-        let offline = tick(Some(WeatherReading {
-            temperature_c: None,
-            reason: Some(Reason::Offline),
-        }));
-        assert_eq!(offline[0].state, State::Unavailable.code());
-        assert_eq!(offline[0].reason, Reason::Offline.code());
-        assert!(offline[0].value.is_nan());
-    }
-
-    #[test]
     fn frame_readings_pointer_points_at_the_readings() {
         let layout = layout_of(vec![
             slot("cpu", Module::Cpu, "CPU"),
@@ -2025,7 +1991,6 @@ mod tests {
             mono_ms: 0,
             locale: &locale,
             flags: 0,
-            weather: None,
         };
         let mut engine = FrameEngine::new();
         let frame = engine.compute(&input);

@@ -86,12 +86,6 @@ impl Planner {
         self.disk_space_due = true;
     }
 
-    /// True when the weather reading is enabled and a place is chosen. Without both, no weather
-    /// request is made.
-    pub fn weather_enabled(settings: &Settings) -> bool {
-        settings.weather.enabled && settings.weather.place.is_some()
-    }
-
     /// True when disk space may be requested now: it is due by a panel or volume change, it was never
     /// requested, or the interval has passed. A clock that went back counts as due.
     fn disk_space_is_due(&self, now_mono_ms: u64) -> bool {
@@ -114,7 +108,7 @@ pub fn sources_for_indicator(id: &str, detail: bool) -> SourceSet {
     let Some(module) = module_of(id) else {
         return SourceSet::empty();
     };
-    let value = value_sources(module);
+    let value = value_sources(id, module);
     if detail {
         value.union(panel_sources(module))
     } else {
@@ -122,27 +116,36 @@ pub fn sources_for_indicator(id: &str, detail: bool) -> SourceSet {
     }
 }
 
-/// The sources that the indicators of `module` need for their value.
-fn value_sources(module: Module) -> SourceSet {
+/// The sources that indicator `id` of `module` needs for its value. Each GPU indicator has its own
+/// flag: `gpu` the usage walk, `vram` the video memory and `gtp` the temperature.
+fn value_sources(id: &str, module: Module) -> SourceSet {
     match module {
         Module::Cpu => SourceSet::CPU,
-        Module::Gpu => SourceSet::GPU,
+        Module::Gpu => match id {
+            "vram" => SourceSet::GPU_VRAM,
+            "gtp" => SourceSet::GPU_TEMP,
+            _ => SourceSet::GPU,
+        },
         Module::Mem => SourceSet::MEMORY,
         Module::Disk => SourceSet::DISK_SPACE.union(SourceSet::DISK_IO),
         Module::Net => SourceSet::NETWORK,
         Module::Tmp => SourceSet::THERMAL,
         Module::Bat => SourceSet::BATTERY,
-        Module::Weather => SourceSet::empty(),
     }
 }
 
 /// The sources that the open panel of `module` adds. Each panel lists the value source it shows,
-/// except memory, which the commit charge needs even when the memory indicator is hidden.
+/// except memory, which the commit charge needs even when the memory indicator is hidden. The CPU
+/// panel also lists the thermal source for its temperature subtitle (FR-002), even when Tmp is hidden.
 fn panel_sources(module: Module) -> SourceSet {
     match module {
-        Module::Cpu => SourceSet::CPU_DETAIL.union(SourceSet::PROCESSES),
-        Module::Gpu => SourceSet::GPU_DETAIL
-            .union(SourceSet::GPU)
+        Module::Cpu => SourceSet::CPU_DETAIL
+            .union(SourceSet::PROCESSES)
+            .union(SourceSet::THERMAL),
+        Module::Gpu => SourceSet::GPU
+            .union(SourceSet::GPU_VRAM)
+            .union(SourceSet::GPU_TEMP)
+            .union(SourceSet::GPU_DETAIL)
             .union(SourceSet::PROCESSES),
         Module::Mem => SourceSet::MEMORY.union(SourceSet::PROCESSES),
         Module::Disk => SourceSet::DISK_SPACE
@@ -151,7 +154,6 @@ fn panel_sources(module: Module) -> SourceSet {
         Module::Net => SourceSet::NETWORK,
         Module::Tmp => SourceSet::THERMAL,
         Module::Bat => SourceSet::BATTERY,
-        Module::Weather => SourceSet::empty(),
     }
 }
 
@@ -165,7 +167,6 @@ fn module_of(id: &str) -> Option<Module> {
         "net.down" | "net.up" => Some(Module::Net),
         "tmp" => Some(Module::Tmp),
         "bat" => Some(Module::Bat),
-        "weather" => Some(Module::Weather),
         _ if is_disk_id(id) => Some(Module::Disk),
         _ => None,
     }

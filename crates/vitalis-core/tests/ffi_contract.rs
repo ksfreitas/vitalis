@@ -20,9 +20,6 @@ use vitalis_core::history::query;
 use vitalis_sensors::fake::FakeSampler;
 use vitalis_sensors::{CpuReading, MemoryReading, Sampler};
 
-/// The open-meteo answer that the weather tests pass back to the core.
-const OK_CLEAR: &[u8] = include_bytes!("fixtures/open-meteo/ok_clear.json");
-
 /// The tests of this file share the process-wide handle registry. Running them one at a time keeps a
 /// stale pointer from meeting a handle that another test created at the same address.
 static SERIAL: Mutex<()> = Mutex::new(());
@@ -340,10 +337,6 @@ fn invalid_arguments_are_reported_as_invalid_argument() {
         unsafe { ffi::vt_take_first_run_hint(core, ptr::null_mut()) },
         VT_ERR_INVALID_ARGUMENT
     );
-    assert_eq!(
-        unsafe { ffi::vt_weather_response(core, 200, ptr::null(), 4) },
-        VT_ERR_INVALID_ARGUMENT
-    );
     unsafe { ffi::vt_destroy(core) };
 }
 
@@ -588,86 +581,16 @@ fn first_run_hint_is_shown_once_per_install() {
 }
 
 #[test]
-fn weather_request_is_the_open_meteo_url_of_the_chosen_place() {
+fn update_request_is_empty_while_the_repository_is_not_configured() {
     let _serial = serial();
-    let dir = DataDir::new("weather");
+    let dir = DataDir::new("update-request");
     let core = resident(&dir);
 
-    let (status, url) = read_buffer(|out| unsafe { ffi::vt_weather_request(core, out) });
-    assert_eq!(status, VT_OK, "without a place there is no request");
-    assert!(url.is_empty());
-
-    let patch = json!({
-        "weather": {
-            "enabled": true,
-            "place": {
-                "name": "Lisboa",
-                "country": "PT",
-                "latitude": 38.7223,
-                "longitude": -9.1393,
-            },
-        },
-    })
-    .to_string();
-    assert_eq!(settings_update(core, &patch).0, VT_OK);
-
-    let (status, url) = read_buffer(|out| unsafe { ffi::vt_weather_request(core, out) });
-    assert_eq!(status, VT_OK);
-    assert_eq!(
-        String::from_utf8(url).expect("the URL is UTF-8"),
-        "https://api.open-meteo.com/v1/forecast?latitude=38.7223&longitude=-9.1393&current=temperature_2m,weather_code,relative_humidity_2m,wind_speed_10m&timezone=auto"
-    );
-
-    let status = unsafe { ffi::vt_weather_response(core, 200, OK_CLEAR.as_ptr(), OK_CLEAR.len()) };
-    assert_eq!(status, VT_OK, "the forecast answer is accepted");
-    unsafe { ffi::vt_destroy(core) };
-}
-
-#[test]
-fn geocode_request_encodes_the_name_and_follows_the_separator_language() {
-    let _serial = serial();
-    let dir = DataDir::new("geocode");
-    let core = resident(&dir);
-    let request = |name: &str| {
-        let text = CString::new(name).expect("no NUL byte");
-        read_buffer(|out| unsafe { ffi::vt_geocode_request(core, text.as_ptr(), out) })
-    };
-
-    let (status, url) = request("São Paulo");
-    assert_eq!(status, VT_OK);
-    assert_eq!(
-        String::from_utf8(url).expect("the URL is UTF-8"),
-        "https://geocoding-api.open-meteo.com/v1/search?name=S%C3%A3o%20Paulo&count=5&language=pt&format=json"
-    );
-
-    assert_eq!(set_locale(core, c".".as_ptr(), c",".as_ptr()), VT_OK);
-    let (_, url) = request("Lisboa");
-    assert!(String::from_utf8(url)
-        .expect("UTF-8")
-        .ends_with("&language=en&format=json"));
-
-    assert_eq!(
-        request("   ").0,
-        VT_ERR_INVALID_ARGUMENT,
-        "an empty name is refused"
-    );
-
-    let body = br#"{"generationtime_ms": 0.4}"#;
-    let (status, places) = read_buffer(|out| unsafe {
-        ffi::vt_geocode_response(core, 200, body.as_ptr(), body.len(), out)
-    });
-    assert_eq!(status, VT_OK);
+    let (status, url) = read_buffer(|out| unsafe { ffi::vt_update_request(core, out) });
+    assert_eq!(status, VT_OK, "an unconfigured check is not an error");
     assert!(
-        json_of(&places).as_array().is_some_and(Vec::is_empty),
-        "an answer without results gives an empty list"
-    );
-
-    let (status, _) = read_buffer(|out| unsafe {
-        ffi::vt_geocode_response(core, 500, body.as_ptr(), body.len(), out)
-    });
-    assert_eq!(
-        status, VT_ERR_INVALID_ARGUMENT,
-        "a failed search is refused"
+        url.is_empty(),
+        "no request URL while the repository is empty"
     );
     unsafe { ffi::vt_destroy(core) };
 }
@@ -729,10 +652,6 @@ fn settings_role_serves_settings_and_capabilities_but_not_ticks() {
         history_query(core, "cpu.user", 3_600, 6).0,
         VT_ERR_UNSUPPORTED
     );
-    let text = CString::new("Lisboa").expect("no NUL byte");
-    let (status, _) =
-        read_buffer(|out| unsafe { ffi::vt_geocode_request(core, text.as_ptr(), out) });
-    assert_eq!(status, VT_OK, "geocoding works on the settings role");
     assert_eq!(unsafe { ffi::vt_settings_reload(core) }, VT_OK);
     unsafe { ffi::vt_destroy(core) };
 }

@@ -11,10 +11,8 @@
 //! success, as a Rust-owned boxed slice that `vt_buffer_free` releases exactly once. A failed call
 //! therefore leaves an empty buffer behind.
 //!
-//! Two calls take no time argument in the header: `vt_weather_response` and `vt_history_query`. They
-//! use the wall-clock time of the last successful `vt_tick`. `vt_geocode_request` takes no language
-//! argument either: the decimal separator selects it, `.` for English and anything else for
-//! Portuguese, the fallback of architecture Decision 9.
+//! One call takes no time argument in the header: `vt_history_query`. It uses the wall-clock time of
+//! the last successful `vt_tick`.
 
 use std::collections::BTreeSet;
 use std::ffi::c_char;
@@ -60,8 +58,6 @@ pub struct VtCore {
     core: Core,
     /// Wall time of the last successful `vt_tick`, used by the calls that take no time.
     last_wall_ms: i64,
-    /// Language of the place search, chosen from the decimal separator.
-    language: &'static str,
 }
 
 /// `VtBuffer` of the header: a byte range. Once the core writes it, the caller owns it until
@@ -248,8 +244,8 @@ enum OsWire {
     Macos,
 }
 
-/// Parses the options of `vt_create`, with the language of the place search.
-fn parse_options(text: &str) -> Result<(CoreOptions, &'static str), VtStatus> {
+/// Parses the options of `vt_create`.
+fn parse_options(text: &str) -> Result<CoreOptions, VtStatus> {
     if text.len() > MAX_OPTIONS_BYTES {
         return Err(VT_ERR_INVALID_ARGUMENT);
     }
@@ -257,7 +253,6 @@ fn parse_options(text: &str) -> Result<(CoreOptions, &'static str), VtStatus> {
     if wire.data_dir.is_empty() || wire.decimal_sep.is_empty() || wire.group_sep.is_empty() {
         return Err(VT_ERR_INVALID_ARGUMENT);
     }
-    let language = language_for(&wire.decimal_sep);
     let role = match wire.role {
         RoleWire::Resident => Role::Resident,
         RoleWire::Settings => Role::Settings,
@@ -266,24 +261,13 @@ fn parse_options(text: &str) -> Result<(CoreOptions, &'static str), VtStatus> {
         OsWire::Windows => Os::Windows,
         OsWire::Macos => Os::Macos,
     };
-    let options = CoreOptions {
+    Ok(CoreOptions {
         data_dir: PathBuf::from(wire.data_dir),
         role,
         decimal_sep: wire.decimal_sep,
         group_sep: wire.group_sep,
         os,
-    };
-    Ok((options, language))
-}
-
-/// The language of the place search. The header has no language argument, so the decimal separator
-/// decides: `.` is English (en-US), and any other separator falls back to Portuguese (pt-BR).
-fn language_for(decimal_sep: &str) -> &'static str {
-    if decimal_sep.starts_with('.') {
-        "en"
-    } else {
-        "pt"
-    }
+    })
 }
 
 /// The sampler of the resident role on this platform. The settings role takes none.
@@ -310,13 +294,12 @@ fn create_handle(
     options_json: &str,
     make_sampler: impl FnOnce(Role) -> Result<Option<Box<dyn Sampler>>, VtStatus>,
 ) -> Result<*mut VtCore, VtStatus> {
-    let (options, language) = parse_options(options_json)?;
+    let options = parse_options(options_json)?;
     let sampler = make_sampler(options.role)?;
     let core = Core::new(options, sampler).map_err(|error| status_of(&error))?;
     let handle = Box::into_raw(Box::new(VtCore {
         core,
         last_wall_ms: 0,
-        language,
     }));
     live_handles().insert(handle as usize);
     Ok(handle)
@@ -463,7 +446,6 @@ pub unsafe extern "C" fn vt_set_locale(
         let decimal = read_separator(decimal_sep)?;
         let group = read_separator(group_sep)?;
         handle.core.set_locale(decimal, group);
-        handle.language = language_for(decimal);
         Ok(())
     })
 }
@@ -584,91 +566,21 @@ pub unsafe extern "C" fn vt_settings_reload(core: *mut VtCore) -> VtStatus {
     })
 }
 
-/// Writes the weather request URL to `out_url`. With no place chosen, or with weather off, the
-/// buffer is empty and the status is `VT_OK`: no request is needed. Call it after a frame with
-/// `VT_FRAME_WEATHER_DUE`. Free it with `vt_buffer_free`.
+/// Writes the release check URL to `out_url`. While the build has no repository the buffer is empty
+/// and the status is `VT_OK`: the shell makes no request and shows "not configured". Free it with
+/// `vt_buffer_free`.
 ///
 /// # Safety
 /// `core` must be a live handle and `out_url` a writable buffer.
 #[no_mangle]
-pub unsafe extern "C" fn vt_weather_request(core: *mut VtCore, out_url: *mut VtBuffer) -> VtStatus {
+pub unsafe extern "C" fn vt_update_request(core: *mut VtCore, out_url: *mut VtBuffer) -> VtStatus {
     guarded(|| {
         write_buffer(core, out_url, |handle| {
             Ok(handle
                 .core
-                .weather_request_url()
+                .update_request_url()
                 .unwrap_or_default()
                 .into_bytes())
-        })
-    })
-}
-
-/// Passes the HTTP answer of the weather request back to the core.
-///
-/// # Safety
-/// `core` must be a live handle; `body` must be NULL only when `len` is 0, else `len` readable bytes.
-#[no_mangle]
-pub unsafe extern "C" fn vt_weather_response(
-    core: *mut VtCore,
-    http_status: u16,
-    body: *const u8,
-    len: usize,
-) -> VtStatus {
-    guarded(|| {
-        let handle = resolve(core)?;
-        let body = read_body(body, len)?;
-        handle
-            .core
-            .weather_response(http_status, body, handle.last_wall_ms);
-        Ok(())
-    })
-}
-
-/// Writes the place search URL for `query` to `out_url`. An empty or too long name is an invalid
-/// argument. Free it with `vt_buffer_free`.
-///
-/// # Safety
-/// `core` must be a live handle; `query` a NUL-terminated string; `out_url` a writable buffer.
-#[no_mangle]
-pub unsafe extern "C" fn vt_geocode_request(
-    core: *mut VtCore,
-    query: *const c_char,
-    out_url: *mut VtBuffer,
-) -> VtStatus {
-    guarded(|| {
-        write_buffer(core, out_url, |handle| {
-            let name = read_text(query, MAX_TEXT_BYTES)?;
-            handle
-                .core
-                .geocode_request_url(name, handle.language)
-                .map(String::into_bytes)
-                .map_err(|error| status_of(&error))
-        })
-    })
-}
-
-/// Passes the HTTP answer of the place search back and writes the places as JSON to
-/// `out_places_json`. A status other than 200 is an invalid argument. Free it with `vt_buffer_free`.
-///
-/// # Safety
-/// `core` must be a live handle; `body` must be NULL only when `len` is 0; `out_places_json` must be
-/// a writable buffer.
-#[no_mangle]
-pub unsafe extern "C" fn vt_geocode_response(
-    core: *mut VtCore,
-    http_status: u16,
-    body: *const u8,
-    len: usize,
-    out_places_json: *mut VtBuffer,
-) -> VtStatus {
-    guarded(|| {
-        write_buffer(core, out_places_json, |handle| {
-            let body = read_body(body, len)?;
-            handle
-                .core
-                .geocode_response(http_status, body)
-                .map(String::into_bytes)
-                .map_err(|error| status_of(&error))
         })
     })
 }

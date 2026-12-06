@@ -70,8 +70,6 @@ pub struct Settings {
     pub disks: Vec<DiskSetting>,
     /// Optional latency reading.
     pub latency: LatencySettings,
-    /// Optional outside-temperature reading.
-    pub weather: WeatherSettings,
     /// Optional frame-rate reading.
     pub fps: FpsSettings,
     /// Members this version does not know, kept for the next writer.
@@ -141,36 +139,6 @@ pub struct LatencySettings {
     pub enabled: bool,
     /// `gateway`, a host name or an IP address.
     pub target: String,
-    /// Members this version does not know, kept for the next writer.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// The outside-temperature reading (`weather`).
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct WeatherSettings {
-    /// Fetch the weather. Disabled means no network use.
-    pub enabled: bool,
-    /// The chosen place, or `None` when no place is set.
-    pub place: Option<WeatherPlace>,
-    /// Members this version does not know, kept for the next writer.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// A place chosen for the weather reading.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct WeatherPlace {
-    /// Display name of the place.
-    pub name: String,
-    /// Country of the place.
-    pub country: String,
-    /// Latitude in degrees, -90 to 90.
-    pub latitude: f64,
-    /// Longitude in degrees, -180 to 180.
-    pub longitude: f64,
     /// Members this version does not know, kept for the next writer.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -252,7 +220,6 @@ impl Default for Settings {
             indicators: default_indicators(),
             disks: vec![DiskSetting::default()],
             latency: LatencySettings::default(),
-            weather: WeatherSettings::default(),
             fps: FpsSettings::default(),
             extra: Map::new(),
         }
@@ -304,15 +271,13 @@ impl Default for LatencySettings {
 /// matching disk are dropped; styles outside the allowed set take the default; thresholds are
 /// clamped (0 to 100, or 0 to 120 for temperatures), a missing one takes the default, and a pair in
 /// the wrong order is swapped; latency targets that are empty or contain disallowed characters
-/// become `gateway`; weather coordinates are clamped, and a place with a non-finite coordinate is
-/// removed.
+/// become `gateway`.
 pub fn clamp(settings: &mut Settings) {
     settings.schema = SCHEMA_VERSION;
     settings.update_interval_s = settings.update_interval_s.clamp(1, 10);
     clamp_disks(settings);
     clamp_indicators(settings);
     clamp_latency(&mut settings.latency);
-    settings.weather.place = settings.weather.place.take().and_then(clamp_place);
 }
 
 /// Checks every rule of contracts.md. Returns the first failure, with its field path.
@@ -325,8 +290,7 @@ pub fn validate(settings: &Settings) -> Result<(), ValidationError> {
     }
     validate_disks(&settings.disks)?;
     validate_indicators(&settings.indicators, &settings.disks)?;
-    validate_latency(&settings.latency)?;
-    validate_weather(&settings.weather)
+    validate_latency(&settings.latency)
 }
 
 /// Reads `settings.json` from `dir`.
@@ -682,16 +646,6 @@ fn clamp_latency(latency: &mut LatencySettings) {
     }
 }
 
-/// Returns the place with its coordinates clamped, or `None` when a coordinate is not finite.
-fn clamp_place(mut place: WeatherPlace) -> Option<WeatherPlace> {
-    if !place.latitude.is_finite() || !place.longitude.is_finite() {
-        return None;
-    }
-    place.latitude = place.latitude.clamp(-90.0, 90.0);
-    place.longitude = place.longitude.clamp(-180.0, 180.0);
-    Some(place)
-}
-
 fn validate_disks(disks: &[DiskSetting]) -> Result<(), ValidationError> {
     if disks.len() > MAX_DISKS {
         return Err(too_long("disks", MAX_DISKS as f64));
@@ -814,19 +768,6 @@ fn validate_latency(latency: &LatencySettings) -> Result<(), ValidationError> {
     Ok(())
 }
 
-fn validate_weather(weather: &WeatherSettings) -> Result<(), ValidationError> {
-    let Some(place) = weather.place.as_ref() else {
-        return Ok(());
-    };
-    if !(-90.0..=90.0).contains(&place.latitude) {
-        return Err(out_of_range("weather.place.latitude", -90.0, 90.0));
-    }
-    if !(-180.0..=180.0).contains(&place.longitude) {
-        return Err(out_of_range("weather.place.longitude", -180.0, 180.0));
-    }
-    Ok(())
-}
-
 /// Reads any JSON number as `u32`, saturating: negatives become 0 and huge values `u32::MAX`, so
 /// an out-of-range interval is clamped on load and rejected on update instead of failing the file.
 fn saturating_u32<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
@@ -878,14 +819,14 @@ mod tests {
     #[test]
     fn validation_error_json_keeps_fractions() {
         let error = ValidationError {
-            field: "weather.place.latitude".to_string(),
+            field: "example.value".to_string(),
             code: "out_of_range".to_string(),
             min: Some(-90.0),
             max: Some(90.5),
         };
         assert_eq!(
             error.to_json(),
-            r#"{"field":"weather.place.latitude","code":"out_of_range","min":-90,"max":90.5}"#
+            r#"{"field":"example.value","code":"out_of_range","min":-90,"max":90.5}"#
         );
     }
 

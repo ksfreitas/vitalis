@@ -44,7 +44,7 @@ typedef enum VtStatus {
 
 typedef enum VtActivity { VT_ACTIVE = 0, VT_PAUSED = 1 } VtActivity;
 
-/* Reading state. VT_STATE_NO_THRESHOLDS applies to rates and weather. */
+/* Reading state. VT_STATE_NO_THRESHOLDS applies to rates. */
 typedef enum VtState {
   VT_STATE_NORMAL = 0, VT_STATE_WARNING = 1, VT_STATE_CRITICAL = 2,
   VT_STATE_UNAVAILABLE = 3, VT_STATE_NO_THRESHOLDS = 4
@@ -89,14 +89,14 @@ typedef char vt_reading_size_check[(sizeof(VtReading) == 64) ? 1 : -1];
 #endif
 
 /* VtFrame.flags */
-#define VT_FRAME_WEATHER_DUE          1u
+/* bit 1 is reserved (it was the removed weather flag) */
 #define VT_FRAME_CAPABILITIES_CHANGED 2u
 #define VT_FRAME_STATE_DIRTY          4u
 
 typedef struct VtFrame {
   uint32_t revision;
   uint32_t layout_revision; /* changes when vt_layout must be read again */
-  uint32_t flags;           /* VT_FRAME_WEATHER_DUE = 1, VT_FRAME_CAPABILITIES_CHANGED = 2, VT_FRAME_STATE_DIRTY = 4 */
+  uint32_t flags;           /* VT_FRAME_CAPABILITIES_CHANGED = 2, VT_FRAME_STATE_DIRTY = 4; bit 1 reserved */
   uint32_t count;
   const VtReading* readings; /* valid until the next vt_tick or vt_destroy */
 } VtFrame;
@@ -115,7 +115,7 @@ const char* vt_core_version(void);
  *
  * data_dir is where history.vtr, settings.json and state.json live.
  * role "resident" samples and owns history and state.
- * role "settings" reads settings and capabilities and does geocoding only; vt_tick returns
+ * role "settings" reads settings and capabilities only; vt_tick returns
  * VT_ERR_UNSUPPORTED on this role.
  */
 VtStatus  vt_create(const char* options_json, VtCore** out);
@@ -179,17 +179,8 @@ VtStatus  vt_settings_update(VtCore* core, const char* patch_json, VtBuffer* out
 /* Reloads settings from disk. */
 VtStatus  vt_settings_reload(VtCore* core);
 
-/* Writes the weather request URL to out_url (free with vt_buffer_free). */
-VtStatus  vt_weather_request(VtCore* core, VtBuffer* out_url);
-
-/* Passes the HTTP answer for the weather request back to the core. */
-VtStatus  vt_weather_response(VtCore* core, uint16_t http_status, const uint8_t* body, size_t len);
-
-/* Writes the geocoding request URL for query to out_url (free with vt_buffer_free). */
-VtStatus  vt_geocode_request(VtCore* core, const char* query, VtBuffer* out_url);
-
-/* Passes the HTTP answer for the geocoding request back; writes the places JSON to out_places_json. */
-VtStatus  vt_geocode_response(VtCore* core, uint16_t http_status, const uint8_t* body, size_t len, VtBuffer* out_places_json);
+/* Writes the update check URL to out_url (free with vt_buffer_free). Empty while the build has no repository: "not configured", no request. */
+VtStatus  vt_update_request(VtCore* core, VtBuffer* out_url);
 
 /* Passes the HTTP answer for the update check back and writes the UpdateOutcome JSON to out_json. */
 VtStatus  vt_update_evaluate(VtCore* core, uint16_t http_status, const uint8_t* body, size_t len, int64_t now_ms, VtBuffer* out_json);

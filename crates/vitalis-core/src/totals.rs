@@ -1,7 +1,7 @@
 //! Machine state in `state.json` and the daily network totals (FR-006; contracts.md, "state.json").
 //!
-//! [`StateFile`] is the whole file: the first-run flag, today's network totals, the weather cache
-//! and the update cache. Top-level members this version does not know are kept in `extra` and
+//! [`StateFile`] is the whole file: the first-run flag, today's network totals and the update
+//! cache. Top-level members this version does not know are kept in `extra` and
 //! written back, so data from a newer writer survives a rewrite. Unknown members nested inside
 //! those objects are not kept.
 //!
@@ -45,14 +45,6 @@ pub struct NetToday {
     pub tx_bytes: u64,
 }
 
-/// The last weather reading and when it was fetched (`weather_cache`).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct WeatherCache {
-    pub fetched_at_ms: i64,
-    pub temperature_c: f32,
-    pub weather_code: i32,
-}
-
 /// The whole of `state.json`. Missing members take their default; unknown top-level members are
 /// kept in `extra` and written back unchanged.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -63,7 +55,6 @@ pub struct StateFile {
     /// `true` once the first-run hint has been shown.
     pub first_run_hint_shown: bool,
     pub net_today: Option<NetToday>,
-    pub weather_cache: Option<WeatherCache>,
     pub update_cache: Option<UpdateCache>,
     /// Top-level members this version does not know, kept for the next writer.
     #[serde(flatten)]
@@ -76,7 +67,6 @@ impl Default for StateFile {
             schema: SCHEMA_VERSION,
             first_run_hint_shown: false,
             net_today: None,
-            weather_cache: None,
             update_cache: None,
             extra: Map::new(),
         }
@@ -557,7 +547,6 @@ mod tests {
         assert!(state.first_run_hint_shown);
         assert_eq!(state.schema, 1);
         assert_eq!(state.net_today, None);
-        assert_eq!(state.weather_cache, None);
         assert_eq!(state.update_cache, None);
     }
 
@@ -580,17 +569,34 @@ mod tests {
     }
 
     #[test]
+    fn an_older_weather_cache_member_loads_and_is_kept_as_unknown() {
+        // A state.json written before the weather feature was removed still has `weather_cache`.
+        let dir = TempDir::new("old-weather-cache");
+        let path = dir.path().join(STATE_FILE);
+        fs::write(
+            &path,
+            br#"{"schema": 1, "first_run_hint_shown": true, "weather_cache": {"fetched_at_ms": 1796475900000, "temperature_c": 23.5, "weather_code": 3}}"#,
+        )
+        .unwrap();
+        let state = StateFile::load(dir.path());
+        // The file is readable: it is not moved aside and the known members are read.
+        assert!(state.first_run_hint_shown);
+        assert!(!dir.path().join("state.json.corrupt").exists());
+        // The removed member is an unknown top-level member now, so it is kept on the next write.
+        let kept = json!({"fetched_at_ms": 1_796_475_900_000_i64, "temperature_c": 23.5, "weather_code": 3});
+        assert_eq!(state.extra.get("weather_cache"), Some(&kept));
+        state.store(dir.path()).expect("store");
+        let rewritten: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(rewritten["weather_cache"], kept);
+    }
+
+    #[test]
     fn state_round_trips_and_matches_the_contract_shape() {
         let dir = TempDir::new("round-trip");
         let state = StateFile {
             schema: 1,
             first_run_hint_shown: true,
             net_today: Some(net_today("2026-12-05", 2_576_980_377, 325_058_560)),
-            weather_cache: Some(WeatherCache {
-                fetched_at_ms: 1_796_475_900_000,
-                temperature_c: 23.5,
-                weather_code: 3,
-            }),
             update_cache: Some(UpdateCache {
                 checked_at_ms: 1_796_475_900_000,
                 latest: Some("0.1.0".to_string()),
@@ -606,7 +612,6 @@ mod tests {
                 "schema": 1,
                 "first_run_hint_shown": true,
                 "net_today": {"local_date": "2026-12-05", "rx_bytes": 2_576_980_377_u64, "tx_bytes": 325_058_560_u64},
-                "weather_cache": {"fetched_at_ms": 1_796_475_900_000_i64, "temperature_c": 23.5, "weather_code": 3},
                 "update_cache": {"checked_at_ms": 1_796_475_900_000_i64, "latest": "0.1.0", "ok": true},
             })
         );

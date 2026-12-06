@@ -17,7 +17,6 @@ pub enum Module {
     Net,
     Tmp,
     Bat,
-    Weather,
 }
 
 impl Module {
@@ -31,7 +30,6 @@ impl Module {
             Module::Net => "net",
             Module::Tmp => "tmp",
             Module::Bat => "bat",
-            Module::Weather => "weather",
         }
     }
 
@@ -46,7 +44,6 @@ impl Module {
             "net" => Some(Module::Net),
             "tmp" => Some(Module::Tmp),
             "bat" => Some(Module::Bat),
-            "weather" => Some(Module::Weather),
             _ => None,
         }
     }
@@ -144,8 +141,6 @@ pub const SERIES_NET_LATENCY: &str = "net.latency";
 pub const SERIES_TMP_MAX: &str = "tmp.max";
 /// Series key `bat.charge`.
 pub const SERIES_BAT_CHARGE: &str = "bat.charge";
-/// Series key `weather.temp`.
-pub const SERIES_WEATHER_TEMP: &str = "weather.temp";
 
 /// Catalog definition of an indicator id, or `None` for an unknown id.
 /// Accepts `disk:0` to `disk:7` as well as the fixed ids of contracts.md.
@@ -235,15 +230,6 @@ pub fn indicator(id: &str) -> Option<IndicatorDef> {
                 true,
                 Unit::Percent,
             ),
-            "weather" => (
-                Module::Weather,
-                "EXT",
-                false,
-                None,
-                None,
-                false,
-                Unit::Celsius,
-            ),
             _ => return None,
         };
     Some(IndicatorDef {
@@ -262,7 +248,7 @@ pub fn indicator(id: &str) -> Option<IndicatorDef> {
 /// It includes indicators hidden by default, such as `gtp`.
 pub fn default_indicator_ids() -> Vec<&'static str> {
     vec![
-        "cpu", "gpu", "gtp", "vram", "mem", "disk:0", "net.down", "net.up", "tmp", "bat", "weather",
+        "cpu", "gpu", "gtp", "vram", "mem", "disk:0", "net.down", "net.up", "tmp", "bat",
     ]
 }
 
@@ -278,14 +264,14 @@ pub fn windows_styles() -> &'static [&'static str] {
 
 /// macOS display styles allowed for a module.
 pub fn macos_styles(module: Module) -> &'static [&'static str] {
-    // The design preview (components/MenuBarItems/preview.html) lists no entry for GPU or weather:
-    // GPU follows CPU and weather follows TMP. `columns` is in no module's list.
+    // The design preview (components/MenuBarItems/preview.html) lists no entry for GPU:
+    // GPU follows CPU. `columns` is in no module's list.
     match module {
         Module::Cpu | Module::Gpu => &["chart", "bars", "ring", "glyph", "text"],
         Module::Mem => &["bars", "ring", "glyph", "text"],
         Module::Disk => &["read_write", "bars", "glyph", "text"],
         Module::Net => &["chart", "text"],
-        Module::Tmp | Module::Weather => &["glyph", "text"],
+        Module::Tmp => &["glyph", "text"],
         Module::Bat => &["ring", "glyph", "text"],
     }
 }
@@ -343,7 +329,6 @@ pub fn all_static_series() -> Vec<&'static str> {
         SERIES_NET_LATENCY,
         SERIES_TMP_MAX,
         SERIES_BAT_CHARGE,
-        SERIES_WEATHER_TEMP,
     ]
 }
 
@@ -455,19 +440,9 @@ mod tests {
             true,
             Unit::Percent,
         ),
-        (
-            "weather",
-            Module::Weather,
-            "EXT",
-            false,
-            None,
-            None,
-            false,
-            Unit::Celsius,
-        ),
     ];
 
-    const ALL_MODULES: [Module; 8] = [
+    const ALL_MODULES: [Module; 7] = [
         Module::Cpu,
         Module::Gpu,
         Module::Mem,
@@ -475,7 +450,6 @@ mod tests {
         Module::Net,
         Module::Tmp,
         Module::Bat,
-        Module::Weather,
     ];
 
     /// Asserts that `macos_styles(module)` contains exactly the expected styles.
@@ -549,10 +523,7 @@ mod tests {
     fn default_order_and_validity() {
         assert_eq!(
             default_indicator_ids(),
-            [
-                "cpu", "gpu", "gtp", "vram", "mem", "disk:0", "net.down", "net.up", "tmp", "bat",
-                "weather",
-            ]
+            ["cpu", "gpu", "gtp", "vram", "mem", "disk:0", "net.down", "net.up", "tmp", "bat",]
         );
         for id in default_indicator_ids() {
             assert!(is_valid_indicator_id(id), "{id} must be valid");
@@ -576,7 +547,6 @@ mod tests {
         assert_macos_styles(Module::Net, &["chart", "text"]);
         assert_macos_styles(Module::Tmp, &["glyph", "text"]);
         assert_macos_styles(Module::Bat, &["ring", "glyph", "text"]);
-        assert_macos_styles(Module::Weather, &["glyph", "text"]);
         for module in ALL_MODULES {
             assert!(
                 !macos_styles(module).contains(&"columns"),
@@ -610,7 +580,6 @@ mod tests {
             (Module::Net, "net"),
             (Module::Tmp, "tmp"),
             (Module::Bat, "bat"),
-            (Module::Weather, "weather"),
         ];
         for (module, code) in codes {
             assert_eq!(module.as_str(), code);
@@ -690,7 +659,6 @@ mod tests {
         assert_eq!(SERIES_NET_LATENCY, "net.latency");
         assert_eq!(SERIES_TMP_MAX, "tmp.max");
         assert_eq!(SERIES_BAT_CHARGE, "bat.charge");
-        assert_eq!(SERIES_WEATHER_TEMP, "weather.temp");
 
         let mut expected = [
             "cpu.user",
@@ -707,7 +675,6 @@ mod tests {
             "net.latency",
             "tmp.max",
             "bat.charge",
-            "weather.temp",
         ];
         expected.sort_unstable();
         let mut actual = all_static_series();

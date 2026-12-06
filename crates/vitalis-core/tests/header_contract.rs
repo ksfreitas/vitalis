@@ -14,7 +14,7 @@ use std::mem::{offset_of, size_of};
 use vitalis_core::catalog::{Reason, State, Unit};
 use vitalis_core::ffi::{self, VtActivity, VtBuffer, VtCore, VtStatus};
 use vitalis_core::frame::{
-    VtFrame, VtReading, VT_FRAME_CAPABILITIES_CHANGED, VT_FRAME_STATE_DIRTY, VT_FRAME_WEATHER_DUE,
+    VtFrame, VtReading, VT_FRAME_CAPABILITIES_CHANGED, VT_FRAME_STATE_DIRTY,
 };
 
 const HEADER: &str = include_str!("../../../include/vitalis_core.h");
@@ -62,22 +62,8 @@ fn exports() -> Vec<Export> {
         *mut VtBuffer,
     ) -> VtStatus = ffi::vt_settings_update;
     let settings_reload: unsafe extern "C" fn(*mut VtCore) -> VtStatus = ffi::vt_settings_reload;
-    let weather_request: unsafe extern "C" fn(*mut VtCore, *mut VtBuffer) -> VtStatus =
-        ffi::vt_weather_request;
-    let weather_response: unsafe extern "C" fn(*mut VtCore, u16, *const u8, usize) -> VtStatus =
-        ffi::vt_weather_response;
-    let geocode_request: unsafe extern "C" fn(
-        *mut VtCore,
-        *const c_char,
-        *mut VtBuffer,
-    ) -> VtStatus = ffi::vt_geocode_request;
-    let geocode_response: unsafe extern "C" fn(
-        *mut VtCore,
-        u16,
-        *const u8,
-        usize,
-        *mut VtBuffer,
-    ) -> VtStatus = ffi::vt_geocode_response;
+    let update_request: unsafe extern "C" fn(*mut VtCore, *mut VtBuffer) -> VtStatus =
+        ffi::vt_update_request;
     let update_evaluate: unsafe extern "C" fn(
         *mut VtCore,
         u16,
@@ -168,24 +154,9 @@ fn exports() -> Vec<Export> {
             address: settings_reload as usize,
         },
         Export {
-            name: "vt_weather_request",
-            prototype: "VtStatus vt_weather_request(VtCore *, VtBuffer *)",
-            address: weather_request as usize,
-        },
-        Export {
-            name: "vt_weather_response",
-            prototype: "VtStatus vt_weather_response(VtCore *, uint16_t, const uint8_t *, size_t)",
-            address: weather_response as usize,
-        },
-        Export {
-            name: "vt_geocode_request",
-            prototype: "VtStatus vt_geocode_request(VtCore *, const char *, VtBuffer *)",
-            address: geocode_request as usize,
-        },
-        Export {
-            name: "vt_geocode_response",
-            prototype: "VtStatus vt_geocode_response(VtCore *, uint16_t, const uint8_t *, size_t, VtBuffer *)",
-            address: geocode_response as usize,
+            name: "vt_update_request",
+            prototype: "VtStatus vt_update_request(VtCore *, VtBuffer *)",
+            address: update_request as usize,
         },
         Export {
             name: "vt_update_evaluate",
@@ -530,8 +501,8 @@ fn header_prototypes_match_every_rust_export() {
     }
     assert_eq!(
         header.functions.len(),
-        23,
-        "the header declares 23 functions"
+        20,
+        "the header declares 20 functions"
     );
 }
 
@@ -753,7 +724,6 @@ fn header_constants_match_rust_values() {
             8,
             i64::from(Reason::DriverMissingField.code()),
         ),
-        ("VT_FRAME_WEATHER_DUE", 1, i64::from(VT_FRAME_WEATHER_DUE)),
         (
             "VT_FRAME_CAPABILITIES_CHANGED",
             2,

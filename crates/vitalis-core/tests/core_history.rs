@@ -2,12 +2,15 @@
 
 mod common;
 
-use common::{cpu, memory_half_used, resident_options, settings_options};
+use common::{cpu, gpu, memory_half_used, resident_options, settings_options};
 use common::{SharedFake, TempDir, BASE_WALL_MS};
+use serde_json::{json, Value};
 use std::ops::RangeInclusive;
+use vitalis_core::catalog::Module;
 use vitalis_core::history::query::decode;
 use vitalis_core::totals::StateFile;
 use vitalis_core::{Activity, Core, CoreError};
+use vitalis_sensors::{GpuReading, Sampled, SourceSet, ThermalReading};
 
 /// Monotonic milliseconds of test second `second`.
 fn mono(second: u64) -> u64 {
@@ -156,4 +159,129 @@ fn the_settings_role_has_no_history_and_never_shows_the_hint() {
     );
     assert!(!core.take_first_run_hint());
     assert_eq!(core.layout_revision(), 0, "the settings role has no layout");
+}
+
+/// Thermal reading of test second `t`: the hottest zone is 50 degrees plus one per second.
+fn thermal(t: u64) -> Sampled<ThermalReading> {
+    let hottest_c = 50.0 + t as f32;
+    Ok(ThermalReading {
+        hottest_c,
+        zones: vec![hottest_c],
+    })
+}
+
+/// Sets `visible` and `keep_history_hidden` of the indicator `id`. The indicators array is replaced
+/// whole by the patch, as the settings merge patch requires.
+fn set_indicator(core: &mut Core, id: &str, visible: bool, keep_history_hidden: bool) {
+    let mut settings: Value = serde_json::from_str(&core.settings_json()).expect("settings JSON");
+    for item in settings["indicators"]
+        .as_array_mut()
+        .expect("indicators array")
+    {
+        if item["id"] == id {
+            item["visible"] = json!(visible);
+            item["keep_history_hidden"] = json!(keep_history_hidden);
+        }
+    }
+    core.settings_update(&json!({ "indicators": settings["indicators"] }).to_string())
+        .expect("the patch is valid");
+}
+
+/// The values of `series` over the 240 seconds that end at test second `second`, in 24 bars. A NaN
+/// bar has no recorded value.
+fn history_row(core: &Core, series: &str, second: u64) -> Vec<f32> {
+    let bytes = core
+        .history_query(series, 240, 24, wall(second))
+        .expect("history query");
+    let mut result = decode(&bytes).expect("decodable response");
+    result.avg.remove(0)
+}
+
+#[test]
+fn a_hidden_tmp_series_is_not_recorded_when_only_the_cpu_panel_samples_thermal() {
+    let dir = TempDir::new("panel-thermal-hidden");
+    let fake = SharedFake::new();
+    fake.with(|sampler| {
+        sampler
+            .script_cpu((0..=20).map(cpu).collect())
+            .script_memory(vec![memory_half_used()])
+            .script_thermal((0..=20).map(thermal).collect());
+    });
+    let mut core = Core::new(resident_options(dir.path()), fake.handle()).expect("resident core");
+    set_indicator(&mut core, "tmp", false, false);
+    core.set_panel(Some(Module::Cpu));
+    for second in 0..=20 {
+        tick(&mut core, second);
+    }
+
+    let sampled = *fake.requests().last().expect("the sampler was called");
+    assert!(
+        sampled.contains(SourceSet::THERMAL),
+        "the CPU panel samples THERMAL: {sampled:?}"
+    );
+    let row = history_row(&core, "tmp.max", 20);
+    assert!(
+        row.iter().all(|value| value.is_nan()),
+        "FR-022d: a hidden tmp indicator without keep_history_hidden records no tmp.max: {row:?}"
+    );
+}
+
+#[test]
+fn a_hidden_tmp_series_with_keep_history_hidden_is_recorded_while_the_cpu_panel_samples_thermal() {
+    let dir = TempDir::new("panel-thermal-kept");
+    let fake = SharedFake::new();
+    fake.with(|sampler| {
+        sampler
+            .script_cpu((0..=20).map(cpu).collect())
+            .script_memory(vec![memory_half_used()])
+            .script_thermal((0..=20).map(thermal).collect());
+    });
+    let mut core = Core::new(resident_options(dir.path()), fake.handle()).expect("resident core");
+    set_indicator(&mut core, "tmp", false, true);
+    core.set_panel(Some(Module::Cpu));
+    for second in 0..=20 {
+        tick(&mut core, second);
+    }
+
+    let row = history_row(&core, "tmp.max", 20);
+    assert!(
+        row.iter().any(|value| !value.is_nan()),
+        "keep_history_hidden keeps tmp.max in history: {row:?}"
+    );
+}
+
+#[test]
+fn a_hidden_gpu_module_records_no_gpu_series_while_its_panel_is_open() {
+    let dir = TempDir::new("panel-gpu-hidden");
+    let fake = SharedFake::new();
+    fake.with(|sampler| {
+        sampler.script_gpu(
+            (0..=20)
+                .map(|_| {
+                    Ok(GpuReading {
+                        gpus: vec![gpu(0, "GPU")],
+                    })
+                })
+                .collect(),
+        );
+    });
+    let mut core = Core::new(resident_options(dir.path()), fake.handle()).expect("resident core");
+    for id in ["gpu", "gtp", "vram"] {
+        set_indicator(&mut core, id, false, false);
+    }
+    core.set_panel(Some(Module::Gpu));
+    for second in 0..=20 {
+        tick(&mut core, second);
+    }
+
+    let sampled = *fake.requests().last().expect("the sampler was called");
+    assert!(
+        sampled.contains(SourceSet::GPU),
+        "the GPU panel samples the GPU source: {sampled:?}"
+    );
+    let row = history_row(&core, "gpu.0.usage", 20);
+    assert!(
+        row.iter().all(|value| value.is_nan()),
+        "FR-022d: no gpu indicator is visible or kept, so no gpu.* series is recorded: {row:?}"
+    );
 }

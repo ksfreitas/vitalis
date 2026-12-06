@@ -7,9 +7,9 @@
 //! left behind.
 //!
 //! Two roles share the type. The resident role samples, keeps the history and writes `state.json`
-//! and `capabilities.json`. The settings role reads and writes `settings.json`, reads
-//! `capabilities.json` and geocodes; it never samples and never writes history or state, so each
-//! file has one writer (architecture Decision 8).
+//! and `capabilities.json`. The settings role reads and writes `settings.json` and reads
+//! `capabilities.json`; it never samples and never writes history or state, so each file has one
+//! writer (architecture Decision 8).
 //!
 //! The core reads the system clock only where no time is passed in: when it starts (history file
 //! stamp) and for diagnostics raised outside a tick. Every other time comes from the shell.
@@ -20,31 +20,27 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use vitalis_sensors::{ProbeResult, Sampler};
+use vitalis_sensors::{ProbeResult, Sample, Sampler};
 
 use crate::capabilities;
 use crate::catalog::Module;
 use crate::diagnostics::{Diagnostics, Level};
 use crate::format::Locale;
 use crate::frame::{
-    FrameEngine, FrameInput, Layout, VtFrame, VtReading, WeatherReading,
-    VT_FRAME_CAPABILITIES_CHANGED, VT_FRAME_STATE_DIRTY, VT_FRAME_WEATHER_DUE,
+    FrameEngine, FrameInput, KeptHistory, Layout, VtFrame, VtReading,
+    VT_FRAME_CAPABILITIES_CHANGED, VT_FRAME_STATE_DIRTY,
 };
 use crate::history::query;
 use crate::history::store::HistoryStore;
-use crate::net::geocode::{self, GeocodeError};
 use crate::net::update;
-use crate::net::weather::{self, WeatherState};
+use crate::panel::PanelState;
 use crate::planner::Planner;
 use crate::settings::{self, Settings, ValidationError};
-use crate::totals::{self, DayTotals, StateFile, StateWriter};
+use crate::totals::{self, DayTotals, NetToday, StateFile, StateWriter};
 use crate::version;
 
 /// Monotonic time between two probes of the hardware, in milliseconds.
 const REPROBE_INTERVAL_MS: u64 = 60_000;
-/// A weather request that is not answered within this time counts as lost and is asked again, in
-/// milliseconds. The shell's HTTP timeout is 15 seconds.
-const WEATHER_IN_FLIGHT_MS: i64 = 60_000;
 /// Diagnostic events kept until the shell drains them.
 const DIAGNOSTIC_CAPACITY: usize = 256;
 
@@ -53,7 +49,7 @@ const DIAGNOSTIC_CAPACITY: usize = 256;
 pub enum Role {
     /// Samples the hardware and owns the history file and `state.json`.
     Resident,
-    /// Reads and writes `settings.json`, reads `capabilities.json` and geocodes. Never samples.
+    /// Reads and writes `settings.json` and reads `capabilities.json`. Never samples.
     Settings,
 }
 
@@ -151,13 +147,14 @@ struct Runtime {
     /// `None` when the history file could not be opened. The core then runs without history.
     history: Option<HistoryStore>,
     totals: DayTotals,
-    weather: WeatherState,
-    /// Wall time of the weather request in flight, if one was raised and is not answered yet.
-    weather_asked_ms: Option<i64>,
     /// Monotonic time of the last probe.
     last_probe_ms: Option<u64>,
     /// Set by [`Core::notify_volume_change`]. The next tick probes the hardware.
     reprobe_requested: bool,
+    /// The sample of the last tick, kept for the panel details.
+    last_sample: Option<Sample>,
+    /// What the panel details keep between ticks (see [`crate::panel`]).
+    panel: PanelState,
 }
 
 impl Runtime {
@@ -269,10 +266,10 @@ impl Core {
             layout,
             history,
             totals: DayTotals::from_state(self.state.net_today.clone()),
-            weather: WeatherState::new(self.state.weather_cache.clone()),
-            weather_asked_ms: None,
             last_probe_ms: None,
             reprobe_requested: false,
+            last_sample: None,
+            panel: PanelState::default(),
         }
     }
 
@@ -280,8 +277,7 @@ impl Core {
     ///
     /// Every 60 seconds of monotonic time, and after a volume notice, the hardware is probed again.
     /// A change rewrites `capabilities.json`, sets `VT_FRAME_CAPABILITIES_CHANGED` for this frame
-    /// and rebuilds the layout. A weather request is raised with `VT_FRAME_WEATHER_DUE` when one is
-    /// due and none is in flight. Recorded series go to the history file and network deltas to the
+    /// and rebuilds the layout. Recorded series go to the history file and network deltas to the
     /// day totals; the history and `state.json` are written when they are due.
     ///
     /// While paused the call returns the last frame and samples nothing, as documented in the
@@ -322,24 +318,6 @@ impl Core {
             );
         }
 
-        let weather_reading = if Planner::weather_enabled(&self.settings) {
-            let in_flight = rt.weather_asked_ms.is_some_and(|asked| {
-                (0..WEATHER_IN_FLIGHT_MS).contains(&wall_ms.saturating_sub(asked))
-            });
-            if !in_flight && rt.weather.is_due(true, wall_ms) {
-                rt.weather_asked_ms = Some(wall_ms);
-                flags |= VT_FRAME_WEATHER_DUE;
-            }
-            let view = rt.weather.reading(wall_ms);
-            Some(WeatherReading {
-                temperature_c: view.temperature_c,
-                reason: view.reason,
-            })
-        } else {
-            rt.weather_asked_ms = None;
-            None
-        };
-
         let input = FrameInput {
             settings: &self.settings,
             layout: &rt.layout,
@@ -348,14 +326,18 @@ impl Core {
             mono_ms,
             locale: &self.locale,
             flags,
-            weather: weather_reading,
         };
         rt.engine.compute(&input);
 
         let wall_s = wall_ms.div_euclid(1000);
         if let Some(history) = rt.history.as_mut() {
+            // FR-022d: a panel-only source can publish the series of a hidden indicator. Only the
+            // series of a visible or kept module are recorded.
+            let kept = KeptHistory::of(&self.settings);
             for (series, value) in rt.engine.series_values() {
-                history.record(series, wall_s, *value);
+                if kept.keeps(series) {
+                    history.record(series, wall_s, *value);
+                }
             }
             if history.should_flush(wall_s) {
                 if let Err(error) = history.flush(wall_s) {
@@ -386,7 +368,6 @@ impl Core {
                 &mut self.state,
                 &mut self.state_writer,
                 &rt.totals,
-                &rt.weather,
                 &self.data_dir,
                 wall_ms,
             ) {
@@ -398,6 +379,8 @@ impl Core {
                 );
             }
         }
+        rt.panel.observe(&sample);
+        rt.last_sample = Some(sample);
         if self.state_writer.is_dirty() {
             rt.engine.add_flags(VT_FRAME_STATE_DIRTY);
         }
@@ -423,6 +406,7 @@ impl Core {
                     self.paused = false;
                     if let Some(rt) = self.runtime.as_mut() {
                         rt.engine.reset_counters();
+                        rt.panel.reset_cores();
                     }
                 }
             }
@@ -454,7 +438,6 @@ impl Core {
                 &mut self.state,
                 &mut self.state_writer,
                 &rt.totals,
-                &rt.weather,
                 &self.data_dir,
                 wall_ms,
             ) {
@@ -472,12 +455,50 @@ impl Core {
     /// panel needs and drops them when it closes.
     pub fn set_panel(&mut self, panel: Option<Module>) {
         self.assert_owner_thread();
+        if panel != self.open_panel {
+            // Per-core counters from another panel's ticks are stale: the CPU kinds start again.
+            if let Some(rt) = self.runtime.as_mut() {
+                rt.panel.reset_cores();
+            }
+        }
         self.open_panel = panel;
     }
 
     /// The open panel, or `None` when no panel is open.
     pub fn open_panel(&self) -> Option<Module> {
         self.open_panel
+    }
+
+    /// The sample of the last tick, for the panel details. `None` before the first tick and for the
+    /// settings role.
+    pub(crate) fn last_sample(&self) -> Option<&Sample> {
+        self.runtime.as_ref()?.last_sample.as_ref()
+    }
+
+    /// What the panel details keep between ticks. `None` for the settings role.
+    pub(crate) fn panel_state(&self) -> Option<&PanelState> {
+        self.runtime.as_ref().map(|rt| &rt.panel)
+    }
+
+    /// The settings in use, for the panel details.
+    pub(crate) fn current_settings(&self) -> &Settings {
+        &self.settings
+    }
+
+    /// The number locale in use, for the panel details.
+    pub(crate) fn current_locale(&self) -> &Locale {
+        &self.locale
+    }
+
+    /// The value the frame computed last for a history key such as `cpu.user`. It is kept when the
+    /// source was not sampled in the last tick. `None` for the settings role.
+    pub(crate) fn last_series_value(&self, key: &str) -> Option<f32> {
+        self.runtime.as_ref()?.engine.last_value(key)
+    }
+
+    /// The network traffic of the current local day. `None` for the settings role.
+    pub(crate) fn day_totals(&self) -> Option<NetToday> {
+        self.runtime.as_ref().map(|rt| rt.totals.today())
     }
 
     /// Sets the decimal and group separators of the numbers. The first character of each is used.
@@ -624,50 +645,10 @@ impl Core {
         ))
     }
 
-    /// The URL of the forecast request for the chosen place, or `None` when weather is off or no
-    /// place is chosen.
-    pub fn weather_request_url(&self) -> Option<String> {
-        if self.runtime.is_none() || !Planner::weather_enabled(&self.settings) {
-            return None;
-        }
-        let place = self.settings.weather.place.as_ref()?;
-        Some(weather::request_url(place.latitude, place.longitude))
-    }
-
-    /// Records the answer of the forecast request. `status` is 0 for a timeout. A usable answer
-    /// replaces the cached reading and marks the state for writing; a failure keeps the cache and
-    /// starts the backoff.
-    pub fn weather_response(&mut self, status: u16, body: &[u8], now_ms: i64) {
-        self.assert_owner_thread();
-        let Some(rt) = self.runtime.as_mut() else {
-            return;
-        };
-        rt.weather.on_response(status, body, now_ms);
-        rt.weather_asked_ms = None;
-        if rt.weather.dirty() {
-            rt.weather.clear_dirty();
-            self.state_writer.mark_dirty();
-        }
-    }
-
-    /// The URL of the place search for `name` in `language` (`pt` or `en`).
-    ///
-    /// Fails with [`CoreError::InvalidArgument`] when the trimmed name is empty or too long.
-    pub fn geocode_request_url(&self, name: &str, language: &str) -> Result<String, CoreError> {
-        geocode::request_url(name, language).ok_or_else(|| {
-            CoreError::InvalidArgument("the place name is empty or too long".to_string())
-        })
-    }
-
-    /// Parses the answer of the place search and returns the places as JSON.
-    ///
-    /// Fails with [`CoreError::InvalidArgument`] for a non-200 status, a body of the wrong shape or
-    /// a body that is too large. An answer without results gives an empty list.
-    pub fn geocode_response(&self, status: u16, body: &[u8]) -> Result<String, CoreError> {
-        match geocode::parse_response(status, body) {
-            Ok(places) => Ok(geocode::places_to_json(&places)),
-            Err(error) => Err(CoreError::InvalidArgument(geocode_failure(error))),
-        }
+    /// The URL of the release check (the latest release of the build's repository), or `None` while
+    /// the repository is empty or malformed. `None` means "not configured": the shell makes no request.
+    pub fn update_request_url(&self) -> Option<String> {
+        update::request_url(update::UPDATE_REPOSITORY)
     }
 
     /// Evaluates the answer of the release check against the running version and returns the
@@ -716,7 +697,6 @@ impl Core {
                     &mut self.state,
                     &mut self.state_writer,
                     &rt.totals,
-                    &rt.weather,
                     &self.data_dir,
                     wall_ms,
                 ) {
@@ -771,7 +751,6 @@ impl Core {
                 &mut self.state,
                 &mut self.state_writer,
                 &rt.totals,
-                &rt.weather,
                 &self.data_dir,
                 wall_ms,
             ) {
@@ -873,13 +852,12 @@ fn rebuild_layout(rt: &mut Runtime, settings: &Settings, os_windows: bool) {
     rt.layout = Layout::build(settings, &rt.probe, os_windows, revision);
 }
 
-/// Copies the day totals and the weather cache into `state`, then writes it through `writer`. The
-/// totals are copied only once a date is known.
+/// Copies the day totals into `state`, then writes it through `writer`. The totals are copied only
+/// once a date is known.
 fn persist(
     state: &mut StateFile,
     writer: &mut StateWriter,
     totals: &DayTotals,
-    weather_state: &WeatherState,
     data_dir: &Path,
     now_ms: i64,
 ) -> io::Result<()> {
@@ -887,7 +865,6 @@ fn persist(
     if !today.local_date.is_empty() {
         state.net_today = Some(today);
     }
-    state.weather_cache = weather_state.cache().cloned();
     writer.write(state, data_dir, now_ms)
 }
 
@@ -896,18 +873,9 @@ fn persist(
 fn default_capabilities_json() -> String {
     let unknown = r#"{"available":false}"#;
     format!(
-        r#"{{"schema":{schema},"written_at_ms":0,"modules":{{"cpu":{unknown},"gpu":{unknown},"mem":{unknown},"disk":{unknown},"net":{unknown},"tmp":{unknown},"bat":{unknown},"weather":{unknown}}},"gpus":[],"volumes":[],"fps":{unknown}}}"#,
+        r#"{{"schema":{schema},"written_at_ms":0,"modules":{{"cpu":{unknown},"gpu":{unknown},"mem":{unknown},"disk":{unknown},"net":{unknown},"tmp":{unknown},"bat":{unknown}}},"gpus":[],"volumes":[],"fps":{unknown}}}"#,
         schema = capabilities::SCHEMA_VERSION
     )
-}
-
-/// The message of a geocoding failure, for [`CoreError::InvalidArgument`].
-fn geocode_failure(error: GeocodeError) -> String {
-    match error {
-        GeocodeError::Http(status) => format!("the place search answered HTTP {status}"),
-        GeocodeError::Parse => "the place search answer has the wrong shape".to_string(),
-        GeocodeError::TooLarge => "the place search answer is too large".to_string(),
-    }
 }
 
 /// Whole seconds of a Unix time in milliseconds, never negative.

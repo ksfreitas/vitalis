@@ -4,7 +4,7 @@ use crate::catalog::{IndicatorDef, State};
 
 /// Alert thresholds of one indicator and the user's alert color flag.
 ///
-/// `warn` and `crit` are `None` for indicators without thresholds (network rates and weather).
+/// `warn` and `crit` are `None` for indicators without thresholds (network rates).
 /// When `inverted` is `true` (battery charge), lower values are worse and both comparisons are
 /// "at or below".
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -193,7 +193,7 @@ mod tests {
 
     #[test]
     fn catalog_modules_without_thresholds() {
-        for id in ["net.down", "net.up", "weather"] {
+        for id in ["net.down", "net.up"] {
             let t = Thresholds::from_indicator(&indicator(id).unwrap());
             assert_eq!(t.warn, None, "warn of {id}");
             assert_eq!(t.crit, None, "crit of {id}");
