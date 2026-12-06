@@ -50,17 +50,9 @@ Not yet defined: the settings calls, such as `vt_settings_update` and `vt_settin
 
 Not yet defined: the request and response pairs for the optional features will be described here, each one only after its ADR is accepted.
 
-### Weather
-
-Not yet defined: `vt_weather_request` and `vt_weather_response` will be described here.
-
-### Geocoding
-
-Not yet defined: `vt_geocode_request` and `vt_geocode_response` will be described here.
-
 ### Update
 
-Not yet defined: `vt_update_evaluate` will be described here.
+Not yet defined: `vt_update_request` (the release check URL, empty while not configured) and `vt_update_evaluate` will be described here.
 
 ## Diagnostics
 

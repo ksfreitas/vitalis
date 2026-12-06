@@ -29,7 +29,7 @@ Source: [architecture.md](../specs/vitalis-system-monitor/architecture.md), Tech
 
 - The file `history.vtr` lives in the per-user data folder (`%LOCALAPPDATA%\Vitalis\` on Windows). It has a small index of series keys and offsets, followed by fixed-size rings. Its size depends only on the number of series.
 - Completed buckets are kept in memory and written in place every 5 minutes, on suspend, on lock and on exit.
-- A bucket is valid only if its stamp matches its slot. A torn or stale write therefore reads as a gap, never as wrong data.
+- A bucket is valid only if its stamp matches its slot. A torn or stale write reads as a gap, subject to the record-validation limit in the amendment below.
 - The index is replaced atomically (temp file and replace) only when a series is added.
 - Queries read only the requested tier from the file, through the OS cache, and downsample to the number of bars the shell asks for.
 

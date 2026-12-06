@@ -58,4 +58,8 @@ The network peer necessarily sees the client IP address and the destination, as 
 - The contracts name the `User-Agent` only for the update check. This ADR applies `User-Agent: Vitalis/<version>` to every HTTPS request, so the weather and geocoding requests must set it too. If they do not, this ADR must be amended.
 - On Windows, WinHTTP has no single total deadline. Its timeouts are per phase (resolve, connect, send and receive), and a black-holed network can take about 14 seconds to fail.
 - A host the user types may lie outside the local network, so its echoes leave it. The default target, the gateway, is on the local network.
+
+## Amendment 2026-12-06: weather and geocoding removed
+
+By owner decision on 2026-12-06, the weather module (the Open-Meteo forecast, FR-008a, F1) and the place search (Open-Meteo geocoding, used only by the weather module) are removed from the product. They never ship. Decision items 2 and 3 above no longer apply, and neither do the weather and geocoding parts of "Data that leaves the machine", of the scheduling, verification and consequences notes, and of the User-Agent constraint. The only network uses of Vitalis are the update check (item 1) and the ICMP latency probe (item 4). The original text above is kept unchanged.
 </content>

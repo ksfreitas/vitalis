@@ -58,7 +58,7 @@ ADRs 0001 to 0007 (planned, plan tasks T009 to T013) record decisions 1, 3, 4, 5
 ## Constraints
 
 - No administrator rights, no kernel driver and no service (FR-032).
-- Network use only for the update check, latency (ICMP) and weather (Open-Meteo, including geocoding). Each use has an ADR, and the last two are off by default.
+- Network use only for the update check and latency (ICMP). Each use has an ADR; latency is off by default.
 - Open-source dependencies only, with license and provenance recorded in `licenses/`.
 - The core is called from one thread per handle.
 - History is bounded by construction: about 34 KiB per series on disk and a few KiB resident.

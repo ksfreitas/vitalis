@@ -5,7 +5,7 @@
 
 ## Context and Understanding
 
-The owner wants a system monitor that lives in the Windows notification area and in the macOS menu bar, shows live readings of the machine (processor, graphics, memory, disk, network, temperature, battery, weather), and opens a detail panel with history and the processes that use each resource. The existing tools in this category either cost noticeable CPU and memory themselves, depend on web runtimes, or look the same as each other. Vitalis must be the opposite: so light that running it is not a measurable cost, drawn with the native controls of each system, and with its own visual identity. Every indicator is optional, and turning one off removes its cost: the user decides how light the app is.
+The owner wants a system monitor that lives in the Windows notification area and in the macOS menu bar, shows live readings of the machine (processor, graphics, memory, disk, network, temperature, battery), and opens a detail panel with history and the processes that use each resource. The existing tools in this category either cost noticeable CPU and memory themselves, depend on web runtimes, or look the same as each other. Vitalis must be the opposite: so light that running it is not a measurable cost, drawn with the native controls of each system, and with its own visual identity. Every indicator is optional, and turning one off removes its cost: the user decides how light the app is.
 
 Three sources shape the product:
 
@@ -21,8 +21,8 @@ Vitalis is a background app with no main window.
 
 - **Live indicators.** Each enabled indicator shows a small live reading: on Windows a square tray icon with a short label on top and a number below (or a level bar, or the last five samples as columns); on macOS a menu bar item in one of several formats (chart, columns, bars, ring with value, glyph with value, text). The reading changes color at the warning and critical thresholds, and the state is also given in words in the tooltip and panel, never by color alone.
 - **Detail panels.** Hovering or focusing an indicator opens the module panel anchored to it: the current value, secondary numbers, a history chart with a range selector (1 hour to 7 days), and the processes that use the resource most. All GPUs share one panel.
-- **Settings.** A dedicated settings window, separate from the panels and organized like the TelaViva OLED one, lists every module with a visibility switch, a display style per platform, its order, its alert thresholds and the option to turn off the alert color, with a live preview of the tray or menu bar in both themes. It also holds the general options, the disk selection, the optional network and weather features, and About.
-- **Lightness.** Vitalis reads only what an enabled indicator or an open panel needs, runs in the operating system's efficiency mode, does no work while nothing visible can change, keeps history in a small persistent store, and keeps its memory bounded no matter how long it runs. Optional features that cost more (frame rate, latency, weather) are off until the user turns them on.
+- **Settings.** A dedicated settings window, separate from the panels and organized like the TelaViva OLED one, lists every module with a visibility switch, a display style per platform, its order, its alert thresholds and the option to turn off the alert color, with a live preview of the tray or menu bar in both themes. It also holds the general options, the disk selection, the optional network feature (latency), and About.
+- **Lightness.** Vitalis reads only what an enabled indicator or an open panel needs, runs in the operating system's efficiency mode, does no work while nothing visible can change, keeps history in a small persistent store, and keeps its memory bounded no matter how long it runs. Optional features that cost more (frame rate, latency) are off until the user turns them on.
 
 ## Decisions
 
@@ -31,12 +31,13 @@ Owner decisions, recorded so they are not lost.
 1. **Platform scope and phasing (2026-12-05).** The spec covers Windows and macOS. Requirements and success criteria apply to both unless tagged `[Windows]` or `[macOS]`. This computer implements only Windows; the macOS work uses the same plan later on a Mac. `plan.md` MUST separate shared phases (core and ABI), Windows phases and macOS phases. Each macOS phase has its own checklist (tasks, verification, tests and the success criteria that can only be checked on a Mac), and that checklist is executed on the Mac, not here. Until then the macOS checklists stay "Not run".
 2. **Stack (2026-12-05).** Rust core; native shells in C++ (Windows) and Swift (macOS).
 3. **Standards (2026-12-05).** The Vitalis design package is the visual standard. telaviva-oled is the reference for repository structure, engineering conventions and UI technology.
+4. **Decision change: weather removed (owner, 2026-12-06).** Weather, Open-Meteo forecast and geocoding, the location setting and the weather indicator and panel are removed from the product; the only network uses are the update check and the ICMP latency probe.
 
 Answers to the first round of clarification (2026-12-05):
 
 | # | Topic | Decision |
 |---|---|---|
-| Q1 | Modules | CPU, GPU, Memory, Disk, Network down and up, Temperature and Battery. GPU temperature and GPU memory are also offered as their own indicators. Fan, power and clock are out of scope. Weather is in scope (see Q9). Temperature and Battery panels follow the CPU panel layout. |
+| Q1 | Modules | CPU, GPU, Memory, Disk, Network down and up, Temperature and Battery. GPU temperature and GPU memory are also offered as their own indicators. Fan, power and clock are out of scope. Temperature and Battery panels follow the CPU panel layout. |
 | Q2 | Temperature on Windows | Public sources only (ACPI thermal zone, GPU temperature from the graphics driver); no driver, no third-party helper. Where none exists the module shows as unavailable. It has to be very light. |
 | Q3 | Update interval | 1 s by default, configurable. |
 | Q4 | History | Persisted across restarts. It must be fast and light. An embedded database (SQLite or similar, preferably Rust-native and extremely light) is allowed; the choice goes to design. |
@@ -44,7 +45,7 @@ Answers to the first round of clarification (2026-12-05):
 | Q6 | Languages | pt-BR and en-US, following the system language; any other language falls back to pt-BR. |
 | Q7 | Minimum systems | Windows 10 22H2 and Windows 11 on x64; macOS 14 or later on Apple Silicon. |
 | Q8 | Lightness versus telaviva-oled parity | Follow telaviva-oled also in UI technology (WinUI 3 on Windows, SwiftUI and AppKit on macOS). |
-| Q9 | GPU frame rate, network latency, weather | Keep all three, each configurable. Disabling them makes the app lighter; that is the intent. |
+| Q9 | GPU frame rate, network latency | Keep both, each configurable. Disabling them makes the app lighter; that is the intent. |
 | Q10 | App menu and general options | Right-click (Windows) or item menu (macOS) with Settings, About and Quit. Settings is a separate, dedicated window like the TelaViva OLED one, with a General tab and an About tab among the others. |
 | Q11 | Conflicts inside the design package | `README.md` wins over component files; component files win over token comments. GPU history uses overlapping lines; up to 4 GPUs; Temperature off by default; "Disco" in Settings and panel, `SSD` on the tray; three-digit values use the narrower vector digits, and "crisp icon" mode falls back to vector for them. |
 | Q12 | Metric definitions | Disk space from the system volume by default and read/write summed over physical disks; the user can add more disks to monitoring in Settings and choose which disk each indicator represents. Network summed over physical interfaces, loopback and virtual adapters excluded. Memory on Windows shows "Em uso" and "Confirmada" instead of "Pressão". Battery warning at 20% or less, critical at 10% or less. |
@@ -55,7 +56,7 @@ Second round (2026-12-05). The owner asked to proceed with design and plan and t
 
 | # | Topic | Decision |
 |---|---|---|
-| F1 | Weather source and location | Open-Meteo (free, no API key, open data under CC BY 4.0). The user types a city in Settings, resolved by Open-Meteo geocoding; no device location. Refresh every 30 minutes while enabled. Attribution in About. |
+| F1 | Weather source and location | Removed by owner decision 2026-12-06. The earlier source, location and refresh choices no longer apply. |
 | F2 | Latency target | ICMP echo (no administrator rights) to the default gateway by default, or a host the user types. One probe every 10 seconds while enabled. |
 | F3 | GPU frame rate | Windows only, off by default. It works when the user belongs to the "Performance Log Users" group (a one-time step the user does); otherwise Settings shows it as unavailable with that reason. macOS shows it as unavailable. |
 | F4 | Tray labels for the new GPU indicators | `GTP` for GPU temperature and `VRAM` for GPU memory. |
@@ -74,7 +75,7 @@ Second round (2026-12-05). The owner asked to proceed with design and plan and t
 - **US-007**: As a user, I want the app to start with the system and stay out of my way, with a way to open Settings, see About and quit.
 - **US-008**: As a user who keeps the monitor running all day, I want it to cost so little CPU, memory and battery that it does not show up as a load in Task Manager or Activity Monitor, and I want each feature I turn off to make it lighter.
 - **US-009**: As a user, I want the history I chose to see (up to 7 days) to still be there after I restart the app or the computer.
-- **US-010**: As a user who wants more detail, I want to turn on optional readings (GPU frame rate, network latency, local weather), knowing they cost a little more.
+- **US-010**: As a user who wants more detail, I want to turn on optional readings (GPU frame rate, network latency), knowing they cost a little more.
 - **US-011**: As a user on a high-resolution screen, I want sharp tray icons at every display scale and in both light and dark taskbars.
 - **US-012**: As a pt-BR or en-US speaker, I want the interface in my language with numbers formatted the way my system formats them.
 - **US-013**: As a keyboard or screen reader user, I want to reach every indicator and panel and hear its name, value and state.
@@ -83,7 +84,7 @@ Second round (2026-12-05). The owner asked to proceed with design and plan and t
 
 #### Modules and readings
 
-- **FR-001**: System MUST provide these modules: Processor (CPU), Graphics (GPU), Memory, Disk, Network download, Network upload, Temperature, Battery and Weather. Fan, power and clock modules are out of scope.
+- **FR-001**: System MUST provide these modules: Processor (CPU), Graphics (GPU), Memory, Disk, Network download, Network upload, Temperature and Battery. Fan, power and clock modules are out of scope.
 - **FR-002**: Processor MUST show total usage split into user and system, frequency and, where the platform exposes it, package temperature. Efficiency and performance core usage MUST be shown where the processor has both kinds of core.
 - **FR-003**: Graphics MUST show, per GPU, usage, video memory used and total, and, where available, temperature, frequency, power and fan speed. A value the platform does not expose MUST show "—", never an invented number.
 - **FR-003a**: GPU temperature and GPU memory MUST be available as their own indicators, in addition to GPU usage, each with its own visibility, style, order and thresholds. Tray labels are `GTP` and `VRAM` (F4).
@@ -95,7 +96,7 @@ Second round (2026-12-05). The owner asked to proceed with design and plan and t
 - **FR-006a**: Network latency MUST be an optional reading, off by default, shown in the Network panel when enabled: ICMP echo to the default gateway or a host the user types, once every 10 seconds (F2).
 - **FR-007**: Temperature MUST show the hottest available processor or system sensor reading from public platform sources only. On a machine where no reading is available, the module MUST be shown as unavailable in Settings with a reason, not silently empty. It is off by default.
 - **FR-008**: Battery MUST appear only on machines with a battery and MUST show charge, charging state and time remaining where the platform reports it. Its thresholds are inverted: warning at 20% or less, critical at 10% or less.
-- **FR-008a**: Weather MUST be an optional module, off by default, showing current temperature and condition for a city the user types in Settings, as an indicator and a panel. Data and geocoding come from Open-Meteo, refreshed every 30 minutes while enabled, with attribution in About; no device location is used (F1).
+- **FR-008a (removed)**: Removed by owner decision on 2026-12-06 (Decision 4); the weather module is no longer part of the product.
 - **FR-009**: Readings MUST use binary units with a space (`KiB`, `MiB`, `GiB`, `KiB/s`), the decimal separator of the system locale, tabular figures, and `%` without a space, as defined by the design package.
 
 #### Indicators
@@ -113,7 +114,7 @@ Second round (2026-12-05). The owner asked to proceed with design and plan and t
 - **FR-017**: Hovering an indicator or giving it keyboard focus MUST open its module panel anchored to it (native flyout on Windows, native popover on macOS); the panel MUST close 200 ms after the pointer leaves both the indicator and the panel. A panel MUST NOT open on a timer without user interaction.
 - **FR-018**: Processor, Memory, Disk and Network panels MUST show the current value, secondary numbers, a history chart with a range selector (1 h, 6 h, 12 h default, 24 h, 7 days), the period peak, and the four processes using the resource most (for Network only where the platform reports per-process traffic without administrator rights; otherwise the panel shows the day totals in that space). Processor and memory charts use stacked bars; disk and network use mirrored bars (read or received above the axis, write or sent below). Hovering the chart shows the time and each series value.
 - **FR-019**: The GPU panel MUST show 1 to 4 GPUs together, each with a fixed series color, its name and type, its per-GPU numbers, an overlapping-line history chart and the processes using any GPU, with a badge of which GPU.
-- **FR-020**: Temperature, Battery and Weather panels MUST follow the Processor panel layout: current value, state word, secondary numbers and a history chart with the same range selector. Weather has no process list.
+- **FR-020**: Temperature and Battery panels MUST follow the Processor panel layout: current value, state word, secondary numbers and a history chart with the same range selector.
 - **FR-021**: The process list MUST be collected only while a panel that shows it is open.
 
 #### History
@@ -127,10 +128,10 @@ Second round (2026-12-05). The owner asked to proceed with design and plan and t
 #### Settings and app lifecycle
 
 - **FR-023**: Settings MUST be a dedicated, separate window like the TelaViva OLED one, built with the native controls of each platform, with tabs. It MUST list every module with: visibility, display style for the current platform, order, warning and critical thresholds, and alert color on/off, plus a live preview of the indicators in light and dark.
-- **FR-024**: Settings MUST include a General tab (start at login, on by default after install; update interval, 1 s by default and configurable; the Windows "crisp icon" option; the GPU indicator mode), the disk selection, the optional readings (frame rate, latency, weather) with a note that each one costs some resources, and an About tab.
+- **FR-024**: Settings MUST include a General tab (start at login, on by default after install; update interval, 1 s by default and configurable; the Windows "crisp icon" option; the GPU indicator mode), the disk selection, the optional readings (frame rate, latency) with a note that each one costs some resources, and an About tab.
 - **FR-025**: Right-clicking an indicator (Windows) or using its menu (macOS) MUST offer Settings, About and Quit.
 - **FR-026**: About MUST show the version and offer an update check that runs only when About opens or the user presses "Check now". It MUST NOT download or install anything.
-- **FR-026a**: The app MUST make no network request other than the update check, the latency probe while latency is enabled, and the weather requests while weather is enabled. Each network use MUST have an ADR, as telaviva-oled requires.
+- **FR-026a**: The app MUST make no network request other than the update check and the ICMP latency probe (the probe only while latency is enabled). Each network use MUST have an ADR, as telaviva-oled requires.
 - **FR-027**: Settings MUST be stored in a versioned JSON file in the per-user app data folder. A stored value out of range MUST be clamped on load; an unreadable file MUST be kept aside as `.corrupt` and defaults loaded, without losing the rest of a readable file.
 - **FR-028**: A module or reading the hardware does not support MUST be shown in Settings as unavailable with a reason and MUST NOT produce an indicator.
 
@@ -158,7 +159,7 @@ Second round (2026-12-05). The owner asked to proceed with design and plan and t
 - The app is killed or the computer loses power: at most the last unwritten batch of history is lost, and the store stays readable.
 - Network rates above 999 of a unit move to the next unit (`K` to `M` to `G`).
 - No battery, no discrete GPU, no temperature source or no network: the module is unavailable or shows "—", not broken.
-- Weather or latency enabled while offline: the indicator shows "—" and retries on a bounded schedule, not in a tight loop.
+- Latency enabled while offline: the reading shows "—" and retries on a bounded schedule, not in a tight loop.
 
 ## Success Criteria *(mandatory)*
 
@@ -169,7 +170,7 @@ The owner set no fixed budget: lightness is the minimum possible. Each value is 
 - **SC-001**: The idle CPU and private memory of Vitalis, with the default indicators visible, no panel open and a 1 s interval, are measured over 10 minutes and recorded; with every indicator disabled the app causes no sampling at all (verified by instrumentation).
 - **SC-002**: After a panel or the settings window closes, private memory returns to within 2 MiB of the idle value measured before it opened (allowing for one-time framework loading on first open, recorded separately).
 - **SC-003**: Memory and history storage after 7 days of continuous running (or a simulated equivalent) are within 2 MiB of their values after 1 day.
-- **SC-004**: Each disabled indicator or optional reading reduces or keeps idle CPU (never raises it), and turning on frame rate, latency or weather shows its measured cost in the validation record.
+- **SC-004**: Each disabled indicator or optional reading reduces or keeps idle CPU (never raises it), and turning on frame rate or latency shows its measured cost in the validation record.
 - **SC-005** `[Windows]`: While no panel is open, the always-running Vitalis process reports EcoQoS execution-speed throttling on (checked with `GetProcessInformation(ProcessPowerThrottling)`), and it is off while a panel is open.
 - **SC-006**: While the session is locked or the screens are off, Vitalis causes no wakeups from its own timers beyond one per minute.
 - **SC-007**: Readings match the system tools (Task Manager on Windows, Activity Monitor on macOS) within 3 percentage points for usage and 5% for rates, sampled at the same moments.
@@ -179,7 +180,7 @@ The owner set no fixed budget: lightness is the minimum possible. Each value is 
 - **SC-011**: Every module, style, threshold, disk selection and alert-color option in Settings changes the indicator within one update interval and survives an app restart.
 - **SC-012**: Every interface string exists in pt-BR and en-US, and no string is shown untranslated.
 - **SC-013**: The shared core builds and passes its tests with no platform-specific code outside the platform modules, so the macOS phases start from a working core.
-- **SC-014**: A network capture over a full session shows only the update check, plus latency and weather traffic when, and only when, those are enabled.
+- **SC-014**: A network capture over a full session shows only the update check, plus latency traffic when, and only when, latency is enabled.
 
 ## Clarification Needed
 
@@ -190,5 +191,5 @@ None. Every question was answered or decided (see Decisions).
 - **Not yet verified.** Nothing about sensor availability, accuracy or CPU cost on the owner's machines is claimed here; those are checked against the success criteria.
 - **UI technology versus lightness.** Q8 keeps WinUI 3 (as in telaviva-oled). WinUI 3 loads a sizeable runtime, so `/codeadvisor-dev:design` must keep the idle state free of it (tray icons drawn without XAML, XAML loaded only when a panel or Settings opens) and measure the cost of first load for SC-002.
 - **Originality.** The package forbids resembling any other monitor. Comparisons to existing tools are about the product category only. The app icon is "in the same visual family" as TelaViva OLED, which is the owner's own app.
-- **telaviva-oled rule override.** Its `AGENTS.md` requires every feature to ship on both platforms in the same change unless the owner scopes it. Decision 1 is that scoping. Its rule of an ADR before any network use applies to latency and weather (FR-026a).
+- **telaviva-oled rule override.** Its `AGENTS.md` requires every feature to ship on both platforms in the same change unless the owner scopes it. Decision 1 is that scoping. Its rule of an ADR before any network use applies to latency (FR-026a); the weather use was removed on 2026-12-06 (Decision 4).
 - **Branch name.** telaviva-oled documents `<type>/<short-description>` but uses plain kebab slugs in practice; this branch follows the practice. The Vitalis `ARCHITECTURE.md` should state the convention explicitly.

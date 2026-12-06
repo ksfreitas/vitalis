@@ -2,13 +2,15 @@
 
 Companion to [architecture.md](architecture.md). Everything here is version 1. Additive changes keep the version; anything else bumps it and needs an ADR.
 
+> **Removed on 2026-12-06 by owner decision, nothing renumbered:** functions `vt_weather_request`, `vt_weather_response`, `vt_geocode_request` and `vt_geocode_response`; frame flag bit 1 (`VT_FRAME_WEATHER_DUE`) is reserved; the `vt_create` option `language` was removed. Old `settings.json` and `state.json` files that contain weather keys still load (unknown keys are preserved and ignored).
+
 ## Data Models
 
 ### Metric catalog
 
 Purpose: one stable vocabulary for indicators, series, units and states, shared by the core, both shells, the settings file and the history file.
 
-**Modules** (`module` code): `cpu`, `gpu`, `mem`, `disk`, `net`, `tmp`, `bat`, `weather`.
+**Modules** (`module` code): `cpu`, `gpu`, `mem`, `disk`, `net`, `tmp`, `bat`.
 
 **Indicators** (`indicator` id → tray label on Windows):
 
@@ -24,15 +26,13 @@ Purpose: one stable vocabulary for indicators, series, units and states, shared 
 | `net.up` | net | `↑` + `K`/`M`/`G` | sent rate | yes | none |
 | `tmp` | tmp | `TMP` | hottest sensor °C | no | 80 / 95 |
 | `bat` | bat | `BAT` | charge % (inverted) | yes when a battery exists | 20 / 10 (at or below) |
-| `weather` | weather | `EXT` | outside temperature °C | no | none |
-
-**Series** (history keys; one history ring per key): `cpu.user`, `cpu.system`, `gpu.<n>.usage`, `gpu.<n>.vram`, `gpu.<n>.temp`, `gpu.fps`, `mem.used`, `mem.app`, `mem.compressed` (macOS) or `mem.cached` (Windows), `mem.wired` (macOS) or `mem.commit` (Windows), `disk.<id>.used`, `disk.<id>.read`, `disk.<id>.write`, `net.rx`, `net.tx`, `net.latency`, `tmp.max`, `bat.charge`, `weather.temp`. `<n>` is the GPU slot 0 to 3; `<id>` is the stable disk id.
+**Series** (history keys; one history ring per key): `cpu.user`, `cpu.system`, `gpu.<n>.usage`, `gpu.<n>.vram`, `gpu.<n>.temp`, `gpu.fps`, `mem.used`, `mem.app`, `mem.compressed` (macOS) or `mem.cached` (Windows), `mem.wired` (macOS) or `mem.commit` (Windows), `disk.<id>.used`, `disk.<id>.read`, `disk.<id>.write`, `net.rx`, `net.tx`, `net.latency`, `tmp.max`, `bat.charge`. `<n>` is the GPU slot 0 to 3; `<id>` is the stable disk id.
 
 **Units** (`VtUnit`): `0 none`, `1 percent`, `2 bytes`, `3 bytes_per_s`, `4 celsius`, `5 hertz`, `6 watts`, `7 rpm`, `8 fps`, `9 milliseconds`, `10 seconds`.
 
-**States** (`VtState`): `0 normal`, `1 warning`, `2 critical`, `3 unavailable`, `4 no_thresholds` (rates and weather).
+**States** (`VtState`): `0 normal`, `1 warning`, `2 critical`, `3 unavailable`, `4 no_thresholds` (rates).
 
-**Unavailable reasons** (`reason` code, mapped to strings by each shell): `no_hardware`, `no_sensor`, `needs_perf_log_users`, `unsupported_os`, `disk_disconnected`, `offline`, `not_configured` (weather without a city), `driver_missing_field`.
+**Unavailable reasons** (`reason` code, mapped to strings by each shell): `no_hardware`, `no_sensor`, `needs_perf_log_users`, `unsupported_os`, `disk_disconnected`, `offline`, `not_configured` (update check without a repository), `driver_missing_field`.
 
 ### settings.json
 
@@ -47,9 +47,7 @@ Purpose: every user choice. Owned and written only by the core; on Windows only 
 | `gpu_tray_mode` | string | `busiest`, `per_gpu` | `busiest` |
 | `indicators` | array of Indicator | order = display order | catalog defaults |
 | `disks` | array of Disk | 0 to 8 entries | system volume in slot 0 |
-| `latency` | object | `enabled` bool (false), `target` (`gateway` or a host name or IP, max 253 chars) | disabled, `gateway` |
-| `weather` | object | `enabled` bool (false), `place` (`name`, `country`, `latitude` −90..90, `longitude` −180..180) or null | disabled, null |
-| `fps` | object | `enabled` bool (false) | disabled |
+| `latency` | object | `enabled` bool (false), `target` (`gateway` or a host name or IP, max 253 chars) | disabled, `gateway` || `fps` | object | `enabled` bool (false) | disabled |
 | `first_run_hint_shown` | — | lives in `state.json`, not here | |
 
 Indicator:
@@ -89,9 +87,7 @@ Example:
     {"id": "disk:0", "visible": true, "style_windows": "bar", "style_macos": "read_write", "warn": 70, "crit": 90, "alert_color": true, "keep_history_hidden": false}
   ],
   "disks": [{"slot": 0, "id": "\\\\?\\Volume{0b1c…}\\", "label": "SSD"}],
-  "latency": {"enabled": false, "target": "gateway"},
-  "weather": {"enabled": false, "place": null},
-  "fps": {"enabled": false}
+  "latency": {"enabled": false, "target": "gateway"},  "fps": {"enabled": false}
 }
 ```
 
@@ -103,9 +99,7 @@ Purpose: small machine state that is not a user choice. Written only by the resi
 {
   "schema": 1,
   "first_run_hint_shown": true,
-  "net_today": {"local_date": "2026-12-05", "rx_bytes": 2576980377, "tx_bytes": 325058560},
-  "weather_cache": {"fetched_at_ms": 1796475900000, "temperature_c": 23.1, "weather_code": 3},
-  "update_cache": {"checked_at_ms": 1796475900000, "latest": "0.1.0", "ok": true}
+  "net_today": {"local_date": "2026-12-05", "rx_bytes": 2576980377, "tx_bytes": 325058560},  "update_cache": {"checked_at_ms": 1796475900000, "latest": "0.1.0", "ok": true}
 }
 ```
 
@@ -182,7 +176,7 @@ typedef struct VtReading {
 typedef struct VtFrame {
   uint32_t revision;
   uint32_t layout_revision; /* changes when vt_layout must be read again */
-  uint32_t flags;           /* VT_FRAME_WEATHER_DUE = 1, VT_FRAME_CAPABILITIES_CHANGED = 2, VT_FRAME_STATE_DIRTY = 4 */
+  uint32_t flags;           /* VT_FRAME_CAPABILITIES_CHANGED = 2, VT_FRAME_STATE_DIRTY = 4; bit 1 is reserved */
   uint32_t count;
   const VtReading* readings; /* valid until the next vt_tick or vt_destroy */
 } VtFrame;
@@ -206,10 +200,7 @@ VtStatus  vt_settings_get(VtCore* core, VtBuffer* out);        /* JSON */
 VtStatus  vt_settings_update(VtCore* core, const char* patch_json, VtBuffer* out_error_or_null);
 VtStatus  vt_settings_reload(VtCore* core);
 
-VtStatus  vt_weather_request(VtCore* core, VtBuffer* out_url);
-VtStatus  vt_weather_response(VtCore* core, uint16_t http_status, const uint8_t* body, size_t len);
-VtStatus  vt_geocode_request(VtCore* core, const char* query, VtBuffer* out_url);
-VtStatus  vt_geocode_response(VtCore* core, uint16_t http_status, const uint8_t* body, size_t len, VtBuffer* out_places_json);
+VtStatus  vt_update_request(VtCore* core, VtBuffer* out_url); /* release check URL; empty while the build has no repository ("not configured") */
 VtStatus  vt_update_evaluate(VtCore* core, uint16_t http_status, const uint8_t* body, size_t len, int64_t now_ms, VtBuffer* out_json);
 
 VtStatus  vt_take_first_run_hint(VtCore* core, uint8_t* out_show); /* 1 once per install, then 0; persisted in state.json */
@@ -223,7 +214,7 @@ void      vt_buffer_free(VtBuffer* buffer);
 {"data_dir": "C:\\Users\\me\\AppData\\Local\\Vitalis", "role": "resident", "decimal_sep": ",", "group_sep": ".", "os": "windows"}
 ```
 
-`role` is `resident` (samples, owns history and state) or `settings` (settings, capabilities reading and geocoding only; `vt_tick` returns `VT_ERR_UNSUPPORTED`).
+`role` is `resident` (samples, owns history and state) or `settings` (settings and capabilities reading only; `vt_tick` returns `VT_ERR_UNSUPPORTED`).
 
 `vt_layout` response:
 
@@ -259,17 +250,6 @@ Errors: `vt_settings_update` returns `VT_ERR_VALIDATION` and, when `out_error_or
 | Named mutex `Local\Vitalis.Resident`, `Local\Vitalis.Settings` | both | single instance |
 
 Command line: `VitalisSettings.exe [--page general|indicators|disks|optional|about]`.
-
-### Open-Meteo forecast (weather)
-
-- Request: `GET https://api.open-meteo.com/v1/forecast?latitude=<lat>&longitude=<lon>&current=temperature_2m,weather_code,relative_humidity_2m,wind_speed_10m&timezone=auto` (coordinates with 4 decimals).
-- Success: HTTP 200, JSON with `current.temperature_2m` (°C), `current.weather_code` (WMO code), `current.relative_humidity_2m`, `current.wind_speed_10m`; the core maps the WMO code to a condition code that the shells translate.
-- Error: any other status, a timeout (15 s, set by the shell) or JSON without `current` → reading "—" with reason `offline`, retry after 5 min, then 15 min, then the normal 30 min.
-
-### Open-Meteo geocoding (weather place)
-
-- Request: `GET https://geocoding-api.open-meteo.com/v1/search?name=<urlencoded>&count=5&language=<pt|en>&format=json`, sent only when the user searches in Settings.
-- Success: `results[]` with `name`, `country`, `admin1`, `latitude`, `longitude`; returned to Settings as a list to choose from. No `results` → empty list.
 
 ### GitHub releases (update check)
 
@@ -308,11 +288,11 @@ AVAILABLE --device removed (GPU, disk, battery)--> UNAVAILABLE(no_hardware | dis
 UNAVAILABLE --device arrives | permission granted--> AVAILABLE   (capabilities.json rewritten)
 ```
 
-**Optional reading (frame rate, latency, weather)**
+**Optional reading (frame rate, latency)**
 
 ```
 OFF --enabled in Settings--> STARTING --resources acquired--> RUNNING
-STARTING --permission missing | no city--> UNAVAILABLE(reason)
+STARTING --permission missing--> UNAVAILABLE(reason)
 RUNNING --3 failures--> DEGRADED("—", backoff) --success--> RUNNING
 any --disabled in Settings--> OFF   (thread, ETW session or timer released; no residue)
 ```

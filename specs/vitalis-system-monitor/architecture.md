@@ -10,7 +10,7 @@ Vitalis is a Rust core with thin native shells. The core owns settings, the metr
 
 **Language/Stack**: Rust (edition 2021, rust-version 1.75 as in telaviva-oled; toolchain here 1.99.1) for `crates/`; C++20 with MSVC v143 (VS 2022 17.14, Windows SDK 10.0.26100) for `native/windows/`; Swift 5.10+ with AppKit and SwiftUI (Xcode project) for `native/macos/`.
 **Key Dependencies**: Rust: `serde`, `serde_json` (as telaviva-oled), `windows-sys` (Windows samplers, MIT/Apache-2.0), `libc` and `mach2` (macOS samplers). Windows: Win32, Direct2D, DirectWrite, WIC, DWM, UI Automation, WinHTTP, IP Helper, ETW (optional FPS); Windows App SDK (WinUI 3) for the settings process only, self-contained and unpackaged as in telaviva-oled. macOS: AppKit, SwiftUI, IOKit, URLSession.
-**Storage**: `settings.json` (core-owned, versioned JSON), `state.json` (first-run flags, daily network totals, weather cache), `history.vtr` (fixed-size tiered round-robin file, see Decision 5), `capabilities.json` (Windows only, written by the resident process for the settings process), `vitalis.log` (Windows, rotated at 1 MiB) or unified logging (macOS). Folder: `%LOCALAPPDATA%\Vitalis\` and `~/Library/Application Support/Vitalis/`.
+**Storage**: `settings.json` (core-owned, versioned JSON), `state.json` (first-run flags, daily network totals), `history.vtr` (fixed-size tiered round-robin file, see Decision 5), `capabilities.json` (Windows only, written by the resident process for the settings process), `vitalis.log` (Windows, rotated at 1 MiB) or unified logging (macOS). Folder: `%LOCALAPPDATA%\Vitalis\` and `~/Library/Application Support/Vitalis/`.
 **Testing**: `cargo test` with fake samplers and a fake clock; header contract test for the C ABI; C++ `tests.exe` with the telaviva-oled `CHECK` harness (renderer golden images, icon cache, IPC, string parity); Swift test executables compiled by scripts (telaviva-oled pattern); validation documents with "Not run / Pass / Fail" for hardware, accuracy and resource measurements.
 **Platform**: Windows 10 22H2 and Windows 11, x64; macOS 14+ on Apple Silicon.
 
@@ -60,7 +60,7 @@ Vitalis is a Rust core with thin native shells. The core owns settings, the metr
 
 ### Decision 7: Tray icons drawn per exact pixel size with Direct2D, cached
 
-**What**: `native/windows/Platform/TrayRenderer` draws one indicator into a 32-bit premultiplied ARGB WIC bitmap at the size from `GetSystemMetricsForDpi(SM_CXSMICON, dpi)`, with DirectWrite (Segoe UI Variable Text, Segoe UI on Windows 10), grayscale antialiasing, integer baselines and the proportions of the design README (label 34% of height, number 64% or 56% with three digits, baseline 6% from the bottom). The "crisp icon" option blits the 3 × 5 pixel master at 16 px. Ink follows the taskbar theme (`SystemUsesLightTheme`). Icons are converted with `CreateIconIndirect` and cached by (indicator, text, state, style, size, theme); an unchanged reading is never redrawn (FR-014). Each indicator owns a stable GUID derived from a fixed table (`cpu`, `gpu`, `gtp`, `vram`, `mem`, `disk` slots 0 to 7, `net.down`, `net.up`, `tmp`, `bat`, `weather`, GPU slots 0 to 3), so Windows remembers pinned icons.
+**What**: `native/windows/Platform/TrayRenderer` draws one indicator into a 32-bit premultiplied ARGB WIC bitmap at the size from `GetSystemMetricsForDpi(SM_CXSMICON, dpi)`, with DirectWrite (Segoe UI Variable Text, Segoe UI on Windows 10), grayscale antialiasing, integer baselines and the proportions of the design README (label 34% of height, number 64% or 56% with three digits, baseline 6% from the bottom). The "crisp icon" option blits the 3 × 5 pixel master at 16 px. Ink follows the taskbar theme (`SystemUsesLightTheme`). Icons are converted with `CreateIconIndirect` and cached by (indicator, text, state, style, size, theme); an unchanged reading is never redrawn (FR-014). Each indicator owns a stable GUID derived from a fixed table (`cpu`, `gpu`, `gtp`, `vram`, `mem`, `disk` slots 0 to 7, `net.down`, `net.up`, `tmp`, `bat`, GPU slots 0 to 3), so Windows remembers pinned icons.
 **Why**: FR-010, FR-011 and SC-008. The renderer is a UI-free static library, so the settings process reuses it for the live preview and `tests.exe` can compare golden images at every scale.
 **Alternatives Considered**: GDI text into a DIB (loses alpha on transparent backgrounds); pre-rendered icon sets (cannot cover every value, scale and theme).
 **Trade-offs**: Direct2D and DirectWrite stay loaded in the resident process (a few MiB, measured in SC-001).
@@ -95,8 +95,8 @@ Vitalis is a Rust core with thin native shells. The core owns settings, the metr
 
 ### Decision 12: Optional network features follow the telaviva-oled update pattern
 
-**What**: The core decides when a request is due and builds it (URL), the shell performs HTTPS with WinHTTP or URLSession and hands back status and body, and the core parses, validates and caches. This covers the About update check (GitHub `releases/latest`, cached 6 h on success, 30 s on failure, as in telaviva-oled), Open-Meteo weather (every 30 min while enabled, cached in `state.json`) and Open-Meteo geocoding (only when the user types a city in Settings). Latency is ICMP from `vitalis-sensors` (Windows `IcmpSendEcho2` to the default gateway from `GetBestRoute2` or a user host; macOS unprivileged ICMP datagram socket). Each network use gets an ADR.
-**Why**: FR-026, FR-026a, F1, F2, SC-014; one HTTP stack per platform, already proven in telaviva-oled.
+**What**: The core decides when a request is due and builds it (URL), the shell performs HTTPS with WinHTTP or URLSession and hands back status and body, and the core parses, validates and caches. This covers the About update check (GitHub `releases/latest`, cached 6 h on success, 30 s on failure, as in telaviva-oled). Latency is ICMP from `vitalis-sensors` (Windows `IcmpSendEcho2` to the default gateway from `GetBestRoute2` or a user host; macOS unprivileged ICMP datagram socket). Each network use gets an ADR. The only network uses are the update check and the latency probe. Weather (Open-Meteo forecast and geocoding) was removed by owner decision on 2026-12-06; it is no longer part of the design.
+**Why**: FR-026, FR-026a, F2, SC-014; one HTTP stack per platform, already proven in telaviva-oled.
 **Alternatives Considered**: A Rust HTTP client with TLS (adds a large dependency tree and certificate handling).
 **Trade-offs**: HTTP code exists in both shells; it is small and copied from telaviva-oled.
 
@@ -148,7 +148,7 @@ Windows                                              macOS (later phases)
                  ┌─────────▼──────────────────────────────────────────────▼───┐
                  │ vitalis-core (Rust staticlib): settings, catalog, planner,  │
                  │ thresholds/state, formatting, history (.vtr), day totals,   │
-                 │ weather/update logic, diagnostics, FFI                      │
+                 │ update logic, diagnostics, FFI                              │
                  └─────────┬───────────────────────────────────────────────────┘
                            │ Sampler trait
                  ┌─────────▼─────────────────────────────┐
@@ -165,14 +165,14 @@ Windows                                              macOS (later phases)
 **New Files/Modules:**
 
 - `Cargo.toml` — workspace (`crates/vitalis-core`, `crates/vitalis-sensors`), `[workspace.package]`, `[workspace.dependencies]`, release profile (`lto = "thin"`, `codegen-units = 1`, `panic = "unwind"`, `opt-level = "s"` for size).
-- `crates/vitalis-core/src/lib.rs` — crate root; `ffi.rs` (C ABI exports), `settings.rs` (schema, validation, clamp-on-load, `.corrupt`), `catalog.rs` (modules, indicators, metric keys, units, labels), `planner.rs` (which sources to sample per tick), `state.rs` (thresholds, inverted battery, state codes), `format.rs` (unit scaling, binary units, separators, tray text), `frame.rs` (`VtFrame` building, changed flags, five-sample columns), `history/` (`store.rs`, `tiers.rs`, `file.rs`, `query.rs`), `totals.rs` (daily network totals with local midnight), `net/` (`update.rs`, `weather.rs`, `geocode.rs`), `capabilities.rs`, `diagnostics.rs` (bounded ring), `strict_json.rs` (as telaviva-oled), `version.rs`.
+- `crates/vitalis-core/src/lib.rs` — crate root; `ffi.rs` (C ABI exports), `settings.rs` (schema, validation, clamp-on-load, `.corrupt`), `catalog.rs` (modules, indicators, metric keys, units, labels), `planner.rs` (which sources to sample per tick), `state.rs` (thresholds, inverted battery, state codes), `format.rs` (unit scaling, binary units, separators, tray text), `frame.rs` (`VtFrame` building, changed flags, five-sample columns), `history/` (`store.rs`, `tiers.rs`, `file.rs`, `query.rs`), `totals.rs` (daily network totals with local midnight), `net/` (`update.rs`), `capabilities.rs`, `diagnostics.rs` (bounded ring), `strict_json.rs` (as telaviva-oled), `version.rs`.
 - `crates/vitalis-core/tests/` — `header_contract.rs`, `version_consistency.rs`, `history_crash.rs`, `settings_migration.rs`, `planner_matrix.rs`.
 - `crates/vitalis-sensors/src/lib.rs` — `Sampler` trait, `Readings` structs; `fake.rs`; `windows/` (`cpu.rs`, `memory.rs`, `disk.rs`, `network.rs`, `gpu.rs` (D3DKMT), `thermal.rs`, `battery.rs`, `processes.rs`, `latency.rs`, `fps_etw.rs`); `macos/` (same file names with IOKit/mach sources, `ioreport.rs`, `hid_temps.rs`).
 - `include/vitalis_core.h` — the C ABI.
 - `native/windows/Vitalis.sln`, `Directory.Build.props` — v143, C++20, warning level 4.
 - `native/windows/Platform/` — UI-free static library: `TrayRenderer.*`, `PixelMaster.*` (3 × 5 digits from `design/.../assets/Tray/digits-3x5.json`), `IconCache.*`, `Tokens.h` (generated from `design/vitalis-design-system/tokens.json` by `tools/gen-tokens`), `EfficiencyController.*` and `WinHttpGet.*` (ported from telaviva-oled), `AppPaths.*`, `Log.*`, `SettingsIpc.*` (registered messages, window lookup), `LoginItem.*` (HKCU Run), interfaces `I*.h` with fakes.
-- `native/windows/Vitalis/` — resident app: `Main.cpp`, `Host/MessageWindow.*`, `Host/TrayHost.*` (multi-icon `Shell_NotifyIcon` v4, `NIN_POPUPOPEN`/`NIN_POPUPCLOSE`, `NIN_KEYSELECT`, `WM_CONTEXTMENU`, `TaskbarCreated`), `Host/PowerEvents.*`, `Host/CoreBridge.*`, `Panels/PanelWindow.*`, `Panels/ChartRenderer.*` (stacked, mirrored, overlapping lines), `Panels/PanelLayouts.*` (CPU, GPU, Memory, Disk, Network, Temperature, Battery, Weather), `Panels/PanelAccessibility.*` (UIA), `Resources/Vitalis.rc` (icon, generated string table), `app.manifest` (per-monitor v2 DPI, version).
-- `native/windows/VitalisSettings/` — WinUI 3 app: `App.xaml`, `SettingsWindow.xaml` with `GeneralPage`, `IndicatorsPage` (per module visibility, style, order, thresholds, alert color, keep history while hidden; live preview), `DisksPage` (add, remove, choose disk per indicator, short label), `OptionalPage` (frame rate, latency, weather with cost notes and permission state), `AboutPage` (version, update check, Open-Meteo attribution, licenses); `CoreSettings.*` (links the core for settings calls).
+- `native/windows/Vitalis/` — resident app: `Main.cpp`, `Host/MessageWindow.*`, `Host/TrayHost.*` (multi-icon `Shell_NotifyIcon` v4, `NIN_POPUPOPEN`/`NIN_POPUPCLOSE`, `NIN_KEYSELECT`, `WM_CONTEXTMENU`, `TaskbarCreated`), `Host/PowerEvents.*`, `Host/CoreBridge.*`, `Panels/PanelWindow.*`, `Panels/ChartRenderer.*` (stacked, mirrored, overlapping lines), `Panels/PanelLayouts.*` (CPU, GPU, Memory, Disk, Network, Temperature, Battery), `Panels/PanelAccessibility.*` (UIA), `Resources/Vitalis.rc` (icon, generated string table), `app.manifest` (per-monitor v2 DPI, version).
+- `native/windows/VitalisSettings/` — WinUI 3 app: `App.xaml`, `SettingsWindow.xaml` with `GeneralPage`, `IndicatorsPage` (per module visibility, style, order, thresholds, alert color, keep history while hidden; live preview), `DisksPage` (add, remove, choose disk per indicator, short label), `OptionalPage` (frame rate and latency with cost notes and permission state), `AboutPage` (version, update check, licenses); `CoreSettings.*` (links the core for settings calls).
 - `native/windows/Strings/{pt-BR,en-US}/Resources.resw` — strings for both executables.
 - `native/windows/Tests/` — `TestHarness.h`, renderer golden tests, cache, IPC, string parity, layout tests.
 - `native/macos/Vitalis.xcodeproj`, `native/macos/Vitalis/` — `App.swift`, `AppDelegate.swift`, `CoreBridge.swift`, `StatusItems.swift`, `MenuBarRenderer.swift`, `PopoverPanels/` (SwiftUI views with `Canvas` charts), `Settings/` (SwiftUI tabs mirroring Windows), `Strings/{pt-BR,en-US}.lproj/Localizable.strings`, `Vitalis-Bridging-Header.h`, `Info.plist` (`LSUIElement`, `LSMinimumSystemVersion` 14.0).
@@ -204,9 +204,6 @@ Windows                                              macOS (later phases)
 **Settings (US-005, US-006, US-010):** context menu "Settings" → resident starts `VitalisSettings.exe` (or focuses it) → pages read `settings.json` and `capabilities.json` through the core → each change calls `vt_settings_update` (validated, atomic write) → `Vitalis.SettingsChanged` → resident `vt_settings_reload` → `vt_layout` → `TrayHost` adds, removes or reorders icons (re-adding in order, since the shell orders by insertion).
 
 **History persistence (US-009):** buckets complete in memory → every 5 min, on pause and on exit the core writes completed buckets in place → on start the core reads the index, validates the header and serves queries from the file; missing slots are gaps.
-
-**Optional network (US-010):** tick → core reports `weather_due` in the frame flags → shell calls `vt_weather_request` (URL) → WinHTTP on a threadpool work item → `vt_weather_response(status, body)` on the UI thread → reading updated, cache written to `state.json`.
-
 ## Implementation Approach
 
 ### User Story Mapping
@@ -229,7 +226,7 @@ Windows                                              macOS (later phases)
 
 **US-009: Persistent history** — Files: `history/*`, `totals.rs`. Testing: crash and torn-write tests, clock change and DST tests, 7-day simulated run for SC-003, restart check SC-010.
 
-**US-010: Optional readings** — Files: `latency.rs`, `fps_etw.rs`, `net/weather.rs`, `net/geocode.rs`, `OptionalPage`, `WinHttpGet`. Testing: parsers with recorded Open-Meteo responses; permission-state tests; network capture for SC-014.
+**US-010: Optional readings** — Files: `latency.rs`, `fps_etw.rs`, `OptionalPage`, `WinHttpGet`. Testing: permission-state tests; network capture for SC-014.
 
 **US-011: Sharp icons** — Files: `TrayRenderer`, `PixelMaster`, `MessageWindow` (`WM_DPICHANGED`, `WM_SETTINGCHANGE` "ImmersiveColorSet", `TaskbarCreated`). Testing: golden images at 16, 20, 24, 32, 40, 48 px on both inks (SC-008).
 
@@ -242,14 +239,14 @@ Windows                                              macOS (later phases)
 - **Windows shell ↔ core**: `vitalis_core.h` (contracts.md). Static linking of `vitalis_core.lib` into both executables.
 - **Resident ↔ settings process**: `settings.json`, `capabilities.json`, registered messages `Vitalis.SettingsChanged`, `Vitalis.CapabilitiesChanged`, `Vitalis.OpenSettings` (contracts.md).
 - **Operating system**: notification area, DWM, power and session notifications, HKCU `Run` for login, ETW (optional).
-- **Network**: GitHub Releases API (update check), Open-Meteo forecast and geocoding APIs (weather), ICMP (latency). Each has an ADR.
+- **Network**: GitHub Releases API (update check) and ICMP echo (latency). Each has an ADR.
 - **Design package**: tokens (generated headers), glyph SVGs (rasterized at build for panels and macOS menu bar), pixel master JSON, app icon (converted to `.ico` and `.icns` at build).
 - **telaviva-oled**: code ported by copy, not linked. Paths are relative to `../telaviva-oled`:
 
 | Vitalis component | Source | Port |
 |---|---|---|
 | `Platform/EfficiencyController`, `IEfficiency.h`, `Win32Efficiency` | `native/windows/Platform/EfficiencyController.{h,cpp}`, `IEfficiency.h`, `Win32Efficiency.{h,cpp}` | Copy. Add the panel-open hook that turns process EcoQoS off and on (telaviva only exempts the UI thread and never reverts). Add `BELOW_NORMAL_PRIORITY_CLASS` at start (telaviva never sets it). |
-| `Platform/Scheduler` (threadpool timers for HTTP retries and weather backoff) | `native/windows/Platform/Scheduler.{h,cpp}` | Copy. The tick itself uses `SetCoalescableTimer` (Decision 4). |
+| `Platform/Scheduler` (threadpool timers for HTTP retries) | `native/windows/Platform/Scheduler.{h,cpp}` | Copy. The tick itself uses `SetCoalescableTimer` (Decision 4). |
 | `Host/TrayHost` | `native/windows/TelaViva/Host/TrayHost.{h,cpp}` | Adapt: many icons instead of one, new GUID table, `NIF_SHOWTIP` removed and `NIN_POPUPOPEN`/`NIN_POPUPCLOSE` handled for hover panels, rendered `HICON` instead of `.ico` files. Keep `TaskbarCreated`, `WM_CONTEXTMENU`, `Shell_NotifyIconGetRect`, theme read from `SystemUsesLightTheme`. |
 | `Host/MessageWindow`, single instance | `native/windows/TelaViva/Host/PlatformWindow.{h,cpp}` | Adapt: class `Vitalis.Resident`, mutex `Local\Vitalis.Resident`, message `Vitalis.OpenSettings`; keep the non-`HWND_MESSAGE` tool window (needed for taskbar broadcasts). |
 | `Host/PowerEvents` | `native/windows/Platform/SessionEvents.{h,cpp}`, `PowerEvents.{h,cpp}` | Copy. Uses `GUID_SESSION_DISPLAY_STATUS`, `WTSRegisterSessionNotification`, `PBT_APMSUSPEND`/`PBT_APMRESUMEAUTOMATIC`, `GUID_ACDC_POWER_SOURCE`; add `GUID_BATTERY_PERCENTAGE_REMAINING`. Move the file-static registration handles into the object. |
@@ -268,7 +265,7 @@ Windows                                              macOS (later phases)
 
 - No kernel driver, no administrator rights, no service (FR-032). Frame rate depends on group membership the user grants.
 - Open-source dependencies only, with license and provenance in `licenses/` (telaviva-oled rule). The Windows App SDK runtime has the same open licensing question as in telaviva-oled (its ADR 0025); the same position is taken and recorded.
-- Network use only for the update check, latency and weather, each behind an ADR and the last two off by default.
+- Network use only for the update check and the ICMP latency probe, each behind an ADR; the latency probe is off by default.
 - The core is called from one thread per handle.
 - Tray icon width is always one square icon per indicator on Windows (the system decides the size).
 - History storage is bounded by construction: about 34 KiB per series on disk, a few KiB resident.

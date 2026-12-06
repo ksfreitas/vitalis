@@ -1,6 +1,6 @@
 # Vitalis
 
-Vitalis is a lightweight system monitor for the Windows notification area and the macOS menu bar. Each enabled indicator shows one live reading: processor, graphics, memory, disk, network, temperature, battery and, optionally, weather. Hovering an indicator opens a panel with the current value, a history chart and the processes that use the resource most.
+Vitalis is a lightweight system monitor for the Windows notification area and the macOS menu bar. Each enabled indicator shows one live reading: processor, graphics, memory, disk, network, temperature and battery. Hovering an indicator opens a panel with the current value, a history chart and the processes that use the resource most.
 
 The core is written in Rust and shared by both platforms. Each platform has a native shell: Win32 with Direct2D and a separate WinUI 3 settings window on Windows, and AppKit with SwiftUI on macOS. Minimum CPU and memory use is the first criterion for every choice, and a feature that is turned off costs nothing.
 
