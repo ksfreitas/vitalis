@@ -15,6 +15,8 @@ packages/
 *.log
 native/windows/**/Generated Files/
 native/windows/**/x64/
+# NuGet and MSBuild restore output (project.assets.json, *.nuget.g.props, ...). Every restore regenerates it.
+native/windows/**/obj/
 
 # Xcode / macOS
 DerivedData/

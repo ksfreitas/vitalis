@@ -1,0 +1,331 @@
+<#
+.SYNOPSIS
+Round-trip test for Install-Vitalis.ps1 and Uninstall-Vitalis.ps1. The CI job (T116) runs this script.
+
+.DESCRIPTION
+Runs the install and uninstall scripts as separate Windows PowerShell processes, with temporary folders
+and a scratch registry key. Without -PackageDir it builds a fake package in %TEMP%. The Vitalis.exe of
+the fake package is a copy of ping.exe, so the test can start a real process from the install folder and
+check that the next install stops it.
+
+With -PackageDir, the test installs and uninstalls a copy of that folder (for example dist\Vitalis).
+The copy is made in %TEMP% without the build marker. The installer scripts are the ones in the copy when
+the folder has them. dist\Vitalis does not: build-app.ps1 adds the scripts to the zip root only, so the
+scripts from packaging\windows are used then (the same files the zip gets). The real Vitalis.exe is never
+started: a copy of ping.exe under the install folder stands in for it.
+
+Prints one PASS or FAIL line per assertion. Exit code 0 when every assertion passes, 1 otherwise.
+
+The test never writes the real HKCU Run key and never creates %LOCALAPPDATA%\Vitalis or
+%LOCALAPPDATA%\Programs\Vitalis. Its scratch key and temporary folders are removed at the end.
+
+.PARAMETER PackageDir
+Package folder to install and uninstall instead of the fake package, for example dist\Vitalis. It must
+contain Vitalis.exe, VitalisSettings.exe and licenses\. A relative path resolves from the current folder.
+#>
+[CmdletBinding()]
+param(
+    [string]$PackageDir = ''
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+$realRunKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$scratchRoot = 'HKCU:\Software\Vitalis-Test'
+$scratchRunKey = 'HKCU:\Software\Vitalis-Test\Run'
+$runValueName = 'Vitalis'
+$realDataDir = Join-Path $env:LOCALAPPDATA 'Vitalis'
+$realInstallDir = Join-Path $env:LOCALAPPDATA 'Programs\Vitalis'
+# Written by build-app.ps1 into dist\Vitalis; the release zip does not hold it.
+$buildMarkerName = '.vitalis-dist'
+
+$passedCount = 0
+$failedCount = 0
+
+function Assert-Check {
+    param([string]$Name, [bool]$Passed, [string]$Detail = '')
+    if ($Passed) {
+        $script:passedCount++
+        Write-Host "PASS $Name"
+    }
+    else {
+        $script:failedCount++
+        if ([string]::IsNullOrEmpty($Detail)) { Write-Host "FAIL $Name" }
+        else { Write-Host "FAIL $Name - $Detail" }
+    }
+}
+
+# Paths are passed with quotes, so folders with spaces survive the command line of powershell.exe.
+function Quote-Arg {
+    param([string]$Value)
+    return '"' + $Value + '"'
+}
+
+function Invoke-Script {
+    param([string]$ScriptPath, [string[]]$Arguments)
+    $argList = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (Quote-Arg $ScriptPath)) + $Arguments
+    $output = & powershell.exe $argList
+    return [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = @($output) }
+}
+
+function Get-RunValueData {
+    param([string]$KeyPath)
+    if (-not (Test-Path -LiteralPath $KeyPath)) { return $null }
+    $item = Get-ItemProperty -LiteralPath $KeyPath -ErrorAction SilentlyContinue
+    if (($null -eq $item) -or ($item.PSObject.Properties.Name -notcontains $runValueName)) { return $null }
+    return [string]$item.$runValueName
+}
+
+function Set-ScratchRunValue {
+    param([string]$Command)
+    New-ItemProperty -Path $scratchRunKey -Name $runValueName -Value $Command -PropertyType String -Force | Out-Null
+}
+
+# Returns one text line per difference between the package and the copy. Empty when they match.
+function Get-TreeMismatches {
+    param([string]$Source, [string]$Copy)
+    $problems = @()
+    if (-not (Test-Path -LiteralPath $Copy -PathType Container)) {
+        $problems += "folder missing: $Copy"
+        return $problems
+    }
+    $sourceFiles = @(Get-ChildItem -LiteralPath $Source -Recurse -File -Force)
+    $copyFiles = @(Get-ChildItem -LiteralPath $Copy -Recurse -File -Force)
+    if ($copyFiles.Count -ne $sourceFiles.Count) {
+        $problems += "file count differs: $($copyFiles.Count) installed, $($sourceFiles.Count) in the package"
+    }
+    foreach ($file in $sourceFiles) {
+        $relative = $file.FullName.Substring($Source.Length).TrimStart('\')
+        $other = Join-Path $Copy $relative
+        if (-not (Test-Path -LiteralPath $other -PathType Leaf)) {
+            $problems += "missing $relative"
+            continue
+        }
+        $sourceHash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
+        $copyHash = (Get-FileHash -LiteralPath $other -Algorithm SHA256).Hash
+        if ($sourceHash -ne $copyHash) { $problems += "hash differs: $relative" }
+    }
+    # The lines are written to the pipeline one by one; the caller collects them with @().
+    $problems
+}
+
+function Get-ShortcutInfo {
+    param([string]$Path)
+    $shell = New-Object -ComObject WScript.Shell
+    try {
+        $link = $shell.CreateShortcut($Path)
+        return [pscustomobject]@{ Target = [string]$link.TargetPath }
+    }
+    finally {
+        [System.Runtime.InteropServices.Marshal]::ReleaseComObject($shell) | Out-Null
+    }
+}
+
+function Test-LeftoverFolders {
+    param([string]$Parent)
+    $leftovers = @(Get-ChildItem -LiteralPath $Parent -Force | Where-Object { ($_.Name -like 'Vitalis.new-*') -or ($_.Name -like 'Vitalis.old-*') })
+    return ($leftovers.Count -gt 0)
+}
+
+function New-FakeDataFolder {
+    param([string]$Path)
+    New-Item -ItemType Directory -Force -Path $Path | Out-Null
+    Set-Content -LiteralPath (Join-Path $Path 'settings.json') -Value '{"launch_at_login":true}' -Encoding ascii
+    Set-Content -LiteralPath (Join-Path $Path 'state.json') -Value '{}' -Encoding ascii
+    Set-Content -LiteralPath (Join-Path $Path 'history.vtr') -Value 'fake history' -Encoding ascii
+    Set-Content -LiteralPath (Join-Path $Path 'vitalis.log') -Value 'fake log' -Encoding ascii
+}
+
+# Copies a package folder the way the release zip holds it: every file except the build marker.
+function Copy-PackageFolder {
+    param([string]$Source, [string]$Destination)
+    New-Item -ItemType Directory -Force -Path $Destination | Out-Null
+    foreach ($item in @(Get-ChildItem -LiteralPath $Source -Force)) {
+        $target = Join-Path $Destination $item.Name
+        if ($item.PSIsContainer) {
+            Copy-PackageFolder -Source $item.FullName -Destination $target
+        }
+        elseif ($item.Name -ne $buildMarkerName) {
+            Copy-Item -LiteralPath $item.FullName -Destination $target -Force
+        }
+    }
+}
+
+# -PackageDir is checked before anything is created, so a wrong folder changes nothing.
+$packageSource = $null
+if (-not [string]::IsNullOrWhiteSpace($PackageDir)) {
+    if (-not (Test-Path -LiteralPath $PackageDir -PathType Container)) {
+        Write-Host "FAIL -PackageDir is not a folder: $PackageDir"
+        exit 1
+    }
+    $packageSource = (Resolve-Path -LiteralPath $PackageDir).ProviderPath
+    $missingParts = @(@('Vitalis.exe', 'VitalisSettings.exe', 'licenses') | Where-Object {
+        -not (Test-Path -LiteralPath (Join-Path $packageSource $_))
+    })
+    if ($missingParts.Count -gt 0) {
+        Write-Host ('FAIL -PackageDir is not a Vitalis package folder, missing: ' + ($missingParts -join ', '))
+        exit 1
+    }
+}
+
+$token = [guid]::NewGuid().ToString('N')
+$root = Join-Path $env:TEMP ('VitalisInstallTest-' + $token)
+$pkg = Join-Path $root 'package'
+$installDir = Join-Path $root 'Programs\Vitalis'
+$declineDir = Join-Path $root 'Programs\NotVitalis'
+$startMenu = Join-Path $root 'StartMenu'
+$dataDir = Join-Path $root 'Data\Vitalis'
+$installedExe = Join-Path $installDir 'Vitalis.exe'
+$installedUninstall = Join-Path $installDir 'Uninstall-Vitalis.ps1'
+$shortcutPath = Join-Path $startMenu 'Vitalis.lnk'
+$expectedRunValue = '"' + $installedExe + '" --background'
+$installScript = Join-Path $pkg 'Install-Vitalis.ps1'
+$uninstallScript = Join-Path $pkg 'Uninstall-Vitalis.ps1'
+
+# Every override points at a temporary folder or the scratch key. The defaults are never used here.
+$installArgs = @('-InstallDir', (Quote-Arg $installDir), '-StartMenuDir', (Quote-Arg $startMenu), '-RunKeyPath', (Quote-Arg $scratchRunKey))
+$uninstallArgs = @('-InstallDir', (Quote-Arg $installDir), '-DataDir', (Quote-Arg $dataDir), '-StartMenuDir', (Quote-Arg $startMenu), '-RunKeyPath', (Quote-Arg $scratchRunKey))
+$pingProcess = $null
+
+# State of the real machine before the test. The final checks compare with it.
+$realRunBefore = Get-RunValueData -KeyPath $realRunKey
+$realDataExisted = Test-Path -LiteralPath $realDataDir
+$realInstallExisted = Test-Path -LiteralPath $realInstallDir
+Write-Host ('Before: real Run value present: ' + ($null -ne $realRunBefore) + '; real data folder exists: ' + $realDataExisted + '; real install folder exists: ' + $realInstallExisted)
+
+try {
+    if (Test-Path -LiteralPath $scratchRoot) { Remove-Item -LiteralPath $scratchRoot -Recurse -Force }
+
+    if ($null -eq $packageSource) {
+        # Fake package with the layout of the release zip.
+        New-Item -ItemType Directory -Force -Path (Join-Path $pkg 'licenses'), (Join-Path $pkg 'runtime\sub') | Out-Null
+        Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\ping.exe') -Destination (Join-Path $pkg 'Vitalis.exe')
+        Set-Content -LiteralPath (Join-Path $pkg 'VitalisSettings.exe') -Value 'fake settings app' -Encoding ascii
+        Set-Content -LiteralPath (Join-Path $pkg 'licenses\LICENSE-TEST.txt') -Value 'fake license' -Encoding ascii
+        Set-Content -LiteralPath (Join-Path $pkg 'runtime\sub\payload.bin') -Value 'fake runtime file' -Encoding ascii
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Install-Vitalis.ps1') -Destination $installScript
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Uninstall-Vitalis.ps1') -Destination $uninstallScript
+    }
+    else {
+        # Copy of the package folder. The installer scripts stay the ones in the folder when it has them.
+        Copy-PackageFolder -Source $packageSource -Destination $pkg
+        Write-Host "Package under test: $packageSource (copied to $pkg)"
+        foreach ($scriptName in @('Install-Vitalis.ps1', 'Uninstall-Vitalis.ps1')) {
+            $scriptTarget = Join-Path $pkg $scriptName
+            if (Test-Path -LiteralPath $scriptTarget -PathType Leaf) {
+                $scriptOrigin = 'the package folder'
+            }
+            else {
+                Copy-Item -LiteralPath (Join-Path $PSScriptRoot $scriptName) -Destination $scriptTarget
+                $scriptOrigin = 'packaging\windows (the package folder has none)'
+            }
+            Write-Host "Installer script ${scriptName}: from $scriptOrigin"
+        }
+    }
+
+    # Install 1: fresh install. Launch at login is on by default (FR-024).
+    $r = Invoke-Script -ScriptPath $installScript -Arguments $installArgs
+    Assert-Check 'install 1: exit code 0' ($r.ExitCode -eq 0) ("exit code $($r.ExitCode): " + ($r.Output -join ' | '))
+    $diff = @(Get-TreeMismatches -Source $pkg -Copy $installDir)
+    Assert-Check 'install 1: installed files match the package by SHA-256' ($diff.Count -eq 0) ($diff -join '; ')
+    Assert-Check 'install 1: Start menu shortcut exists' (Test-Path -LiteralPath $shortcutPath -PathType Leaf)
+    $shortcut = Get-ShortcutInfo -Path $shortcutPath
+    Assert-Check 'install 1: shortcut targets the installed Vitalis.exe' ($shortcut.Target -eq $installedExe) ("target '" + $shortcut.Target + "'")
+    $runNow = Get-RunValueData -KeyPath $scratchRunKey
+    Assert-Check 'install 1: launch-at-login value has the form the app writes' ($runNow -ceq $expectedRunValue) ("value '" + $runNow + "'")
+    Assert-Check 'install 1: no staging or backup folder left beside the install folder' (-not (Test-LeftoverFolders -Parent (Split-Path -Parent $installDir)))
+
+    # A running copy of Vitalis.exe from the install folder. The next install must stop it. With a real package the
+    # installed Vitalis.exe is never started: a copy of ping.exe in a subfolder of the install folder stands in for it.
+    # The subfolder is under the install folder, so the next install stops this process and then removes the subfolder.
+    if ($null -eq $packageSource) {
+        $runningExe = $installedExe
+    }
+    else {
+        $runningExe = Join-Path $installDir 'standin\Vitalis.exe'
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $runningExe) | Out-Null
+        Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\ping.exe') -Destination $runningExe
+    }
+    $pingProcess = Start-Process -FilePath $runningExe -ArgumentList '-n 600 127.0.0.1' -WindowStyle Hidden -PassThru
+
+    # Install 2: upgrade over a running copy. Idempotent: one shortcut, one value, the same files.
+    $r = Invoke-Script -ScriptPath $installScript -Arguments $installArgs
+    Assert-Check 'install 2 (upgrade): exit code 0' ($r.ExitCode -eq 0) ("exit code $($r.ExitCode): " + ($r.Output -join ' | '))
+    Assert-Check 'install 2: the running Vitalis.exe from the install folder was stopped' ($pingProcess.HasExited)
+    $diff = @(Get-TreeMismatches -Source $pkg -Copy $installDir)
+    Assert-Check 'install 2: installed files match the package by SHA-256' ($diff.Count -eq 0) ($diff -join '; ')
+    $shortcutCount = @(Get-ChildItem -LiteralPath $startMenu -Filter '*.lnk' -File -Force).Count
+    Assert-Check 'install 2: exactly one Start menu shortcut' ($shortcutCount -eq 1) "found $shortcutCount"
+    $runNow = Get-RunValueData -KeyPath $scratchRunKey
+    Assert-Check 'install 2: one launch-at-login value (names are unique), in the app form' ($runNow -ceq $expectedRunValue) ("value '" + $runNow + "'")
+    Assert-Check 'install 2: no staging or backup folder left' (-not (Test-LeftoverFolders -Parent (Split-Path -Parent $installDir)))
+
+    # Install 3: upgrade after the user turned launch at login off in the app (the value is removed).
+    # The upgrade keeps that choice and does not write the value again.
+    Remove-ItemProperty -Path $scratchRunKey -Name $runValueName
+    $r = Invoke-Script -ScriptPath $installScript -Arguments $installArgs
+    Assert-Check 'install 3 (upgrade): exit code 0' ($r.ExitCode -eq 0) ("exit code $($r.ExitCode): " + ($r.Output -join ' | '))
+    Assert-Check 'install 3: launch-at-login stays off after an upgrade' ($null -eq (Get-RunValueData -KeyPath $scratchRunKey))
+
+    # Install 4: -NoRunValue removes an existing value. The value is set first, as the app sets it.
+    Set-ScratchRunValue -Command $expectedRunValue
+    $r = Invoke-Script -ScriptPath $installScript -Arguments ($installArgs + @('-NoRunValue'))
+    Assert-Check 'install 4 (-NoRunValue): exit code 0' ($r.ExitCode -eq 0) ("exit code $($r.ExitCode): " + ($r.Output -join ' | '))
+    Assert-Check 'install 4 (-NoRunValue): launch-at-login value removed' ($null -eq (Get-RunValueData -KeyPath $scratchRunKey))
+    Set-ScratchRunValue -Command $expectedRunValue
+
+    # Uninstall 1: run from the install folder, as a user would. Settings and logs must stay.
+    New-FakeDataFolder -Path $dataDir
+    $r = Invoke-Script -ScriptPath $installedUninstall -Arguments $uninstallArgs
+    Assert-Check 'uninstall 1 (run from the install folder): exit code 0' ($r.ExitCode -eq 0) ("exit code $($r.ExitCode): " + ($r.Output -join ' | '))
+    Assert-Check 'uninstall 1: install folder removed' (-not (Test-Path -LiteralPath $installDir))
+    Assert-Check 'uninstall 1: Start menu shortcut removed' (-not (Test-Path -LiteralPath $shortcutPath))
+    Assert-Check 'uninstall 1: launch-at-login value removed' ($null -eq (Get-RunValueData -KeyPath $scratchRunKey))
+    $dataKept = (Test-Path -LiteralPath (Join-Path $dataDir 'settings.json') -PathType Leaf) -and
+        (Test-Path -LiteralPath (Join-Path $dataDir 'state.json') -PathType Leaf) -and
+        (Test-Path -LiteralPath (Join-Path $dataDir 'history.vtr') -PathType Leaf) -and
+        (Test-Path -LiteralPath (Join-Path $dataDir 'vitalis.log') -PathType Leaf)
+    Assert-Check 'uninstall 1: settings, state, history and logs kept without -RemoveUserData' $dataKept
+
+    # Uninstall 2: the install folder is already gone. Recreate the data and remove it with -RemoveUserData.
+    New-FakeDataFolder -Path $dataDir
+    $r = Invoke-Script -ScriptPath $uninstallScript -Arguments ($uninstallArgs + @('-RemoveUserData'))
+    Assert-Check 'uninstall 2 (-RemoveUserData): exit code 0' ($r.ExitCode -eq 0) ("exit code $($r.ExitCode): " + ($r.Output -join ' | '))
+    Assert-Check 'uninstall 2 (-RemoveUserData): settings and logs folder removed' (-not (Test-Path -LiteralPath $dataDir))
+
+    # Refusals: a folder without Vitalis.exe is not installed into and not removed.
+    New-Item -ItemType Directory -Force -Path $declineDir | Out-Null
+    Set-Content -LiteralPath (Join-Path $declineDir 'keep.txt') -Value 'keep' -Encoding ascii
+    $r = Invoke-Script -ScriptPath $installScript -Arguments @('-InstallDir', (Quote-Arg $declineDir), '-StartMenuDir', (Quote-Arg $startMenu), '-RunKeyPath', (Quote-Arg $scratchRunKey))
+    Assert-Check 'install refuses a non-empty folder without Vitalis.exe and keeps its files' (($r.ExitCode -ne 0) -and (Test-Path -LiteralPath (Join-Path $declineDir 'keep.txt') -PathType Leaf))
+    $declineUninstallArgs = @('-InstallDir', (Quote-Arg $declineDir), '-DataDir', (Quote-Arg $dataDir), '-StartMenuDir', (Quote-Arg $startMenu), '-RunKeyPath', (Quote-Arg $scratchRunKey))
+    $r = Invoke-Script -ScriptPath $uninstallScript -Arguments $declineUninstallArgs
+    Assert-Check 'uninstall refuses a folder without Vitalis.exe and keeps its files' (($r.ExitCode -ne 0) -and (Test-Path -LiteralPath (Join-Path $declineDir 'keep.txt') -PathType Leaf))
+}
+catch {
+    Assert-Check 'the test ran without an unexpected error' $false $_.Exception.Message
+}
+finally {
+    if ($null -ne $pingProcess) {
+        try { if (-not $pingProcess.HasExited) { Stop-Process -Id $pingProcess.Id -Force } } catch { }
+    }
+
+    # The real machine must be unchanged by the test.
+    $realRunAfter = Get-RunValueData -KeyPath $realRunKey
+    Assert-Check 'real HKCU Run key has no Vitalis value' ($null -eq $realRunAfter)
+    $realRunUnchanged = (($null -eq $realRunBefore) -and ($null -eq $realRunAfter)) -or ($realRunBefore -ceq $realRunAfter)
+    Assert-Check 'real HKCU Run key is unchanged by the test' $realRunUnchanged
+    $realDataNow = Test-Path -LiteralPath $realDataDir
+    Assert-Check 'real %LOCALAPPDATA%\Vitalis is unchanged by the test' ($realDataNow -eq $realDataExisted) ("existed before: $realDataExisted, after: $realDataNow")
+    $realInstallNow = Test-Path -LiteralPath $realInstallDir
+    Assert-Check 'real %LOCALAPPDATA%\Programs\Vitalis is unchanged by the test' ($realInstallNow -eq $realInstallExisted) ("existed before: $realInstallExisted, after: $realInstallNow")
+
+    if (Test-Path -LiteralPath $scratchRoot) { Remove-Item -LiteralPath $scratchRoot -Recurse -Force }
+    Assert-Check 'scratch key HKCU:\Software\Vitalis-Test removed' (-not (Test-Path -LiteralPath $scratchRoot))
+    if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
+Write-Host ('Result: ' + $passedCount + ' passed, ' + $failedCount + ' failed')
+if ($failedCount -gt 0) { exit 1 }
+exit 0

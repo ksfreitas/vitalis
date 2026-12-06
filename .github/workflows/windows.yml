@@ -1,11 +1,16 @@
-# Windows checks: Rust workspace only (rustfmt, clippy, tests) on windows-2022.
+# Windows checks on windows-2022: the Rust workspace (rust job) and the native build (native job).
 #
-# What this job covers:
+# What the rust job covers:
 # - cargo fmt --check, cargo clippy with -D warnings, and cargo test over the whole workspace
 #
-# What this job does NOT cover:
-# - No native build, no packaging and no hardware checks.
-# - No secrets: the job uses only the repository contents and public downloads.
+# What the native job covers:
+# - scripts\build-windows.ps1 -Configuration Release: MSBuild of Vitalis, VitalisSettings and Tests, then tests.exe
+# - packaging\windows\build-app.ps1: dist\Vitalis and the release zip with its .sha256 file, uploaded as an artifact
+# - packaging\windows\Test-InstallRoundTrip.ps1: install and uninstall round trip, with a fake package and then with dist\Vitalis
+#
+# What this workflow does NOT cover:
+# - No hardware checks, no UI automation, no code signing and no release or publish job.
+# - No secrets: the jobs use only the repository contents and public downloads (rustup and NuGet restore).
 
 name: Windows checks
 
@@ -59,4 +64,103 @@ jobs:
           cargo test --workspace --all-targets --locked
           if ($LASTEXITCODE -ne 0) { throw "cargo test failed with exit code $LASTEXITCODE" }
 
-  # Native job (msbuild, tests.exe, packaging) is added in phase W6.
+  # Native job: MSBuild, tests.exe, release package, install round trip and artifact upload.
+  # Runs after the rust job, so a formatting, lint or test failure stops it early.
+  native:
+    name: Native (Windows x64)
+    needs: rust
+    # windows-2022 is pinned, as in telaviva-oled, so the Visual Studio 17.14 and SDK 10.0.26100 expectations do not move
+    # with the latest image. build-windows.ps1 checks the versions and the WinUI C++ and Roslyn components before it builds,
+    # and fails with a clear message when the image lacks one. The job never installs Visual Studio components.
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      # Same toolchain setup as the rust job. The repository has no rust-toolchain.toml.
+      - name: Install Rust toolchain
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          rustup toolchain install stable --profile minimal --component clippy --component rustfmt
+          if ($LASTEXITCODE -ne 0) { throw "rustup toolchain install failed with exit code $LASTEXITCODE" }
+          rustup default stable
+          if ($LASTEXITCODE -ne 0) { throw "rustup default failed with exit code $LASTEXITCODE" }
+          rustc -V
+          cargo -V
+
+      # Caches only the download side: the registry and git checkouts. Build output is not cached.
+      - name: Cache cargo registry and git
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: windows-2022-cargo-${{ hashFiles('Cargo.lock') }}
+
+      # NuGet packages for the Windows App SDK and C++/WinRT, restored by msbuild /restore. The patterns stop at the project
+      # folders on purpose: native/windows/*/obj holds restore output that git ignores, and it must not change the key.
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: windows-2022-nuget-${{ hashFiles('native/windows/*/*.vcxproj', 'native/windows/*/*.props', 'native/windows/*/*.targets', 'native/windows/*/packages.config', 'native/windows/*.props', 'native/windows/*.targets', 'native/windows/nuget.config') }}
+
+      # The scripts are Windows PowerShell 5.1 and run in their own powershell.exe process, so $LASTEXITCODE is the
+      # script's exit code. build-windows.ps1 also runs tests.exe and exits 1 when a test fails.
+      - name: Build native solution and run tests.exe
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\build-windows.ps1 -Configuration Release
+          if ($LASTEXITCODE -ne 0) { throw "build-windows.ps1 failed with exit code $LASTEXITCODE" }
+
+      # Packages the output of the build step above: dist\Vitalis and dist\Vitalis-<version>-win-x64.zip with its .sha256.
+      - name: Build release package and zip
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File packaging\windows\build-app.ps1 -Configuration Release
+          if ($LASTEXITCODE -ne 0) { throw "build-app.ps1 failed with exit code $LASTEXITCODE" }
+
+      # Test-InstallRoundTrip.ps1 without a parameter builds its own fake package in %TEMP% (a copy of ping.exe stands
+      # in for Vitalis.exe) and runs the install and uninstall with scratch folders and a scratch Run key. It exits 1
+      # when an assertion fails. Its own final assertions check that the real HKCU Run key has no Vitalis value.
+      - name: Install and uninstall round trip (fake package)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File packaging\windows\Test-InstallRoundTrip.ps1
+          if ($LASTEXITCODE -ne 0) { throw "Test-InstallRoundTrip.ps1 failed with exit code $LASTEXITCODE" }
+
+      # The same round trip on the packaged folder. The test copies dist\Vitalis to %TEMP% and never starts the installed
+      # Vitalis.exe. dist\Vitalis holds no installer scripts (build-app.ps1 adds them to the zip root only), so the test
+      # takes Install-Vitalis.ps1 and Uninstall-Vitalis.ps1 from packaging\windows, the files that go into the zip.
+      - name: Install and uninstall round trip (dist\Vitalis)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File packaging\windows\Test-InstallRoundTrip.ps1 -PackageDir dist\Vitalis
+          if ($LASTEXITCODE -ne 0) { throw "Test-InstallRoundTrip.ps1 -PackageDir dist\Vitalis failed with exit code $LASTEXITCODE" }
+
+      # Only the zip and its SHA-256 file are uploaded, not the app folder. The step fails when neither file exists.
+      - name: Upload release zip and SHA-256
+        uses: actions/upload-artifact@v4
+        with:
+          name: vitalis-windows-x64
+          path: |
+            dist/Vitalis-*-win-x64.zip
+            dist/Vitalis-*-win-x64.zip.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+      # Runs even when an earlier step failed, so a failed run cannot leave the runner state unchecked. The HKCU Run value
+      # is asserted by Test-InstallRoundTrip.ps1 itself, so only the settings folder is checked here.
+      - name: Check that the settings folder was not created
+        if: always()
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dataDir = Join-Path $env:LOCALAPPDATA 'Vitalis'
+          if (Test-Path -LiteralPath $dataDir) { throw "The settings and logs folder exists on the runner: $dataDir" }
+          Write-Host "Not created: $dataDir"

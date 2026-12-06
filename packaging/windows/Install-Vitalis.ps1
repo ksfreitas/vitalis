@@ -1,0 +1,315 @@
+<#
+.SYNOPSIS
+Installs Vitalis for the current user. Administrator rights are not needed.
+
+.DESCRIPTION
+Run this script from the extracted package folder, the one that contains Vitalis.exe.
+It copies the package to the install folder, creates a Start menu shortcut and writes the
+launch-at-login Run value. Running it again upgrades the files in place.
+
+It writes only these: the install folder, a temporary sibling folder while the files are copied,
+the Start menu shortcut and the HKCU Run value named Vitalis. It stops only Vitalis.exe and
+VitalisSettings.exe that run from the install folder. It never touches the settings and logs
+folder, %LOCALAPPDATA%\Vitalis. No elevation, driver or service is involved.
+
+.PARAMETER InstallDir
+Install folder. Default: %LOCALAPPDATA%\Programs\Vitalis. It must be inside the user profile.
+
+.PARAMETER NoStartMenuShortcut
+Do not create the Start menu shortcut.
+
+.PARAMETER NoRunValue
+Do not start Vitalis at sign-in. An existing Vitalis Run value is removed.
+
+.PARAMETER Start
+Start Vitalis.exe after the install.
+
+.PARAMETER StartMenuDir
+Folder for the Start menu shortcut. Default: the per-user Programs folder. The tests use a temporary folder.
+
+.PARAMETER RunKeyPath
+Registry key of the launch-at-login value. Default: the HKCU Run key. The tests use a scratch key.
+
+.NOTES
+Exit codes: 0 when the install finished and every copied file matches the package, 1 otherwise.
+#>
+[CmdletBinding()]
+param(
+    [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'Programs\Vitalis'),
+
+    [switch]$NoStartMenuShortcut,
+
+    [switch]$NoRunValue,
+
+    [switch]$Start,
+
+    [string]$StartMenuDir = ([Environment]::GetFolderPath('Programs')),
+
+    [string]$RunKeyPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+# These names must match the app. The Run value name and the command form come from kValueName and
+# LoginItem::ExpectedCommand in native/windows/Platform/LoginItem.cpp: "<exe>" --background.
+$runValueName = 'Vitalis'
+$runArgument = ' --background'
+$exeName = 'Vitalis.exe'
+$settingsExeName = 'VitalisSettings.exe'
+$processNames = @('Vitalis', 'VitalisSettings')
+$shortcutName = 'Vitalis.lnk'
+$shortcutDescription = 'Vitalis'
+$requiredFiles = @($exeName, $settingsExeName, 'Install-Vitalis.ps1', 'Uninstall-Vitalis.ps1')
+$requiredFolders = @('licenses')
+
+function Fail {
+    param([string]$Message)
+    [Console]::Error.WriteLine("ERROR: $Message")
+    exit 1
+}
+
+function Resolve-FullPath {
+    param([string]$Path)
+    return [System.IO.Path]::GetFullPath($Path).TrimEnd('\')
+}
+
+function Test-IsUnder {
+    param([string]$Path, [string]$Dir)
+    $child = (Resolve-FullPath $Path) + '\'
+    $parent = (Resolve-FullPath $Dir) + '\'
+    return $child.StartsWith($parent, [StringComparison]::OrdinalIgnoreCase)
+}
+
+# True for a folder inside the user profile, but not the profile folder itself.
+function Test-IsInsideProfile {
+    param([string]$Path)
+    $profileDir = Resolve-FullPath $env:USERPROFILE
+    $full = Resolve-FullPath $Path
+    return ($full -ne $profileDir) -and (Test-IsUnder -Path $full -Dir $profileDir)
+}
+
+# Stops the running copies of the app whose image is inside $Dir. A tray app may ignore the close
+# request, so the wait decides whether Stop-Process is needed.
+function Stop-AppFromDir {
+    param([string]$Dir)
+    foreach ($name in $processNames) {
+        foreach ($proc in @(Get-Process -Name $name -ErrorAction SilentlyContinue)) {
+            $procPath = $null
+            try { $procPath = $proc.Path } catch { $procPath = $null }
+            if (-not $procPath -or -not (Test-IsUnder -Path $procPath -Dir $Dir)) { continue }
+            try { [void]$proc.CloseMainWindow() } catch { }
+            if (-not $proc.WaitForExit(3000)) {
+                Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+                if (-not $proc.WaitForExit(10000)) {
+                    throw "Could not stop $name (PID $($proc.Id)) in $Dir. Quit Vitalis and run the installer again."
+                }
+            }
+        }
+    }
+}
+
+function Copy-Tree {
+    param([string]$Source, [string]$Destination)
+    New-Item -ItemType Directory -Force -Path $Destination | Out-Null
+    foreach ($child in @(Get-ChildItem -LiteralPath $Source -Force)) {
+        $target = Join-Path $Destination $child.Name
+        if ($child.PSIsContainer) {
+            Copy-Tree -Source $child.FullName -Destination $target
+        }
+        else {
+            Copy-Item -LiteralPath $child.FullName -Destination $target -Force
+        }
+    }
+}
+
+# Compares every file of the package with the copy. Returns one text line per problem, empty when equal.
+function Get-TreeMismatches {
+    param([string]$Source, [string]$Copy)
+    $problems = @()
+    $sourceFiles = @(Get-ChildItem -LiteralPath $Source -Recurse -File -Force)
+    $copyFiles = @(Get-ChildItem -LiteralPath $Copy -Recurse -File -Force)
+    if ($copyFiles.Count -ne $sourceFiles.Count) {
+        $problems += "file count differs: $($copyFiles.Count) copied, $($sourceFiles.Count) in the package"
+    }
+    foreach ($file in $sourceFiles) {
+        $relative = $file.FullName.Substring($Source.Length).TrimStart('\')
+        $other = Join-Path $Copy $relative
+        if (-not (Test-Path -LiteralPath $other -PathType Leaf)) {
+            $problems += "missing $relative"
+            continue
+        }
+        $sourceHash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
+        $copyHash = (Get-FileHash -LiteralPath $other -Algorithm SHA256).Hash
+        if ($sourceHash -ne $copyHash) { $problems += "hash differs: $relative" }
+    }
+    # The lines are written to the pipeline one by one; the caller collects them with @().
+    $problems
+}
+
+# The Run value that holds the launch-at-login command. Returns $null when the value is absent.
+function Get-RunValue {
+    param([string]$KeyPath)
+    if (-not (Test-Path -LiteralPath $KeyPath)) { return $null }
+    $item = Get-ItemProperty -LiteralPath $KeyPath -ErrorAction SilentlyContinue
+    if (($null -eq $item) -or ($item.PSObject.Properties.Name -notcontains $runValueName)) { return $null }
+    return [string]$item.$runValueName
+}
+
+function Set-RunValue {
+    param([string]$KeyPath, [string]$Command)
+    if (-not (Test-Path -LiteralPath $KeyPath)) { New-Item -Path $KeyPath -Force | Out-Null }
+    New-ItemProperty -Path $KeyPath -Name $runValueName -Value $Command -PropertyType String -Force | Out-Null
+}
+
+# Returns $true when a value was removed, $false when none existed.
+function Remove-RunValue {
+    param([string]$KeyPath)
+    if ($null -eq (Get-RunValue -KeyPath $KeyPath)) { return $false }
+    Remove-ItemProperty -Path $KeyPath -Name $runValueName -ErrorAction Stop
+    return $true
+}
+
+try {
+    $sourceDir = Resolve-FullPath $PSScriptRoot
+    $installFull = Resolve-FullPath $InstallDir
+    $exePath = Join-Path $installFull $exeName
+    $shortcutPath = Join-Path $StartMenuDir $shortcutName
+
+    if ($installFull -match '^[A-Za-z]:$') {
+        Fail "Refusing to install into a drive root: $InstallDir"
+    }
+    if (-not (Test-IsInsideProfile -Path $installFull)) {
+        Fail "The install folder must be inside your user profile ($env:USERPROFILE): $installFull"
+    }
+    if ((Test-IsUnder -Path $installFull -Dir $sourceDir) -or (Test-IsUnder -Path $sourceDir -Dir $installFull)) {
+        Fail "The install folder and the package folder must not overlap: $installFull"
+    }
+
+    # The package must be complete. A partial copy would install an app that cannot start.
+    foreach ($relative in $requiredFiles) {
+        if (-not (Test-Path -LiteralPath (Join-Path $sourceDir $relative) -PathType Leaf)) {
+            Fail "This is not a complete Vitalis package: $relative is missing. Run the installer from the extracted zip folder."
+        }
+    }
+    foreach ($relative in $requiredFolders) {
+        if (-not (Test-Path -LiteralPath (Join-Path $sourceDir $relative) -PathType Container)) {
+            Fail "This is not a complete Vitalis package: the $relative folder is missing."
+        }
+    }
+
+    # An existing install folder must be an earlier install of this app, or empty. Anything else is left alone.
+    $isUpgrade = Test-Path -LiteralPath $exePath -PathType Leaf
+    if ((Test-Path -LiteralPath $installFull) -and (-not $isUpgrade)) {
+        if (-not (Test-Path -LiteralPath $installFull -PathType Container)) {
+            Fail "The install path is a file: $installFull"
+        }
+        if (@(Get-ChildItem -LiteralPath $installFull -Force).Count -gt 0) {
+            Fail "The folder is not empty and does not contain ${exeName}: $installFull. Choose another -InstallDir."
+        }
+    }
+
+    # Stop only the running copies from this install folder, so that the files can be replaced.
+    Stop-AppFromDir -Dir $installFull
+
+    # Copy to a sibling folder first and check every copied file against the package. Only then swap the
+    # folders, so that a failed copy leaves the previous install in place.
+    $parent = Split-Path -Parent $installFull
+    $leaf = Split-Path -Leaf $installFull
+    New-Item -ItemType Directory -Force -Path $parent | Out-Null
+    $token = [guid]::NewGuid().ToString('N')
+    $stageDir = Join-Path $parent ($leaf + '.new-' + $token)
+    $backupDir = Join-Path $parent ($leaf + '.old-' + $token)
+    $fileCount = 0
+    try {
+        Copy-Tree -Source $sourceDir -Destination $stageDir
+        $problems = @(Get-TreeMismatches -Source $sourceDir -Copy $stageDir)
+        if ($problems.Count -gt 0) {
+            throw ('The copy does not match the package: ' + ($problems -join '; '))
+        }
+        $fileCount = @(Get-ChildItem -LiteralPath $stageDir -Recurse -File -Force).Count
+        $hadFolder = Test-Path -LiteralPath $installFull
+        if ($hadFolder) { [System.IO.Directory]::Move($installFull, $backupDir) }
+        try {
+            [System.IO.Directory]::Move($stageDir, $installFull)
+        }
+        catch {
+            if ($hadFolder) { [System.IO.Directory]::Move($backupDir, $installFull) }
+            throw
+        }
+    }
+    catch {
+        if (Test-Path -LiteralPath $stageDir) {
+            Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        $hint = 'The previous install was kept.'
+        if (Test-Path -LiteralPath $backupDir) { $hint = "The previous files are in $backupDir." }
+        Fail "Could not install into $installFull ($($_.Exception.Message)). $hint Quit Vitalis and run the installer again."
+    }
+    if (Test-Path -LiteralPath $backupDir) {
+        try {
+            Remove-Item -LiteralPath $backupDir -Recurse -Force -ErrorAction Stop
+        }
+        catch {
+            Write-Warning "The old files in $backupDir could not be deleted. Delete that folder by hand."
+        }
+    }
+
+    if (-not $NoStartMenuShortcut) {
+        New-Item -ItemType Directory -Force -Path $StartMenuDir | Out-Null
+        $shell = New-Object -ComObject WScript.Shell
+        try {
+            $shortcut = $shell.CreateShortcut($shortcutPath)
+            $shortcut.TargetPath = $exePath
+            $shortcut.WorkingDirectory = $installFull
+            $shortcut.Description = $shortcutDescription
+            # The icon is the first icon resource of Vitalis.exe.
+            $shortcut.IconLocation = "$exePath,0"
+            $shortcut.Save()
+        }
+        finally {
+            [System.Runtime.InteropServices.Marshal]::ReleaseComObject($shell) | Out-Null
+        }
+    }
+
+    # FR-024 (spec.md, General tab): "start at login, on by default after install". A first install
+    # therefore writes the Run value. A reinstall keeps the choice the user made in the app: an existing
+    # value is rewritten so that it points at the new path, and a missing value stays missing. -NoRunValue
+    # removes the value. The value has the same form the app writes, so the app reads it as on.
+    $runBefore = Get-RunValue -KeyPath $RunKeyPath
+    $runCommand = '"' + $exePath + '"' + $runArgument
+    if ($NoRunValue) {
+        Remove-RunValue -KeyPath $RunKeyPath | Out-Null
+        $runState = 'off'
+    }
+    elseif ((-not $isUpgrade) -or ($null -ne $runBefore)) {
+        Set-RunValue -KeyPath $RunKeyPath -Command $runCommand
+        $readBack = Get-RunValue -KeyPath $RunKeyPath
+        if ($readBack -cne $runCommand) {
+            throw 'The Run value did not match after writing.'
+        }
+        $runState = 'on'
+    }
+    else {
+        $runState = 'off (kept as set in the app)'
+    }
+
+    if ($Start) {
+        Start-Process -FilePath $exePath -WorkingDirectory $installFull
+    }
+
+    Write-Host ''
+    Write-Host "Vitalis installed in $installFull ($fileCount files, SHA-256 checked against the package)"
+    if ($NoStartMenuShortcut) {
+        Write-Host 'Start menu shortcut: not created'
+    }
+    else {
+        Write-Host "Start menu shortcut: $shortcutPath"
+    }
+    Write-Host "Start at sign-in: $runState"
+    Write-Host 'Remove it with Uninstall-Vitalis.ps1 in the install folder.'
+    exit 0
+}
+catch {
+    Fail $_.Exception.Message
+}
