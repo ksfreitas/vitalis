@@ -1,0 +1,402 @@
+//! Smoke tests of the Windows sampler (T063, phase W1).
+//!
+//! The tests read the real sources of the machine they run on, so they check the shape and the
+//! invariants of the results rather than exact values. The tests that sample take the same lock, so
+//! the reads of one test never slow the timing of another.
+
+#![cfg(windows)]
+
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+use vitalis_sensors::windows::WindowsSampler;
+use vitalis_sensors::{Reason, Sample, Sampler, SourceSet};
+
+/// Gap between two samples, so that the rate sources (CPU, GPU, processes) have an interval.
+const INTERVAL: Duration = Duration::from_millis(300);
+
+/// Budget of a second sample in a release build (architecture Decision 4: one tick per interval).
+const RELEASE_BUDGET_MS: f64 = 50.0;
+/// Budget of a second sample in a debug build, which runs much slower than a release build.
+const DEBUG_BUDGET_MS: f64 = 250.0;
+
+/// Every source that reads a value. The optional readings (latency and frame rate) are left out.
+const VALUE_SOURCES: SourceSet = SourceSet::CPU
+    .union(SourceSet::CPU_DETAIL)
+    .union(SourceSet::MEMORY)
+    .union(SourceSet::DISK_SPACE)
+    .union(SourceSet::DISK_IO)
+    .union(SourceSet::NETWORK)
+    .union(SourceSet::GPU)
+    .union(SourceSet::GPU_DETAIL)
+    .union(SourceSet::THERMAL)
+    .union(SourceSet::BATTERY)
+    .union(SourceSet::PROCESSES);
+
+/// Serialises the tests of this file.
+static SERIAL: Mutex<()> = Mutex::new(());
+
+fn serial() -> MutexGuard<'static, ()> {
+    SERIAL.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Milliseconds since `start`, as the shell's monotonic clock would report them.
+fn now_ms(start: Instant) -> u64 {
+    u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
+/// True when `wanted` asks for any of `flags`.
+fn wants(wanted: SourceSet, flags: &[SourceSet]) -> bool {
+    flags.iter().any(|&flag| wanted.contains(flag))
+}
+
+/// Asserts that each `Sample` field is `Some` exactly when a source that fills it was requested.
+/// The pairs are the ones documented on `Sample`: CPU and CPU_DETAIL fill `cpu`, and so on.
+fn assert_shape(sample: &Sample, wanted: SourceSet) {
+    let fields = [
+        (
+            "cpu",
+            sample.cpu.is_some(),
+            wants(wanted, &[SourceSet::CPU, SourceSet::CPU_DETAIL]),
+        ),
+        (
+            "memory",
+            sample.memory.is_some(),
+            wants(wanted, &[SourceSet::MEMORY]),
+        ),
+        (
+            "disk",
+            sample.disk.is_some(),
+            wants(wanted, &[SourceSet::DISK_SPACE, SourceSet::DISK_IO]),
+        ),
+        (
+            "network",
+            sample.network.is_some(),
+            wants(wanted, &[SourceSet::NETWORK]),
+        ),
+        (
+            "gpu",
+            sample.gpu.is_some(),
+            wants(wanted, &[SourceSet::GPU, SourceSet::GPU_DETAIL]),
+        ),
+        (
+            "thermal",
+            sample.thermal.is_some(),
+            wants(wanted, &[SourceSet::THERMAL]),
+        ),
+        (
+            "battery",
+            sample.battery.is_some(),
+            wants(wanted, &[SourceSet::BATTERY]),
+        ),
+        (
+            "processes",
+            sample.processes.is_some(),
+            wants(wanted, &[SourceSet::PROCESSES]),
+        ),
+        (
+            "latency",
+            sample.latency.is_some(),
+            wants(wanted, &[SourceSet::LATENCY]),
+        ),
+        (
+            "fps",
+            sample.fps.is_some(),
+            wants(wanted, &[SourceSet::FPS]),
+        ),
+    ];
+    for (field, present, requested) in fields {
+        assert_eq!(
+            present, requested,
+            "field `{field}`: present = {present}, requested = {requested}"
+        );
+    }
+}
+
+#[test]
+fn probe_reports_the_sources_of_this_machine() {
+    let _serial = serial();
+    let mut sampler = WindowsSampler::new();
+    let probe = sampler.probe();
+
+    assert_eq!(probe.cpu, Ok(()), "cpu");
+    assert_eq!(probe.memory, Ok(()), "memory");
+    assert_eq!(probe.disk, Ok(()), "disk");
+    assert_eq!(probe.network, Ok(()), "network");
+    assert_eq!(probe.gpu, Ok(()), "gpu");
+    assert_eq!(probe.processes, Ok(()), "processes");
+
+    // The reference machine has two GPUs; asking for one keeps the test valid on other machines.
+    assert!(!probe.gpus.is_empty(), "at least one GPU is expected");
+    let mut slots: Vec<u8> = probe.gpus.iter().map(|gpu| gpu.slot).collect();
+    let count = slots.len();
+    slots.sort_unstable();
+    slots.dedup();
+    assert_eq!(slots.len(), count, "GPU slots must be distinct");
+    assert!(!probe.volumes.is_empty(), "at least one volume is expected");
+
+    // Thermal and battery may be unavailable; the reason is what the settings show.
+    assert!(
+        matches!(
+            probe.thermal,
+            Ok(()) | Err(Reason::NoSensor | Reason::NoHardware)
+        ),
+        "thermal: {:?}",
+        probe.thermal
+    );
+    assert!(
+        matches!(
+            probe.battery,
+            Ok(()) | Err(Reason::NoSensor | Reason::NoHardware)
+        ),
+        "battery: {:?}",
+        probe.battery
+    );
+
+    // Frame rate needs the Performance Log Users group; without it the reason must say so.
+    if let Err(reason) = probe.frame_rate_permission {
+        assert_eq!(reason, Reason::NeedsPerfLogUsers, "frame-rate permission");
+        assert_eq!(probe.fps, Err(reason), "fps follows the permission");
+    }
+}
+
+#[test]
+fn sample_returns_a_value_or_a_reason_for_every_requested_source() {
+    let _serial = serial();
+    let start = Instant::now();
+    let mut sampler = WindowsSampler::new();
+    let sample = sampler.sample(VALUE_SOURCES, now_ms(start));
+
+    assert_shape(&sample, VALUE_SOURCES);
+    // The sources that the probe reports as available must read a value here.
+    assert!(matches!(sample.cpu, Some(Ok(_))), "cpu: {:?}", sample.cpu);
+    assert!(
+        matches!(sample.memory, Some(Ok(_))),
+        "memory: {:?}",
+        sample.memory
+    );
+    assert!(
+        matches!(sample.disk, Some(Ok(_))),
+        "disk: {:?}",
+        sample.disk
+    );
+    assert!(
+        matches!(sample.network, Some(Ok(_))),
+        "network: {:?}",
+        sample.network
+    );
+    assert!(matches!(sample.gpu, Some(Ok(_))), "gpu: {:?}", sample.gpu);
+    assert!(
+        matches!(sample.processes, Some(Ok(_))),
+        "processes: {:?}",
+        sample.processes
+    );
+    // Thermal and battery may be absent, and then the reason is NoSensor or NoHardware.
+    assert!(
+        matches!(
+            sample.thermal,
+            Some(Ok(_)) | Some(Err(Reason::NoSensor | Reason::NoHardware))
+        ),
+        "thermal: {:?}",
+        sample.thermal
+    );
+    assert!(
+        matches!(
+            sample.battery,
+            Some(Ok(_)) | Some(Err(Reason::NoSensor | Reason::NoHardware))
+        ),
+        "battery: {:?}",
+        sample.battery
+    );
+}
+
+#[test]
+fn sources_that_were_not_requested_are_not_read() {
+    let _serial = serial();
+    let start = Instant::now();
+    let mut sampler = WindowsSampler::new();
+
+    let nothing = sampler.sample(SourceSet::empty(), now_ms(start));
+    assert_eq!(nothing, Sample::default(), "an empty request reads nothing");
+
+    let cpu_and_memory = SourceSet::CPU.union(SourceSet::MEMORY);
+    let some = sampler.sample(cpu_and_memory, now_ms(start));
+    assert_shape(&some, cpu_and_memory);
+    assert!(some.cpu.is_some() && some.memory.is_some());
+
+    let thermal = sampler.sample(SourceSet::THERMAL, now_ms(start));
+    assert_shape(&thermal, SourceSet::THERMAL);
+}
+
+#[test]
+fn latency_and_frame_rate_report_their_reasons() {
+    let _serial = serial();
+    let start = Instant::now();
+    let mut sampler = WindowsSampler::new();
+    let probe = sampler.probe();
+    let optional = SourceSet::LATENCY.union(SourceSet::FPS);
+    let sample = sampler.sample(optional, now_ms(start));
+
+    assert_shape(&sample, optional);
+    // Until the W5 sources exist, latency has no target and frame rate has no consumer. The
+    // expected reasons change when T109 and T110 land; update this test with them.
+    assert_eq!(
+        sample.latency,
+        Some(Err(Reason::NotConfigured)),
+        "latency waits for T109"
+    );
+    let fps_reason = match probe.frame_rate_permission {
+        Ok(()) => Reason::NoSensor,
+        Err(reason) => reason,
+    };
+    assert_eq!(sample.fps, Some(Err(fps_reason)), "fps reason");
+}
+
+#[test]
+fn second_sample_of_every_value_source_is_within_budget() {
+    let _serial = serial();
+    let start = Instant::now();
+    let mut sampler = WindowsSampler::new();
+    let _first = sampler.sample(VALUE_SOURCES, now_ms(start));
+    sleep(INTERVAL);
+
+    let began = Instant::now();
+    let second = sampler.sample(VALUE_SOURCES, now_ms(start));
+    let elapsed_ms = began.elapsed().as_secs_f64() * 1000.0;
+
+    assert_shape(&second, VALUE_SOURCES);
+    let debug = cfg!(debug_assertions);
+    let budget_ms = if debug {
+        DEBUG_BUDGET_MS
+    } else {
+        RELEASE_BUDGET_MS
+    };
+    println!("second sample: {elapsed_ms:.2} ms (budget {budget_ms} ms, debug build: {debug})");
+    assert!(
+        elapsed_ms < budget_ms,
+        "second sample took {elapsed_ms:.2} ms, budget {budget_ms} ms"
+    );
+}
+
+#[test]
+fn processes_with_gpu_detail_return_the_top_list() {
+    let _serial = serial();
+    let start = Instant::now();
+    let mut sampler = WindowsSampler::new();
+    let wanted = SourceSet::PROCESSES
+        .union(SourceSet::GPU)
+        .union(SourceSet::GPU_DETAIL);
+    let _first = sampler.sample(wanted, now_ms(start));
+    sleep(INTERVAL);
+    let second = sampler.sample(wanted, now_ms(start));
+
+    assert_shape(&second, wanted);
+    assert!(matches!(second.gpu, Some(Ok(_))), "gpu: {:?}", second.gpu);
+    let Some(Ok(processes)) = &second.processes else {
+        panic!("processes: {:?}", second.processes);
+    };
+    assert!(
+        !processes.top.is_empty() && processes.top.len() <= 16,
+        "top list has {} entries",
+        processes.top.len()
+    );
+    assert!(
+        processes.top.iter().any(|process| process.memory_bytes > 0),
+        "no process reports memory"
+    );
+    for process in &processes.top {
+        assert!(
+            process.cpu_pct.is_finite() && process.cpu_pct >= 0.0,
+            "{}: cpu {}",
+            process.name,
+            process.cpu_pct
+        );
+        assert!(
+            process.io_bytes_per_s.is_finite() && process.io_bytes_per_s >= 0.0,
+            "{}: io {}",
+            process.name,
+            process.io_bytes_per_s
+        );
+        if let Some(gpu) = process.gpu_pct {
+            assert!(gpu.is_finite() && gpu >= 0.0, "{}: gpu {gpu}", process.name);
+        }
+    }
+}
+
+#[test]
+fn processes_without_the_gpu_report_no_gpu_share() {
+    let _serial = serial();
+    let start = Instant::now();
+    let mut sampler = WindowsSampler::new();
+    let _first = sampler.sample(SourceSet::PROCESSES, now_ms(start));
+    sleep(INTERVAL);
+    let second = sampler.sample(SourceSet::PROCESSES, now_ms(start));
+
+    assert_shape(&second, SourceSet::PROCESSES);
+    let Some(Ok(processes)) = &second.processes else {
+        panic!("processes: {:?}", second.processes);
+    };
+    assert!(
+        processes
+            .top
+            .iter()
+            .all(|process| process.gpu_pct.is_none() && process.gpu_slot.is_none()),
+        "a GPU share was read without the GPU being wanted"
+    );
+}
+
+#[test]
+fn thermal_and_processes_are_released_when_not_wanted_and_sample_again() {
+    let _serial = serial();
+    let start = Instant::now();
+    let mut sampler = WindowsSampler::new();
+    let busy = SourceSet::CPU
+        .union(SourceSet::THERMAL)
+        .union(SourceSet::PROCESSES);
+    let _first = sampler.sample(busy, now_ms(start));
+    sleep(INTERVAL);
+
+    // Neither thermal nor processes is wanted: both must come back as None.
+    let idle = sampler.sample(SourceSet::CPU, now_ms(start));
+    assert_shape(&idle, SourceSet::CPU);
+
+    sleep(INTERVAL);
+    let again = sampler.sample(busy, now_ms(start));
+    assert_shape(&again, busy);
+    assert!(
+        matches!(
+            again.thermal,
+            Some(Ok(_)) | Some(Err(Reason::NoSensor | Reason::NoHardware))
+        ),
+        "thermal after release: {:?}",
+        again.thermal
+    );
+    let Some(Ok(processes)) = &again.processes else {
+        panic!("processes after release: {:?}", again.processes);
+    };
+    // The process buffer and history were released, so this call starts from no history: every
+    // CPU and I/O rate reads 0, as the first call after a release does (processes.rs).
+    assert!(
+        processes
+            .top
+            .iter()
+            .all(|process| process.cpu_pct == 0.0 && process.io_bytes_per_s == 0.0),
+        "process rates survived the release"
+    );
+}
+
+#[test]
+fn latency_target_and_frame_rate_switch_are_stored() {
+    let mut sampler = WindowsSampler::new();
+    assert_eq!(sampler.latency_target(), None);
+    assert!(!sampler.fps_enabled());
+
+    sampler.set_latency_target("gateway");
+    sampler.set_fps_enabled(true);
+    assert_eq!(sampler.latency_target(), Some("gateway"));
+    assert!(sampler.fps_enabled());
+
+    sampler.set_fps_enabled(false);
+    assert!(!sampler.fps_enabled());
+}
