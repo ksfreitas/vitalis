@@ -33,7 +33,7 @@ struct AppOptions {
     // --background: accepted for the start-at-login entry. The process has no main window, so it changes nothing.
     bool background = false;
     // --exit-after <seconds>: diagnostic for automated runs. WM_QUIT is posted once that many seconds have
-    // passed. The check runs on the tick, so the exit can be up to one tick late. No timer is added for it.
+    // passed. A one-shot timer of its own counts the time, so the exit happens also while the clock is paused.
     std::optional<std::uint32_t> exitAfterSeconds;
     // --debug-open-panel <module>: diagnostic. Opens the panel of that module at start, anchored to the first
     // tray icon, and keeps it open until --exit-after (or quit). Used to check the panel window on a machine.
@@ -59,6 +59,7 @@ public:
     // IMessageWindowDelegate
     void OnTrayCallback(WPARAM wParam, LPARAM lParam) override;
     void OnTick() override;
+    void OnExitTimer() override;
     std::optional<LRESULT> OnPowerOrSession(UINT message, WPARAM wParam, LPARAM lParam) override;
     void OnDpiChanged(UINT dpi, const RECT& suggested) override;
     void OnThemeChanged() override;
@@ -91,8 +92,9 @@ private:
     void Shutdown();
     // Writes start_at_login to the Run value, only when it differs from the stored value.
     void ApplyStartAtLogin(bool wanted);
-    // Pauses (session lock, display off, suspend) or resumes the clock and the core's activity.
-    void SetPaused(bool paused);
+    // Pauses (session lock, display off, suspend) or resumes the clock and the core's activity. The change names
+    // the event and its raw value, which the log line reports.
+    void SetPaused(const ActivityChange& change);
     void ShowFirstRunHint();
     void RedrawIcons();
 
@@ -142,7 +144,6 @@ private:
     bool paused_ = false;
     bool crispIcon_ = false;  // the "crisp icon" setting, applied to the tray (TrayHost::SetCrispIcon)
     bool tickRefused_ = false;
-    std::optional<std::uint64_t> exitAtMs_;
 };
 
 }  // namespace vitalis::host

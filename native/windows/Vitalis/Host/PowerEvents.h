@@ -8,6 +8,7 @@
 #include <windows.h>
 
 #include "Platform/ActivityTracker.h"
+#include "Platform/ClockGate.h"
 
 #include <cstdint>
 #include <functional>
@@ -23,11 +24,19 @@ struct BatteryState {
     std::optional<std::uint32_t> percent;
 };
 
+// One change of the paused state. reason is the event that caused it and code is the raw Windows value of
+// that event (WTS event, display status or PBT code), so the log shows what the machine reported.
+struct ActivityChange {
+    bool paused = false;
+    ClockReason reason = ClockReason::Lock;
+    std::uint32_t code = 0;
+};
+
 // Callbacks run on the UI thread from HandleMessage. Each one fires only when its value changes.
 struct PowerEventCallbacks {
-    // true when the clock must pause (session lock, display off or suspend);
-    // false only when none of those reasons is still active.
-    std::function<void(bool paused)> OnActivityChanged;
+    // Fires when the paused state flips: paused is true when the clock must pause (session lock,
+    // display off or suspend), and false only when none of those reasons is still active.
+    std::function<void(const ActivityChange& change)> OnActivityChanged;
     // Power source or battery charge changed.
     std::function<void(const BatteryState& battery)> OnBatteryChanged;
 };
@@ -54,7 +63,8 @@ public:
 
 private:
     std::optional<LRESULT> HandlePowerBroadcast(WPARAM wParam, LPARAM lParam);
-    void ReportActivity(bool changed);
+    // changed is what the tracker returned for the event; code is the raw value of the event.
+    void ReportActivity(bool changed, ClockReason reason, std::uint32_t code);
     void UpdateBattery(const BatteryState& next);
 
     PowerEventCallbacks callbacks_;

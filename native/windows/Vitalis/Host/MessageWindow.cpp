@@ -24,8 +24,9 @@ constexpr wchar_t kTaskbarCreatedName[] = L"TaskbarCreated";
 constexpr wchar_t kImmersiveColorSet[] = L"ImmersiveColorSet";
 constexpr wchar_t kIntlSettings[] = L"intl";
 
-// Id of the tick timer. This window runs no other timer.
+// Ids of the tick timer and of the --exit-after timer, which exists only in diagnostic runs.
 constexpr UINT_PTR kTickTimerId = 1;
+constexpr UINT_PTR kExitTimerId = 2;
 
 // Coalescing tolerance (Decision 4): 10% of the interval, at most 250 ms.
 constexpr UINT kTickToleranceCapMs = 250;
@@ -111,6 +112,22 @@ void MessageWindow::StopTick()
     }
 }
 
+bool MessageWindow::StartExitTimer(UINT delayMs)
+{
+    if (hwnd_ == nullptr) {
+        return false;
+    }
+    // SetTimer repeats; the WM_TIMER handler kills it after the first call, so it fires once.
+    return SetTimer(hwnd_, kExitTimerId, delayMs, nullptr) != 0;
+}
+
+void MessageWindow::StopExitTimer()
+{
+    if (hwnd_ != nullptr) {
+        KillTimer(hwnd_, kExitTimerId);
+    }
+}
+
 LRESULT CALLBACK MessageWindow::WindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
 {
     if (message == WM_NCCREATE) {
@@ -141,6 +158,9 @@ LRESULT MessageWindow::Dispatch(HWND hwnd, UINT message, WPARAM wParam, LPARAM l
         if (message == WM_TIMER) {
             if (wParam == kTickTimerId) {
                 delegate_.OnTick();
+            } else if (wParam == kExitTimerId) {
+                KillTimer(hwnd, kExitTimerId);
+                delegate_.OnExitTimer();
             }
             return 0;
         }

@@ -20,12 +20,6 @@ constexpr GUID kAcDcPowerSource = {
 constexpr GUID kBatteryPercentageRemaining = {
     0xA7AD8041, 0xB45A, 0x4CAE, {0x87, 0xA3, 0xEE, 0xCB, 0xB4, 0x68, 0xA9, 0xE1}};
 
-// GUID_SESSION_DISPLAY_STATUS values: 0 off, 1 on, 2 dimmed (counted as on).
-// Any other value is ignored rather than guessed.
-constexpr DWORD kDisplayOff = 0;
-constexpr DWORD kDisplayOn = 1;
-constexpr DWORD kDisplayDimmed = 2;
-
 // GUID_ACDC_POWER_SOURCE values: 0 AC, 1 DC (battery), 2 hot (a UPS, source unknown).
 constexpr DWORD kPowerAc = 0;
 constexpr DWORD kPowerDc = 1;
@@ -106,14 +100,14 @@ std::optional<LRESULT> PowerEvents::HandleMessage(UINT message, WPARAM wParam, L
         switch (message) {
         case WM_POWERBROADCAST:
             return HandlePowerBroadcast(wParam, lParam);
-        case WM_WTSSESSION_CHANGE:
-            if (wParam == static_cast<WPARAM>(WTS_SESSION_LOCK)) {
-                ReportActivity(activity_.setLocked(true));
-            } else if (wParam == static_cast<WPARAM>(WTS_SESSION_UNLOCK)) {
-                ReportActivity(activity_.setLocked(false));
+        case WM_WTSSESSION_CHANGE: {
+            const auto code = static_cast<std::uint32_t>(wParam);
+            if (const std::optional<bool> locked = LockedForSessionEvent(code)) {
+                ReportActivity(activity_.setLocked(*locked), ClockReason::Lock, code);
             }
             // The lock state is not ours alone; other handlers must see it too.
             return std::nullopt;
+        }
         default:
             return std::nullopt;
         }
@@ -125,14 +119,11 @@ std::optional<LRESULT> PowerEvents::HandleMessage(UINT message, WPARAM wParam, L
 
 std::optional<LRESULT> PowerEvents::HandlePowerBroadcast(WPARAM wParam, LPARAM lParam)
 {
-    if (wParam == static_cast<WPARAM>(PBT_APMSUSPEND)) {
-        // Suspend is not ours alone; other handlers must see it too.
-        ReportActivity(activity_.setSuspended(true));
-        return std::nullopt;
-    }
-    if (wParam == static_cast<WPARAM>(PBT_APMRESUMEAUTOMATIC)) {
-        // Sent on every resume. The clock restarts only if no other reason remains.
-        ReportActivity(activity_.setSuspended(false));
+    const auto pbt = static_cast<std::uint32_t>(wParam);
+    if (const std::optional<bool> suspended = SuspendedForPowerEvent(pbt)) {
+        // Suspend is not ours alone, and the automatic resume is sent on every resume. The clock restarts
+        // only if no other reason remains.
+        ReportActivity(activity_.setSuspended(*suspended), ClockReason::Suspend, pbt);
         return std::nullopt;
     }
     if (wParam != static_cast<WPARAM>(PBT_POWERSETTINGCHANGE) || lParam == 0) {
@@ -145,14 +136,13 @@ std::optional<LRESULT> PowerEvents::HandlePowerBroadcast(WPARAM wParam, LPARAM l
     }
 
     if (SameGuid(setting->PowerSetting, kSessionDisplayStatus)) {
-        const DWORD state = ReadPowerValue(setting);
-        if (state == kDisplayOff) {
-            ReportActivity(activity_.setDisplayOff(true));
-        } else if (state == kDisplayOn || state == kDisplayDimmed) {
-            ReportActivity(activity_.setDisplayOff(false));
-        } else {
+        // The initial value that RegisterPowerSettingNotification delivers takes the same path as later values.
+        const DWORD status = ReadPowerValue(setting);
+        const std::optional<bool> off = DisplayOffForStatus(status);
+        if (!off) {
             return std::nullopt;
         }
+        ReportActivity(activity_.setDisplayOff(*off), ClockReason::Display, status);
         return static_cast<LRESULT>(TRUE);
     }
 
@@ -190,11 +180,11 @@ std::optional<LRESULT> PowerEvents::HandlePowerBroadcast(WPARAM wParam, LPARAM l
     return std::nullopt;
 }
 
-void PowerEvents::ReportActivity(bool changed)
+void PowerEvents::ReportActivity(bool changed, ClockReason reason, std::uint32_t code)
 {
     // The tracker reports a change only when the paused state flips; repeats are silent.
     if (changed && callbacks_.OnActivityChanged) {
-        callbacks_.OnActivityChanged(activity_.paused());
+        callbacks_.OnActivityChanged(ActivityChange{activity_.paused(), reason, code});
     }
 }
 

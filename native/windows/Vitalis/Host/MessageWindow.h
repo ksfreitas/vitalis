@@ -25,6 +25,8 @@ public:
     virtual void OnTrayCallback(WPARAM wParam, LPARAM lParam) = 0;
     // Tick timer started by StartTick.
     virtual void OnTick() = 0;
+    // One-shot timer started by StartExitTimer (--exit-after). It runs whether or not the clock is paused.
+    virtual void OnExitTimer() = 0;
     // WM_POWERBROADCAST and WM_WTSSESSION_CHANGE, for PowerEvents::HandleMessage.
     // Return the value the window procedure should report, or std::nullopt for
     // default processing.
@@ -67,6 +69,11 @@ public:
     // Returns false when the timer cannot be set.
     bool StartTick(UINT intervalMs);
     void StopTick();
+
+    // Arms a one-shot timer that calls OnExitTimer after delayMs and then releases itself. It is independent of the
+    // tick timer, so a paused clock does not delay it. Returns false when the timer cannot be set.
+    bool StartExitTimer(UINT delayMs);
+    void StopExitTimer();
 
 private:
     static LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam);

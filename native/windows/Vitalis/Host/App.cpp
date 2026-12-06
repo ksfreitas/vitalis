@@ -1,6 +1,7 @@
 #include "App.h"
 
 #include "../Panels/PanelContentFactory.h"
+#include "Platform/ExitAfter.h"
 #include "Platform/LoginItem.h"
 #include "Platform/SettingsIpc.h"
 #include "Platform/SettingsLauncher.h"
@@ -107,6 +108,20 @@ std::string FormatMs(double ms)
     return text;
 }
 
+// Name of a clock reason in the log lines.
+const char* ClockReasonName(ClockReason reason)
+{
+    switch (reason) {
+    case ClockReason::Lock:
+        return "lock";
+    case ClockReason::Display:
+        return "display";
+    case ClockReason::Suspend:
+        return "suspend";
+    }
+    return "unknown";
+}
+
 }  // namespace
 
 App::App(AppPaths paths, AppOptions options)
@@ -181,7 +196,7 @@ int App::Start()
     try {
         window_.emplace(*this);
         PowerEventCallbacks callbacks;
-        callbacks.OnActivityChanged = [this](bool paused) { SetPaused(paused); };
+        callbacks.OnActivityChanged = [this](const ActivityChange& change) { SetPaused(change); };
         // The tray does not use battery values yet, so OnBatteryChanged stays empty.
         power_.emplace(std::move(callbacks));
         if (!power_->RegisterFor(window_->Hwnd())) {
@@ -203,18 +218,27 @@ int App::Start()
         log_.log(LogLevel::Error, "layout could not be read at start");
     }
 
-    if (!window_->StartTick(intervalMs_)) {
-        log_.log(LogLevel::Error, "tick timer could not start");
-        return kExitFailed;
+    // A pause that the power events reported already stops the clock: it must not tick until it resumes.
+    if (!paused_) {
+        if (!window_->StartTick(intervalMs_)) {
+            log_.log(LogLevel::Error, "tick timer could not start");
+            return kExitFailed;
+        }
+        log_.log(LogLevel::Info, "tick every " + std::to_string(intervalMs_) + " ms");
     }
-    log_.log(LogLevel::Info, "tick every " + std::to_string(intervalMs_) + " ms");
 
     if (options_.exitAfterSeconds) {
-        exitAtMs_ = GetTickCount64() + static_cast<std::uint64_t>(*options_.exitAfterSeconds) * 1000;
+        // A timer of its own, so --exit-after also ends a run whose clock stays paused.
+        if (!window_->StartExitTimer(ExitAfterDelayMs(*options_.exitAfterSeconds))) {
+            log_.log(LogLevel::Error, "exit timer could not start");
+            return kExitFailed;
+        }
     }
 
     // One tick at once, so the icons show their values without waiting for the first interval.
-    OnTick();
+    if (!paused_) {
+        OnTick();
+    }
 
     // Diagnostic (--debug-open-panel): the panel opens at start, anchored to the first icon.
     if (options_.debugOpenPanel) {
@@ -277,26 +301,29 @@ void App::ApplyStartAtLogin(bool wanted)
     }
 }
 
-void App::SetPaused(bool paused)
+void App::SetPaused(const ActivityChange& change)
 {
-    if (paused == paused_) {
+    if (change.paused == paused_) {
         return;
     }
-    paused_ = paused;
+    paused_ = change.paused;
     if (!core_ || !window_) {
         return;
     }
-    if (paused) {
+    // One line per transition: the event that caused it and the raw Windows value it reported.
+    const std::string detail = std::string(": reason=") + ClockReasonName(change.reason) +
+                               " code=" + std::to_string(change.code);
+    if (paused_) {
         window_->StopTick();
         core_->SetActivity(VT_PAUSED);
-        log_.log(LogLevel::Info, "clock paused");
+        log_.log(LogLevel::Notice, "clock paused" + detail);
         return;
     }
     core_->SetActivity(VT_ACTIVE);
     if (!window_->StartTick(intervalMs_)) {
         log_.log(LogLevel::Error, "tick timer could not restart");
     }
-    log_.log(LogLevel::Info, "clock resumed");
+    log_.log(LogLevel::Notice, "clock resumed" + detail);
     // One tick at once and no catch-up for the time that passed.
     OnTick();
 }
@@ -348,13 +375,15 @@ void App::OnTick()
     // While a panel is open its details refresh on every tick (contracts.md, Panel).
     RefreshPanel();
     core_->DiagnosticsDrain(log_);
+}
 
-    if (exitAtMs_ && window_ && GetTickCount64() >= *exitAtMs_) {
-        // --exit-after: stop the timer and leave the message loop once.
-        exitAtMs_.reset();
+void App::OnExitTimer()
+{
+    // --exit-after: stop the tick and leave the message loop once. The timer fires whether or not the clock is paused.
+    if (window_) {
         window_->StopTick();
-        PostQuitMessage(0);
     }
+    PostQuitMessage(0);
 }
 
 std::optional<LRESULT> App::OnPowerOrSession(UINT message, WPARAM wParam, LPARAM lParam)
