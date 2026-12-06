@@ -1,0 +1,146 @@
+#pragma once
+// The resident application object of Vitalis.exe (T080). It runs the startup sequence, owns the core,
+// the message window, the tray host and the power events, turns each tick into a frame, and reacts to
+// the shell and the session. It is the delegate of both MessageWindow and TrayHost.
+// Hooks for later phases are marked "W3:" (panels, hover events) and "W4:" (settings window).
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
+#include "CoreBridge.h"
+#include "MessageWindow.h"
+#include "PowerEvents.h"
+#include "TrayHost.h"
+#include "../Panels/PanelWindow.h"
+#include "Platform/AppPaths.h"
+#include "Platform/EfficiencyController.h"
+#include "Platform/Log.h"
+#include "Platform/PanelController.h"
+#include "Platform/SettingsLauncher.h"
+#include "Platform/Win32Efficiency.h"
+
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace vitalis::host {
+
+// The command line of the process, parsed in Main.cpp.
+struct AppOptions {
+    // --background: accepted for the start-at-login entry. The process has no main window, so it changes nothing.
+    bool background = false;
+    // --exit-after <seconds>: diagnostic for automated runs. WM_QUIT is posted once that many seconds have
+    // passed. The check runs on the tick, so the exit can be up to one tick late. No timer is added for it.
+    std::optional<std::uint32_t> exitAfterSeconds;
+    // --debug-open-panel <module>: diagnostic. Opens the panel of that module at start, anchored to the first
+    // tray icon, and keeps it open until --exit-after (or quit). Used to check the panel window on a machine.
+    std::optional<std::string> debugOpenPanel;
+};
+
+// Exit codes of the process.
+inline constexpr int kExitOk = 0;
+inline constexpr int kExitFailed = 1;         // window, message loop or other startup failure
+inline constexpr int kExitStartupFailed = 2;  // data folder or core could not start (no tray, no message boxes)
+
+class App final : public IMessageWindowDelegate, public ITrayHostDelegate, public IPanelWindowDelegate {
+public:
+    App(AppPaths paths, AppOptions options);
+    ~App();
+
+    App(const App&) = delete;
+    App& operator=(const App&) = delete;
+
+    // Startup, message loop and shutdown. Returns the process exit code.
+    int Run();
+
+    // IMessageWindowDelegate
+    void OnTrayCallback(WPARAM wParam, LPARAM lParam) override;
+    void OnTick() override;
+    std::optional<LRESULT> OnPowerOrSession(UINT message, WPARAM wParam, LPARAM lParam) override;
+    void OnDpiChanged(UINT dpi, const RECT& suggested) override;
+    void OnThemeChanged() override;
+    void OnLocaleChanged() override;
+    void OnDisplayChanged() override;
+    void OnTaskbarCreated() override;
+    void OnSettingsChanged() override;
+    void OnCapabilitiesChanged() override;
+    void OnOpenSettings(WPARAM pageIndex) override;
+
+    // ITrayHostDelegate
+    void OnPopupOpen(std::uint16_t slot, const RECT& anchor) override;
+    void OnPopupClose() override;
+    void OnKeySelect(std::uint16_t slot, const RECT& anchor) override;
+    void OnSelect(std::uint16_t slot, const RECT& anchor) override;
+    void OnSettingsMenu(vitalis::ipc::SettingsPage page) override;
+
+    // IPanelWindowDelegate
+    void OnPanelPointerEnter() override;
+    void OnPanelPointerLeave() override;
+    void OnPanelEscape() override;
+    void OnPanelCloseTimer() override;
+    void OnPanelFirstPaint() override;
+    void OnPanelInteraction() override;
+
+private:
+    // Creates the core, the window, the tray and the timer. Returns kExitOk or the exit code of the failure.
+    int Start();
+    void Shutdown();
+    // Writes start_at_login to the Run value, only when it differs from the stored value.
+    void ApplyStartAtLogin(bool wanted);
+    // Pauses (session lock, display off, suspend) or resumes the clock and the core's activity.
+    void SetPaused(bool paused);
+    void ShowFirstRunHint();
+    void RedrawIcons();
+
+    // Hover panel (W3, T089). The controller decides; these carry out its commands on the window, the timer and the core.
+    void ApplyPanelCommands(const std::vector<vitalis::PanelCommand>& commands, const RECT& anchor);
+    // Creates the panel for module: the core gets the module first, then the window is created and shown.
+    void OpenPanel(const std::string& module, bool activate, const RECT& anchor);
+    // Shows another module in the open panel and re-anchors it to the icon of the new indicator.
+    void SwitchPanel(const std::string& module, const RECT& anchor);
+    // Destroys the panel window and clears the core's panel and the efficiency state. Safe inside the panel's own procedure.
+    void ClosePanel();
+    // Deletes a panel object whose window is gone. Called outside the panel's window procedure.
+    void ReleaseDestroyedPanel();
+    // Fetches vt_panel_details and gives it to the open panel window (each core tick while open).
+    void RefreshPanel();
+    // Asks the core for the history of the open panel when it is due, and hands the result to the panel.
+    void RefreshHistory();
+    // The module code of a layout slot, or nullopt when the layout has no such slot.
+    std::optional<std::string> ModuleForSlot(std::uint16_t slot);
+    // Diagnostic (--debug-open-panel): opens the panel anchored to the first tray icon.
+    void OpenDebugPanel(const std::string& module);
+    // Starts VitalisSettings.exe on a page (T106). A failed start is logged only; no balloon is shown.
+    void LaunchSettings(vitalis::ipc::SettingsPage page);
+
+    AppPaths paths_;
+    AppOptions options_;
+    Log log_;
+    Win32Efficiency efficiency_;
+    EfficiencyController controller_;
+    // The settings process is started through the launcher; processLauncher_ must be declared before it.
+    CreateProcessLauncher processLauncher_;
+    SettingsLauncher settingsLauncher_;
+    LANGID language_ = 0;
+    std::optional<CoreBridge> core_;
+    // Declared in the order of teardown: the tray and the power events go before the window they use.
+    std::optional<MessageWindow> window_;
+    std::optional<PowerEvents> power_;
+    std::optional<TrayHost> tray_;
+    // The hover panel: lifecycle state, the window while it exists, and the module it shows. Declared after the
+    // tray, so they are destroyed before it. The window object is released on a later tick (ReleaseDestroyedPanel).
+    PanelController panelController_;
+    std::unique_ptr<PanelWindow> panelWindow_;
+    std::string panelModule_;
+    bool panelOpen_ = false;
+    std::int64_t openStartTicks_ = 0;  // performance counter at the open request, for the open latency log
+    UINT intervalMs_ = 1000;
+    bool paused_ = false;
+    bool tickRefused_ = false;
+    std::optional<std::uint64_t> exitAtMs_;
+};
+
+}  // namespace vitalis::host

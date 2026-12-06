@@ -1,0 +1,145 @@
+{
+  "version": 3,
+  "targets": {
+    "native,Version=v0.0": {
+      "Microsoft.Windows.CppWinRT/3.0.260818.1": {
+        "type": "package",
+        "build": {
+          "build/native/Microsoft.Windows.CppWinRT.props": {},
+          "build/native/Microsoft.Windows.CppWinRT.targets": {}
+        }
+      },
+      "Platform/1.0.0": {
+        "type": "project",
+        "framework": "native,Version=v0.0",
+        "dependencies": {
+          "Microsoft.Windows.CppWinRT": "3.0.260818.1"
+        },
+        "compile": {
+          "bin/placeholder/Platform.dll": {}
+        },
+        "runtime": {
+          "bin/placeholder/Platform.dll": {}
+        }
+      }
+    },
+    "native,Version=v0.0/win-x64": {
+      "Microsoft.Windows.CppWinRT/3.0.260818.1": {
+        "type": "package",
+        "build": {
+          "build/native/Microsoft.Windows.CppWinRT.props": {},
+          "build/native/Microsoft.Windows.CppWinRT.targets": {}
+        }
+      },
+      "Platform/1.0.0": {
+        "type": "project",
+        "framework": "native,Version=v0.0",
+        "dependencies": {
+          "Microsoft.Windows.CppWinRT": "3.0.260818.1"
+        },
+        "compile": {
+          "bin/placeholder/Platform.dll": {}
+        },
+        "runtime": {
+          "bin/placeholder/Platform.dll": {}
+        }
+      }
+    }
+  },
+  "libraries": {
+    "Microsoft.Windows.CppWinRT/3.0.260818.1": {
+      "sha512": "jBwP7ycb35/qnvwh+iysvelATSoIjjFtQBg29Ns1f5OVPKa1rur3VhJVQD5p3n/ADE2IAeVo/bN+EiFfztTROw==",
+      "type": "package",
+      "path": "microsoft.windows.cppwinrt/3.0.260818.1",
+      "files": [
+        ".nupkg.metadata",
+        ".signature.p7s",
+        "LICENSE",
+        "bin/cppwinrt.exe",
+        "build/native/CppWinrtRules.Project.xml",
+        "build/native/Microsoft.Windows.CppWinRT.props",
+        "build/native/Microsoft.Windows.CppWinRT.targets",
+        "build/native/lib/arm64/cppwinrt_fast_forwarder.lib",
+        "build/native/lib/win32/cppwinrt_fast_forwarder.lib",
+        "build/native/lib/x64/cppwinrt_fast_forwarder.lib",
+        "microsoft.windows.cppwinrt.3.0.260818.1.nupkg.sha512",
+        "microsoft.windows.cppwinrt.nuspec",
+        "modules.md",
+        "readme.md",
+        "readme.txt"
+      ]
+    },
+    "Platform/1.0.0": {
+      "type": "project",
+      "path": "../Platform/Platform.vcxproj",
+      "msbuildProject": "../Platform/Platform.vcxproj"
+    }
+  },
+  "projectFileDependencyGroups": {
+    "native,Version=v0.0": [
+      "Microsoft.Windows.CppWinRT >= 3.0.260818.1",
+      "Platform >= 1.0.0"
+    ]
+  },
+  "packageFolders": {
+    "C:\\Users\\cassio\\.nuget\\packages\\": {},
+    "C:\\Program Files (x86)\\Microsoft Visual Studio\\Shared\\NuGetPackages": {}
+  },
+  "project": {
+    "version": "1.0.0",
+    "restore": {
+      "projectUniqueName": "C:\\Users\\cassio\\GitHub\\vitalis\\native\\windows\\Tests\\Tests.vcxproj",
+      "projectName": "Tests",
+      "projectPath": "C:\\Users\\cassio\\GitHub\\vitalis\\native\\windows\\Tests\\Tests.vcxproj",
+      "packagesPath": "C:\\Users\\cassio\\.nuget\\packages\\",
+      "outputPath": "C:\\Users\\cassio\\GitHub\\vitalis\\native\\windows\\Tests\\obj\\",
+      "projectStyle": "PackageReference",
+      "skipContentFileWrite": true,
+      "UsingMicrosoftNETSdk": false,
+      "fallbackFolders": [
+        "C:\\Program Files (x86)\\Microsoft Visual Studio\\Shared\\NuGetPackages"
+      ],
+      "configFilePaths": [
+        "C:\\Users\\cassio\\AppData\\Roaming\\NuGet\\NuGet.Config",
+        "C:\\Program Files (x86)\\NuGet\\Config\\Microsoft.VisualStudio.FallbackLocation.config",
+        "C:\\Program Files (x86)\\NuGet\\Config\\Microsoft.VisualStudio.Offline.config"
+      ],
+      "originalTargetFrameworks": [
+        "native"
+      ],
+      "sources": {
+        "C:\\Program Files (x86)\\Microsoft SDKs\\NuGetPackages\\": {},
+        "https://api.nuget.org/v3/index.json": {}
+      },
+      "frameworks": {
+        "native": {
+          "projectReferences": {
+            "C:\\Users\\cassio\\GitHub\\vitalis\\native\\windows\\Platform\\Platform.vcxproj": {
+              "projectPath": "C:\\Users\\cassio\\GitHub\\vitalis\\native\\windows\\Platform\\Platform.vcxproj"
+            }
+          }
+        }
+      },
+      "restoreAuditProperties": {
+        "enableAudit": "true",
+        "auditLevel": "low",
+        "auditMode": "direct"
+      }
+    },
+    "frameworks": {
+      "native": {
+        "dependencies": {
+          "Microsoft.Windows.CppWinRT": {
+            "target": "Package",
+            "version": "[3.0.260818.1, )"
+          }
+        }
+      }
+    },
+    "runtimes": {
+      "win-x64": {
+        "#import": []
+      }
+    }
+  }
+}

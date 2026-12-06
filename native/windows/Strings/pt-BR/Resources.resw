@@ -1,0 +1,172 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <xsd:schema id="root" xmlns="" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:msdata="urn:schemas-microsoft-com:xml-msdata">
+    <xsd:import namespace="http://www.w3.org/XML/1998/namespace" />
+    <xsd:element name="root" msdata:IsDataSet="true">
+      <xsd:complexType>
+        <xsd:choice maxOccurs="unbounded">
+          <xsd:element name="metadata">
+            <xsd:complexType>
+              <xsd:sequence>
+                <xsd:element name="value" type="xsd:string" minOccurs="0" />
+              </xsd:sequence>
+              <xsd:attribute name="name" use="required" type="xsd:string" />
+              <xsd:attribute name="type" type="xsd:string" />
+              <xsd:attribute name="mimetype" type="xsd:string" />
+              <xsd:attribute ref="xml:space" />
+            </xsd:complexType>
+          </xsd:element>
+          <xsd:element name="assembly">
+            <xsd:complexType>
+              <xsd:attribute name="alias" type="xsd:string" />
+              <xsd:attribute name="name" type="xsd:string" />
+            </xsd:complexType>
+          </xsd:element>
+          <xsd:element name="data">
+            <xsd:complexType>
+              <xsd:sequence>
+                <xsd:element name="value" type="xsd:string" minOccurs="0" msdata:Ordinal="1" />
+                <xsd:element name="comment" type="xsd:string" minOccurs="0" msdata:Ordinal="2" />
+              </xsd:sequence>
+              <xsd:attribute name="name" type="xsd:string" use="required" msdata:Ordinal="1" />
+              <xsd:attribute name="type" type="xsd:string" msdata:Ordinal="3" />
+              <xsd:attribute name="mimetype" type="xsd:string" msdata:Ordinal="4" />
+              <xsd:attribute ref="xml:space" />
+            </xsd:complexType>
+          </xsd:element>
+          <xsd:element name="resheader">
+            <xsd:complexType>
+              <xsd:sequence>
+                <xsd:element name="value" type="xsd:string" minOccurs="0" msdata:Ordinal="1" />
+              </xsd:sequence>
+              <xsd:attribute name="name" type="xsd:string" use="required" />
+            </xsd:complexType>
+          </xsd:element>
+        </xsd:choice>
+      </xsd:complexType>
+    </xsd:element>
+  </xsd:schema>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <data name="app.name" xml:space="preserve">
+    <value>Vitalis</value>
+  </data>
+  <data name="module.cpu.name" xml:space="preserve">
+    <value>Processador</value>
+  </data>
+  <data name="module.gpu.name" xml:space="preserve">
+    <value>Placa gráfica</value>
+  </data>
+  <data name="module.mem.name" xml:space="preserve">
+    <value>Memória</value>
+  </data>
+  <data name="module.disk.name" xml:space="preserve">
+    <value>Disco</value>
+  </data>
+  <data name="module.net.name" xml:space="preserve">
+    <value>Rede</value>
+  </data>
+  <data name="module.net.down.name" xml:space="preserve">
+    <value>Download</value>
+  </data>
+  <data name="module.net.up.name" xml:space="preserve">
+    <value>Upload</value>
+  </data>
+  <data name="module.tmp.name" xml:space="preserve">
+    <value>Temperatura</value>
+  </data>
+  <data name="module.bat.name" xml:space="preserve">
+    <value>Bateria</value>
+  </data>
+  <data name="state.normal" xml:space="preserve">
+    <value>Normal</value>
+  </data>
+  <data name="state.warning" xml:space="preserve">
+    <value>Atenção</value>
+  </data>
+  <data name="state.critical" xml:space="preserve">
+    <value>Crítico</value>
+  </data>
+  <data name="state.unavailable" xml:space="preserve">
+    <value>Indisponível</value>
+  </data>
+  <data name="state.no_thresholds" xml:space="preserve">
+    <value>Sem alerta</value>
+  </data>
+  <data name="reason.no_hardware" xml:space="preserve">
+    <value>Hardware não encontrado</value>
+  </data>
+  <data name="reason.no_sensor" xml:space="preserve">
+    <value>Sensor não disponível</value>
+  </data>
+  <data name="reason.needs_perf_log_users" xml:space="preserve">
+    <value>Requer o grupo Usuários do Log de Desempenho</value>
+  </data>
+  <data name="reason.unsupported_os" xml:space="preserve">
+    <value>Sistema não suportado</value>
+  </data>
+  <data name="reason.disk_disconnected" xml:space="preserve">
+    <value>Disco desconectado</value>
+  </data>
+  <data name="reason.offline" xml:space="preserve">
+    <value>Sem conexão</value>
+  </data>
+  <data name="reason.not_configured" xml:space="preserve">
+    <value>Alvo não configurado</value>
+  </data>
+  <data name="reason.driver_missing_field" xml:space="preserve">
+    <value>Driver não informa este valor</value>
+  </data>
+  <data name="tooltip.format" xml:space="preserve">
+    <value>{0}: {1} — {2}</value>
+  </data>
+  <data name="menu.settings" xml:space="preserve">
+    <value>Configurações</value>
+  </data>
+  <data name="menu.about" xml:space="preserve">
+    <value>Sobre o Vitalis</value>
+  </data>
+  <data name="menu.quit" xml:space="preserve">
+    <value>Sair</value>
+  </data>
+  <data name="hint.first_run.title" xml:space="preserve">
+    <value>Os ícones do Vitalis podem estar ocultos</value>
+  </data>
+  <data name="hint.first_run.body" xml:space="preserve">
+    <value>O Windows 11 pode ocultar ícones novos. Para fixar o Vitalis, vá em Configurações > Personalização > Barra de Tarefas > Outros ícones da bandeja do sistema e ative-o. Ou arraste o ícone do menu de ícones ocultos para a barra.</value>
+  </data>
+  <data name="net.connection.wifi" xml:space="preserve">
+    <value>Wi-Fi</value>
+  </data>
+  <data name="net.connection.ethernet" xml:space="preserve">
+    <value>Ethernet</value>
+  </data>
+  <data name="net.connection.cellular" xml:space="preserve">
+    <value>Celular</value>
+  </data>
+  <data name="net.connection.other" xml:space="preserve">
+    <value>Outra conexão</value>
+  </data>
+  <data name="net.connection.connected" xml:space="preserve">
+    <value>Conectado</value>
+  </data>
+  <data name="process.title" xml:space="preserve">
+    <value>Processos</value>
+  </data>
+  <data name="process.header.name" xml:space="preserve">
+    <value>Processo</value>
+  </data>
+  <data name="process.header.usage" xml:space="preserve">
+    <value>Uso</value>
+  </data>
+</root>

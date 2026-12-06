@@ -1,0 +1,96 @@
+#pragma once
+// Shared layout of the module panels with a hero, a history chart, a numbers list and a process list (design
+// ModuleDetails). CPU and Memory are configurations of this class through ModulePanelSpec; other modules add theirs.
+// Coordinates are DIPs from the top-left corner of the content rectangle (340 wide).
+// Threading: every call comes from the UI thread that owns the panel window.
+
+#include "IPanelContent.h"
+#include "PanelCommon.h"
+#include "ChartView.h"
+#include "RangeSelector.h"
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace vitalis {
+
+struct NumberSpec {
+    std::string key;       // core "numbers" key, e.g. "user"
+    unsigned labelId = 0;  // label string id, e.g. strings::IDS_PANEL_NUMBER_USER
+};
+
+struct ModulePanelSpec {
+    std::string module;                  // module code, e.g. "cpu"
+    unsigned titleId = 0;                // module name string id, e.g. strings::IDS_MODULE_CPU_NAME
+    panel::ChartSpec chart;
+    std::vector<NumberSpec> numbers;     // display order; a key missing from the data is skipped
+    bool percentProcessBars = true;      // process bar = value / 100; false = value / largest shown value
+    bool hasProcesses = true;            // false: no process card (Temperature, Battery, and the other modules without one)
+};
+
+class ModulePanelContent : public IPanelContent {
+public:
+    explicit ModulePanelContent(ModulePanelSpec spec);
+
+    float Measure(float widthDip, ID2D1RenderTarget* rt, IDWriteFactory* dwrite) override;
+    void Draw(ID2D1RenderTarget* rt, const D2D1_RECT_F& rectDip, const tokens::ThemeColors& theme) override;
+    void OnMouseMove(float x, float y) override;
+    void OnMouseLeave() override;
+    void OnMouseDown(float x, float y) override;
+    void OnClick(float x, float y) override;
+    bool OnKey(unsigned int virtualKey) override;
+    void OnKeyboardFocus(bool focused) override;
+    void Update(const PanelData& data) override;
+    void SetModule(const std::string& module) override;
+    std::optional<PanelHistoryRequest> HistoryDue(std::uint64_t monoMs) override;
+    void SetHistory(const HistoryResult& result) override;
+
+protected:
+    // A layout card with rows of its own, placed between the numbers card and the process card (the disk list, the
+    // day totals). Its height is 0 when there is no card. DrawExtraCard paints inside the card rectangle, and
+    // OnExtraClick gets a click in the content's coordinates and returns true when it used the click.
+    virtual float ExtraCardHeight() const { return 0.0f; }
+    virtual void DrawExtraCard(ID2D1RenderTarget*, IDWriteFactory*, const panel::TextStyles&,
+                               const tokens::ThemeColors&, const D2D1_RECT_F&)
+    {
+    }
+    virtual bool OnExtraClick(const D2D1_RECT_F&, float, float) { return false; }
+
+    // Replaces the series of the chart (the disk chart follows the selected disk). The history is asked again only
+    // when the series keys change; the old history is dropped at the change.
+    void SetChartSeries(const std::vector<panel::ChartSeriesSpec>& series);
+
+private:
+    // The history is asked again at most this often while the panel is open (GetTickCount64 milliseconds).
+    static constexpr std::uint64_t kHistoryPeriodMs = 10000;
+
+    struct Geometry {
+        float chartCardBottom = 0.0f;
+        float numbersTop = 0.0f;
+        float numbersHeight = 0.0f;  // 0 when there is no numbers card
+        float extraTop = 0.0f;       // the layout card of the subclass; its height is 0 when there is none
+        float extraHeight = 0.0f;
+        float processTop = 0.0f;
+        float processHeight = 0.0f;
+        float height = 0.0f;         // total panel height
+        std::size_t numberRows = 0;
+        std::size_t processRows = 0;
+    };
+    Geometry ComputeGeometry() const;  // uses the current data
+
+    ModulePanelSpec spec_;
+    float maxHeight_ = 0.0f;  // the largest height measured by this content
+    panel::RangeSelector range_;
+    panel::ChartView chart_;
+    std::optional<PanelData> data_;
+    panel::TextStyles styles_;
+    IDWriteFactory* dwrite_ = nullptr;
+    bool keyboardFocus_ = false;
+    bool historyDirty_ = true;
+    bool queried_ = false;
+    std::uint64_t lastQueryMs_ = 0;
+};
+
+}  // namespace vitalis

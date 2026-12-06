@@ -1,0 +1,76 @@
+#pragma once
+// Pure rules of the Disk and Network panel layouts (design ModuleDetails): the history keys of a disk, the mirrored
+// chart series of the disk and network charts, the selection of a disk, the used-percentage text, the day totals, the
+// latency line and the scale of a history. No window and no Direct2D, so tests.exe checks them. The layouts in
+// Vitalis/Panels draw these values and take their words from the string table.
+
+#include "CoreJson.h"
+#include "HistoryResult.h"
+
+#include <cstddef>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace vitalis {
+
+// The index SelectedDiskIndex gives when there are no disks.
+inline constexpr std::size_t kNoDisk = static_cast<std::size_t>(-1);
+
+// One series of a mirrored chart: its history key and its color slot (0..5 = series-a .. series-f).
+struct MirroredSeries {
+    std::string key;
+    int colorSlot = 0;
+};
+
+// The history key of one metric of a volume, "disk.<volume id>.<metric>" (metric "read", "write" or "used").
+// Empty when the volume id is empty.
+std::string DiskSeriesKey(const std::string& volumeId, std::string_view metric);
+
+// The volume id that the history keys of a disk use: its own id, or the volume id that the core sends for the
+// system disk, whose id is empty. Empty when neither is known.
+std::string DiskVolumeId(const PanelDisk& disk);
+
+// The series of the disk chart of one volume: read above the zero line (series-e, slot 4), write below it (series-b,
+// slot 1). Empty when the volume id is empty.
+std::vector<MirroredSeries> DiskChartSeries(const std::string& volumeId);
+
+// The series of the network chart: received above the zero line (series-a, slot 0), sent below it (series-b, slot 1).
+std::vector<MirroredSeries> NetworkChartSeries();
+
+// The index of the disk with the id selectedId. Without such a disk, the first one (the system disk by default).
+// kNoDisk when there are no disks. The list keeps the order of the core (the order of the settings).
+std::size_t SelectedDiskIndex(const std::vector<PanelDisk>& disks, const std::string& selectedId);
+
+// The occupied percentage of a disk as UTF-8 text, e.g. "40%", with the given decimal separator. The em dash when
+// the disk has no value.
+std::string DiskUsedText(const PanelDisk& disk, wchar_t decimalSeparator);
+
+// Replaces the first "{0}" of format with value. A format without it is returned unchanged.
+std::wstring FillPlaceholder(const std::wstring& format, const std::wstring& value);
+
+// The string key of a connection code, e.g. "net.connection.wifi" for "wifi" (the codes of contracts.md). "unknown"
+// and the codes that the table does not know give "panel.net.connection.unknown".
+std::string ConnectionKey(const std::string& code);
+
+// The day totals of the network panel, as the core formats them.
+struct DayTotals {
+    std::string received;
+    std::string sent;
+};
+
+// The totals from the numbers "today_down" and "today_up". Nullopt unless both are present.
+std::optional<DayTotals> DayTotalsOf(const PanelData& data);
+
+// True when the data has the latency line: a "latency" number with text. The core sends that number only while the
+// latency reading is enabled.
+bool HasLatencyLine(const PanelData& data);
+
+// Multiplies every value of a history (averages, maxima and peaks) by factor. Gaps (NaN) stay gaps.
+void ScaleHistory(HistoryResult& history, float factor);
+
+// UTF-16 to UTF-8. Empty for empty input.
+std::string ToUtf8(std::wstring_view text);
+
+}  // namespace vitalis

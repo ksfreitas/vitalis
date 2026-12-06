@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" ToolsVersion="17.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup Label="NuGet">
+    <!-- Tell NuGet this is PackageReference style -->
+    <RestoreProjectStyle>PackageReference</RestoreProjectStyle>
+    <!-- Tell NuGet we're a native project -->
+    <NuGetTargetMoniker>native,Version=v0.0</NuGetTargetMoniker>
+    <!-- Tell NuGet we target Windows (use the WindowsTargetPlatformVersion below) -->
+    <NuGetTargetPlatformIdentifier>Windows</NuGetTargetPlatformIdentifier>
+    <NuGetTargetPlatformVersion>$(WindowsTargetPlatformVersion)</NuGetTargetPlatformVersion>
+  </PropertyGroup>
+  <!-- Microsoft.Windows.CppWinRT supplies the winrt/*.h headers used by CoreJson through CoreBridge. -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Windows.CppWinRT" Version="3.0.260818.1" />
+  </ItemGroup>
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>17.0</VCProjectVersion>
+    <ProjectGuid>{3A4AD83A-8BB7-4DAF-A628-77D4E5A7F47E}</ProjectGuid>
+    <RootNamespace>Vitalis</RootNamespace>
+    <!-- Same target platform and runtime identifier as TelaViva; NuGet restore of the CppWinRT package needs both. -->
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+    <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
+    <CppWinRTGenerateWindowsMetadata>false</CppWinRTGenerateWindowsMetadata>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>true</UseDebugLibraries>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="ExtensionSettings" />
+  <ImportGroup Label="Shared" />
+  <ImportGroup Label="PropertySheets" />
+  <PropertyGroup Label="UserMacros" />
+  <!-- Cargo output folder for the Rust core: target\release or target\debug at the repository root. -->
+  <PropertyGroup Condition="'$(Configuration)'=='Release'">
+    <RustProfileDir>release</RustProfileDir>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)'=='Debug'">
+    <RustProfileDir>debug</RustProfileDir>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <!-- Includes Platform/*.h relative to native\windows; Generated holds headers produced at build time (string tables). -->
+      <AdditionalIncludeDirectories>$(IntDir)Generated;$(MSBuildThisFileDirectory)..;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <ResourceCompile>
+      <!-- Resource scripts live in Resources\; Generated holds build-time headers they may include. -->
+      <AdditionalIncludeDirectories>$(IntDir)Generated;$(MSBuildThisFileDirectory)Resources;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ResourceCompile>
+    <Manifest Condition="Exists('$(MSBuildThisFileDirectory)app.manifest')">
+      <!-- The optional app.manifest next to this project file is embedded only when it exists. -->
+      <AdditionalManifestFiles>$(MSBuildThisFileDirectory)app.manifest;%(AdditionalManifestFiles)</AdditionalManifestFiles>
+    </Manifest>
+    <Link>
+      <!-- Win32 GUI subsystem: the entry point is wWinMain, not main. -->
+      <SubSystem>Windows</SubSystem>
+      <!-- Libraries a Rust staticlib built on std and windows-sys needs on x86_64-pc-windows-msvc. -->
+      <AdditionalDependencies>vitalis_core.lib;ws2_32.lib;userenv.lib;ntdll.lib;bcrypt.lib;advapi32.lib;kernel32.lib;dbghelp.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalLibraryDirectories>$(SolutionDir)..\..\target\$(RustProfileDir);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+    </Link>
+  </ItemDefinitionGroup>
+  <!-- Wildcards pick up files added later, so new sources need no project edit. Subfolders are listed explicitly; Resources\ is not recursive. -->
+  <ItemGroup>
+    <ClInclude Include="*.h;Host\*.h;Panels\*.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="*.cpp;Host\*.cpp;Panels\*.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="Resources\*.rc" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Platform\Platform.vcxproj">
+      <Project>{A387D18E-3715-4D6B-9B7A-559E9C79D28B}</Project>
+    </ProjectReference>
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <!-- Builds vitalis_core.lib before compiling; cargo skips the work when the Rust sources did not change.
+       IgnoreStandardErrorWarningFormat keeps rustc warnings out of the MSBuild warning count, so native warnings stay visible.
+       A non-zero exit code still fails the build. -->
+  <Target Name="BuildRustCore" BeforeTargets="ClCompile">
+    <Exec Command="powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)..\..\..\tools\windows\build-rust.ps1&quot; -Configuration $(Configuration)" IgnoreStandardErrorWarningFormat="true" />
+  </Target>
+  <!-- Generates StringIds.h and Strings.rc from the .resw files before the resource and C++ compilers run.
+       Inputs and Outputs let MSBuild skip the step while the outputs are newer than the .resw files. -->
+  <Target Name="GenerateStringResources" BeforeTargets="ResourceCompile;ClCompile"
+          Inputs="$(SolutionDir)Strings\**\*.resw"
+          Outputs="$(IntDir)Generated\StringIds.h;$(IntDir)Generated\Strings.rc">
+    <MakeDir Directories="$(IntDir)Generated" />
+    <Exec Command="powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(SolutionDir)..\..\tools\windows\resw-to-rc.ps1&quot; -StringsDir &quot;$(SolutionDir)Strings&quot; -OutputDir &quot;$(IntDir)Generated&quot;" />
+  </Target>
+</Project>

@@ -1,0 +1,222 @@
+#include "MessageWindow.h"
+
+#include "Platform/SettingsIpc.h"
+
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
+#include <wchar.h>
+
+#include <stdexcept>
+
+namespace vitalis::host {
+namespace {
+
+constexpr wchar_t kWindowClassName[] = L"Vitalis.Resident";
+constexpr wchar_t kWindowTitle[] = L"Vitalis";
+constexpr wchar_t kMutexName[] = L"Local\\Vitalis.Resident";
+
+constexpr wchar_t kTaskbarCreatedName[] = L"TaskbarCreated";
+
+// WM_SETTINGCHANGE parameter names this window reacts to.
+constexpr wchar_t kImmersiveColorSet[] = L"ImmersiveColorSet";
+constexpr wchar_t kIntlSettings[] = L"intl";
+
+// Id of the tick timer. This window runs no other timer.
+constexpr UINT_PTR kTickTimerId = 1;
+
+// Coalescing tolerance (Decision 4): 10% of the interval, at most 250 ms.
+constexpr UINT kTickToleranceCapMs = 250;
+
+ULONG TickToleranceFor(UINT intervalMs)
+{
+    const UINT tenth = intervalMs / 10;
+    return static_cast<ULONG>(tenth < kTickToleranceCapMs ? tenth : kTickToleranceCapMs);
+}
+
+// A registered message id of 0 means registration failed; it must never match.
+bool IsRegistered(UINT message, UINT registered)
+{
+    return registered != 0 && message == registered;
+}
+
+}  // namespace
+
+// The settings messages are registered once, in Platform/SettingsIpc, so both processes share the ids.
+UINT SettingsChangedMessage()
+{
+    return vitalis::ipc::SettingsChangedMessage();
+}
+
+UINT CapabilitiesChangedMessage()
+{
+    return vitalis::ipc::CapabilitiesChangedMessage();
+}
+
+UINT OpenSettingsMessage()
+{
+    return vitalis::ipc::OpenSettingsMessage();
+}
+
+UINT TaskbarCreatedMessage()
+{
+    static const UINT message = RegisterWindowMessageW(kTaskbarCreatedName);
+    return message;
+}
+
+MessageWindow::MessageWindow(IMessageWindowDelegate& delegate)
+    : delegate_(delegate)
+{
+    WNDCLASSEXW cls{};
+    cls.cbSize = sizeof(cls);
+    cls.lpfnWndProc = &MessageWindow::WindowProc;
+    cls.hInstance = GetModuleHandleW(nullptr);
+    cls.lpszClassName = kWindowClassName;
+    if (RegisterClassExW(&cls) == 0) {
+        throw std::runtime_error{ "RegisterClassExW failed for the resident window" };
+    }
+
+    // Hidden, and kept out of Alt+Tab and the taskbar by the tool-window style.
+    hwnd_ = CreateWindowExW(WS_EX_TOOLWINDOW, kWindowClassName, kWindowTitle, WS_OVERLAPPED,
+        0, 0, 0, 0, nullptr, nullptr, cls.hInstance, this);
+    if (hwnd_ == nullptr) {
+        UnregisterClassW(kWindowClassName, cls.hInstance);
+        throw std::runtime_error{ "CreateWindowExW failed for the resident window" };
+    }
+}
+
+MessageWindow::~MessageWindow()
+{
+    if (hwnd_ != nullptr) {
+        DestroyWindow(hwnd_);
+    }
+    UnregisterClassW(kWindowClassName, GetModuleHandleW(nullptr));
+}
+
+bool MessageWindow::StartTick(UINT intervalMs)
+{
+    if (hwnd_ == nullptr || intervalMs == 0) {
+        return false;
+    }
+    // Setting the same id again replaces the running timer.
+    return SetCoalescableTimer(hwnd_, kTickTimerId, intervalMs, nullptr, TickToleranceFor(intervalMs)) != 0;
+}
+
+void MessageWindow::StopTick()
+{
+    if (hwnd_ != nullptr) {
+        KillTimer(hwnd_, kTickTimerId);
+    }
+}
+
+LRESULT CALLBACK MessageWindow::WindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
+{
+    if (message == WM_NCCREATE) {
+        const auto* create = reinterpret_cast<const CREATESTRUCTW*>(lParam);
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(create->lpCreateParams));
+    }
+
+    auto* self = reinterpret_cast<MessageWindow*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (self == nullptr) {
+        return DefWindowProcW(hwnd, message, wParam, lParam);
+    }
+
+    const LRESULT result = self->Dispatch(hwnd, message, wParam, lParam);
+    if (message == WM_NCDESTROY) {
+        // Nothing may reach the object after its window is gone.
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+    }
+    return result;
+}
+
+LRESULT MessageWindow::Dispatch(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
+{
+    try {
+        if (message == kTrayCallbackMessage) {
+            delegate_.OnTrayCallback(wParam, lParam);
+            return 0;
+        }
+        if (message == WM_TIMER) {
+            if (wParam == kTickTimerId) {
+                delegate_.OnTick();
+            }
+            return 0;
+        }
+
+        switch (message) {
+        case WM_POWERBROADCAST:
+        case WM_WTSSESSION_CHANGE:
+            if (const auto result = delegate_.OnPowerOrSession(message, wParam, lParam)) {
+                return *result;
+            }
+            break;
+        case WM_DPICHANGED:
+            if (lParam != 0) {
+                delegate_.OnDpiChanged(static_cast<UINT>(LOWORD(wParam)),
+                    *reinterpret_cast<const RECT*>(lParam));
+            }
+            return 0;
+        case WM_SETTINGCHANGE: {
+            const auto* name = reinterpret_cast<const wchar_t*>(lParam);
+            if (name != nullptr && wcscmp(name, kImmersiveColorSet) == 0) {
+                delegate_.OnThemeChanged();
+            } else if (name != nullptr && wcscmp(name, kIntlSettings) == 0) {
+                delegate_.OnLocaleChanged();
+            }
+            break;
+        }
+        case WM_DISPLAYCHANGE:
+            delegate_.OnDisplayChanged();
+            return 0;
+        default:
+            break;
+        }
+
+        // Registered messages are not constant, so they cannot be case labels.
+        if (IsRegistered(message, TaskbarCreatedMessage())) {
+            delegate_.OnTaskbarCreated();
+            return 0;
+        }
+        if (IsRegistered(message, SettingsChangedMessage())) {
+            delegate_.OnSettingsChanged();
+            return 0;
+        }
+        if (IsRegistered(message, CapabilitiesChangedMessage())) {
+            delegate_.OnCapabilitiesChanged();
+            return 0;
+        }
+        if (IsRegistered(message, OpenSettingsMessage())) {
+            delegate_.OnOpenSettings(wParam);
+            return 0;
+        }
+    } catch (...) {
+        // A window procedure must not throw; the failed notification is dropped.
+    }
+    return DefWindowProcW(hwnd, message, wParam, lParam);
+}
+
+SingleInstance::SingleInstance()
+{
+    mutex_ = CreateMutexW(nullptr, FALSE, kMutexName);
+    // Read the error code before any other call can overwrite it. If the mutex could
+    // not be created at all, no guard exists and this process runs as the first one.
+    first_ = GetLastError() != ERROR_ALREADY_EXISTS;
+}
+
+SingleInstance::~SingleInstance()
+{
+    if (mutex_ != nullptr) {
+        CloseHandle(mutex_);
+    }
+}
+
+void SingleInstance::NotifyFirstInstance()
+{
+    if (HWND first = FindWindowW(kWindowClassName, nullptr)) {
+        PostMessageW(first, OpenSettingsMessage(), 0, 0);
+    }
+}
+
+}  // namespace vitalis::host

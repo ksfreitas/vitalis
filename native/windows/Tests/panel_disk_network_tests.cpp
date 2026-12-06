@@ -1,0 +1,255 @@
+// Tests of the Disk and Network panel rules: the vt_panel_details fields they read (disk list, subtitle codes and
+// flags) and the pure views of the layouts (series keys, mirrored chart series, disk selection, day totals, the
+// latency line and the history scale). The layouts themselves draw with Direct2D and are checked on the machine.
+#include "TestHarness.h"
+
+#include "Platform/CoreJson.h"
+#include "Platform/HistoryResult.h"
+#include "Platform/PanelDetailViews.h"
+
+#include <cmath>
+#include <cstddef>
+#include <limits>
+#include <optional>
+#include <string>
+
+namespace {
+
+using vitalis::HistoryResult;
+using vitalis::MirroredSeries;
+using vitalis::PanelData;
+using vitalis::PanelDisk;
+using vitalis::PanelText;
+
+constexpr char kEmDashUtf8[] = "\xE2\x80\x94";
+
+}  // namespace
+
+// The subtitle of the network panel: a connection entry with a code and a connected entry with a flag.
+TEST(panel_details_subtitle_accepts_code_and_flag_entries)
+{
+    const std::optional<PanelData> data = vitalis::ParsePanelDetails(
+        R"json({"module": "net", "hero": {"value": 25600, "text": "25 KiB/s", "state": 0},
+ "subtitle": [{"key": "connection", "code": "wifi"}, {"key": "connected", "value": true}],
+ "numbers": [{"key": "down", "text": "25 KiB/s"}, {"key": "latency", "text": "12 ms"}]})json");
+    CHECK(data.has_value());
+    if (!data) {
+        return;
+    }
+    CHECK_EQ(data->subtitle.size(), std::size_t{2});
+    if (data->subtitle.size() != 2) {
+        return;
+    }
+    CHECK(data->subtitle[0].key == "connection");
+    CHECK(data->subtitle[0].code == "wifi");
+    CHECK(data->subtitle[0].text.empty());
+    CHECK(data->subtitle[1].key == "connected");
+    CHECK(data->subtitle[1].flag.has_value() && *data->subtitle[1].flag);
+    CHECK_EQ(data->numbers.size(), std::size_t{2});
+}
+
+TEST(panel_details_subtitle_rejects_entries_without_text_code_or_flag)
+{
+    CHECK(!vitalis::ParsePanelDetails(
+               R"json({"module": "net", "hero": {"text": "1"}, "subtitle": [{"key": "x"}]})json")
+               .has_value());
+    CHECK(!vitalis::ParsePanelDetails(
+               R"json({"module": "net", "hero": {"text": "1"}, "subtitle": [{"key": "connected", "value": "yes"}]})json")
+               .has_value());
+}
+
+// The disk list: the system disk has the empty id, a disconnected disk has a null used_pct and a reason.
+TEST(panel_details_parses_the_disk_list)
+{
+    const std::optional<PanelData> data = vitalis::ParsePanelDetails(
+        R"json({"module": "disk", "hero": {"value": 40, "text": "40%", "state": 0},
+ "disks": [
+   {"id": "", "label": "SSD", "used_pct": 40, "state": 0, "free_text": "60 GiB", "read_text": "30 MiB/s", "write_text": "2 MiB/s"},
+   {"id": "vol-d", "label": "D", "used_pct": null, "state": 3, "reason": "disk_disconnected"}
+ ]})json");
+    CHECK(data.has_value());
+    if (!data) {
+        return;
+    }
+    CHECK_EQ(data->disks.size(), std::size_t{2});
+    if (data->disks.size() != 2) {
+        return;
+    }
+    const PanelDisk& first = data->disks[0];
+    CHECK(first.id.empty());
+    CHECK(first.label == "SSD");
+    CHECK(first.usedPct.has_value() && *first.usedPct == 40.0);
+    CHECK_EQ(static_cast<int>(first.state), 0);
+    CHECK(first.freeText == "60 GiB");
+    CHECK(first.readText == "30 MiB/s");
+    CHECK(first.writeText == "2 MiB/s");
+    CHECK(first.reason.empty());
+    CHECK(first.volumeId.empty());
+
+    const PanelDisk& second = data->disks[1];
+    CHECK(second.id == "vol-d");
+    CHECK(!second.usedPct.has_value());
+    CHECK_EQ(static_cast<int>(second.state), 3);
+    CHECK(second.reason == "disk_disconnected");
+    CHECK(second.freeText.empty());
+    CHECK(second.readText.empty());
+}
+
+TEST(panel_details_disk_volume_id_is_optional_and_kept)
+{
+    const std::optional<PanelData> data = vitalis::ParsePanelDetails(
+        R"json({"module": "disk", "hero": {"text": "40%"},
+ "disks": [{"id": "", "volume_id": "\\\\?\\Volume{1}\\", "label": "SSD", "used_pct": 40, "state": 0}]})json");
+    CHECK(data.has_value());
+    if (data && data->disks.size() == 1) {
+        CHECK(data->disks[0].volumeId == "\\\\?\\Volume{1}\\");
+    }
+}
+
+TEST(panel_details_disk_list_is_optional_and_checked)
+{
+    CHECK(vitalis::ParsePanelDetails(R"json({"module": "disk", "hero": {"text": "1"}})json")
+              .has_value());
+    CHECK(!vitalis::ParsePanelDetails(
+               R"json({"module": "disk", "hero": {"text": "1"}, "disks": [{"id": "", "state": 0}]})json")
+               .has_value());
+    CHECK(!vitalis::ParsePanelDetails(
+               R"json({"module": "disk", "hero": {"text": "1"}, "disks": [{"id": "", "label": "SSD", "used_pct": "40", "state": 0}]})json")
+               .has_value());
+}
+
+TEST(disk_series_key_uses_the_volume_id)
+{
+    CHECK(vitalis::DiskSeriesKey("vol-d", "read") == "disk.vol-d.read");
+    CHECK(vitalis::DiskSeriesKey("vol-d", "write") == "disk.vol-d.write");
+    CHECK(vitalis::DiskSeriesKey("", "read").empty());
+}
+
+TEST(disk_volume_id_falls_back_to_the_core_volume_id_for_the_system_disk)
+{
+    PanelDisk own;
+    own.id = "vol-d";
+    CHECK(vitalis::DiskVolumeId(own) == "vol-d");
+
+    PanelDisk system;
+    system.volumeId = "\\\\?\\Volume{1}\\";
+    CHECK(vitalis::DiskVolumeId(system) == system.volumeId);
+
+    PanelDisk none;
+    CHECK(vitalis::DiskVolumeId(none).empty());
+}
+
+// Design ModuleDetails: read above the axis (series-e, slot 4), write below it (series-b, slot 1).
+TEST(disk_chart_series_read_above_write_below)
+{
+    const std::vector<MirroredSeries> series = vitalis::DiskChartSeries("vol-d");
+    CHECK_EQ(series.size(), std::size_t{2});
+    if (series.size() != 2) {
+        return;
+    }
+    CHECK(series[0].key == "disk.vol-d.read");
+    CHECK_EQ(series[0].colorSlot, 4);
+    CHECK(series[1].key == "disk.vol-d.write");
+    CHECK_EQ(series[1].colorSlot, 1);
+    CHECK(vitalis::DiskChartSeries("").empty());
+}
+
+// Design ModuleDetails: received above the axis (series-a, slot 0), sent below it (series-b, slot 1).
+TEST(network_chart_series_received_above_sent_below)
+{
+    const std::vector<MirroredSeries> series = vitalis::NetworkChartSeries();
+    CHECK_EQ(series.size(), std::size_t{2});
+    if (series.size() != 2) {
+        return;
+    }
+    CHECK(series[0].key == "net.rx");
+    CHECK_EQ(series[0].colorSlot, 0);
+    CHECK(series[1].key == "net.tx");
+    CHECK_EQ(series[1].colorSlot, 1);
+}
+
+TEST(disk_selection_picks_the_id_or_the_first_disk)
+{
+    std::vector<PanelDisk> disks(3);
+    disks[0].id = "";
+    disks[1].id = "vol-d";
+    disks[2].id = "vol-e";
+    CHECK_EQ(vitalis::SelectedDiskIndex(disks, "vol-e"), std::size_t{2});
+    CHECK_EQ(vitalis::SelectedDiskIndex(disks, "vol-d"), std::size_t{1});
+    CHECK_EQ(vitalis::SelectedDiskIndex(disks, ""), std::size_t{0});
+    CHECK_EQ(vitalis::SelectedDiskIndex(disks, "missing"), std::size_t{0});
+    CHECK_EQ(vitalis::SelectedDiskIndex({}, ""), vitalis::kNoDisk);
+}
+
+TEST(disk_used_text_is_the_percentage_or_the_dash)
+{
+    PanelDisk disk;
+    disk.usedPct = 40.0;
+    CHECK(vitalis::DiskUsedText(disk, L',') == "40%");
+    PanelDisk unavailable;
+    CHECK(vitalis::DiskUsedText(unavailable, L',') == kEmDashUtf8);
+}
+
+TEST(placeholder_fills_the_first_brace_pair)
+{
+    CHECK(vitalis::FillPlaceholder(L"{0} dispon\u00EDveis", L"60 GiB") == L"60 GiB dispon\u00EDveis");
+    CHECK(vitalis::FillPlaceholder(L"no brace", L"x") == L"no brace");
+}
+
+TEST(connection_keys_map_the_core_codes)
+{
+    CHECK(vitalis::ConnectionKey("wifi") == "net.connection.wifi");
+    CHECK(vitalis::ConnectionKey("ethernet") == "net.connection.ethernet");
+    CHECK(vitalis::ConnectionKey("cellular") == "net.connection.cellular");
+    CHECK(vitalis::ConnectionKey("other") == "net.connection.other");
+    CHECK(vitalis::ConnectionKey("unknown") == "panel.net.connection.unknown");
+    CHECK(vitalis::ConnectionKey("bogus") == "panel.net.connection.unknown");
+}
+
+// The day totals card needs both texts; a missing total gives no card.
+TEST(day_totals_text_comes_from_the_numbers)
+{
+    PanelData data;
+    data.numbers = {PanelText{"down", "25 KiB/s"}, PanelText{"today_down", "1,2 GiB"}, PanelText{"today_up", "310 MiB"}};
+    const std::optional<vitalis::DayTotals> totals = vitalis::DayTotalsOf(data);
+    CHECK(totals.has_value());
+    if (totals) {
+        CHECK(totals->received == "1,2 GiB");
+        CHECK(totals->sent == "310 MiB");
+    }
+
+    PanelData onlyDown;
+    onlyDown.numbers = {PanelText{"today_down", "1,2 GiB"}};
+    CHECK(!vitalis::DayTotalsOf(onlyDown).has_value());
+    CHECK(!vitalis::DayTotalsOf(PanelData{}).has_value());
+}
+
+// The core sends the latency number only while the reading is enabled; an empty text gives no line.
+TEST(latency_line_shows_only_with_a_reading_text)
+{
+    PanelData data;
+    CHECK(!vitalis::HasLatencyLine(data));
+    data.numbers = {PanelText{"down", "1 KiB/s"}};
+    CHECK(!vitalis::HasLatencyLine(data));
+    data.numbers = {PanelText{"latency", ""}};
+    CHECK(!vitalis::HasLatencyLine(data));
+    data.numbers = {PanelText{"latency", "12 ms"}};
+    CHECK(vitalis::HasLatencyLine(data));
+}
+
+TEST(history_scale_keeps_gaps)
+{
+    HistoryResult history;
+    history.bars = 2;
+    history.series = 1;
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    history.samples = {{vitalis::ChartSample{2048.0f, 4096.0f}, vitalis::ChartSample{nan, nan}}};
+    history.peaks = {4096.0f};
+
+    vitalis::ScaleHistory(history, 1.0f / 1024.0f);
+    CHECK(std::fabs(history.samples[0][0].avg - 2.0f) < 1e-4f);
+    CHECK(std::fabs(history.samples[0][0].max - 4.0f) < 1e-4f);
+    CHECK(std::isnan(history.samples[0][1].avg));
+    CHECK(std::isnan(history.samples[0][1].max));
+    CHECK(std::fabs(history.peaks[0] - 4.0f) < 1e-4f);
+}

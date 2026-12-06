@@ -216,3 +216,83 @@ logical processors reported by the runtime: 16
 - The per-read cost was not measured (T063).
 - The `D3DKMT_ADAPTER_PERFDATA` layout comes from the SDK header 10.0.26100.0. The plausible temperature and memory-clock values support it, but it was checked on these two drivers only.
 - The ICMP gateway echo follows ADR 0006 (one echo, 32-byte payload, 1 s timeout). The loopback echo never leaves the machine.
+
+## GPU source cost: measurement and flag split (performance task)
+
+**Date**: 2026-12-06, same machine (KSDESK, two GPUs: AMD Radeon(TM) Graphics, NVIDIA GeForce RTX 4080 SUPER). **Why**: the resource baseline puts the `gpu` indicator at 1.39 % of one core, about 14 ms per 1 s tick. Lightness is the first criterion, so the GPU source was measured call by call before anything was changed.
+
+**Bench**: `crates/vitalis-sensors/examples/gpu_bench.rs`, run with `cargo run --release -p vitalis-sensors --example gpu_bench`. 200 ticks about 100 ms apart. Table 1 replays each D3DKMT call on its own with the sampler's structures (engine node, memory segment, performance data). Table 2 replays the re-enumeration (every 30 s). Table 3 times `GpuSampler::sample` in wall time (`Instant`) and in thread CPU time (`QueryThreadCycleTime`, calibrated on a busy loop at about 4,680 cycles per microsecond). Table 4 compares query variants and Table 5 checks an adapter-level counter. The numbers vary by about 10 % from one run to the next, so the before and after runs are each a range.
+
+**Before** (the sampler as it was: `sample(detail, now)` read every engine node, the performance data and every segment on each call; three runs):
+
+| Call (Table 3) | Wall mean | Wall p95 | CPU mean | CPU p95 |
+|---|---|---|---|---|
+| `sample(detail = false)`, the `gpu` indicator (runs: 11.7, 12.5, 11.9 ms CPU mean) | 12.1 to 14.0 ms | 18.2 to 23.3 ms | 12.0 ms (average) | 17.1 to 17.3 ms |
+| `sample(detail = true)`, the GPU panel (runs: 11.8 to 12.8 ms CPU mean) | 12.4 to 14.0 ms | 18.1 to 19.2 ms | 12.4 ms (average) | 16.9 to 17.8 ms |
+
+Table 1, run 2 (the per-node run), per tick: NVIDIA, 15 node calls at 472 µs mean and 976 µs p95, 7.09 ms per tick; AMD, 11 node calls at 419 µs and 824 µs, 4.61 ms per tick. Performance data: 19 µs (NVIDIA) and 107 µs (AMD). Segments: 0.5 to 0.7 µs per call. Table 4 (run 3): a node query costs 505 µs back to back and 516 µs 100 ms apart; `D3DKMT_QUERYSTATISTICS_NODE2` costs 568 µs (no cheaper); an adapter query costs 0.3 µs. Table 2: re-enumeration costs about 0.1 ms per round, every 30 s. The per-node table of the same run puts every node between 390 and 500 µs per call (the 3D node of the NVIDIA GPU, which is the first call of its tick, reads 772 µs), so the cost is per call, not per engine type.
+
+**After** (flag split; one clean run):
+
+| Call | Wall mean | Wall p95 | CPU mean | CPU p95 |
+|---|---|---|---|---|
+| `sample(GPU)`, the `gpu` indicator (usage only) | 10.6 ms | 13.8 ms | 9.6 ms | 13.2 ms |
+| `sample(GPU_VRAM)`, the `vram` indicator | 5.1 µs | 6.8 µs | 5.8 µs | 7.5 µs |
+| `sample(GPU_TEMP)`, the `gtp` indicator | 125 µs | 655 µs | 121 µs | 638 µs |
+| `sample(panel)`: GPU, VRAM, TEMP and DETAIL | 10.6 ms | 15.2 ms | 10.1 ms | 14.6 ms |
+
+Table 1 in the same run: NVIDIA 374 µs per node call (p95 709 µs), 5.62 ms per tick; AMD 447 µs (p95 881 µs), 4.92 ms per tick. The replayed calls are the same before and after, so this run shows the machine's own variation.
+
+**Summary, the cost of one tick for each GPU indicator** (CPU mean): `gpu` 12.0 ms to 9.6 ms; `vram` 12.0 ms to 0.006 ms; `gtp` 12.0 ms to 0.12 ms; GPU panel 12.4 ms to 10.1 ms. The `vram` and `gtp` indicators are hidden by default, and before this change each of them cost as much as `gpu`.
+
+**Floor**: a usage read needs every engine node, because the usage is the busiest node and PDH's `GPU Engine` counters reach every node. Each node is one call of 0.37 to 0.5 ms, so the exact floor on these two GPUs is 26 calls, about 10 ms per tick. The node walk is 99 % of the `gpu` tick. The adapter-level counters do not identify the busy nodes: the DMA buffer call count (`ReferenceDmaBuffer.NbCall`, 0.3 µs) moved on every tick while the 3D node was busy (Table 5), so it cannot be used to skip nodes. The 2 ms target is not reachable with exact per-second reads.
+
+**Cadence option, analysed and not applied**: read the two 3D nodes every tick and the other 24 nodes every K ticks. Calls per tick are 2 + 24/K: K = 2 gives 14 calls (about 5.9 ms), K = 4 gives 8 (about 3.4 ms), K = 8 gives 5 (about 2.1 ms), and 2 ms needs K of about 10 s. A node that becomes busy is then seen up to K − 1 s late, so a short burst on a copy, video or compute engine is reported with the wrong value for those seconds. A burst of one second every few seconds would fail the SC-007 rule of at least 90 % of seconds within 3 pp. The accuracy cannot be shown on this machine, because the accuracy check loads only the 3D nodes (the other engines read 0.00 to 0.37 %). The rule for this task was to skip the idea when the accuracy is not shown, so it is not applied. An exact route to a much lower cost would be an event trace of the GPU packet events (the DirectX kernel ETW provider). That was not evaluated; it is a new consumer and an owner decision.
+
+**What changed**
+- `crates/vitalis-sensors/src/lib.rs`: `SourceSet::GPU_VRAM` (bit 13) and `GPU_TEMP` (bit 14), documented; `GPU` is usage only; `GpuInfo` fields say which flag fills them; test for the flag set.
+- `crates/vitalis-core/src/planner.rs`: `gpu` requests `GPU`, `vram` requests `GPU_VRAM`, `gtp` requests `GPU_TEMP`; the GPU panel requests all three plus `GPU_DETAIL` and `PROCESSES`.
+- `crates/vitalis-sensors/src/windows/mod.rs`: the GPU sampler is called when any GPU flag is wanted and receives the flags.
+- `crates/vitalis-sensors/src/windows/gpu.rs`: `sample(wanted: SourceSet, now)`; a `Reads` value says what each call reads. Usage walks the nodes; video memory reads the segments; the temperature and the fan and clock of the detail read the performance data; node 0 is read alone for the clock when usage is not wanted. The usage buffer is recycled between ticks, so a tick does not allocate a node list. The node count and the segment count are read once when an adapter is opened and kept, as before (they are read again only on enumeration), so no discovery happens per tick.
+- Tests: `lib.rs` (flag set), `planner_matrix.rs` (each GPU indicator requests its own flag; the panel requests all four), `gpu.rs` (`Reads` mapping; a live check that each flag fills only its own fields; `local_resident` takes an iterator and still reports unknown after a failed segment query).
+- `crates/vitalis-sensors/examples/accuracy.rs`: requests `GPU_VRAM` as well, otherwise the VRAM rows of the accuracy check would have no data.
+- Not changed: `crates/vitalis-sensors/src/fake.rs` still answers GPU readings only for `GPU` and `GPU_DETAIL`. No existing test depends on `vram` or `gtp` through the fake, but it should also answer `GPU_VRAM` and `GPU_TEMP`; that file was outside the change list.
+
+**Accuracy after the change** (`tools\windows\accuracy-check.ps1`, one run, 30 s, CPU and copy load as usual):
+- GPU usage, AMD: mean difference 0.06 pp, 30 of 30 seconds within 3 pp. NVIDIA: 0.18 pp, 30 of 30.
+- GPU video memory, AMD and NVIDIA: 0.00 pp, 30 of 30 (matches `\GPU Adapter Memory Dedicated Usage`).
+- Summary 10 pass, 2 fail, 1 information. The two failing rows are not GPU rows: CPU usage against `% Processor Utility` (mean difference 3.48 pp, 14 of 30 seconds within tolerance) and disk read rate (103 % mean difference, 26 of 30). `cpu.rs` and `disk.rs` were not changed. The baseline run on the old code was not done, so this run does not show whether those two rows also failed before the change.
+
+**Observation**: one bench run (the first after a rebuild) had the node calls blocked for tens of milliseconds of wall time per tick (CPU mean unchanged at 10 ms; wall p95 384 ms). The next run was normal. This is not explained; it is a wall-time stall, not CPU cost.
+
+**Limits**: the before and after runs were made on different occasions. The replayed node calls, which this change does not touch, also dropped by about 1.0 ms between them (11.6 ms per tick on average before, 10.5 ms after), so about 40 % of the 2.4 ms difference in the `gpu` tick is run-to-run variation. Within one run, the usage-only tick is about 0.5 ms cheaper than the full panel tick, which covers the performance query and the segment queries. The real gain of the change is on the `vram` and `gtp` indicators; the `gpu` indicator keeps the floor of the exact read.
+
+**Cadence applied (decision of the project owner, 2026-12-06).** The option that the paragraph "Cadence option, analysed and not applied" describes is now applied in `gpu.rs`. That paragraph is kept as the record of the analysis; this block is the decision and its measurements.
+
+- **Schedule.** The 3D engine node of each GPU is read on every tick. Every other node is read on every fourth tick, staggered by its index: node `i` is read when `(tick + i) % 4 == 0`, so the reads spread over the ticks. The first usage read after usage was enabled reads every node. The GPU panel (`GPU_DETAIL`) reads every node on every tick.
+- **Held values.** A node that is not read keeps its last percentage. Each node's percentage is its running time over the time since its own last good reading, so a read after 4 s is a 4-second average. A counter reset or a zero interval gives no percentage for that read. A failed read on a due node gives it no percentage on that tick and keeps its last good reading. The reported usage is the maximum of the current percentages, fresh or held.
+- **Engine type.** From `D3DKMT_NODEMETADATA` (`KMTQAITYPE_NODEMETADATA`), queried once per node count and carried over the 30-second re-enumeration. If the query fails, nodes 0 and 1 count as 3D.
+- **Usage not wanted.** The readings are forgotten, so the next usage read starts over and gives no usage, instead of averaging over the time in between. Before this change, a stale reading could give an average over the gap after the flag returned.
+
+**Trade-off (accepted by the owner).** A burst on a non-3D engine (copy, video, compute, other) is averaged over that node's read interval, up to 4 s. Its running time is kept, so the average over the interval is exact, but the peak is smoothed and can be reported up to 3 s late: a 1 s burst inside a 3 s interval reads one third. This cannot be measured on this machine, because the accuracy check loads only the 3D engines (the other engines read 0.00 to 0.37 %). The SC-007 rule (within 3 pp for at least 90 % of seconds) may not hold for short bursts on non-3D engines.
+
+**Measured after the change**, same session as the before run above (`cargo run --release -p vitalis-sensors --example gpu_bench`; before = the unchanged code, run first; each run is one sample of the bench's 200 ticks, about 100 ms apart):
+
+| Call (Table 3) | Before: wall mean / CPU mean | After: wall mean / CPU mean | After: CPU p95 |
+|---|---|---|---|
+| `sample(GPU)`, the `gpu` indicator | 10.6 ms / 10.5 ms | 3.8 ms / 3.7 ms | 5.65 ms |
+| `sample(panel)`, the GPU panel | 11.2 ms / 11.1 ms | 11.7 ms / 11.4 ms | 17.0 ms |
+| `sample(GPU_VRAM)`, the `vram` indicator | 5.1 µs / 6.0 µs | 5.7 µs / 6.3 µs | 8.4 µs |
+
+The panel is unchanged within run noise, as designed (it reads every node). The schedule makes about 8 node calls per tick (2 three-D nodes and 6 of the 24 others), which matches the 3.7 ms at the 0.47 ms per call that Table 1 shows in this run. The bench spaces its ticks 100 ms apart, so held values last 400 ms there, not 4 s: the bench does not show the 4-second smoothing. Table 1 still replays every node on every tick (about 12.8 ms per tick), because it replays the calls, not the sampler.
+
+**Accuracy after the change** (`powershell -NoProfile -ExecutionPolicy Bypass -File tools\windows\accuracy-check.ps1`, 30 s, two runs on 2026-12-06; the second run was made only to list the failing rows that the first run's filter did not show):
+- GPU usage, AMD: mean difference 0.06 pp (run 1) and 0.13 pp (run 2); 30 of 30 seconds within 3 pp in both runs. NVIDIA: 0.47 pp (run 1) and 0.13 pp (run 2); 30 of 30 in both runs.
+- GPU video memory, AMD and NVIDIA: 0.00 to 0.01 pp, 30 of 30 in both runs.
+- Summary: run 1, 8 pass, 4 fail, 1 information (its four failing rows were not listed); run 2, 9 pass, 3 fail, 1 information. The failing rows of run 2 are CPU usage against `% Processor Utility` (5.94 pp, 5 of 30 seconds within tolerance), CPU time (information, counted as a fail: 0.99 pp, 26 of 30 seconds) and disk read (10.13 %, 23 of 30 seconds). These are not GPU rows; `cpu.rs` and `disk.rs` were not changed. The change lowers the sampler's own CPU by about 7 ms per second, under 0.05 pp of the system CPU on 16 logical processors, too little to explain the CPU row.
+
+**What changed**
+- `crates/vitalis-sensors/src/windows/gpu.rs`: the schedule (`should_read_node`), the per-node state and deltas (`node_percent`, `record_node_read`, `busiest_percent`), the usage read (`update_usage`), the engine kinds (`is_3d_engine`, `node_engine_type`) and the carry-over over re-enumeration (`usage_for_nodes`). The whole-GPU delta and its unit tests were replaced by tests of the schedule, the per-node delta over unequal intervals, held values, failed reads, reset and the carry-over.
+- Nothing else changed: `planner.rs`, `lib.rs`, `windows/mod.rs`, the bench and the accuracy script are untouched.
+
+**Limits of this change.** The unit tests use synthetic counters: they prove the arithmetic, not the hardware behavior. The 4-second smoothing and the SC-007 rule for bursts on non-3D engines are not measured by the bench or by the accuracy check.

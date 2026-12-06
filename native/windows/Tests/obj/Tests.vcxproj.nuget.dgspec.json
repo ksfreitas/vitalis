@@ -1,0 +1,118 @@
+{
+  "format": 1,
+  "restore": {
+    "C:\\Users\\cassio\\GitHub\\vitalis\\native\\windows\\Tests\\Tests.vcxproj": {}
+  },
+  "projects": {
+    "C:\\Users\\cassio\\GitHub\\vitalis\\native\\windows\\Platform\\Platform.vcxproj": {
+      "version": "1.0.0",
+      "restore": {
+        "projectUniqueName": "C:\\Users\\cassio\\GitHub\\vitalis\\native\\windows\\Platform\\Platform.vcxproj",
+        "projectName": "Platform",
+        "projectPath": "C:\\Users\\cassio\\GitHub\\vitalis\\native\\windows\\Platform\\Platform.vcxproj",
+        "packagesPath": "C:\\Users\\cassio\\.nuget\\packages\\",
+        "outputPath": "C:\\Users\\cassio\\GitHub\\vitalis\\native\\windows\\Platform\\obj\\",
+        "projectStyle": "PackageReference",
+        "skipContentFileWrite": true,
+        "UsingMicrosoftNETSdk": false,
+        "fallbackFolders": [
+          "C:\\Program Files (x86)\\Microsoft Visual Studio\\Shared\\NuGetPackages"
+        ],
+        "configFilePaths": [
+          "C:\\Users\\cassio\\AppData\\Roaming\\NuGet\\NuGet.Config",
+          "C:\\Program Files (x86)\\NuGet\\Config\\Microsoft.VisualStudio.FallbackLocation.config",
+          "C:\\Program Files (x86)\\NuGet\\Config\\Microsoft.VisualStudio.Offline.config"
+        ],
+        "originalTargetFrameworks": [
+          "native"
+        ],
+        "sources": {
+          "C:\\Program Files (x86)\\Microsoft SDKs\\NuGetPackages\\": {},
+          "https://api.nuget.org/v3/index.json": {}
+        },
+        "frameworks": {
+          "native": {
+            "projectReferences": {}
+          }
+        },
+        "restoreAuditProperties": {
+          "enableAudit": "true",
+          "auditLevel": "low",
+          "auditMode": "direct"
+        }
+      },
+      "frameworks": {
+        "native": {
+          "dependencies": {
+            "Microsoft.Windows.CppWinRT": {
+              "target": "Package",
+              "version": "[3.0.260818.1, )"
+            }
+          }
+        }
+      },
+      "runtimes": {
+        "win-x64": {
+          "#import": []
+        }
+      }
+    },
+    "C:\\Users\\cassio\\GitHub\\vitalis\\native\\windows\\Tests\\Tests.vcxproj": {
+      "version": "1.0.0",
+      "restore": {
+        "projectUniqueName": "C:\\Users\\cassio\\GitHub\\vitalis\\native\\windows\\Tests\\Tests.vcxproj",
+        "projectName": "Tests",
+        "projectPath": "C:\\Users\\cassio\\GitHub\\vitalis\\native\\windows\\Tests\\Tests.vcxproj",
+        "packagesPath": "C:\\Users\\cassio\\.nuget\\packages\\",
+        "outputPath": "C:\\Users\\cassio\\GitHub\\vitalis\\native\\windows\\Tests\\obj\\",
+        "projectStyle": "PackageReference",
+        "skipContentFileWrite": true,
+        "UsingMicrosoftNETSdk": false,
+        "fallbackFolders": [
+          "C:\\Program Files (x86)\\Microsoft Visual Studio\\Shared\\NuGetPackages"
+        ],
+        "configFilePaths": [
+          "C:\\Users\\cassio\\AppData\\Roaming\\NuGet\\NuGet.Config",
+          "C:\\Program Files (x86)\\NuGet\\Config\\Microsoft.VisualStudio.FallbackLocation.config",
+          "C:\\Program Files (x86)\\NuGet\\Config\\Microsoft.VisualStudio.Offline.config"
+        ],
+        "originalTargetFrameworks": [
+          "native"
+        ],
+        "sources": {
+          "C:\\Program Files (x86)\\Microsoft SDKs\\NuGetPackages\\": {},
+          "https://api.nuget.org/v3/index.json": {}
+        },
+        "frameworks": {
+          "native": {
+            "projectReferences": {
+              "C:\\Users\\cassio\\GitHub\\vitalis\\native\\windows\\Platform\\Platform.vcxproj": {
+                "projectPath": "C:\\Users\\cassio\\GitHub\\vitalis\\native\\windows\\Platform\\Platform.vcxproj"
+              }
+            }
+          }
+        },
+        "restoreAuditProperties": {
+          "enableAudit": "true",
+          "auditLevel": "low",
+          "auditMode": "direct"
+        }
+      },
+      "frameworks": {
+        "native": {
+          "dependencies": {
+            "Microsoft.Windows.CppWinRT": {
+              "target": "Package",
+              "version": "[3.0.260818.1, )"
+            }
+          }
+        }
+      },
+      "runtimes": {
+        "win-x64": {
+          "#import": []
+        }
+      }
+    }
+  }
+}

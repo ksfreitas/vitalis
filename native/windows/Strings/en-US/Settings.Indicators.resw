@@ -1,0 +1,148 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Strings of the Indicators page of the settings window. Add settings.indicators.* keys here only. -->
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <data name="settings.indicators.title" xml:space="preserve">
+    <value>Indicators</value>
+  </data>
+  <data name="settings.indicators.preview.heading" xml:space="preserve">
+    <value>Preview</value>
+  </data>
+  <data name="settings.indicators.preview.light" xml:space="preserve">
+    <value>Light taskbar</value>
+  </data>
+  <data name="settings.indicators.preview.dark" xml:space="preserve">
+    <value>Dark taskbar</value>
+  </data>
+  <data name="settings.indicators.preview.empty" xml:space="preserve">
+    <value>No indicator is shown in the tray.</value>
+  </data>
+  <data name="settings.indicators.list.heading" xml:space="preserve">
+    <value>Order and appearance</value>
+  </data>
+  <data name="settings.indicators.visible" xml:space="preserve">
+    <value>Show in the tray</value>
+  </data>
+  <data name="settings.indicators.visible.named" xml:space="preserve">
+    <value>Show {0} in the tray</value>
+  </data>
+  <data name="settings.indicators.style" xml:space="preserve">
+    <value>Style</value>
+  </data>
+  <data name="settings.indicators.style.named" xml:space="preserve">
+    <value>Style of {0}</value>
+  </data>
+  <data name="settings.indicators.style.number" xml:space="preserve">
+    <value>Number</value>
+  </data>
+  <data name="settings.indicators.style.bar" xml:space="preserve">
+    <value>Bar</value>
+  </data>
+  <data name="settings.indicators.style.columns" xml:space="preserve">
+    <value>Columns</value>
+  </data>
+  <data name="settings.indicators.threshold" xml:space="preserve">
+    <value>{0} ({1})</value>
+  </data>
+  <data name="settings.indicators.warning" xml:space="preserve">
+    <value>Warning</value>
+  </data>
+  <data name="settings.indicators.warning_low" xml:space="preserve">
+    <value>Warning, at or below</value>
+  </data>
+  <data name="settings.indicators.critical" xml:space="preserve">
+    <value>Critical</value>
+  </data>
+  <data name="settings.indicators.critical_low" xml:space="preserve">
+    <value>Critical, at or below</value>
+  </data>
+  <data name="settings.indicators.warning.named" xml:space="preserve">
+    <value>Warning threshold of {0}</value>
+  </data>
+  <data name="settings.indicators.critical.named" xml:space="preserve">
+    <value>Critical threshold of {0}</value>
+  </data>
+  <data name="settings.indicators.alert_color" xml:space="preserve">
+    <value>Color the value on alert</value>
+  </data>
+  <data name="settings.indicators.alert_color.named" xml:space="preserve">
+    <value>Color the value of {0} on alert</value>
+  </data>
+  <data name="settings.indicators.keep_history" xml:space="preserve">
+    <value>Keep history while hidden</value>
+  </data>
+  <data name="settings.indicators.keep_history.named" xml:space="preserve">
+    <value>Keep history of {0} while hidden</value>
+  </data>
+  <data name="settings.indicators.on" xml:space="preserve">
+    <value>On</value>
+  </data>
+  <data name="settings.indicators.off" xml:space="preserve">
+    <value>Off</value>
+  </data>
+  <data name="settings.indicators.move_up" xml:space="preserve">
+    <value>Move {0} up</value>
+  </data>
+  <data name="settings.indicators.move_down" xml:space="preserve">
+    <value>Move {0} down</value>
+  </data>
+  <data name="settings.indicators.unit.percent" xml:space="preserve">
+    <value>%</value>
+  </data>
+  <data name="settings.indicators.unit.celsius" xml:space="preserve">
+    <value>°C</value>
+  </data>
+  <data name="settings.indicators.name.gtp" xml:space="preserve">
+    <value>GPU temperature</value>
+  </data>
+  <data name="settings.indicators.name.vram" xml:space="preserve">
+    <value>Video memory</value>
+  </data>
+  <data name="settings.indicators.name.disk_slot" xml:space="preserve">
+    <value>{0}, slot {1}</value>
+  </data>
+  <data name="settings.indicators.error.title" xml:space="preserve">
+    <value>Setting not saved</value>
+  </data>
+  <data name="settings.indicators.error.range" xml:space="preserve">
+    <value>The {0} of {1} must be between {2} and {3}.</value>
+  </data>
+  <data name="settings.indicators.error.critical" xml:space="preserve">
+    <value>The critical threshold of {0} must be at or above the warning threshold.</value>
+  </data>
+  <data name="settings.indicators.error.critical_low" xml:space="preserve">
+    <value>The critical threshold of {0} must be at or below the warning threshold.</value>
+  </data>
+  <data name="settings.indicators.error.invalid" xml:space="preserve">
+    <value>The {0} of {1} is not valid.</value>
+  </data>
+  <data name="settings.indicators.error.generic" xml:space="preserve">
+    <value>The change was not saved.</value>
+  </data>
+  <data name="settings.indicators.error.read" xml:space="preserve">
+    <value>Settings could not be read.</value>
+  </data>
+  <data name="settings.indicators.field.warn" xml:space="preserve">
+    <value>warning threshold</value>
+  </data>
+  <data name="settings.indicators.field.crit" xml:space="preserve">
+    <value>critical threshold</value>
+  </data>
+  <data name="settings.indicators.field.style" xml:space="preserve">
+    <value>style</value>
+  </data>
+  <data name="settings.indicators.field.other" xml:space="preserve">
+    <value>setting</value>
+  </data>
+</root>

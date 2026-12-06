@@ -1,0 +1,68 @@
+#pragma once
+// Content of a panel window (T088; architecture Decision 2; design PopoverPanel and HoverDetail).
+//
+// The panel window draws the frame (its size, position, corners, backdrop and 1 px border) and asks the
+// content for the height it needs and for its painting. The content draws the module's numbers, charts and
+// process list with the design tokens. The placeholder content (PlaceholderPanelContent) shows only the module
+// name and the hero value until the module layouts of T090 to T092 exist.
+//
+// Coordinates are DIPs, relative to the top-left corner of the content rectangle.
+// Threading: every call comes from the UI thread that owns the panel window.
+
+#include "Platform/CoreJson.h"
+#include "Platform/HistoryResult.h"
+#include "Platform/Tokens.h"
+
+#include <d2d1.h>
+#include <dwrite.h>
+
+#include <cstdint>
+#include <optional>
+#include <string>
+
+namespace vitalis {
+
+// A history query the content needs: the series keys (comma-separated), the range in seconds and the bucket count.
+struct PanelHistoryRequest {
+    std::string seriesCsv;
+    std::uint32_t rangeS = 0;
+    std::uint32_t bars = 0;
+};
+
+class IPanelContent {
+public:
+    virtual ~IPanelContent() = default;
+
+    // The height in DIPs the content needs at widthDip. rt and dwrite may be null when the window has no
+    // render target yet; the content then measures from its constants.
+    virtual float Measure(float widthDip, ID2D1RenderTarget* rt, IDWriteFactory* dwrite) = 0;
+
+    // Paints the content into rectDip. Called on every paint, so it keeps no drawing state between calls.
+    virtual void Draw(ID2D1RenderTarget* rt, const D2D1_RECT_F& rectDip, const tokens::ThemeColors& theme) = 0;
+
+    // Pointer events in DIPs relative to the content rectangle.
+    virtual void OnMouseMove(float x, float y) = 0;
+    virtual void OnMouseLeave() = 0;
+    virtual void OnClick(float x, float y) = 0;
+    // The button went down at (x, y), relative to the content rectangle (pressed visuals). Default: nothing.
+    virtual void OnMouseDown(float, float) {}
+    // The window gained (true) or lost (false) the keyboard. A lost keyboard clears the focus ring.
+    virtual void OnKeyboardFocus(bool) {}
+    // The history query due at monoMs (GetTickCount64 clock): the request to run now, or nullopt. Called on every
+    // core tick and after every click or key the content used.
+    virtual std::optional<PanelHistoryRequest> HistoryDue(std::uint64_t) { return std::nullopt; }
+    // The decoded response of the last request.
+    virtual void SetHistory(const HistoryResult&) {}
+
+    // A key press (VK_*) in the panel. Returns true when the content used the key. Esc is not passed here:
+    // the window reports it to the hover lifecycle.
+    virtual bool OnKey(unsigned int virtualKey) = 0;
+
+    // The details of the open panel, from vt_panel_details on each core tick. Repaints happen through the window.
+    virtual void Update(const PanelData& data) = 0;
+
+    // The module code the content shows (the module field of the layout slot, e.g. "cpu").
+    virtual void SetModule(const std::string& module) = 0;
+};
+
+}  // namespace vitalis

@@ -1,0 +1,562 @@
+#include "PanelWindow.h"
+
+#include "Platform/Tokens.h"
+
+#include <windowsx.h>
+
+#include <dwmapi.h>
+#include <shellscalingapi.h>
+#include <winreg.h>
+
+#include <algorithm>
+#include <cmath>
+#include <dxgiformat.h>
+#include <utility>
+
+#pragma comment(lib, "d2d1.lib")
+#pragma comment(lib, "dwrite.lib")
+#pragma comment(lib, "dwmapi.lib")
+#pragma comment(lib, "shcore.lib")
+
+namespace vitalis {
+namespace {
+
+using Microsoft::WRL::ComPtr;
+
+constexpr wchar_t kWindowClassName[] = L"Vitalis.Panel";
+
+// Width of every panel in DIPs (design: HoverDetail, 340 px).
+constexpr int kPanelWidthDip = 340;
+constexpr float kPanelWidthDipF = 340.0f;
+// Margin from the edges of the work area, in DIPs (design HoverDetail: 8 px).
+constexpr int kEdgeMarginDip = 8;
+// Gap between the icon and the panel, in DIPs. It is the space-2 step of the design.
+constexpr int kAnchorGapDip = 8;
+// Timer id of the close timer. The window runs no other timer.
+constexpr UINT_PTR kCloseTimerId = 1;
+// DIPs are 1/96 inch.
+constexpr UINT kBaseDpi = 96;
+
+// Windows 11 22H2 is build 22621. The corner preference attribute needs it.
+constexpr DWORD kWindows11_22H2Build = 22621;
+// DWMWINDOWATTRIBUTE.DWMWA_WINDOW_CORNER_PREFERENCE (dwmapi.h, Windows 11), written as a number so the build
+// does not depend on the SDK version, and DWMWCP_ROUND.
+constexpr DWMWINDOWATTRIBUTE kDwmwaWindowCornerPreference = static_cast<DWMWINDOWATTRIBUTE>(33);
+constexpr int kDwmwcpRound = 2;
+
+// Windows build number from RtlGetVersion (not affected by the compatibility manifest). 0 when unknown.
+DWORD WindowsBuild()
+{
+    using RtlGetVersionFn = LONG(WINAPI*)(PRTL_OSVERSIONINFOW);
+    static const DWORD build = [] {
+        const HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+        if (ntdll == nullptr) {
+            return DWORD{0};
+        }
+        const auto rtlGetVersion = reinterpret_cast<RtlGetVersionFn>(GetProcAddress(ntdll, "RtlGetVersion"));
+        if (rtlGetVersion == nullptr) {
+            return DWORD{0};
+        }
+        RTL_OSVERSIONINFOW info{};
+        info.dwOSVersionInfoSize = sizeof(info);
+        if (rtlGetVersion(&info) != 0) {
+            return DWORD{0};
+        }
+        return info.dwBuildNumber;
+    }();
+    return build;
+}
+
+// True when the taskbar uses the light theme. The panel follows the taskbar, not the apps (design: Windows tray).
+// A missing value reads as light, as the tray does.
+bool TaskbarUsesLightTheme()
+{
+    DWORD value = 1;
+    DWORD size = sizeof(value);
+    const LSTATUS status = RegGetValueW(HKEY_CURRENT_USER,
+                                        L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                                        L"SystemUsesLightTheme", RRF_RT_REG_DWORD, nullptr, &value, &size);
+    return status != ERROR_SUCCESS || value != 0;
+}
+
+// DPI of a monitor (effective DPI). 96 when the system does not report it.
+UINT MonitorDpi(HMONITOR monitor)
+{
+    UINT dpiX = 0;
+    UINT dpiY = 0;
+    if (FAILED(GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &dpiX, &dpiY)) || dpiX == 0) {
+        return kBaseDpi;
+    }
+    return dpiX;
+}
+
+// Side of the monitor that the taskbar sits on. The work area is shorter than the monitor on that side.
+enum class Edge { Bottom, Top, Left, Right };
+
+Edge TaskbarEdge(const RECT& monitor, const RECT& work)
+{
+    if (work.bottom < monitor.bottom) {
+        return Edge::Bottom;
+    }
+    if (work.top > monitor.top) {
+        return Edge::Top;
+    }
+    if (work.right < monitor.right) {
+        return Edge::Right;
+    }
+    if (work.left > monitor.left) {
+        return Edge::Left;
+    }
+    // No taskbar on this monitor (hidden or auto-hide): panels open above the icon, as on the usual bottom taskbar.
+    return Edge::Bottom;
+}
+
+// value kept inside [low, high]. An empty range (a panel larger than the work area) keeps the low end.
+int ClampAxis(int value, int low, int high)
+{
+    if (high < low) {
+        return low;
+    }
+    return std::clamp(value, low, high);
+}
+
+// Top-left corner of a panel of size width x height, in pixels, beside the icon on the side away from the taskbar.
+// Bottom and top taskbars right-align the panel to the icon; left and right taskbars bottom-align it.
+POINT PlaceBesideIcon(const RECT& icon, int width, int height, const RECT& work, Edge edge, int gap, int margin)
+{
+    POINT origin{};
+    switch (edge) {
+    case Edge::Bottom:
+        origin.x = icon.right - width;
+        origin.y = icon.top - gap - height;
+        break;
+    case Edge::Top:
+        origin.x = icon.right - width;
+        origin.y = icon.bottom + gap;
+        break;
+    case Edge::Left:
+        origin.x = icon.right + gap;
+        origin.y = icon.bottom - height;
+        break;
+    case Edge::Right:
+        origin.x = icon.left - gap - width;
+        origin.y = icon.bottom - height;
+        break;
+    }
+    origin.x = ClampAxis(origin.x, work.left + margin, work.right - margin - width);
+    origin.y = ClampAxis(origin.y, work.top + margin, work.bottom - margin - height);
+    return origin;
+}
+
+// Pixels for a DIP length at a DPI, rounded to the nearest pixel.
+int DipsToPx(int dips, UINT dpi)
+{
+    return MulDiv(dips, static_cast<int>(dpi), static_cast<int>(kBaseDpi));
+}
+
+// A render target size is at least one pixel.
+UINT AtLeastOne(LONG value)
+{
+    return value < 1 ? 1u : static_cast<UINT>(value);
+}
+
+D2D1_COLOR_F ToColor(const tokens::Rgba& color)
+{
+    return D2D1::ColorF(static_cast<float>(color.r) / 255.0f, static_cast<float>(color.g) / 255.0f,
+                        static_cast<float>(color.b) / 255.0f, static_cast<float>(color.a) / 255.0f);
+}
+
+}  // namespace
+
+PanelWindow::PanelWindow(IPanelWindowDelegate& delegate, std::unique_ptr<IPanelContent> content, const RECT& anchorRect,
+                         bool activate)
+    : delegate_(delegate), content_(std::move(content)), anchor_(anchorRect)
+{
+    static const bool classRegistered = [] {
+        WNDCLASSEXW cls{};
+        cls.cbSize = sizeof(cls);
+        // CS_DROPSHADOW: the system draws the shadow of the frame (design: the system draws the frame).
+        cls.style = CS_DROPSHADOW;
+        cls.lpfnWndProc = &PanelWindow::WindowProc;
+        cls.hInstance = GetModuleHandleW(nullptr);
+        cls.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        cls.lpszClassName = kWindowClassName;
+        return RegisterClassExW(&cls) != 0;
+    }();
+    if (!classRegistered || !content_) {
+        return;
+    }
+
+    light_ = TaskbarUsesLightTheme();
+
+    ID2D1Factory* d2d = nullptr;
+    if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory), nullptr, reinterpret_cast<void**>(&d2d)))) {
+        return;
+    }
+    d2d_.Attach(d2d);
+    IUnknown* dwrite = nullptr;
+    if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), &dwrite))) {
+        ReleaseDeviceResources();
+        return;
+    }
+    dwrite_.Attach(static_cast<IDWriteFactory*>(dwrite));
+
+    // Hidden at creation, sized and shown below. Keyboard opens take the keyboard; hover opens never do.
+    DWORD exStyle = WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
+    if (!activate) {
+        exStyle |= WS_EX_NOACTIVATE;
+    }
+    hwnd_ = CreateWindowExW(exStyle, kWindowClassName, L"", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr,
+                            GetModuleHandleW(nullptr), this);
+    if (hwnd_ == nullptr) {
+        ReleaseDeviceResources();
+        return;
+    }
+
+    ApplyWindowAttributes();
+    Relayout();
+    ShowWindow(hwnd_, activate ? SW_SHOWNORMAL : SW_SHOWNOACTIVATE);
+    if (activate) {
+        Activate();
+    }
+    // Paints now, so the first frame is measured from the open request and not from a later message.
+    UpdateWindow(hwnd_);
+}
+
+PanelWindow::~PanelWindow()
+{
+    Destroy();
+}
+
+void PanelWindow::Destroy()
+{
+    if (hwnd_ != nullptr) {
+        DestroyWindow(hwnd_);
+    }
+}
+
+void PanelWindow::Update(const PanelData& data)
+{
+    content_->Update(data);
+    if (hwnd_ == nullptr) {
+        return;
+    }
+    Relayout();
+    InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void PanelWindow::SetContent(std::unique_ptr<IPanelContent> content)
+{
+    if (!content) {
+        return;
+    }
+    content_ = std::move(content);
+    if (hwnd_ != nullptr) {
+        Relayout();
+        InvalidateRect(hwnd_, nullptr, FALSE);
+    }
+}
+
+std::optional<PanelHistoryRequest> PanelWindow::HistoryDue(std::uint64_t monoMs)
+{
+    return content_ ? content_->HistoryDue(monoMs) : std::nullopt;
+}
+
+void PanelWindow::SetHistory(const HistoryResult& result)
+{
+    if (content_) {
+        content_->SetHistory(result);
+    }
+    if (hwnd_ != nullptr) {
+        InvalidateRect(hwnd_, nullptr, FALSE);
+    }
+}
+
+void PanelWindow::MoveTo(const RECT& anchorRect)
+{
+    anchor_ = anchorRect;
+    if (hwnd_ == nullptr) {
+        return;
+    }
+    Relayout();
+    InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void PanelWindow::Activate()
+{
+    if (hwnd_ == nullptr) {
+        return;
+    }
+    // The style is read when the window is activated, so clearing WS_EX_NOACTIVATE is enough.
+    const LONG_PTR exStyle = GetWindowLongPtrW(hwnd_, GWL_EXSTYLE);
+    SetWindowLongPtrW(hwnd_, GWL_EXSTYLE, exStyle & ~static_cast<LONG_PTR>(WS_EX_NOACTIVATE));
+    SetForegroundWindow(hwnd_);
+}
+
+void PanelWindow::StartCloseTimer(std::uint32_t delayMs)
+{
+    if (hwnd_ != nullptr) {
+        SetTimer(hwnd_, kCloseTimerId, delayMs, nullptr);
+    }
+}
+
+void PanelWindow::CancelCloseTimer()
+{
+    if (hwnd_ != nullptr) {
+        KillTimer(hwnd_, kCloseTimerId);
+    }
+}
+
+float PanelWindow::PixelsToDips(int pixels) const
+{
+    return static_cast<float>(pixels) * static_cast<float>(kBaseDpi) / static_cast<float>(dpi_);
+}
+
+void PanelWindow::ApplyWindowAttributes()
+{
+    // DWM rounds the corners on Windows 11 22H2 and later; earlier systems keep square corners.
+    // The transient backdrop (DWMWA_SYSTEMBACKDROP_TYPE) is not used: with an extended frame and a transparent
+    // client, the Direct2D content of this window was not composited (measured on Windows 11 build 26300: the
+    // panel was invisible while every Direct2D call succeeded). The panel fills its client area with the surface
+    // color on every system instead.
+    if (WindowsBuild() < kWindows11_22H2Build) {
+        return;
+    }
+    const int corner = kDwmwcpRound;
+    DwmSetWindowAttribute(hwnd_, kDwmwaWindowCornerPreference, &corner, sizeof(corner));
+}
+
+void PanelWindow::UpdateDpi()
+{
+    RECT icon = anchor_;
+    const HMONITOR monitor = MonitorFromRect(&icon, MONITOR_DEFAULTTONEAREST);
+    const UINT dpi = MonitorDpi(monitor);
+    if (dpi != dpi_) {
+        // The render target carries the DPI, so it is created again for the new one.
+        dpi_ = dpi;
+        ReleaseTarget();
+    }
+}
+
+void PanelWindow::Relayout()
+{
+    if (hwnd_ == nullptr) {
+        return;
+    }
+    RECT icon = anchor_;
+    if (IsRectEmpty(&icon)) {
+        // No icon rectangle from the shell: anchor to the cursor.
+        POINT cursor{};
+        GetCursorPos(&cursor);
+        icon = RECT{cursor.x, cursor.y, cursor.x + 1, cursor.y + 1};
+    }
+    UpdateDpi();
+
+    MONITORINFO info{};
+    info.cbSize = sizeof(info);
+    if (!GetMonitorInfoW(MonitorFromRect(&icon, MONITOR_DEFAULTTONEAREST), &info)) {
+        return;
+    }
+
+    EnsureTarget();  // the content may measure with the target; no target is accepted
+    heightDip_ = content_->Measure(kPanelWidthDipF, target_.Get(), dwrite_.Get());
+
+    const int width = DipsToPx(kPanelWidthDip, dpi_);
+    const int height = static_cast<int>(std::ceil(heightDip_ * static_cast<float>(dpi_) / static_cast<float>(kBaseDpi)));
+    const POINT origin = PlaceBesideIcon(icon, width, height, info.rcWork,
+                                         TaskbarEdge(info.rcMonitor, info.rcWork), DipsToPx(kAnchorGapDip, dpi_),
+                                         DipsToPx(kEdgeMarginDip, dpi_));
+
+    const RECT placed{origin.x, origin.y, origin.x + width, origin.y + height};
+    if (!EqualRect(&placed, &placed_)) {
+        SetWindowPos(hwnd_, HWND_TOPMOST, origin.x, origin.y, width, height, SWP_NOACTIVATE);
+        placed_ = placed;
+    }
+    if (target_) {
+        target_->Resize(D2D1::SizeU(AtLeastOne(width), AtLeastOne(height)));
+    }
+}
+
+bool PanelWindow::EnsureTarget()
+{
+    if (target_) {
+        return true;
+    }
+    if (!d2d_ || hwnd_ == nullptr) {
+        return false;
+    }
+    RECT client{};
+    GetClientRect(hwnd_, &client);
+    // Premultiplied alpha, so the backdrop shows through a transparent clear on Windows 11.
+    const D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
+        D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
+        static_cast<float>(dpi_), static_cast<float>(dpi_));
+    const D2D1_HWND_RENDER_TARGET_PROPERTIES hwndProps = D2D1::HwndRenderTargetProperties(
+        hwnd_, D2D1::SizeU(AtLeastOne(client.right - client.left), AtLeastOne(client.bottom - client.top)),
+        D2D1_PRESENT_OPTIONS_NONE);
+    if (FAILED(d2d_->CreateHwndRenderTarget(&props, &hwndProps, target_.ReleaseAndGetAddressOf()))) {
+        target_.Reset();
+        return false;
+    }
+    return true;
+}
+
+void PanelWindow::ReleaseTarget()
+{
+    target_.Reset();
+}
+
+void PanelWindow::ReleaseDeviceResources()
+{
+    ReleaseTarget();
+    dwrite_.Reset();
+    d2d_.Reset();
+}
+
+void PanelWindow::Paint()
+{
+    if (!EnsureTarget()) {
+        return;
+    }
+    ID2D1HwndRenderTarget* rt = target_.Get();
+    const tokens::ThemeColors& theme = light_ ? tokens::kLight : tokens::kDark;
+
+    rt->BeginDraw();
+    const D2D1_COLOR_F surface = ToColor(theme.kSurface);
+    rt->Clear(&surface);
+    content_->Draw(rt, D2D1::RectF(0.0f, 0.0f, kPanelWidthDipF, heightDip_), theme);
+
+    // The 1 px border is inside the edge, so it is fully visible.
+    ComPtr<ID2D1SolidColorBrush> border;
+    if (SUCCEEDED(rt->CreateSolidColorBrush(ToColor(theme.kBorder), border.ReleaseAndGetAddressOf()))) {
+        rt->DrawRectangle(D2D1::RectF(0.5f, 0.5f, kPanelWidthDipF - 0.5f, heightDip_ - 0.5f), border.Get(), 1.0f);
+    }
+
+    if (rt->EndDraw() == D2DERR_RECREATE_TARGET) {
+        // The device was lost: the next paint creates the target again.
+        ReleaseTarget();
+    }
+}
+
+LRESULT CALLBACK PanelWindow::WindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
+{
+    if (message == WM_NCCREATE) {
+        const auto* create = reinterpret_cast<const CREATESTRUCTW*>(lParam);
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(create->lpCreateParams));
+    }
+
+    auto* self = reinterpret_cast<PanelWindow*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (self == nullptr) {
+        return DefWindowProcW(hwnd, message, wParam, lParam);
+    }
+
+    const LRESULT result = self->Dispatch(hwnd, message, wParam, lParam);
+    if (message == WM_NCDESTROY) {
+        // Nothing may reach the object after its window is gone.
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+    }
+    return result;
+}
+
+LRESULT PanelWindow::Dispatch(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
+{
+    try {
+        switch (message) {
+        case WM_PAINT: {
+            PAINTSTRUCT ps{};
+            BeginPaint(hwnd, &ps);
+            Paint();
+            EndPaint(hwnd, &ps);
+            if (!firstPaintDone_) {
+                firstPaintDone_ = true;
+                delegate_.OnPanelFirstPaint();
+            }
+            return 0;
+        }
+        case WM_ERASEBKGND:
+            // Paint covers the whole client area.
+            return 1;
+        case WM_MOUSEMOVE: {
+            const float x = PixelsToDips(GET_X_LPARAM(lParam));
+            const float y = PixelsToDips(GET_Y_LPARAM(lParam));
+            content_->OnMouseMove(x, y);
+            InvalidateRect(hwnd, nullptr, FALSE);
+            if (!pointerInside_) {
+                // WM_MOUSELEAVE comes once per TrackMouseEvent, so it is requested again on every enter.
+                pointerInside_ = true;
+                TRACKMOUSEEVENT track{};
+                track.cbSize = sizeof(track);
+                track.dwFlags = TME_LEAVE;
+                track.hwndTrack = hwnd;
+                TrackMouseEvent(&track);
+                delegate_.OnPanelPointerEnter();
+            }
+            return 0;
+        }
+        case WM_MOUSELEAVE:
+            pointerInside_ = false;
+            content_->OnMouseLeave();
+            InvalidateRect(hwnd, nullptr, FALSE);
+            delegate_.OnPanelPointerLeave();
+            return 0;
+        case WM_LBUTTONDOWN:
+            content_->OnMouseDown(PixelsToDips(GET_X_LPARAM(lParam)), PixelsToDips(GET_Y_LPARAM(lParam)));
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        case WM_LBUTTONUP:
+            content_->OnClick(PixelsToDips(GET_X_LPARAM(lParam)), PixelsToDips(GET_Y_LPARAM(lParam)));
+            InvalidateRect(hwnd, nullptr, FALSE);
+            delegate_.OnPanelInteraction();
+            return 0;
+        case WM_KEYDOWN:
+            if (wParam == VK_ESCAPE) {
+                delegate_.OnPanelEscape();
+                return 0;
+            }
+            if (content_->OnKey(static_cast<unsigned int>(wParam))) {
+                InvalidateRect(hwnd, nullptr, FALSE);
+                delegate_.OnPanelInteraction();
+            }
+            return 0;
+        case WM_SETFOCUS:
+            content_->OnKeyboardFocus(true);
+            InvalidateRect(hwnd, nullptr, FALSE);
+            break;
+        case WM_KILLFOCUS:
+            content_->OnKeyboardFocus(false);
+            InvalidateRect(hwnd, nullptr, FALSE);
+            break;
+        case WM_TIMER:
+            if (wParam == kCloseTimerId) {
+                KillTimer(hwnd, kCloseTimerId);
+                delegate_.OnPanelCloseTimer();
+                return 0;
+            }
+            break;
+        case WM_DPICHANGED:
+            // The window moved to a monitor with another DPI. Windows proposes a rectangle; Relayout places the
+            // window from the anchor instead, so the content keeps its place next to the icon.
+            // wParam: LOWORD is the new X DPI (the same as Y for every monitor of this shell).
+            dpi_ = LOWORD(wParam) == 0 ? kBaseDpi : static_cast<UINT>(LOWORD(wParam));
+            ReleaseTarget();
+            Relayout();
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        case WM_GETOBJECT:
+            // Hook for the UI Automation fragment provider of the panel (T094, FR-036). Until it exists,
+            // the default answer applies.
+            break;
+        case WM_NCDESTROY:
+            ReleaseDeviceResources();
+            hwnd_ = nullptr;
+            break;
+        default:
+            break;
+        }
+    } catch (...) {
+        // A window procedure must not throw; the failed notification is dropped.
+    }
+    return DefWindowProcW(hwnd, message, wParam, lParam);
+}
+
+}  // namespace vitalis

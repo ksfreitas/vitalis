@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Strings of the Optional page of the settings window. Add settings.optional.* keys here only. -->
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <data name="settings.optional.title" xml:space="preserve">
+    <value>Optional</value>
+  </data>
+  <data name="settings.optional.cost_note" xml:space="preserve">
+    <value>Costs a little more CPU and, for latency, uses the network.</value>
+  </data>
+  <data name="settings.optional.error.not_saved" xml:space="preserve">
+    <value>The setting could not be saved.</value>
+  </data>
+  <data name="settings.optional.error.core" xml:space="preserve">
+    <value>The settings core is not available.</value>
+  </data>
+  <data name="settings.optional.fps.heading" xml:space="preserve">
+    <value>Frame rate (GPU)</value>
+  </data>
+  <data name="settings.optional.fps.toggle" xml:space="preserve">
+    <value>Measure frame rate</value>
+  </data>
+  <data name="settings.optional.fps.reason_needs_perf_log_users" xml:space="preserve">
+    <value>To read the frame rate, your account must be in the Performance Log Users group.</value>
+  </data>
+  <data name="settings.optional.fps.reason_unsupported_os" xml:space="preserve">
+    <value>Frame rate is only available on Windows.</value>
+  </data>
+  <data name="settings.optional.fps.reason_unknown" xml:space="preserve">
+    <value>Frame rate is not available on this PC.</value>
+  </data>
+  <data name="settings.optional.fps.instructions" xml:space="preserve">
+    <value>One time only: open Command Prompt as administrator, run the command below, then sign out of Windows and sign in again.</value>
+  </data>
+  <data name="settings.optional.fps.command" xml:space="preserve">
+    <value>net localgroup "Performance Log Users" %USERNAME% /add</value>
+  </data>
+  <data name="settings.optional.fps.copy" xml:space="preserve">
+    <value>Copy command</value>
+  </data>
+  <data name="settings.optional.fps.copied" xml:space="preserve">
+    <value>Command copied.</value>
+  </data>
+  <data name="settings.optional.latency.heading" xml:space="preserve">
+    <value>Latency</value>
+  </data>
+  <data name="settings.optional.latency.toggle" xml:space="preserve">
+    <value>Measure latency</value>
+  </data>
+  <data name="settings.optional.latency.interval" xml:space="preserve">
+    <value>One probe every 10 seconds.</value>
+  </data>
+  <data name="settings.optional.latency.target" xml:space="preserve">
+    <value>Target</value>
+  </data>
+  <data name="settings.optional.latency.gateway" xml:space="preserve">
+    <value>Default gateway</value>
+  </data>
+  <data name="settings.optional.latency.host" xml:space="preserve">
+    <value>Host</value>
+  </data>
+  <data name="settings.optional.latency.host_box" xml:space="preserve">
+    <value>Host name or IP address</value>
+  </data>
+  <data name="settings.optional.latency.host_placeholder" xml:space="preserve">
+    <value>For example 8.8.8.8 or example.com</value>
+  </data>
+  <data name="settings.optional.latency.host_invalid" xml:space="preserve">
+    <value>Enter a valid host name or IPv4 or IPv6 address, up to 253 characters.</value>
+  </data>
+  <data name="settings.optional.latency.host_reserved" xml:space="preserve">
+    <value>That name is reserved. Use the Default gateway option.</value>
+  </data>
+</root>

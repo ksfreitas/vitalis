@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Strings of the General page of the settings window. Add settings.general.* keys here only. -->
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <data name="settings.general.title" xml:space="preserve">
+    <value>General</value>
+  </data>
+  <data name="settings.general.group" xml:space="preserve">
+    <value>Startup and tray</value>
+  </data>
+  <data name="settings.general.start_at_login.name" xml:space="preserve">
+    <value>Start with Windows</value>
+  </data>
+  <data name="settings.general.start_at_login.help" xml:space="preserve">
+    <value>The app adds or removes its Windows startup entry the next time it starts or reloads its settings.</value>
+  </data>
+  <data name="settings.general.update_interval.name" xml:space="preserve">
+    <value>Update interval</value>
+  </data>
+  <data name="settings.general.update_interval.help" xml:space="preserve">
+    <value>A higher interval makes the app lighter. The tray values refresh at this rate.</value>
+  </data>
+  <data name="settings.general.update_interval.unit" xml:space="preserve">
+    <value>s</value>
+  </data>
+  <data name="settings.general.crisp_icon.name" xml:space="preserve">
+    <value>Crisp icon (100% scale)</value>
+  </data>
+  <data name="settings.general.crisp_icon.help" xml:space="preserve">
+    <value>Applies only at 100% scale. Values with three digits use the vector drawing.</value>
+  </data>
+  <data name="settings.general.gpu_mode.name" xml:space="preserve">
+    <value>GPU tray mode</value>
+  </data>
+  <data name="settings.general.gpu_mode.help" xml:space="preserve">
+    <value>Choose how the GPU indicator appears in the tray.</value>
+  </data>
+  <data name="settings.general.gpu_mode.busiest" xml:space="preserve">
+    <value>Busiest GPU in one icon</value>
+  </data>
+  <data name="settings.general.gpu_mode.per_gpu" xml:space="preserve">
+    <value>One icon per GPU</value>
+  </data>
+  <data name="settings.general.gpu_mode.per_gpu_unavailable" xml:space="preserve">
+    <value>Available with two or more GPUs.</value>
+  </data>
+  <data name="settings.general.error.title" xml:space="preserve">
+    <value>Setting not saved</value>
+  </data>
+  <data name="settings.general.error.out_of_range" xml:space="preserve">
+    <value>The value must be between {0} and {1}.</value>
+  </data>
+  <data name="settings.general.error.rejected" xml:space="preserve">
+    <value>The app did not accept this value.</value>
+  </data>
+  <data name="settings.general.error.save_failed" xml:space="preserve">
+    <value>The settings file could not be written. The previous value is kept.</value>
+  </data>
+  <data name="settings.general.error.unavailable" xml:space="preserve">
+    <value>The settings could not be read. Open Settings again to retry.</value>
+  </data>
+</root>

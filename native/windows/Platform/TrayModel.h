@@ -1,0 +1,213 @@
+#pragma once
+// UI-free model of the notification-area icons (FR-010, FR-013, FR-014, US-001, US-002).
+//
+// One icon per layout slot. The model decides which Shell_NotifyIcon calls a layout or a frame
+// needs and renders the icons through the ITrayIcons seam. Every shell call goes through ITrayApi
+// and every system value (theme, icon size, texts) through its own seam, so tests.exe drives the
+// model with fakes.
+//
+// Identity: each indicator owns one GUID from the fixed table below. Windows keeps the placement
+// and the pins of an icon by its GUID, so the table must never change: its GUIDs were generated
+// once with [guid]::NewGuid() and are hardcoded. A new indicator gets a new GUID, never a reused one.
+
+#include "CoreJson.h"
+#include "IconCache.h"
+#include "TrayRenderer.h"
+#include "vitalis_core.h"
+
+#include <windows.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace vitalis {
+
+// ---- Identity table
+
+struct TrayGuidEntry {
+    std::string_view key;  // "cpu", "gpu", "disk:0", "net.down", ..., "GPU0"..."GPU3"
+    GUID guid;
+};
+
+// All entries in table order. The first entry is "cpu". Keys and GUIDs are unique.
+std::span<const TrayGuidEntry> TrayGuidTable();
+
+// The table key of an indicator. "gpu" with a GPU slot n gives "GPU<n>" (per-GPU mode); every other
+// indicator keeps its catalog id.
+std::string TrayGuidKey(std::string_view indicator, std::optional<uint8_t> gpuSlot);
+
+// The fixed GUID of an indicator, or nullopt for an id that the table does not know.
+std::optional<GUID> TrayGuidFor(std::string_view indicator, std::optional<uint8_t> gpuSlot);
+
+// "{XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX}" in upper case, for logs and tests.
+std::wstring FormatGuid(const GUID& guid);
+
+// ---- Layout diff (pure)
+
+struct TrayIdentityDiff {
+    // Indexes into the previous identity sequence whose icons are removed.
+    std::vector<std::size_t> removed;
+    // True when every icon must be deleted and added again in the new order: an identity was added,
+    // or the relative order of the identities that stay has changed (the shell orders icons by
+    // insertion). When false, the removed icons are deleted and the rest stay as they are.
+    bool readdAll = false;
+};
+
+// Compares two identity sequences without duplicates.
+TrayIdentityDiff DiffTrayIdentities(const std::vector<GUID>& previous, const std::vector<GUID>& next);
+
+// ---- Shell seam
+
+class ITrayApi {
+public:
+    virtual ~ITrayApi() = default;
+    // NIM_ADD with NIF_MESSAGE, NIF_GUID and NIF_TIP (never NIF_SHOWTIP, so the shell sends
+    // NIN_POPUPOPEN and NIN_POPUPCLOSE). NIF_ICON is set only when icon is not null.
+    virtual bool Add(const GUID& id, HWND window, UINT callbackMessage, HICON icon, const std::wstring& tip) = 0;
+    // NIM_MODIFY. An empty optional leaves that part of the icon unchanged.
+    virtual bool Modify(const GUID& id, std::optional<HICON> icon, std::optional<std::wstring> tip) = 0;
+    // NIM_DELETE.
+    virtual void Delete(const GUID& id) = 0;
+    // NIM_SETVERSION with NOTIFYICON_VERSION_4. Must follow every NIM_ADD.
+    virtual bool SetVersion(const GUID& id) = 0;
+    // Shell_NotifyIconGetRect: the screen rectangle of the icon. False when the shell cannot report it.
+    virtual bool GetRect(const GUID& id, RECT& rect) = 0;
+};
+
+// The real Shell_NotifyIconW calls. Keeps the window of the last Add, which GetRect needs.
+class ShellTrayApi final : public ITrayApi {
+public:
+    bool Add(const GUID& id, HWND window, UINT callbackMessage, HICON icon, const std::wstring& tip) override;
+    bool Modify(const GUID& id, std::optional<HICON> icon, std::optional<std::wstring> tip) override;
+    void Delete(const GUID& id) override;
+    bool SetVersion(const GUID& id) override;
+    bool GetRect(const GUID& id, RECT& rect) override;
+
+private:
+    HWND window_ = nullptr;
+};
+
+// ---- Other seams
+
+// Tray and tooltip text by string-table key, e.g. "module.cpu.name", "state.warning" or
+// "tooltip.format". Returns an empty string for a missing key.
+class ITrayText {
+public:
+    virtual ~ITrayText() = default;
+    virtual std::wstring Text(std::string_view key) const = 0;
+};
+
+// True when the taskbar uses the light theme (SystemUsesLightTheme).
+class IThemeSource {
+public:
+    virtual ~IThemeSource() = default;
+    virtual bool LightTaskbar() const = 0;
+};
+
+// Edge of the notification-area icon in pixels for the current display (GetSystemMetricsForDpi(SM_CXSMICON)).
+class IIconMetrics {
+public:
+    virtual ~IIconMetrics() = default;
+    virtual std::uint32_t IconSizePx() const = 0;
+};
+
+// Icon source. The host implements it with IconCache and TrayRenderer. The returned HICON stays
+// valid until the next Icon call or Clear; the model passes it to the shell right away.
+class ITrayIcons {
+public:
+    virtual ~ITrayIcons() = default;
+    virtual HICON Icon(const IconKey& key, const TrayIconSpec& spec) = 0;
+    virtual void Clear() = 0;
+};
+
+// ---- Model
+
+// Result of a hit test on the icons: the layout slot and its screen rectangle.
+struct TrayHit {
+    std::uint16_t slot = 0;
+    RECT rect{};
+};
+
+class TrayModel {
+public:
+    struct Seams {
+        ITrayApi& api;
+        ITrayIcons& icons;
+        const ITrayText& text;
+        const IThemeSource& theme;
+        const IIconMetrics& metrics;
+    };
+
+    // window and callbackMessage are passed to every NIM_ADD. Nothing is called in the constructor;
+    // the theme and the icon size are read when the first layout is applied, and again on
+    // ClearCacheAndRedraw.
+    TrayModel(Seams seams, HWND window, UINT callbackMessage);
+
+    TrayModel(const TrayModel&) = delete;
+    TrayModel& operator=(const TrayModel&) = delete;
+
+    // Applies a layout. Unknown indicators are skipped. An identical identity sequence and
+    // attributes make no calls; removals delete only the removed icons; additions or a changed
+    // order delete all icons and add them again in layout order. Re-added icons are modified on the
+    // next frame.
+    void ApplyLayout(const Layout& layout);
+
+    // Applies one frame. Modify runs only for readings with changed == 1 and for icons that are
+    // waiting for a redraw. Readings for slots that are not in the layout are ignored. An icon whose
+    // Add was refused is added again.
+    void ApplyFrame(std::span<const VtReading> readings);
+
+    // "TaskbarCreated": Explorer restarted, so every icon is added again in layout order.
+    void ReAddAll();
+
+    // Theme or DPI changed: clears the icon cache, reads the theme and the icon size again, and
+    // redraws every icon that has a reading.
+    void ClearCacheAndRedraw();
+
+    // Deletes every icon (quit).
+    void RemoveAll();
+
+    // The revision of the layout last applied, or nullopt before the first layout.
+    std::optional<std::uint32_t> LayoutRevision() const;
+
+    // The shown icon that contains the anchor point, or else the nearest one. Nullopt when no icon
+    // reports a rectangle. Used for NIN_* notifications, which carry the anchor point in wParam.
+    std::optional<TrayHit> FindSlot(POINT anchor);
+
+private:
+    // One layout slot as applied to the shell.
+    struct Entry {
+        LayoutSlot slot;
+        GUID guid{};
+        bool shown = false;             // the shell accepted NIM_ADD
+        bool pendingDraw = false;       // modify on the next frame, whatever changed says
+        std::optional<VtReading> last;  // latest reading, for a redraw without a new frame
+    };
+
+    // Reads the theme and the icon size from their seams.
+    void ReadSources();
+    // Adds one icon with its last reading when there is one, and marks it for a redraw on the next frame.
+    void AddEntry(Entry& entry);
+    // Renders the entry's last reading and modifies its shell icon.
+    void Redraw(Entry& entry);
+    std::wstring TooltipFor(const Entry& entry, const VtReading& reading) const;
+
+    Seams seams_;
+    HWND window_;
+    UINT callbackMessage_;
+    std::vector<Entry> entries_;  // in layout order
+    std::optional<std::uint32_t> revision_;
+    bool sourcesRead_ = false;
+    bool lightTaskbar_ = false;
+    std::uint32_t iconSizePx_ = 16;
+};
+
+// Largest tooltip the shell accepts (NOTIFYICONDATA.szTip holds 128 characters with the terminator).
+inline constexpr std::size_t kMaxTooltipChars = 127;
+
+}  // namespace vitalis

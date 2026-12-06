@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Strings of the Disks page of the settings window. Add settings.disks.* keys here only. -->
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <data name="settings.disks.title" xml:space="preserve">
+    <value>Disks</value>
+  </data>
+  <data name="settings.disks.note" xml:space="preserve">
+    <value>Each disk indicator (disk:0 to disk:7) shows the disk in the same slot on the tray. A label has 1 to 4 characters. Slot 0 is the system volume: it can point to another volume, but it cannot be removed.</value>
+  </data>
+  <data name="settings.disks.column_indicator" xml:space="preserve">
+    <value>Indicator</value>
+  </data>
+  <data name="settings.disks.column_label" xml:space="preserve">
+    <value>Label</value>
+  </data>
+  <data name="settings.disks.column_volume" xml:space="preserve">
+    <value>Volume</value>
+  </data>
+  <data name="settings.disks.indicator_id" xml:space="preserve">
+    <value>disk:{0}</value>
+  </data>
+  <data name="settings.disks.label_name" xml:space="preserve">
+    <value>Label of disk {0}</value>
+  </data>
+  <data name="settings.disks.volume_name" xml:space="preserve">
+    <value>Volume of disk {0}</value>
+  </data>
+  <data name="settings.disks.remove" xml:space="preserve">
+    <value>Remove</value>
+  </data>
+  <data name="settings.disks.remove_name" xml:space="preserve">
+    <value>Remove disk {0}</value>
+  </data>
+  <data name="settings.disks.add" xml:space="preserve">
+    <value>Add disk</value>
+  </data>
+  <data name="settings.disks.volume_item" xml:space="preserve">
+    <value>{0} - {1} - {2}</value>
+  </data>
+  <data name="settings.disks.volume_item_unnamed" xml:space="preserve">
+    <value>{0} - {1}</value>
+  </data>
+  <data name="settings.disks.volume_system" xml:space="preserve">
+    <value>{0} (system)</value>
+  </data>
+  <data name="settings.disks.volume_unknown" xml:space="preserve">
+    <value>System volume</value>
+  </data>
+  <data name="settings.disks.size_tb" xml:space="preserve">
+    <value>{0} TB</value>
+  </data>
+  <data name="settings.disks.size_gb" xml:space="preserve">
+    <value>{0} GB</value>
+  </data>
+  <data name="settings.disks.label_system" xml:space="preserve">
+    <value>SSD</value>
+  </data>
+  <data name="settings.disks.status_limit" xml:space="preserve">
+    <value>Up to 8 disks can be monitored.</value>
+  </data>
+  <data name="settings.disks.status_no_volume" xml:space="preserve">
+    <value>Every volume is already monitored.</value>
+  </data>
+  <data name="settings.disks.error_read" xml:space="preserve">
+    <value>The settings could not be read.</value>
+  </data>
+  <data name="settings.disks.error_volumes" xml:space="preserve">
+    <value>The volumes could not be read.</value>
+  </data>
+  <data name="settings.disks.error_label" xml:space="preserve">
+    <value>A label has 1 to 4 characters. The previous label was restored.</value>
+  </data>
+  <data name="settings.disks.error_duplicate" xml:space="preserve">
+    <value>That volume is already monitored by another disk. The previous volume was restored.</value>
+  </data>
+  <data name="settings.disks.error_save" xml:space="preserve">
+    <value>The change was not saved. The previous settings were restored.</value>
+  </data>
+</root>

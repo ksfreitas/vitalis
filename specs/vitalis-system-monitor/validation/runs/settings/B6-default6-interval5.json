@@ -1,0 +1,137 @@
+{
+    "schema":  1,
+    "update_interval_s":  5,
+    "start_at_login":  true,
+    "crisp_icon":  false,
+    "gpu_tray_mode":  "busiest",
+    "indicators":  [
+                       {
+                           "id":  "cpu",
+                           "visible":  true,
+                           "style_windows":  "number",
+                           "style_macos":  "chart",
+                           "warn":  70,
+                           "crit":  90,
+                           "alert_color":  true,
+                           "keep_history_hidden":  false
+                       },
+                       {
+                           "id":  "gpu",
+                           "visible":  true,
+                           "style_windows":  "number",
+                           "style_macos":  "chart",
+                           "warn":  70,
+                           "crit":  90,
+                           "alert_color":  true,
+                           "keep_history_hidden":  false
+                       },
+                       {
+                           "id":  "gtp",
+                           "visible":  false,
+                           "style_windows":  "number",
+                           "style_macos":  "chart",
+                           "warn":  80,
+                           "crit":  90,
+                           "alert_color":  true,
+                           "keep_history_hidden":  false
+                       },
+                       {
+                           "id":  "vram",
+                           "visible":  false,
+                           "style_windows":  "number",
+                           "style_macos":  "chart",
+                           "warn":  70,
+                           "crit":  90,
+                           "alert_color":  true,
+                           "keep_history_hidden":  false
+                       },
+                       {
+                           "id":  "mem",
+                           "visible":  true,
+                           "style_windows":  "number",
+                           "style_macos":  "bars",
+                           "warn":  70,
+                           "crit":  90,
+                           "alert_color":  true,
+                           "keep_history_hidden":  false
+                       },
+                       {
+                           "id":  "disk:0",
+                           "visible":  true,
+                           "style_windows":  "bar",
+                           "style_macos":  "read_write",
+                           "warn":  70,
+                           "crit":  90,
+                           "alert_color":  true,
+                           "keep_history_hidden":  false
+                       },
+                       {
+                           "id":  "net.down",
+                           "visible":  true,
+                           "style_windows":  "number",
+                           "style_macos":  "chart",
+                           "warn":  null,
+                           "crit":  null,
+                           "alert_color":  true,
+                           "keep_history_hidden":  false
+                       },
+                       {
+                           "id":  "net.up",
+                           "visible":  true,
+                           "style_windows":  "number",
+                           "style_macos":  "chart",
+                           "warn":  null,
+                           "crit":  null,
+                           "alert_color":  true,
+                           "keep_history_hidden":  false
+                       },
+                       {
+                           "id":  "tmp",
+                           "visible":  false,
+                           "style_windows":  "number",
+                           "style_macos":  "glyph",
+                           "warn":  80,
+                           "crit":  95,
+                           "alert_color":  true,
+                           "keep_history_hidden":  false
+                       },
+                       {
+                           "id":  "bat",
+                           "visible":  false,
+                           "style_windows":  "number",
+                           "style_macos":  "ring",
+                           "warn":  20,
+                           "crit":  10,
+                           "alert_color":  true,
+                           "keep_history_hidden":  false
+                       },
+                       {
+                           "id":  "weather",
+                           "visible":  false,
+                           "style_windows":  "number",
+                           "style_macos":  "glyph",
+                           "warn":  null,
+                           "crit":  null,
+                           "alert_color":  true,
+                           "keep_history_hidden":  false
+                       }
+                   ],
+    "disks":  [
+                  {
+                      "slot":  0,
+                      "id":  "\\\\?\\Volume{ea05d5d5-928f-4060-a36d-38e33b3a9dca}\\",
+                      "label":  "SSD"
+                  }
+              ],
+    "latency":  {
+                    "enabled":  false,
+                    "target":  "gateway"
+                },
+    "weather":  {
+                    "enabled":  false,
+                    "place":  null
+                },
+    "fps":  {
+                "enabled":  false
+            }
+}

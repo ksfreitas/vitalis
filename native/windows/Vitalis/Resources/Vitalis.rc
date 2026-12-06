@@ -1,0 +1,49 @@
+// Vitalis.exe resources: application icon, version information and the generated string table.
+// Ids come from resource.h. Strings.rc is generated at build time by tools/windows/resw-to-rc.ps1
+// into $(IntDir)Generated, which is on the RC include path.
+#include <winres.h>
+#include "resource.h"
+
+// Application icon, generated from the branding artwork. Forward slashes: backslashes escape in RC strings.
+IDI_APP ICON "Vitalis.ico"
+
+// Version 0.1.0.0 is the four-part form of crates/vitalis-core/Cargo.toml; tests/version_consistency.rs checks app.manifest against it.
+#define VITALIS_VERSION_FILE 0,1,0,0
+#define VITALIS_VERSION_TEXT "0.1.0.0"
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION VITALIS_VERSION_FILE
+ PRODUCTVERSION VITALIS_VERSION_FILE
+ FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+#ifdef _DEBUG
+ FILEFLAGS VS_FF_DEBUG
+#else
+ FILEFLAGS 0x0L
+#endif
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+ FILESUBTYPE VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "CompanyName", "Vitalis"
+            VALUE "FileDescription", "Vitalis system monitor"
+            VALUE "FileVersion", VITALIS_VERSION_TEXT
+            VALUE "InternalName", "Vitalis"
+            // ASCII only: rc.exe reads this file with the ANSI code page. The project is MIT licensed (LICENSE).
+            VALUE "LegalCopyright", "Copyright (c) 2026 Cassio de Freitas e Silva. MIT License."
+            VALUE "OriginalFilename", "Vitalis.exe"
+            VALUE "ProductName", "Vitalis"
+            VALUE "ProductVersion", VITALIS_VERSION_TEXT
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END
+
+// Last on purpose: the LANGUAGE statements in Strings.rc would otherwise apply to the resources above.
+#include "Strings.rc"

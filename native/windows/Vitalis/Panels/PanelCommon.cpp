@@ -1,0 +1,464 @@
+// NOMINMAX keeps the min and max macros of windows.h out of std::min and std::max in this file.
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+
+#include "PanelCommon.h"
+
+#include "Platform/Strings.h"
+#include "StringIds.h"
+
+#include <windows.h>
+
+#include <algorithm>
+#include <cstddef>
+#include <limits>
+
+#pragma comment(lib, "d2d1.lib")
+#pragma comment(lib, "dwrite.lib")
+
+namespace vitalis::panel {
+namespace {
+
+// Font families of the design. DirectWrite substitutes the system font when a family is missing.
+constexpr wchar_t kSansFamily[] = L"Segoe UI Variable Text";
+constexpr wchar_t kMonoFamily[] = L"Cascadia Mono";
+constexpr wchar_t kLocale[] = L"en-us";
+
+// Label style: 12 px, weight 400, sans. The tokens have no size for it, so it is set here.
+constexpr int kLabelFontSize = 12;
+constexpr int kLabelFontWeight = 400;
+
+// Width given to a measured line, large enough for any text of the panel.
+constexpr float kMeasureWidth = 1.0e6f;
+// Hero value: right aligned in a box of this width.
+constexpr float kHeroWidth = 200.0f;
+// The state line starts this far below the top of the hero: hero row (32) and gap (2).
+constexpr float kStateLineOffset = 34.0f;
+// State dot: 8 px diameter, then a 4 px gap to the state word.
+constexpr float kDotRadius = 4.0f;
+constexpr float kDotGap = 4.0f;
+// Focus ring: 2 DIP stroke, drawn 1 DIP inside its rectangle.
+constexpr float kFocusWidth = 2.0f;
+constexpr float kFocusInset = 1.0f;
+// Extra width of the state word box, so that the measured word is never clipped.
+constexpr float kWordSlack = 1.0f;
+// Vertical offsets inside one process row.
+constexpr float kProcessNameTop = 2.0f;
+constexpr float kProcessNameHeight = 18.0f;  // body line height
+constexpr float kProcessBarTop = 8.0f;
+constexpr float kProcessValueTop = 3.0f;
+// Extra width of a number value box, so that its glyphs are never clipped.
+constexpr float kNumberValueSlack = 2.0f;
+// 100 ns ticks in one minute.
+constexpr std::int64_t kTicksPerMinute = 600000000;
+// Buffer count for the locale strings, with the terminator.
+constexpr int kLocaleBufferSize = 16;
+
+// A text format of the design: family, size and weight, no wrap, leading alignment and character trimming
+// with an ellipsis. Null when DirectWrite fails.
+ComPtr<IDWriteTextFormat> MakeStyle(IDWriteFactory* dwrite, const wchar_t* family, int size, int weight)
+{
+    ComPtr<IDWriteTextFormat> format;
+    if (dwrite == nullptr ||
+        FAILED(dwrite->CreateTextFormat(family, nullptr, static_cast<DWRITE_FONT_WEIGHT>(weight),
+                                        DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+                                        static_cast<float>(size), kLocale, format.ReleaseAndGetAddressOf()))) {
+        return nullptr;
+    }
+    format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+    format->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+
+    // The trimming sign is an ellipsis in the font of the format; SetTrimming needs it.
+    ComPtr<IDWriteInlineObject> sign;
+    if (FAILED(dwrite->CreateEllipsisTrimmingSign(format.Get(), sign.ReleaseAndGetAddressOf()))) {
+        return nullptr;
+    }
+    const DWRITE_TRIMMING trimming{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
+    format->SetTrimming(&trimming, sign.Get());
+    return format;
+}
+
+// Typography with tabular figures, applied to every layout of this file. Null when DirectWrite fails.
+ComPtr<IDWriteTypography> MakeTabularTypography(IDWriteFactory* dwrite)
+{
+    ComPtr<IDWriteTypography> typography;
+    if (FAILED(dwrite->CreateTypography(typography.ReleaseAndGetAddressOf()))) {
+        return nullptr;
+    }
+    const DWRITE_FONT_FEATURE tabular{DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, 1};
+    if (FAILED(typography->AddFontFeature(tabular))) {
+        return nullptr;
+    }
+    return typography;
+}
+
+// Height given to a one-line layout: at least one line, taken as twice the font size.
+float LineHeight(IDWriteTextFormat* format)
+{
+    return std::max(1.0f, format->GetFontSize() * 2.0f);
+}
+
+DWRITE_TEXT_ALIGNMENT AlignmentOf(Align align)
+{
+    switch (align) {
+    case Align::Center:
+        return DWRITE_TEXT_ALIGNMENT_CENTER;
+    case Align::Right:
+        return DWRITE_TEXT_ALIGNMENT_TRAILING;
+    case Align::Left:
+    default:
+        return DWRITE_TEXT_ALIGNMENT_LEADING;
+    }
+}
+
+// One-line layout with no wrap and tabular figures. Null when DirectWrite fails.
+ComPtr<IDWriteTextLayout> MakeLayout(IDWriteFactory* dwrite, IDWriteTextFormat* format, const std::wstring& text,
+                                     float width, float height)
+{
+    ComPtr<IDWriteTextLayout> layout;
+    const UINT32 length = static_cast<UINT32>(text.size());
+    if (FAILED(dwrite->CreateTextLayout(text.c_str(), length, format, width, height,
+                                        layout.ReleaseAndGetAddressOf()))) {
+        return nullptr;
+    }
+    layout->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+    const ComPtr<IDWriteTypography> typography = MakeTabularTypography(dwrite);
+    if (!typography) {
+        return nullptr;
+    }
+    layout->SetTypography(typography.Get(), DWRITE_TEXT_RANGE{0, length});
+    return layout;
+}
+
+// 100 ns ticks of a FILETIME, as a signed value.
+std::int64_t FileTimeTicks(const FILETIME& time)
+{
+    ULARGE_INTEGER value{};
+    value.LowPart = time.dwLowDateTime;
+    value.HighPart = time.dwHighDateTime;
+    return static_cast<std::int64_t>(value.QuadPart);
+}
+
+}  // namespace
+
+bool TextStyles::Valid() const
+{
+    return title && body && caption && captionMono && readout && label && hero;
+}
+
+TextStyles MakeTextStyles(IDWriteFactory* dwrite)
+{
+    TextStyles styles;
+    styles.title = MakeStyle(dwrite, kSansFamily, tokens::kTitleFontSize, tokens::kTitleFontWeight);
+    styles.body = MakeStyle(dwrite, kSansFamily, tokens::kBodyFontSize, tokens::kBodyFontWeight);
+    styles.caption = MakeStyle(dwrite, kSansFamily, tokens::kCaptionFontSize, tokens::kCaptionFontWeight);
+    styles.captionMono = MakeStyle(dwrite, kMonoFamily, tokens::kCaptionFontSize, tokens::kCaptionFontWeight);
+    styles.readout = MakeStyle(dwrite, kMonoFamily, tokens::kReadoutFontSize, tokens::kReadoutFontWeight);
+    styles.label = MakeStyle(dwrite, kSansFamily, kLabelFontSize, kLabelFontWeight);
+    styles.hero = MakeStyle(dwrite, kSansFamily, tokens::kMetricHeroFontSize, tokens::kMetricHeroFontWeight);
+    return styles;
+}
+
+D2D1_COLOR_F ToColor(const tokens::Rgba& color)
+{
+    return D2D1::ColorF(static_cast<float>(color.r) / 255.0f, static_cast<float>(color.g) / 255.0f,
+                        static_cast<float>(color.b) / 255.0f, static_cast<float>(color.a) / 255.0f);
+}
+
+ComPtr<ID2D1SolidColorBrush> MakeBrush(ID2D1RenderTarget* rt, const tokens::Rgba& color)
+{
+    ComPtr<ID2D1SolidColorBrush> brush;
+    if (rt == nullptr || FAILED(rt->CreateSolidColorBrush(ToColor(color), brush.ReleaseAndGetAddressOf()))) {
+        return nullptr;
+    }
+    return brush;
+}
+
+tokens::Rgba SeriesColor(const tokens::ThemeColors& theme, int slot)
+{
+    switch (slot) {
+    case 1:
+        return theme.kSeriesB;
+    case 2:
+        return theme.kSeriesC;
+    case 3:
+        return theme.kSeriesD;
+    case 4:
+        return theme.kSeriesE;
+    case 5:
+        return theme.kSeriesF;
+    default:
+        return theme.kSeriesA;
+    }
+}
+
+void FillRect(ID2D1RenderTarget* rt, const D2D1_RECT_F& rect, const tokens::Rgba& color, float radius)
+{
+    const ComPtr<ID2D1SolidColorBrush> brush = MakeBrush(rt, color);
+    if (!brush) {
+        return;
+    }
+    if (radius > 0.0f) {
+        rt->FillRoundedRectangle(D2D1::RoundedRect(rect, radius, radius), brush.Get());
+    } else {
+        rt->FillRectangle(rect, brush.Get());
+    }
+}
+
+void StrokeRect(ID2D1RenderTarget* rt, const D2D1_RECT_F& rect, const tokens::Rgba& color, float radius, float width)
+{
+    const ComPtr<ID2D1SolidColorBrush> brush = MakeBrush(rt, color);
+    if (!brush) {
+        return;
+    }
+    if (radius > 0.0f) {
+        rt->DrawRoundedRectangle(D2D1::RoundedRect(rect, radius, radius), brush.Get(), width);
+    } else {
+        rt->DrawRectangle(rect, brush.Get(), width);
+    }
+}
+
+void FillDot(ID2D1RenderTarget* rt, float cx, float cy, float radius, const tokens::Rgba& color)
+{
+    const ComPtr<ID2D1SolidColorBrush> brush = MakeBrush(rt, color);
+    if (!brush) {
+        return;
+    }
+    rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), radius, radius), brush.Get());
+}
+
+void DrawCard(ID2D1RenderTarget* rt, const D2D1_RECT_F& rect, const tokens::ThemeColors& theme)
+{
+    FillRect(rt, rect, theme.kSurfaceRaised, kCardRadius);
+}
+
+void DrawFocusRing(ID2D1RenderTarget* rt, const D2D1_RECT_F& rect, const tokens::ThemeColors& theme, float radius)
+{
+    const D2D1_RECT_F inset = D2D1::RectF(rect.left + kFocusInset, rect.top + kFocusInset, rect.right - kFocusInset,
+                                          rect.bottom - kFocusInset);
+    StrokeRect(rt, inset, theme.kFocus, radius, kFocusWidth);
+}
+
+void DrawLine(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, IDWriteTextFormat* format, const std::wstring& text,
+              const D2D1_RECT_F& rect, const tokens::Rgba& color, Align align)
+{
+    if (rt == nullptr || dwrite == nullptr || format == nullptr || text.empty()) {
+        return;
+    }
+    const ComPtr<ID2D1SolidColorBrush> brush = MakeBrush(rt, color);
+    if (!brush) {
+        return;
+    }
+    const float width = rect.right - rect.left;
+    const float height = std::max({1.0f, rect.bottom - rect.top, LineHeight(format)});
+    const ComPtr<IDWriteTextLayout> layout = MakeLayout(dwrite, format, text, width, height);
+    if (!layout) {
+        return;
+    }
+    layout->SetTextAlignment(AlignmentOf(align));
+    rt->DrawTextLayout(D2D1::Point2F(rect.left, rect.top), layout.Get(), brush.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+}
+
+float MeasureLine(IDWriteFactory* dwrite, IDWriteTextFormat* format, const std::wstring& text)
+{
+    if (dwrite == nullptr || format == nullptr || text.empty()) {
+        return 0.0f;
+    }
+    const ComPtr<IDWriteTextLayout> layout = MakeLayout(dwrite, format, text, kMeasureWidth, LineHeight(format));
+    if (!layout) {
+        return 0.0f;
+    }
+    DWRITE_TEXT_METRICS metrics{};
+    if (FAILED(layout->GetMetrics(&metrics))) {
+        return 0.0f;
+    }
+    return metrics.widthIncludingTrailingWhitespace;
+}
+
+void DrawSectionTitle(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const TextStyles& styles,
+                      const tokens::ThemeColors& theme, const std::wstring& text, float left, float top)
+{
+    DrawLine(rt, dwrite, styles.title.Get(), text, D2D1::RectF(left, top, kWidth - kPad, top + kTitleHeight),
+             theme.kInk, Align::Left);
+}
+
+void DrawHero(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const TextStyles& styles, const tokens::ThemeColors& theme,
+              const std::wstring& text, std::uint8_t state, float right, float top)
+{
+    DrawLine(rt, dwrite, styles.hero.Get(), text, D2D1::RectF(right - kHeroWidth, top, right, top + kHeroHeight),
+             theme.kInk, Align::Right);
+
+    // State line: the dot, a gap, then the state word, all right aligned to right.
+    const std::wstring word = StateWord(state);
+    const float wordWidth = MeasureLine(dwrite, styles.caption.Get(), word);
+    const float lineTop = top + kStateLineOffset;
+    const float wordLeft = right - wordWidth - kWordSlack;
+    DrawLine(rt, dwrite, styles.caption.Get(), word, D2D1::RectF(wordLeft, lineTop, right, lineTop + kCaptionHeight),
+             theme.kInk, Align::Right);
+    const float dotCenterX = right - wordWidth - kDotGap - kDotRadius;
+    const float dotCenterY = lineTop + kCaptionHeight / 2.0f;
+    FillDot(rt, dotCenterX, dotCenterY, kDotRadius, StateColor(theme, state));
+}
+
+void DrawSubtitle(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const TextStyles& styles,
+                  const tokens::ThemeColors& theme, const std::wstring& text, float left, float top, float maxWidth)
+{
+    DrawLine(rt, dwrite, styles.captionMono.Get(), text,
+             D2D1::RectF(left, top, left + maxWidth, top + kCaptionHeight), theme.kInkMuted, Align::Left);
+}
+
+void DrawNumbersGrid(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const TextStyles& styles,
+                     const tokens::ThemeColors& theme, const std::vector<NumberRow>& rows, float left, float right,
+                     float top)
+{
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        const NumberRow& row = rows[i];
+        const float rowTop = top + static_cast<float>(i) * kNumberRowPitch;
+
+        // The value is measured first, so that the label can be trimmed before it.
+        const float valueWidth = MeasureLine(dwrite, styles.readout.Get(), row.value) + kNumberValueSlack;
+        DrawLine(rt, dwrite, styles.readout.Get(), row.value,
+                 D2D1::RectF(right - valueWidth, rowTop, right, rowTop + kReadoutHeight), theme.kInk, Align::Right);
+        DrawLine(rt, dwrite, styles.label.Get(), row.label,
+                 D2D1::RectF(left, rowTop, right - valueWidth - kGap, rowTop + kReadoutHeight), theme.kInkMuted,
+                 Align::Left);
+    }
+}
+
+void DrawProcessList(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const TextStyles& styles,
+                     const tokens::ThemeColors& theme, const std::vector<ProcessRowView>& rows, float left, float right,
+                     float top)
+{
+    const float barLeft = left + kProcessNameWidth + kProcessColumnGap;
+    const float barRight = barLeft + kProcessBarWidth;
+    const float valueLeft = barRight + kProcessColumnGap;
+    const float barRadius = std::min(kSmallRadius, kProcessBarHeight / 2.0f);
+
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        const ProcessRowView& row = rows[i];
+        // A row without a process (the card reserves its rows) stays empty, with the same pitch.
+        if (row.name.empty() && row.value.empty()) {
+            continue;
+        }
+        const float rowTop = top + static_cast<float>(i) * kProcessRowPitch;
+
+        DrawLine(rt, dwrite, styles.body.Get(), row.name,
+                 D2D1::RectF(left, rowTop + kProcessNameTop, left + kProcessNameWidth,
+                             rowTop + kProcessNameTop + kProcessNameHeight),
+                 theme.kInk, Align::Left);
+
+        // Track of the bar, then the filled part for the clamped fraction.
+        const float barTop = rowTop + kProcessBarTop;
+        const float barBottom = barTop + kProcessBarHeight;
+        FillRect(rt, D2D1::RectF(barLeft, barTop, barRight, barBottom), theme.kSurfaceSunken, kSmallRadius);
+        const float fraction = std::clamp(row.fraction, 0.0f, 1.0f);
+        const float filledWidth = kProcessBarWidth * fraction;
+        if (filledWidth > 0.0f) {
+            FillRect(rt, D2D1::RectF(barLeft, barTop, barLeft + filledWidth, barBottom), SeriesColor(theme, 0),
+                     barRadius);
+        }
+
+        DrawLine(rt, dwrite, styles.readout.Get(), row.value,
+                 D2D1::RectF(valueLeft, rowTop + kProcessValueTop, right, rowTop + kProcessValueTop + kReadoutHeight),
+                 theme.kInk, Align::Right);
+    }
+}
+
+std::wstring Text(unsigned id)
+{
+    static const LANGID kLanguage = SystemLanguage();
+    return LoadStringForLanguage(id, kLanguage);
+}
+
+std::wstring Utf16(const std::string& text)
+{
+    if (text.empty() || text.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+        return {};
+    }
+    const int length = static_cast<int>(text.size());
+    const int size = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), length, nullptr, 0);
+    if (size <= 0) {
+        return {};
+    }
+    std::wstring out(static_cast<std::size_t>(size), L'\0');
+    if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), length, out.data(), size) <= 0) {
+        return {};
+    }
+    return out;
+}
+
+std::wstring StateWord(std::uint8_t state)
+{
+    switch (state) {
+    case 0:
+        return Text(strings::IDS_STATE_NORMAL);
+    case 1:
+        return Text(strings::IDS_STATE_WARNING);
+    case 2:
+        return Text(strings::IDS_STATE_CRITICAL);
+    case 3:
+        return Text(strings::IDS_STATE_UNAVAILABLE);
+    case 4:
+        return Text(strings::IDS_STATE_NO_THRESHOLDS);
+    default:
+        return Text(strings::IDS_STATE_UNAVAILABLE);
+    }
+}
+
+tokens::Rgba StateColor(const tokens::ThemeColors& theme, std::uint8_t state)
+{
+    switch (state) {
+    case 0:
+        return theme.kStatusOk;
+    case 1:
+        return theme.kStatusWarn;
+    case 2:
+        return theme.kStatusCrit;
+    default:
+        return theme.kInkMuted;
+    }
+}
+
+wchar_t DecimalSeparator()
+{
+    wchar_t buffer[kLocaleBufferSize] = {};
+    const int count = GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_SDECIMAL, buffer, kLocaleBufferSize);
+    if (count <= 1) {
+        return L'.';
+    }
+    return buffer[0];
+}
+
+bool DayFirstDates()
+{
+    wchar_t buffer[kLocaleBufferSize] = {};
+    const int count = GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_IDATE, buffer, kLocaleBufferSize);
+    if (count <= 1) {
+        return false;
+    }
+    // LOCALE_IDATE: 0 = month-day-year, 1 = day-month-year, 2 = year-month-day. Only 1 is day first.
+    return buffer[0] == L'1';
+}
+
+std::int32_t LocalUtcOffsetMinutes()
+{
+    FILETIME utc{};
+    GetSystemTimeAsFileTime(&utc);
+    FILETIME local{};
+    if (!FileTimeToLocalFileTime(&utc, &local)) {
+        return 0;
+    }
+    // Both values are 100 ns ticks of the same instant, so the difference is the bias of the local zone.
+    const std::int64_t ticks = FileTimeTicks(local) - FileTimeTicks(utc);
+    return static_cast<std::int32_t>(ticks / kTicksPerMinute);
+}
+
+bool ReducedMotion()
+{
+    BOOL enabled = TRUE;
+    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &enabled, 0);
+    return enabled == FALSE;
+}
+
+}  // namespace vitalis::panel

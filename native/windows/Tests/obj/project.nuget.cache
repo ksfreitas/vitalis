@@ -1,0 +1,10 @@
+{
+  "version": 2,
+  "dgSpecHash": "dXsne7YQXvk=",
+  "success": true,
+  "projectFilePath": "C:\\Users\\cassio\\GitHub\\vitalis\\native\\windows\\Tests\\Tests.vcxproj",
+  "expectedPackageFiles": [
+    "C:\\Users\\cassio\\.nuget\\packages\\microsoft.windows.cppwinrt\\3.0.260818.1\\microsoft.windows.cppwinrt.3.0.260818.1.nupkg.sha512"
+  ],
+  "logs": []
+}

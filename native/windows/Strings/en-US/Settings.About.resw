@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Strings of the About page of the settings window. Add settings.about.* keys here only. -->
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <data name="settings.about.title" xml:space="preserve">
+    <value>About</value>
+  </data>
+  <data name="settings.about.version" xml:space="preserve">
+    <value>Version {0}</value>
+  </data>
+  <data name="settings.about.copyright" xml:space="preserve">
+    <value>Copyright (c) 2026 Cássio de Freitas e Silva. Licensed under the MIT License.</value>
+  </data>
+  <data name="settings.about.updates.title" xml:space="preserve">
+    <value>Updates</value>
+  </data>
+  <data name="settings.about.update.check" xml:space="preserve">
+    <value>Check for updates</value>
+  </data>
+  <data name="settings.about.update.checking" xml:space="preserve">
+    <value>Checking for updates...</value>
+  </data>
+  <data name="settings.about.update.uptodate" xml:space="preserve">
+    <value>You are up to date</value>
+  </data>
+  <data name="settings.about.update.available" xml:space="preserve">
+    <value>Update available: v{0}</value>
+  </data>
+  <data name="settings.about.update.open" xml:space="preserve">
+    <value>Open release page</value>
+  </data>
+  <data name="settings.about.update.notconfigured" xml:space="preserve">
+    <value>Updates are not configured</value>
+  </data>
+  <data name="settings.about.update.notfound" xml:space="preserve">
+    <value>No release has been published yet</value>
+  </data>
+  <data name="settings.about.update.ratelimited" xml:space="preserve">
+    <value>The GitHub rate limit was reached. Try again later.</value>
+  </data>
+  <data name="settings.about.update.failed" xml:space="preserve">
+    <value>Could not check for updates. Check your connection and try again.</value>
+  </data>
+  <data name="settings.about.licenses.title" xml:space="preserve">
+    <value>Licenses</value>
+  </data>
+  <data name="settings.about.licenses.vitalis" xml:space="preserve">
+    <value>Vitalis: MIT License. Copyright (c) 2026 Cássio de Freitas e Silva.</value>
+  </data>
+  <data name="settings.about.licenses.sdk" xml:space="preserve">
+    <value>Windows App SDK: MIT License. Copyright (c) Microsoft Corporation.</value>
+  </data>
+  <data name="settings.about.licenses.folder" xml:space="preserve">
+    <value>Show licenses folder</value>
+  </data>
+  <data name="settings.about.licenses.nofolder" xml:space="preserve">
+    <value>The licenses folder is not installed with this copy of Vitalis.</value>
+  </data>
+</root>

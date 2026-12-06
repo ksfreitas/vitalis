@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Strings of the General page of the settings window. Add settings.general.* keys here only. -->
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <data name="settings.general.title" xml:space="preserve">
+    <value>Geral</value>
+  </data>
+  <data name="settings.general.group" xml:space="preserve">
+    <value>Inicialização e bandeja</value>
+  </data>
+  <data name="settings.general.start_at_login.name" xml:space="preserve">
+    <value>Iniciar com o Windows</value>
+  </data>
+  <data name="settings.general.start_at_login.help" xml:space="preserve">
+    <value>O aplicativo adiciona ou remove a entrada de inicialização do Windows na próxima vez que iniciar ou recarregar as configurações.</value>
+  </data>
+  <data name="settings.general.update_interval.name" xml:space="preserve">
+    <value>Intervalo de atualização</value>
+  </data>
+  <data name="settings.general.update_interval.help" xml:space="preserve">
+    <value>Um intervalo maior deixa o aplicativo mais leve. Os valores da bandeja são atualizados nesse ritmo.</value>
+  </data>
+  <data name="settings.general.update_interval.unit" xml:space="preserve">
+    <value>s</value>
+  </data>
+  <data name="settings.general.crisp_icon.name" xml:space="preserve">
+    <value>Ícone nítido (escala de 100%)</value>
+  </data>
+  <data name="settings.general.crisp_icon.help" xml:space="preserve">
+    <value>Vale apenas na escala de 100%. Valores de três dígitos usam o desenho vetorial.</value>
+  </data>
+  <data name="settings.general.gpu_mode.name" xml:space="preserve">
+    <value>Modo de GPU na bandeja</value>
+  </data>
+  <data name="settings.general.gpu_mode.help" xml:space="preserve">
+    <value>Escolha como o indicador de GPU aparece na bandeja.</value>
+  </data>
+  <data name="settings.general.gpu_mode.busiest" xml:space="preserve">
+    <value>GPU mais ocupada em um ícone</value>
+  </data>
+  <data name="settings.general.gpu_mode.per_gpu" xml:space="preserve">
+    <value>Um ícone por GPU</value>
+  </data>
+  <data name="settings.general.gpu_mode.per_gpu_unavailable" xml:space="preserve">
+    <value>Disponível com duas ou mais GPUs.</value>
+  </data>
+  <data name="settings.general.error.title" xml:space="preserve">
+    <value>Configuração não salva</value>
+  </data>
+  <data name="settings.general.error.out_of_range" xml:space="preserve">
+    <value>O valor deve estar entre {0} e {1}.</value>
+  </data>
+  <data name="settings.general.error.rejected" xml:space="preserve">
+    <value>O aplicativo não aceitou este valor.</value>
+  </data>
+  <data name="settings.general.error.save_failed" xml:space="preserve">
+    <value>Não foi possível gravar o arquivo de configurações. O valor anterior foi mantido.</value>
+  </data>
+  <data name="settings.general.error.unavailable" xml:space="preserve">
+    <value>Não foi possível ler as configurações. Abra as Configurações novamente para tentar de novo.</value>
+  </data>
+</root>

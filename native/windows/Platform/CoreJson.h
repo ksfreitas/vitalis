@@ -1,0 +1,179 @@
+#pragma once
+// Cold-path JSON of the Windows shell: the tray layout, the capabilities document and the typed
+// validation error that vitalis-core returns through the C ABI (contracts.md, "C ABI").
+//
+// The parsers use Windows.Data.Json through C++/WinRT and have no UI, so the resident process,
+// the settings process and tests.exe share them.
+//
+// Threading: callable from any thread. WinRT needs an apartment on the calling thread. The first
+// call on a thread starts a multithreaded apartment with winrt::init_apartment, unless the thread
+// already has one: a caller that initialized COM first (single- or multithreaded) keeps its
+// apartment, and RPC_E_CHANGED_MODE from the attempt is accepted. The apartment that this module
+// starts lasts until the thread exits.
+//
+// Errors: the functions never throw. Malformed JSON, a missing required member, a member of the
+// wrong type or an out-of-range value gives std::nullopt. Unknown members are ignored, so a newer
+// core can add fields without breaking this shell (additive changes keep the contract version).
+
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace vitalis {
+
+// One slot of the tray layout: one notification-area icon, in display order.
+struct LayoutSlot {
+    uint16_t slot = 0;               // the index that VtReading.slot refers to
+    std::string indicator;           // catalog id, e.g. "cpu", "gpu", "disk:0", "net.down"
+    std::string label;               // tray label, e.g. "CPU", "GPU1", "SSD", "\u2193" (without the unit letter)
+    std::string style;               // "number", "bar" or "columns"
+    std::string module;              // module code, e.g. "cpu", "gpu", "net"
+    std::optional<uint8_t> gpuSlot;  // 0 to 3 for a per-GPU indicator
+    bool alertColor = true;          // alert_color: warning and critical color the value
+};
+
+// The tray layout as vt_layout returns it. revision is "layout_revision".
+struct Layout {
+    uint32_t revision = 0;
+    std::vector<LayoutSlot> slots;
+};
+
+// Parses {"layout_revision": n, "slots": [...]}. Required per slot: slot (0 to 65535), indicator,
+// label, style and module. gpu_slot (0 to 3) is optional; alert_color (bool) defaults to true.
+std::optional<Layout> ParseLayout(std::string_view json);
+
+struct ModuleAvailability {
+    bool available = false;
+    std::string reason;  // reason code of the contract ("no_sensor", ...); empty when available
+};
+
+struct GpuCapability {
+    uint8_t slot = 0;  // 0 to 3
+    std::string name;
+    std::string kind;  // "integrated" or "discrete"
+    std::vector<std::string> fields;
+};
+
+struct VolumeCapability {
+    std::string id;     // volume GUID path, e.g. "\\\\?\\Volume{...}\\"
+    std::string mount;  // e.g. "C:\\"
+    std::string name;
+    bool system = false;
+    uint64_t totalBytes = 0;
+};
+
+// capabilities.json, also returned by vt_capabilities. Keeps the contract's schema 1 only.
+struct Capabilities {
+    uint32_t schema = 1;
+    int64_t writtenAtMs = 0;
+    std::map<std::string, ModuleAvailability> modules;  // keyed by module code
+    std::vector<GpuCapability> gpus;
+    std::vector<VolumeCapability> volumes;
+    ModuleAvailability fps;
+};
+
+// Parses the capabilities document. Requires schema 1, written_at_ms, modules, gpus, volumes and fps.
+std::optional<Capabilities> ParseCapabilities(std::string_view json);
+
+// The hero value of a panel: the large number at the top of the panel.
+struct PanelHero {
+    std::optional<double> value;  // absent (null) when the reading is unavailable
+    uint8_t unit = 0;             // VtUnit
+    std::string text;             // formatted, e.g. "53%"
+    uint8_t state = 0;            // VtState
+    uint8_t reason = 0;           // reason code of the contract when unavailable (1 to 8); 0 when none
+};
+
+// A key and its formatted text: subtitle and numbers of a panel, e.g. {"user", "16%"}. An entry may carry a
+// code instead of text (e.g. {"charging", "on_battery"}); the shell maps the code to its words, so text is
+// empty for such an entry. A subtitle entry may also carry a boolean flag instead, e.g. {"connected", true}.
+struct PanelText {
+    std::string key;
+    std::string text;
+    std::string code;
+    std::optional<bool> flag;  // absent when the entry has no boolean value
+};
+
+// One monitored disk of the "disks" list of a disk panel. The system disk has the empty id.
+struct PanelDisk {
+    std::string id;
+    std::string volumeId;           // series id of the volume when the core sends it (volume_id); may be empty
+    std::string label;
+    std::optional<double> usedPct;  // occupied percentage; absent (null) when the disk is unavailable
+    uint8_t state = 0;              // VtState
+    std::string reason;             // reason code when the disk is unavailable; empty otherwise
+    std::string freeText;           // formatted free space; empty when absent
+    std::string readText;           // formatted read rate; empty when absent
+    std::string writeText;          // formatted write rate; empty when absent
+};
+
+// One row of the process list of a panel, e.g. {"Navegador", 17.7, "17,7%"}.
+struct PanelProcess {
+    std::string name;
+    double value = 0.0;
+    std::string text;
+    std::optional<uint8_t> gpuSlot;  // GPU panel only: the GPU the process uses, 0 to 3
+};
+
+// One GPU of the GPU panel (the "gpus" list of vt_panel_details). A text is empty when the core left the field
+// out, because the driver does not report it; the shell shows an em dash for it.
+struct PanelGpu {
+    uint8_t slot = 0;               // 0 to 3
+    std::string name;               // device name from the driver
+    std::string kind;               // "integrated" or "discrete"
+    std::optional<double> usage;    // percent; absent when not reported
+    std::string usageText;
+    std::string vramUsedText;
+    std::string vramTotalText;
+    std::string temperatureText;
+    std::string clockText;
+    std::string powerText;
+    std::string fanText;
+};
+
+// vt_panel_details: the envelope of the open panel (contracts.md, "vt_panel_details").
+struct PanelData {
+    std::string module;  // module code of the panel, e.g. "cpu"
+    PanelHero hero;
+    std::vector<PanelText> subtitle;
+    std::vector<PanelText> numbers;
+    std::vector<PanelProcess> processes;
+    std::vector<PanelGpu> gpus;           // GPU panel only, in the core's order
+    std::optional<uint8_t> busiestSlot;   // GPU panel only: the GPU with the highest usage; absent when none
+    std::vector<PanelDisk> disks;         // disk panel only: every monitored disk, in the settings' order
+};
+
+// Parses {"module", "hero", "subtitle", "numbers", "processes", "gpus", "busiest_slot"}. module and hero
+// (with text) are required; the lists are empty when absent. An entry needs a key and one of text, code or a boolean
+// value; an entry without them gives nullopt. Each disk of "disks" needs id, label and state (0 to 4); used_pct is
+// optional and may be null, and the texts and volume_id are optional strings. Each GPU needs slot (0 to 3), name and kind; its usage is optional, and its texts are
+// empty when absent.
+std::optional<PanelData> ParsePanelDetails(std::string_view json);
+
+// The typed error of a rejected settings patch, e.g.
+// {"field": "indicators[2].warn", "code": "out_of_range", "min": 0, "max": 100}.
+struct ValidationError {
+    std::string field;
+    std::string code;
+    std::optional<double> min;
+    std::optional<double> max;
+};
+
+// Parses the error object. Requires field and code; min and max are optional numbers.
+std::optional<ValidationError> ParseValidationError(std::string_view json);
+
+// The outcome of the release check, as vt_update_evaluate returns it (contracts.md, "GitHub releases").
+struct UpdateOutcome {
+    std::string status;      // "update_available", "up_to_date", "not_configured", "rate_limited", "not_found" or "error"
+    std::string latest;      // latest version without the v prefix; empty when absent
+    std::string releaseUrl;  // release page; empty when absent
+};
+
+// Parses {"status", "latest", "release_url", "cache"}. status is required and must be a string; latest and
+// release_url are optional strings; cache and any other member are ignored.
+std::optional<UpdateOutcome> ParseUpdateOutcome(std::string_view json);
+
+}  // namespace vitalis

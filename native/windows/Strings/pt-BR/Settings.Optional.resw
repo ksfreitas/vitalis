@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Strings of the Optional page of the settings window. Add settings.optional.* keys here only. -->
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <data name="settings.optional.title" xml:space="preserve">
+    <value>Opcionais</value>
+  </data>
+  <data name="settings.optional.cost_note" xml:space="preserve">
+    <value>Custa um pouco mais de CPU e, para latência, usa a rede.</value>
+  </data>
+  <data name="settings.optional.error.not_saved" xml:space="preserve">
+    <value>Não foi possível salvar a configuração.</value>
+  </data>
+  <data name="settings.optional.error.core" xml:space="preserve">
+    <value>O núcleo de configurações não está disponível.</value>
+  </data>
+  <data name="settings.optional.fps.heading" xml:space="preserve">
+    <value>Taxa de quadros (GPU)</value>
+  </data>
+  <data name="settings.optional.fps.toggle" xml:space="preserve">
+    <value>Medir a taxa de quadros</value>
+  </data>
+  <data name="settings.optional.fps.reason_needs_perf_log_users" xml:space="preserve">
+    <value>Para ler a taxa de quadros, sua conta precisa estar no grupo Usuários de log de desempenho.</value>
+  </data>
+  <data name="settings.optional.fps.reason_unsupported_os" xml:space="preserve">
+    <value>A taxa de quadros só está disponível no Windows.</value>
+  </data>
+  <data name="settings.optional.fps.reason_unknown" xml:space="preserve">
+    <value>A taxa de quadros não está disponível neste PC.</value>
+  </data>
+  <data name="settings.optional.fps.instructions" xml:space="preserve">
+    <value>Uma vez só: abra o Prompt de Comando como administrador, execute o comando abaixo e depois saia do Windows e entre de novo.</value>
+  </data>
+  <data name="settings.optional.fps.command" xml:space="preserve">
+    <value>net localgroup "Usuários de log de desempenho" %USERNAME% /add</value>
+  </data>
+  <data name="settings.optional.fps.copy" xml:space="preserve">
+    <value>Copiar comando</value>
+  </data>
+  <data name="settings.optional.fps.copied" xml:space="preserve">
+    <value>Comando copiado.</value>
+  </data>
+  <data name="settings.optional.latency.heading" xml:space="preserve">
+    <value>Latência</value>
+  </data>
+  <data name="settings.optional.latency.toggle" xml:space="preserve">
+    <value>Medir a latência</value>
+  </data>
+  <data name="settings.optional.latency.interval" xml:space="preserve">
+    <value>Uma medição a cada 10 segundos.</value>
+  </data>
+  <data name="settings.optional.latency.target" xml:space="preserve">
+    <value>Destino</value>
+  </data>
+  <data name="settings.optional.latency.gateway" xml:space="preserve">
+    <value>Gateway padrão</value>
+  </data>
+  <data name="settings.optional.latency.host" xml:space="preserve">
+    <value>Host</value>
+  </data>
+  <data name="settings.optional.latency.host_box" xml:space="preserve">
+    <value>Nome do host ou endereço IP</value>
+  </data>
+  <data name="settings.optional.latency.host_placeholder" xml:space="preserve">
+    <value>Ex.: 8.8.8.8 ou exemplo.com</value>
+  </data>
+  <data name="settings.optional.latency.host_invalid" xml:space="preserve">
+    <value>Digite um nome de host ou um endereço IPv4 ou IPv6 válido, com até 253 caracteres.</value>
+  </data>
+  <data name="settings.optional.latency.host_reserved" xml:space="preserve">
+    <value>Esse nome é reservado. Use a opção Gateway padrão.</value>
+  </data>
+</root>

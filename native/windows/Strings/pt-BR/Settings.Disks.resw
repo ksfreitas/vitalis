@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Strings of the Disks page of the settings window. Add settings.disks.* keys here only. -->
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <data name="settings.disks.title" xml:space="preserve">
+    <value>Discos</value>
+  </data>
+  <data name="settings.disks.note" xml:space="preserve">
+    <value>Cada indicador de disco (disk:0 a disk:7) mostra, na bandeja, o disco do mesmo slot. O rótulo tem de 1 a 4 caracteres. O slot 0 é o volume do sistema: ele pode apontar para outro volume, mas não pode ser removido.</value>
+  </data>
+  <data name="settings.disks.column_indicator" xml:space="preserve">
+    <value>Indicador</value>
+  </data>
+  <data name="settings.disks.column_label" xml:space="preserve">
+    <value>Rótulo</value>
+  </data>
+  <data name="settings.disks.column_volume" xml:space="preserve">
+    <value>Volume</value>
+  </data>
+  <data name="settings.disks.indicator_id" xml:space="preserve">
+    <value>disk:{0}</value>
+  </data>
+  <data name="settings.disks.label_name" xml:space="preserve">
+    <value>Rótulo do disco {0}</value>
+  </data>
+  <data name="settings.disks.volume_name" xml:space="preserve">
+    <value>Volume do disco {0}</value>
+  </data>
+  <data name="settings.disks.remove" xml:space="preserve">
+    <value>Remover</value>
+  </data>
+  <data name="settings.disks.remove_name" xml:space="preserve">
+    <value>Remover o disco {0}</value>
+  </data>
+  <data name="settings.disks.add" xml:space="preserve">
+    <value>Adicionar disco</value>
+  </data>
+  <data name="settings.disks.volume_item" xml:space="preserve">
+    <value>{0} - {1} - {2}</value>
+  </data>
+  <data name="settings.disks.volume_item_unnamed" xml:space="preserve">
+    <value>{0} - {1}</value>
+  </data>
+  <data name="settings.disks.volume_system" xml:space="preserve">
+    <value>{0} (sistema)</value>
+  </data>
+  <data name="settings.disks.volume_unknown" xml:space="preserve">
+    <value>Volume do sistema</value>
+  </data>
+  <data name="settings.disks.size_tb" xml:space="preserve">
+    <value>{0} TB</value>
+  </data>
+  <data name="settings.disks.size_gb" xml:space="preserve">
+    <value>{0} GB</value>
+  </data>
+  <data name="settings.disks.label_system" xml:space="preserve">
+    <value>SSD</value>
+  </data>
+  <data name="settings.disks.status_limit" xml:space="preserve">
+    <value>É possível monitorar até 8 discos.</value>
+  </data>
+  <data name="settings.disks.status_no_volume" xml:space="preserve">
+    <value>Todos os volumes já são monitorados.</value>
+  </data>
+  <data name="settings.disks.error_read" xml:space="preserve">
+    <value>Não foi possível ler as configurações.</value>
+  </data>
+  <data name="settings.disks.error_volumes" xml:space="preserve">
+    <value>Não foi possível ler os volumes.</value>
+  </data>
+  <data name="settings.disks.error_label" xml:space="preserve">
+    <value>O rótulo precisa ter de 1 a 4 caracteres. O rótulo anterior foi restaurado.</value>
+  </data>
+  <data name="settings.disks.error_duplicate" xml:space="preserve">
+    <value>Esse volume já é monitorado por outro disco. O volume anterior foi restaurado.</value>
+  </data>
+  <data name="settings.disks.error_save" xml:space="preserve">
+    <value>A alteração não foi salva. As configurações anteriores foram restauradas.</value>
+  </data>
+</root>

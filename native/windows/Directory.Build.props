@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Shared MSBuild settings for the C++ projects under native/windows. -->
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <PlatformToolset>v143</PlatformToolset>
+    <!-- Build root for all output. Defaults to native/windows/build; pass /p:VitalisBuildRoot=<dir with trailing backslash> to build in a separate tree. -->
+    <VitalisBuildRoot Condition="'$(VitalisBuildRoot)'==''">$(MSBuildThisFileDirectory)build\</VitalisBuildRoot>
+    <!-- Build output is grouped by configuration and platform under the build root, outside the project folders. EnsureTrailingSlash guards against a root given without the backslash. -->
+    <OutDir>$([MSBuild]::EnsureTrailingSlash('$(VitalisBuildRoot)'))$(Configuration)\$(Platform)\</OutDir>
+    <IntDir>$([MSBuild]::EnsureTrailingSlash('$(VitalisBuildRoot)'))$(Configuration)\$(Platform)\obj\$(MSBuildProjectName)\</IntDir>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+      <WarningLevel>Level4</WarningLevel>
+      <!-- Keeps windows.h small and stops min/max macros from clashing with std. -->
+      <PreprocessorDefinitions>WIN32_LEAN_AND_MEAN;NOMINMAX;UNICODE;_UNICODE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <!-- The C headers are the ABI contract shared with the Rust core. -->
+      <AdditionalIncludeDirectories>$(MSBuildThisFileDirectory)..\..\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <!-- Static CRT and STL with dynamic UCRT, so the executables carry no VCRUNTIME or MSVCP redistributable. -->
+  <Import Project="$(MSBuildThisFileDirectory)HybridCRT.props" />
+</Project>

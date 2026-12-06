@@ -1,0 +1,65 @@
+#pragma once
+// History range selector of a module panel (design ModuleDetails): five app-drawn segmented buttons, 1 h, 6 h,
+// 12 h (default), 24 h and 7 days. Pointer and keys drive the RangeSelection state (Platform/RangeSelection.h).
+// The selected range is remembered per module for the process lifetime.
+
+#include "PanelCommon.h"
+#include "Platform/RangeSelection.h"
+
+#include <d2d1.h>
+#include <dwrite.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+
+namespace vitalis::panel {
+
+class RangeSelector {
+public:
+    static constexpr float kHeight = 24.0f;  // segment height
+    static constexpr float kGap = 4.0f;      // space between segments
+
+    // Loads the range remembered for module (default 12 h).
+    explicit RangeSelector(std::string module);
+
+    std::size_t Index() const { return selection_.Selected(); }
+    std::uint32_t Seconds() const { return selection_.Seconds(); }
+    RangeSelection& Selection() { return selection_; }  // focus stops and keyboard state; the owner drives Tab
+
+    // String id of a button label (strings::IDS_PANEL_RANGE_H1, _H6, _H12, _H24, _D7) and of the axis text
+    // "since" (strings::IDS_PANEL_AXIS_SINCE_H1 .. _D7). Index outside 0..4 gives the 12 h id.
+    static unsigned LabelId(std::size_t index);
+    static unsigned SinceLabelId(std::size_t index);
+
+    // Five equal segments across width, kGap apart, kHeight high, left at x and top at y.
+    void Layout(float x, float y, float width);
+    // Paints the segments. keyboardFocus draws the 2 DIP focus ring on the focused segment.
+    void Draw(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const TextStyles& styles, const tokens::ThemeColors& theme,
+              bool keyboardFocus);
+
+    // Pointer. The pointer methods return true when the visual state changed (repaint).
+    bool OnMouseMove(float x, float y);
+    void OnMouseLeave();
+    bool OnMouseDown(float x, float y);
+    void OnMouseUp();
+    // Selects the segment under (x, y). Returns true when the selection changed; the new range is remembered.
+    bool OnClick(float x, float y);
+    // Keys through RangeSelection::OnKey. Returns true when the key was used; a change is remembered.
+    bool OnKey(unsigned int virtualKey);
+
+private:
+    static constexpr std::size_t kNone = static_cast<std::size_t>(-1);
+    std::size_t HitIndex(float x, float y) const;  // kNone outside the segments
+    D2D1_RECT_F SegmentRect(std::size_t index) const;
+
+    std::string module_;
+    RangeSelection selection_;
+    float x_ = 0.0f;
+    float y_ = 0.0f;
+    float width_ = 0.0f;
+    std::size_t hover_ = kNone;
+    std::size_t pressed_ = kNone;
+};
+
+}  // namespace vitalis::panel
