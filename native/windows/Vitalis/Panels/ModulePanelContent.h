@@ -46,6 +46,9 @@ public:
     void SetModule(const std::string& module) override;
     std::optional<PanelHistoryRequest> HistoryDue(std::uint64_t monoMs) override;
     void SetHistory(const HistoryResult& result) override;
+    PanelA11yBuilder AccessibleModel(float widthDip, float heightDip) const override;
+    bool AccessibleSelectRange(std::size_t index) override;
+    void AccessibleFocusRange(std::size_t index) override;
 
 protected:
     // A layout card with rows of its own, placed between the numbers card and the process card (the disk list, the
@@ -57,6 +60,14 @@ protected:
     {
     }
     virtual bool OnExtraClick(const D2D1_RECT_F&, float, float) { return false; }
+    // UI Automation (T094): adds the items of the cards a subclass draws, after the numbers and before the processes, in
+    // reading order. extraCard is the layout card of ExtraCardHeight (empty when there is none). cardsBottom is the bottom
+    // of the last card above the process card; the process card starts one gap below it.
+    virtual void AppendAccessibleCards(PanelA11yBuilder&, const A11yRect&, float) const {}
+    // UI Automation (T094): the current text of chart series index, for the chart summary: the hero when the series is the
+    // hero's, else the numbers entry named by its liveKey. The same text the header and the numbers show. A subclass with
+    // series of its own (the GPU usage) overrides it. Empty when the data has none.
+    virtual std::wstring SeriesLiveText(std::size_t index, const PanelData& data) const;
 
     // Replaces the series of the chart (the disk chart follows the selected disk). The history is asked again only
     // when the series keys change; the old history is dropped at the change.

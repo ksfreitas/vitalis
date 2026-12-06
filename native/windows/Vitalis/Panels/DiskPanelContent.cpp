@@ -34,6 +34,8 @@ constexpr float kBytesPerMiB = 1048576.0f;
 
 // The two series of the disk chart, in the order of DiskChartSeries: read above the axis, write below it.
 constexpr unsigned kChartNameIds[] = {strings::IDS_PANEL_DISK_NUMBER_READ, strings::IDS_PANEL_DISK_NUMBER_WRITE};
+// The numbers of the selected disk that hold the current rates of the two series (SelectedDiskView).
+constexpr const char* kChartLiveKeys[] = {"read", "write"};
 
 // The reason word of an unavailable disk, by its reason code. Zero for a code the panel does not word.
 unsigned ReasonWordId(const std::string& code)
@@ -97,7 +99,7 @@ std::vector<panel::ChartSeriesSpec> ChartSeriesOf(const std::string& volumeId)
     std::vector<panel::ChartSeriesSpec> out;
     const std::vector<MirroredSeries> series = DiskChartSeries(volumeId);
     for (std::size_t i = 0; i < series.size() && i < std::size(kChartNameIds); ++i) {
-        out.push_back(panel::ChartSeriesSpec{series[i].key, kChartNameIds[i], series[i].colorSlot});
+        out.push_back(panel::ChartSeriesSpec{series[i].key, kChartNameIds[i], series[i].colorSlot, kChartLiveKeys[i]});
     }
     return out;
 }
@@ -227,6 +229,27 @@ void DiskPanelContent::DrawExtraCard(ID2D1RenderTarget* rt, IDWriteFactory* dwri
     for (std::size_t i = 0; i < raw_.disks.size(); ++i) {
         DrawDiskRow(rt, dwrite, styles, theme, raw_.disks[i], rowsTop + static_cast<float>(i) * kRowPitch,
                     i == selected);
+    }
+}
+
+void DiskPanelContent::AppendAccessibleCards(PanelA11yBuilder& builder, const A11yRect& extraCard, float) const
+{
+    // One row per monitored disk: its name, its used percentage, and its state word with its note (free space or the
+    // reason it is unavailable). The rows keep the order of the disk list.
+    if (raw_.disks.empty()) {
+        return;
+    }
+    const float rowsTop = extraCard.top + panel::kPad + panel::kTitleHeight + panel::kGap;
+    for (std::size_t i = 0; i < raw_.disks.size(); ++i) {
+        const PanelDisk& disk = raw_.disks[i];
+        std::wstring state = panel::StateWord(disk.state);
+        const std::wstring note = DiskNote(disk);
+        if (!note.empty()) {
+            state += L", " + note;
+        }
+        const float top = rowsTop + static_cast<float>(i) * kRowPitch;
+        builder.AddText(DiskName(disk), panel::Utf16(DiskUsedText(disk, panel::DecimalSeparator())), state,
+                        A11yRect{kTextLeft, top, kTextRight, top + kRowPitch - kHighlightInset});
     }
 }
 

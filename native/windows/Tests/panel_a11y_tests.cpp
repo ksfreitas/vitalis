@@ -1,0 +1,399 @@
+// Accessible model of the hover panels (T094, FR-036): the items, their names, their roles, their order and their
+// rectangles. The UI Automation provider (Vitalis/Panels/PanelAccessibility) exposes only what this model builds.
+// Non-ASCII text is written with \u escapes, because the projects do not compile sources as UTF-8.
+#include "TestHarness.h"
+
+#include "Platform/PanelA11yModel.h"
+#include "Platform/PanelSizing.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace {
+
+using vitalis::A11yEventKind;
+using vitalis::A11yFingerprint;
+using vitalis::A11yItem;
+using vitalis::A11yRect;
+using vitalis::A11yRole;
+using vitalis::ChartSummaryParts;
+using vitalis::LatestValue;
+using vitalis::PanelA11yBuilder;
+using vitalis::PanelRect;
+
+constexpr float kWidth = 340.0f;
+constexpr float kHeight = 320.0f;
+
+A11yRect Box(float left, float top, float right, float bottom)
+{
+    return A11yRect{left, top, right, bottom};
+}
+
+std::vector<std::wstring> RangeLabels()
+{
+    return {L"1 h", L"6 h", L"12 h", L"24 h", L"7 d"};
+}
+
+std::vector<A11yRect> RangeRects()
+{
+    std::vector<A11yRect> rects;
+    for (int i = 0; i < 5; ++i) {
+        const float left = 24.0f + static_cast<float>(i) * 60.0f;
+        rects.push_back(Box(left, 104.0f, left + 56.0f, 128.0f));
+    }
+    return rects;
+}
+
+// A panel with a header, the five range buttons, a chart, two numbers and four process rows (two of them filled).
+void BuildSamplePanel(PanelA11yBuilder& b)
+{
+    b.AddHeader(L"CPU", L"53%", L"Normal", Box(12, 12, 328, 46));
+    b.AddRange(RangeLabels(), 2, RangeRects());
+    b.AddChart(L"History", L"Time window: 12 h. Latest value: User 16%. Peak in period: 69%.", Box(24, 154, 316, 250));
+    b.AddText(L"User", L"16%", L"", Box(24, 308, 316, 324));
+    b.AddText(L"System", L"37%", L"", Box(24, 326, 316, 340));
+    b.AddText(L"Browser", L"17.7%", L"", Box(24, 380, 316, 396));
+    b.AddText(L"Shell", L"4.1%", L"", Box(24, 402, 316, 418));
+    b.AddText(L"", L"", L"", Box(24, 424, 316, 440));
+    b.AddText(L"", L"", L"", Box(24, 446, 316, 462));
+}
+
+}  // namespace
+
+TEST(a11y_root_name_is_title_and_state_word)
+{
+    PanelA11yBuilder b(kWidth, kHeight);
+    b.AddHeader(L"CPU", L"53%", L"Normal", Box(12, 12, 328, 46));
+    CHECK(b.RootName() == L"CPU, Normal");
+}
+
+TEST(a11y_header_name_has_title_value_and_state_word)
+{
+    PanelA11yBuilder b(kWidth, kHeight);
+    b.AddHeader(L"CPU", L"53%", L"Normal", Box(12, 12, 328, 46));
+    CHECK(b.Items().size() == 1);
+    CHECK(b.Items()[0].role == A11yRole::Text);
+    CHECK(b.Items()[0].name == L"CPU, 53%, Normal");
+}
+
+TEST(a11y_state_word_is_present_for_every_state)
+{
+    // The state is a word, never only a color (FR-036): each state word reaches the accessible name.
+    const std::wstring words[] = {L"Normal", L"Aten\u00E7\u00E3o", L"Cr\u00EDtico", L"Indispon\u00EDvel"};
+    for (const std::wstring& word : words) {
+        PanelA11yBuilder b(kWidth, kHeight);
+        b.AddHeader(L"GPU", L"71%", word, Box(12, 12, 328, 46));
+        CHECK(b.RootName().find(word) != std::wstring::npos);
+        CHECK(b.Items()[0].name.find(word) != std::wstring::npos);
+    }
+}
+
+TEST(a11y_header_without_data_is_title_only)
+{
+    PanelA11yBuilder b(kWidth, kHeight);
+    b.AddHeader(L"CPU", L"", L"", Box(12, 12, 328, 46));
+    CHECK(b.RootName() == L"CPU");
+    CHECK(b.Items()[0].name == L"CPU");
+}
+
+TEST(a11y_range_buttons_mark_only_the_selected_range)
+{
+    PanelA11yBuilder b(kWidth, kHeight);
+    b.AddRange(RangeLabels(), 2, RangeRects());
+    CHECK(b.Items().size() == 5);
+    std::size_t selectedCount = 0;
+    for (std::size_t i = 0; i < b.Items().size(); ++i) {
+        const A11yItem& item = b.Items()[i];
+        CHECK(item.role == A11yRole::RadioButton);
+        CHECK(item.name == RangeLabels()[i]);
+        CHECK(item.rangeIndex == i);
+        CHECK(item.selected == (i == 2));
+        if (item.selected) {
+            ++selectedCount;
+        }
+    }
+    CHECK(selectedCount == 1);
+}
+
+TEST(a11y_range_buttons_are_the_only_keyboard_focus_stops)
+{
+    PanelA11yBuilder b(kWidth, kHeight);
+    BuildSamplePanel(b);
+    for (const A11yItem& item : b.Items()) {
+        CHECK(item.focusable == (item.role == A11yRole::RadioButton));
+    }
+}
+
+TEST(a11y_chart_summary_has_window_length_and_peak)
+{
+    ChartSummaryParts parts;
+    parts.windowLabel = L"Time window";
+    parts.windowText = L"12 h";
+    parts.latestLabel = L"Latest value";
+    parts.latestText = L"User 16%";
+    parts.peakLabel = L"Peak in period";
+    parts.peakText = L"69%";
+    const std::wstring summary = vitalis::ComposeChartSummary(parts);
+    CHECK(summary == L"Time window: 12 h. Latest value: User 16%. Peak in period: 69%.");
+    CHECK(summary.find(L"12 h") != std::wstring::npos);
+    CHECK(summary.find(L"69%") != std::wstring::npos);
+}
+
+TEST(a11y_chart_summary_uses_the_live_value)
+{
+    // The sentence states the live value the header shows (4%). The history gives only the peak; its last bucket is not an
+    // input, so a stale value cannot reach the sentence.
+    ChartSummaryParts parts;
+    parts.windowLabel = L"Time window";
+    parts.windowText = L"12 h";
+    parts.latestLabel = L"Latest value";
+    parts.latestText = vitalis::ComposeLatestValues({LatestValue{L"User", L"4%"}});
+    parts.peakLabel = L"Peak in period";
+    parts.peakText = L"9%";
+    CHECK(vitalis::ComposeChartSummary(parts) == L"Time window: 12 h. Latest value: User 4%. Peak in period: 9%.");
+}
+
+TEST(a11y_chart_summary_omits_latest_value_without_live_value)
+{
+    // No live value: the sentence has no latest-value part, so no number is read out for it.
+    ChartSummaryParts parts;
+    parts.windowLabel = L"Time window";
+    parts.windowText = L"1 h";
+    parts.latestLabel = L"Latest value";
+    parts.peakLabel = L"Peak in period";
+    parts.peakText = L"\u2014";
+    const std::wstring summary = vitalis::ComposeChartSummary(parts);
+    CHECK(summary == L"Time window: 1 h. Peak in period: \u2014.");
+    CHECK(summary.find(L"Latest value") == std::wstring::npos);
+}
+
+TEST(a11y_latest_values_name_each_series_with_its_live_text)
+{
+    CHECK(vitalis::ComposeLatestValues({LatestValue{L"User", L"16%"}, LatestValue{L"System", L"37%"}}) ==
+          L"User 16%, System 37%");
+    CHECK(vitalis::ComposeLatestValues({LatestValue{L"Charge", L"84%"}}) == L"Charge 84%");
+}
+
+TEST(a11y_latest_values_leave_out_series_without_live_text)
+{
+    CHECK(vitalis::ComposeLatestValues({LatestValue{L"User", L""}, LatestValue{L"System", L"37%"}}) == L"System 37%");
+    CHECK(vitalis::ComposeLatestValues({LatestValue{L"User", L""}}).empty());
+    CHECK(vitalis::ComposeLatestValues({}).empty());
+}
+
+TEST(a11y_chart_item_name_is_title_and_summary)
+{
+    PanelA11yBuilder b(kWidth, kHeight);
+    b.AddChart(L"History", L"Time window: 12 h.", Box(24, 154, 316, 250));
+    CHECK(b.Items().size() == 1);
+    CHECK(b.Items()[0].role == A11yRole::Image);
+    CHECK(b.Items()[0].name == L"History. Time window: 12 h.");
+}
+
+TEST(a11y_text_name_has_label_and_value)
+{
+    PanelA11yBuilder b(kWidth, kHeight);
+    b.AddText(L"User", L"16%", L"", Box(24, 308, 316, 324));
+    CHECK(b.Items().size() == 1);
+    CHECK(b.Items()[0].role == A11yRole::Text);
+    CHECK(b.Items()[0].name == L"User: 16%");
+}
+
+TEST(a11y_text_name_adds_state_word_when_given)
+{
+    PanelA11yBuilder b(kWidth, kHeight);
+    b.AddText(L"Disk", L"40%", L"Normal", Box(24, 308, 316, 324));
+    CHECK(b.Items()[0].name == L"Disk: 40%, Normal");
+}
+
+TEST(a11y_empty_rows_are_not_exposed)
+{
+    PanelA11yBuilder b(kWidth, kHeight);
+    b.AddText(L"", L"", L"", Box(24, 308, 316, 324));
+    CHECK(b.Items().empty());
+    b.AddText(L"Edge", L"", L"", Box(24, 308, 316, 324));
+    CHECK(b.Items().size() == 1);
+    CHECK(b.Items()[0].name == L"Edge");
+}
+
+TEST(a11y_process_card_exposes_only_filled_rows_of_four)
+{
+    // The process card reserves four rows; the rows without a process are added empty and are not exposed.
+    PanelA11yBuilder b(kWidth, kHeight);
+    const std::wstring names[4] = {L"explorer.exe", L"chrome.exe", L"", L""};
+    const std::wstring values[4] = {L"17.7%", L"4.1%", L"", L""};
+    for (std::size_t i = 0; i < 4; ++i) {
+        const float top = 424.0f + static_cast<float>(i) * 22.0f;
+        b.AddText(names[i], values[i], L"", Box(24, top, 316, top + 16.0f));
+    }
+    CHECK(b.Items().size() == 2);
+    CHECK(b.Items()[0].name == L"explorer.exe: 17.7%");
+    CHECK(b.Items()[1].name == L"chrome.exe: 4.1%");
+}
+
+TEST(a11y_items_follow_reading_order)
+{
+    PanelA11yBuilder b(kWidth, kHeight);
+    BuildSamplePanel(b);
+    const std::vector<A11yItem>& items = b.Items();
+    // Header, five range buttons, chart, two numbers and the two filled process rows.
+    CHECK(items.size() == 1 + 5 + 1 + 2 + 2);
+    CHECK(items[0].role == A11yRole::Text);
+    for (std::size_t i = 1; i <= 5; ++i) {
+        CHECK(items[i].role == A11yRole::RadioButton);
+    }
+    CHECK(items[6].role == A11yRole::Image);
+    CHECK(items[7].name == L"User: 16%");
+    CHECK(items[8].name == L"System: 37%");
+    CHECK(items[9].name == L"Browser: 17.7%");
+    CHECK(items[10].name == L"Shell: 4.1%");
+}
+
+TEST(a11y_rects_are_clamped_inside_the_panel)
+{
+    PanelA11yBuilder b(kWidth, kHeight);
+    b.AddHeader(L"CPU", L"53%", L"Normal", Box(-5, -5, 400, 46));
+    b.AddText(L"CPU", L"1", L"", Box(24, 300, 400, 400));
+    b.AddChart(L"History", L"x", Box(-20, 154, 316, 250));
+    for (const A11yItem& item : b.Items()) {
+        CHECK(item.rect.left >= 0.0f);
+        CHECK(item.rect.top >= 0.0f);
+        CHECK(item.rect.right <= kWidth);
+        CHECK(item.rect.bottom <= kHeight);
+        CHECK(item.rect.left <= item.rect.right);
+        CHECK(item.rect.top <= item.rect.bottom);
+    }
+    CHECK(b.Items()[1].rect.right == kWidth);
+    CHECK(b.Items()[1].rect.bottom == kHeight);
+}
+
+TEST(a11y_equal_data_gives_equal_items)
+{
+    PanelA11yBuilder first(kWidth, kHeight);
+    PanelA11yBuilder second(kWidth, kHeight);
+    BuildSamplePanel(first);
+    BuildSamplePanel(second);
+    CHECK(first.Items().size() == second.Items().size());
+    CHECK(first.RootName() == second.RootName());
+    for (std::size_t i = 0; i < first.Items().size() && i < second.Items().size(); ++i) {
+        CHECK(first.Items()[i].name == second.Items()[i].name);
+        CHECK(first.Items()[i].role == second.Items()[i].role);
+    }
+}
+
+TEST(a11y_dip_rect_scales_with_dpi_from_window_origin)
+{
+    // 144 dpi is 1.5 pixels per DIP, and the window origin is added.
+    const PanelRect pixels = vitalis::A11yRectToPixels(Box(0, 0, 340, 48), 144, PanelRect{100, 200, 0, 0});
+    CHECK(pixels.left == 100);
+    CHECK(pixels.top == 200);
+    CHECK(pixels.right == 610);
+    CHECK(pixels.bottom == 272);
+}
+
+TEST(a11y_dip_rect_at_96_dpi_is_unchanged)
+{
+    const PanelRect pixels = vitalis::A11yRectToPixels(Box(12, 68, 328, 300), 96, PanelRect{0, 0, 0, 0});
+    CHECK(pixels.left == 12);
+    CHECK(pixels.top == 68);
+    CHECK(pixels.right == 328);
+    CHECK(pixels.bottom == 300);
+}
+
+namespace {
+
+std::vector<A11yItem> SampleItems()
+{
+    PanelA11yBuilder b(kWidth, kHeight);
+    BuildSamplePanel(b);
+    return b.Items();
+}
+
+A11yFingerprint Fingerprint(std::uint64_t structure, std::uint64_t text)
+{
+    return A11yFingerprint{structure, text};
+}
+
+}  // namespace
+
+TEST(a11y_fingerprint_is_the_same_for_the_same_items)
+{
+    PanelA11yBuilder first(kWidth, kHeight);
+    PanelA11yBuilder second(kWidth, kHeight);
+    BuildSamplePanel(first);
+    BuildSamplePanel(second);
+    CHECK(vitalis::FingerprintOf(first.RootName(), first.Items()) ==
+          vitalis::FingerprintOf(second.RootName(), second.Items()));
+}
+
+TEST(a11y_fingerprint_text_change_keeps_the_structure)
+{
+    const std::wstring root = L"CPU, Normal";
+    std::vector<A11yItem> items = SampleItems();
+    const A11yFingerprint before = vitalis::FingerprintOf(root, items);
+    items[7].name = L"User: 17%";
+    const A11yFingerprint after = vitalis::FingerprintOf(root, items);
+    CHECK(after.structure == before.structure);
+    CHECK(after.text != before.text);
+}
+
+TEST(a11y_fingerprint_count_or_role_change_changes_the_structure)
+{
+    const std::wstring root = L"CPU, Normal";
+    const std::vector<A11yItem> items = SampleItems();
+    const A11yFingerprint before = vitalis::FingerprintOf(root, items);
+    std::vector<A11yItem> fewer = items;
+    fewer.pop_back();
+    CHECK(vitalis::FingerprintOf(root, fewer).structure != before.structure);
+    std::vector<A11yItem> reroled = items;
+    reroled[6].role = A11yRole::Text;  // the chart is an image
+    CHECK(vitalis::FingerprintOf(root, reroled).structure != before.structure);
+}
+
+TEST(a11y_fingerprint_selection_change_is_text)
+{
+    const std::wstring root = L"CPU, Normal";
+    std::vector<A11yItem> items = SampleItems();
+    const A11yFingerprint before = vitalis::FingerprintOf(root, items);
+    items[3].selected = false;  // range 2 was selected
+    items[4].selected = true;   // range 3 is selected now
+    const A11yFingerprint after = vitalis::FingerprintOf(root, items);
+    CHECK(after.structure == before.structure);
+    CHECK(after.text != before.text);
+}
+
+TEST(a11y_event_identical_state_raises_nothing)
+{
+    const A11yFingerprint state = Fingerprint(7, 42);
+    CHECK(vitalis::ShouldRaiseA11yEvent(state, state, vitalis::kA11yNeverRaised, 10000) == A11yEventKind::None);
+    CHECK(vitalis::ShouldRaiseA11yEvent(state, state, 1000, 1100) == A11yEventKind::None);
+    CHECK(vitalis::ShouldRaiseA11yEvent(state, state, 1000, 9000) == A11yEventKind::None);
+}
+
+TEST(a11y_event_structure_change_is_raised_at_once)
+{
+    // The number or the roles of the items changed: raised even within the interval of the text events.
+    CHECK(vitalis::ShouldRaiseA11yEvent(Fingerprint(7, 42), Fingerprint(8, 42), 1000, 1100) ==
+          A11yEventKind::Structure);
+    CHECK(vitalis::ShouldRaiseA11yEvent(Fingerprint(7, 42), Fingerprint(8, 43), 1000, 1100) ==
+          A11yEventKind::Structure);
+}
+
+TEST(a11y_event_text_change_within_five_seconds_raises_nothing)
+{
+    CHECK(vitalis::ShouldRaiseA11yEvent(Fingerprint(7, 42), Fingerprint(7, 43), 1000, 1100) == A11yEventKind::None);
+    CHECK(vitalis::ShouldRaiseA11yEvent(Fingerprint(7, 42), Fingerprint(7, 43), 1000, 5999) == A11yEventKind::None);
+}
+
+TEST(a11y_event_text_change_after_five_seconds_raises_text)
+{
+    CHECK(vitalis::ShouldRaiseA11yEvent(Fingerprint(7, 42), Fingerprint(7, 43), 1000, 6000) == A11yEventKind::Text);
+}
+
+TEST(a11y_event_first_text_change_is_not_held_back)
+{
+    CHECK(vitalis::ShouldRaiseA11yEvent(Fingerprint(7, 42), Fingerprint(7, 43), vitalis::kA11yNeverRaised, 0) ==
+          A11yEventKind::Text);
+}

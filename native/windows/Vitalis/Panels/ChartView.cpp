@@ -2,6 +2,7 @@
 
 #include "ChartRenderer.h"
 #include "Platform/ChartReadout.h"
+#include "Platform/PanelA11yModel.h"
 #include "Platform/RangeSelection.h"
 #include "RangeSelector.h"
 #include "StringIds.h"
@@ -234,33 +235,27 @@ bool ChartView::OnKey(unsigned int virtualKey)
     return true;
 }
 
-std::wstring ChartView::Summary() const
+std::wstring ChartView::Summary(const std::vector<std::wstring>& liveTexts) const
 {
     if (!hasData_) {
         return Text(strings::IDS_PANEL_HISTORY_EMPTY);
     }
 
-    // Latest value of each series: its newest bucket, the last element of the series (a gap is skipped).
-    std::wstring latest;
-    for (std::size_t i = 0; i < spec_.series.size() && i < data_.samples.size(); ++i) {
-        const std::vector<ChartSample>& samples = data_.samples[i];
-        if (samples.empty() || std::isnan(samples.back().avg)) {
-            continue;
-        }
-        if (!latest.empty()) {
-            latest += L", ";
-        }
-        latest += Text(spec_.series[i].nameId) + L" " +
-                  FormatChartValue(samples.back().avg, spec_.decimals, DecimalSeparator(), spec_.unitSuffix);
+    // Latest value of each series: the live text the caller gives (the header or a number), never a history bucket.
+    std::vector<LatestValue> latest;
+    latest.reserve(spec_.series.size());
+    for (std::size_t i = 0; i < spec_.series.size(); ++i) {
+        latest.push_back(LatestValue{Text(spec_.series[i].nameId), i < liveTexts.size() ? liveTexts[i] : std::wstring{}});
     }
-    if (latest.empty()) {
-        latest = Text(strings::IDS_PANEL_HISTORY_EMPTY);
-    }
-
-    return Text(strings::IDS_PANEL_SUMMARY_WINDOW) + L": " +
-           Text(RangeSelector::LabelId(RangeIndex(rangeSeconds_))) + L". " +
-           Text(strings::IDS_PANEL_SUMMARY_LATEST) + L": " + latest + L". " + Text(strings::IDS_PANEL_PEAK) + L": " +
-           PeakText() + L".";
+    // The sentence layout is in Platform/PanelA11yModel.cpp; the words are the string table's.
+    ChartSummaryParts parts;
+    parts.windowLabel = Text(strings::IDS_PANEL_SUMMARY_WINDOW);
+    parts.windowText = Text(RangeSelector::LabelId(RangeIndex(rangeSeconds_)));
+    parts.latestLabel = Text(strings::IDS_PANEL_SUMMARY_LATEST);
+    parts.latestText = ComposeLatestValues(latest);
+    parts.peakLabel = Text(strings::IDS_PANEL_PEAK);
+    parts.peakText = PeakText();
+    return ComposeChartSummary(parts);
 }
 
 void ChartView::Rebuild()

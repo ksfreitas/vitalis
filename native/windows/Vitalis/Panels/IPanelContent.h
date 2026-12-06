@@ -11,6 +11,7 @@
 
 #include "Platform/CoreJson.h"
 #include "Platform/HistoryResult.h"
+#include "Platform/PanelA11yModel.h"
 #include "Platform/Tokens.h"
 
 #include <d2d1.h>
@@ -63,6 +64,18 @@ public:
 
     // The module code the content shows (the module field of the layout slot, e.g. "cpu").
     virtual void SetModule(const std::string& module) = 0;
+
+    // UI Automation (T094, FR-036): the accessible items of the panel, built from the current data and layout. It is
+    // pulled when a client asks, so nothing is kept per tick. The default has no items and no name.
+    virtual PanelA11yBuilder AccessibleModel(float widthDip, float heightDip) const
+    {
+        return PanelA11yBuilder(widthDip, heightDip);
+    }
+    // A range button was invoked or selected through UI Automation: the same change as a click on it. True when the
+    // selected range changed.
+    virtual bool AccessibleSelectRange(std::size_t) { return false; }
+    // The keyboard focus moved to a range button through UI Automation (SetFocus).
+    virtual void AccessibleFocusRange(std::size_t) {}
 };
 
 }  // namespace vitalis

@@ -26,6 +26,7 @@ protected:
     void DrawExtraCard(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const panel::TextStyles& styles,
                        const tokens::ThemeColors& theme, const D2D1_RECT_F& card) override;
     bool OnExtraClick(const D2D1_RECT_F& card, float x, float y) override;
+    void AppendAccessibleCards(PanelA11yBuilder& builder, const A11yRect& extraCard, float cardsBottom) const override;
 
 private:
     // Builds the view of the selected disk and the chart series of its volume, from raw_.

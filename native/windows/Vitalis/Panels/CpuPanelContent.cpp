@@ -13,9 +13,10 @@ ModulePanelSpec MakeCpuSpec()
     spec.titleId = strings::IDS_MODULE_CPU_NAME;
     spec.chart.kind = ChartKind::StackedBars;
     spec.chart.unit = AxisUnit::Percent;
+    // The header shows the total usage, which is not a series: each series takes its own live number.
     spec.chart.series = {
-        {"cpu.user", strings::IDS_PANEL_NUMBER_USER, 0},
-        {"cpu.system", strings::IDS_PANEL_NUMBER_SYSTEM, 1},
+        {"cpu.user", strings::IDS_PANEL_NUMBER_USER, 0, "user"},
+        {"cpu.system", strings::IDS_PANEL_NUMBER_SYSTEM, 1, "system"},
     };
     spec.chart.unitSuffix = L"%";
     spec.chart.decimals = 0;

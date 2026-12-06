@@ -48,6 +48,12 @@ public:
     // Keys through RangeSelection::OnKey. Returns true when the key was used; a change is remembered.
     bool OnKey(unsigned int virtualKey);
 
+    // Selects a button from an accessibility action (UI Automation Invoke or Select), as a click does. Returns true
+    // when the selection changed; the new range is remembered.
+    bool Select(std::size_t index);
+    // The rectangle of a button in DIP, as Layout placed it (for the accessible items of the panel).
+    D2D1_RECT_F Segment(std::size_t index) const { return SegmentRect(index); }
+
 private:
     static constexpr std::size_t kNone = static_cast<std::size_t>(-1);
     std::size_t HitIndex(float x, float y) const;  // kNone outside the segments

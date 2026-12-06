@@ -55,6 +55,12 @@ const PanelText* FindText(const std::vector<PanelText>& entries, const std::stri
     return nullptr;
 }
 
+// A Direct2D rectangle as the DIP rectangle of the accessible model (the same units).
+A11yRect ToA11yRect(const D2D1_RECT_F& rect)
+{
+    return A11yRect{rect.left, rect.top, rect.right, rect.bottom};
+}
+
 // The subtitle line: the non-empty texts of the subtitle entries, joined with a middle dot (U+00B7).
 std::wstring SubtitleText(const PanelData& data)
 {
@@ -72,6 +78,12 @@ std::wstring SubtitleText(const PanelData& data)
         text += part;
     }
     return text;
+}
+
+// A live text that carries a value: not empty, and not the em dash the core and the tables use for a missing value.
+bool HasValueText(const std::wstring& text)
+{
+    return !text.empty() && text != L"\u2014";
 }
 
 // The numbers rows in the spec's order. A key the data does not have is skipped.
@@ -320,6 +332,116 @@ void ModulePanelContent::SetChartSeries(const std::vector<panel::ChartSeriesSpec
     chart_ = panel::ChartView(spec_.chart);
     chart_.Layout(kTextLeft, kChartTop, kTextWidth);
     historyDirty_ = true;
+}
+
+std::wstring ModulePanelContent::SeriesLiveText(std::size_t index, const PanelData& data) const
+{
+    if (index >= spec_.chart.series.size()) {
+        return {};
+    }
+    const panel::ChartSeriesSpec& series = spec_.chart.series[index];
+    if (series.liveIsHero) {
+        // The header has no value while the reading is unavailable: the hero's value is then absent.
+        return data.hero.value ? panel::Utf16(data.hero.text) : std::wstring{};
+    }
+    if (series.liveKey.empty()) {
+        return {};
+    }
+    const PanelText* entry = FindText(data.numbers, series.liveKey);
+    return entry != nullptr ? panel::Utf16(entry->text) : std::wstring{};
+}
+
+PanelA11yBuilder ModulePanelContent::AccessibleModel(float widthDip, float heightDip) const
+{
+    PanelA11yBuilder builder(widthDip, heightDip);
+    const Geometry geometry = ComputeGeometry();
+
+    // Header: the title, then the hero value and the state word. Before the first data only the title.
+    std::wstring hero;
+    std::wstring state;
+    if (data_) {
+        hero = panel::Utf16(data_->hero.text);
+        state = panel::StateWord(data_->hero.state);
+    }
+    builder.AddHeader(panel::Text(spec_.titleId), hero, state,
+                      A11yRect{kCardLeft, kTitleTop, kHeroRight, kSubtitleTop + panel::kCaptionHeight});
+    if (data_) {
+        builder.AddText(SubtitleText(*data_), L"", L"",
+                        A11yRect{kCardLeft, kSubtitleTop, kHeroRight, kSubtitleTop + panel::kCaptionHeight});
+    }
+
+    // History: the range buttons in order, then the chart with its summary (window length and peak).
+    std::vector<std::wstring> labels;
+    std::vector<A11yRect> rects;
+    for (std::size_t i = 0; i < kRangeCount; ++i) {
+        labels.push_back(panel::Text(panel::RangeSelector::LabelId(i)));
+        rects.push_back(ToA11yRect(range_.Segment(i)));
+    }
+    builder.AddRange(labels, range_.Index(), rects);
+    // The latest values of the summary are the live texts of the header and the numbers, not the history's last bucket.
+    std::vector<std::wstring> liveTexts;
+    if (data_) {
+        for (std::size_t i = 0; i < spec_.chart.series.size(); ++i) {
+            const std::wstring text = SeriesLiveText(i, *data_);
+            liveTexts.push_back(HasValueText(text) ? text : std::wstring{});
+        }
+    }
+    builder.AddChart(panel::Text(strings::IDS_PANEL_TITLE_HISTORY), chart_.Summary(liveTexts),
+                     A11yRect{kTextLeft, kChartTop, kTextRight, kChartTop + panel::ChartView::kPlotHeight});
+
+    // Numbers: one text per number the data has, in the spec's order and at the rows of the numbers card.
+    if (data_) {
+        std::size_t row = 0;
+        for (const NumberSpec& number : spec_.numbers) {
+            const PanelText* entry = FindText(data_->numbers, number.key);
+            if (entry == nullptr) {
+                continue;
+            }
+            const float top = geometry.numbersTop + panel::kPad + static_cast<float>(row) * panel::kNumberRowPitch;
+            ++row;
+            builder.AddText(panel::Text(number.labelId), panel::Utf16(entry->text), L"",
+                            A11yRect{kTextLeft, top, kTextRight, top + panel::kReadoutHeight});
+        }
+    }
+
+    // The cards that the subclass draws (the disk list, the day totals, the GPU table and processes).
+    float cardsBottom = geometry.numberRows > 0 ? geometry.numbersTop + geometry.numbersHeight : geometry.chartCardBottom;
+    A11yRect extraCard{};
+    if (geometry.extraHeight > 0.0f) {
+        extraCard = A11yRect{kCardLeft, geometry.extraTop, kCardRight, geometry.extraTop + geometry.extraHeight};
+        cardsBottom = geometry.extraTop + geometry.extraHeight;
+    }
+    AppendAccessibleCards(builder, extraCard, cardsBottom);
+
+    // Processes: the reserved rows of the process card. A row without a process is not exposed (the builder skips it).
+    if (spec_.hasProcesses && data_) {
+        const float rowsTop = geometry.processTop + panel::kPad + panel::kTitleHeight + panel::kGap;
+        std::size_t row = 0;
+        for (const panel::ProcessRowView& view : BuildProcessViews(spec_, *data_)) {
+            const float top = rowsTop + static_cast<float>(row) * panel::kProcessRowPitch;
+            ++row;
+            builder.AddText(view.name, view.value, L"",
+                            A11yRect{kTextLeft, top, kTextRight, top + panel::kProcessRowPitch});
+        }
+    }
+    return builder;
+}
+
+bool ModulePanelContent::AccessibleSelectRange(std::size_t index)
+{
+    const bool changed = range_.Select(index);
+    if (changed) {
+        historyDirty_ = true;
+    }
+    return changed;
+}
+
+void ModulePanelContent::AccessibleFocusRange(std::size_t index)
+{
+    if (index < kRangeCount) {
+        range_.Selection().SetFocus(index);
+        keyboardFocus_ = true;
+    }
 }
 
 ModulePanelContent::Geometry ModulePanelContent::ComputeGeometry() const

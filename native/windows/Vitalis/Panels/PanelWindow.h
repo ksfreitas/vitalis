@@ -53,6 +53,9 @@ public:
     virtual void OnPanelInteraction() = 0;
 };
 
+class PanelAccessibility;
+struct PanelA11yRequest;
+
 class PanelWindow {
 public:
     // Creates the window, sizes it from the content and shows it next to anchorRect (the indicator's icon, in
@@ -104,6 +107,11 @@ private:
     void ApplyWindowAttributes();
     void Paint();
     float PixelsToDips(int pixels) const;
+    // UI Automation (T094). ServeAccessibility runs on the window thread for a request from the provider.
+    // NotifyAccessibility passes the panel to the provider after a change, and only while a client listens. The provider
+    // decides whether an event is raised: a structure change at once, a text change at most every 5 s (PanelAccessibility).
+    void ServeAccessibility(PanelA11yRequest& request);
+    void NotifyAccessibility();
 
     IPanelWindowDelegate& delegate_;
     std::unique_ptr<IPanelContent> content_;
@@ -118,6 +126,8 @@ private:
     bool pointerInside_ = false;
     bool firstPaintDone_ = false;
     HWND hwnd_ = nullptr;
+    // The UI Automation root of this panel. Created by the first client (WM_GETOBJECT); absent while no client asks.
+    std::unique_ptr<PanelAccessibility> a11y_;
 };
 
 }  // namespace vitalis

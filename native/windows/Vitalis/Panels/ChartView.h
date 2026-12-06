@@ -18,9 +18,11 @@
 namespace vitalis::panel {
 
 struct ChartSeriesSpec {
-    std::string key;      // history series key, e.g. "cpu.user"
-    unsigned nameId = 0;  // legend string id, e.g. strings::IDS_PANEL_NUMBER_USER
-    int colorSlot = 0;    // 0..5 = series-a .. series-f
+    std::string key;          // history series key, e.g. "cpu.user"
+    unsigned nameId = 0;      // legend string id, e.g. strings::IDS_PANEL_NUMBER_USER
+    int colorSlot = 0;        // 0..5 = series-a .. series-f
+    std::string liveKey;      // numbers key that holds the series' current value, e.g. "user"; empty when there is none
+    bool liveIsHero = false;  // the hero value of the panel is the series' current value (the series is the module's own)
 };
 
 struct ChartSpec {
@@ -61,8 +63,10 @@ public:
     // newest bucket. True when the key was used.
     bool OnKey(unsigned int virtualKey);
 
-    // Accessibility text, e.g. "Time window: 12 hours. Latest value: User 16%, System 37%. Peak in period: 69%."
-    std::wstring Summary() const;
+    // Accessibility text, e.g. "Time window: 12 hours. Latest value: User 16%, System 37%. Peak in period: 69%.". liveTexts
+    // holds the current text of each series in spec order (empty when a series has none); the latest value is taken from
+    // it and never from the history, so it agrees with the header and the numbers. The peak comes from the history.
+    std::wstring Summary(const std::vector<std::wstring>& liveTexts) const;
 
 private:
     // Rebuilds geometry_ from the spec, the stored history and the plot rectangle.

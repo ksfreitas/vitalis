@@ -1,0 +1,120 @@
+#pragma once
+// Accessible items of a hover panel (T094, FR-036) as plain data: the header, the range buttons, the chart summary, the
+// numbers, the cards and the process rows, in reading order, with their names and their rectangles in DIP. The UI
+// Automation provider in Vitalis/Panels/PanelAccessibility exposes these items, and the panel contents fill the builder
+// from their data. No window and no Direct2D, so tests.exe checks the rules. Names are built from words the shell
+// already has (the state word, the range labels, the chart summary), so no string here is a new user-visible text.
+
+#include "PanelSizing.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace vitalis {
+
+// A rectangle in DIP, relative to the top-left corner of the panel content (right and bottom exclusive).
+struct A11yRect {
+    float left = 0.0f;
+    float top = 0.0f;
+    float right = 0.0f;
+    float bottom = 0.0f;
+};
+
+// The control types the provider reports: a text, a range button of the selector and the chart.
+enum class A11yRole { Text, RadioButton, Image };
+
+struct A11yItem {
+    A11yRole role = A11yRole::Text;
+    std::wstring name;           // accessible name: label and value, with the state word when the row has one
+    A11yRect rect;               // inside the panel
+    bool selected = false;       // RadioButton: this is the selected range
+    bool focusable = false;      // a keyboard focus stop: the range buttons only
+    std::size_t rangeIndex = 0;  // RadioButton: the range it selects (Invoke and Select)
+};
+
+// The parts of the chart summary, e.g. "Time window: 12 h. Latest value: User 16%. Peak in period: 69%.". The words are
+// the string table's; the sentence layout is fixed here.
+struct ChartSummaryParts {
+    std::wstring windowLabel;  // "Time window"
+    std::wstring windowText;   // the length of the window, the range label, e.g. "12 h"
+    std::wstring latestLabel;  // "Latest value"
+    std::wstring latestText;   // the live values from ComposeLatestValues, e.g. "User 16%, System 37%"; empty leaves the
+                               // latest-value part out of the sentence
+    std::wstring peakLabel;    // "Peak in period"
+    std::wstring peakText;     // e.g. "69%", or the em dash when there is none
+};
+
+// The chart summary sentence (ChartView::Summary composes it with this function).
+std::wstring ComposeChartSummary(const ChartSummaryParts& parts);
+
+// One series of the latest-value part: its name and its live text, the text the header or the numbers show now.
+struct LatestValue {
+    std::wstring name;      // e.g. "User"
+    std::wstring liveText;  // e.g. "16%"; empty when the series has no live value
+};
+
+// The latest values of a chart, e.g. "User 16%, System 37%": each series with a live text, in order. A series without one
+// is left out. The history is not an input, so no stale bucket can reach the sentence. Empty when no series has one.
+std::wstring ComposeLatestValues(const std::vector<LatestValue>& values);
+
+// Collects the items of one panel. Items are added in reading order and keep it. Every rectangle is clamped to the
+// panel (0 .. width, 0 .. height), and an item without a name is not added.
+class PanelA11yBuilder {
+public:
+    PanelA11yBuilder(float widthDip, float heightDip);
+
+    // The header: the title, the hero value and the state word in one text item, e.g. "CPU, 53%, Normal". The root name
+    // of the panel is the title and the state word, e.g. "CPU, Normal". Empty parts are left out.
+    void AddHeader(const std::wstring& title, const std::wstring& hero, const std::wstring& state, const A11yRect& rect);
+    // The range buttons in order. selected is the index of the selected range; rects pair with labels by index.
+    void AddRange(const std::vector<std::wstring>& labels, std::size_t selected, const std::vector<A11yRect>& rects);
+    // The history chart: its name is the title and the summary, e.g. "History. Time window: 12 h. ...".
+    void AddChart(const std::wstring& title, const std::wstring& summary, const A11yRect& rect);
+    // One value row, e.g. "User: 16%", with ", " and the state word when one is given. A row with neither a label nor a
+    // value is not exposed (a process row without a process, for example).
+    void AddText(const std::wstring& label, const std::wstring& value, const std::wstring& state, const A11yRect& rect);
+
+    const std::vector<A11yItem>& Items() const { return items_; }
+    const std::wstring& RootName() const { return rootName_; }
+
+private:
+    A11yRect Clamp(const A11yRect& rect) const;
+
+    float width_ = 0.0f;
+    float height_ = 0.0f;
+    std::wstring rootName_;
+    std::vector<A11yItem> items_;
+};
+
+// The change fingerprint of the accessible items (T094). structure covers the number of items and their roles in reading
+// order. text covers the root name and, per item, its name and its selection. Both are 64-bit FNV-1a hashes: the same in
+// every run, and one pass over the names.
+struct A11yFingerprint {
+    std::uint64_t structure = 0;
+    std::uint64_t text = 0;
+    bool operator==(const A11yFingerprint& other) const = default;
+};
+A11yFingerprint FingerprintOf(const std::wstring& rootName, const std::vector<A11yItem>& items);
+
+// What a change of the accessible items raises: nothing, a structure-changed event or a text-changed event.
+enum class A11yEventKind { None, Structure, Text };
+
+// No event has been raised yet, so the first text change is not held back.
+inline constexpr std::uint64_t kA11yNeverRaised = ~std::uint64_t{0};
+// Text-only changes raise at most once in this many milliseconds (GetTickCount64 clock).
+inline constexpr std::uint64_t kA11yTextIntervalMs = 5000;
+
+// Decides the event for a change. previous is the fingerprint of the last raised state, not of the last state seen, so
+// a text change held back by the interval is raised later. A change of the structure is raised at once. A change of the
+// text alone is raised when no event was raised yet or the last one is at least kA11yTextIntervalMs old. An identical
+// state raises nothing.
+A11yEventKind ShouldRaiseA11yEvent(const A11yFingerprint& previous, const A11yFingerprint& current,
+                                   std::uint64_t lastRaiseMs, std::uint64_t nowMs);
+
+// The screen rectangle in pixels of a DIP rectangle: dip * dpi / 96, rounded to the nearest pixel, with the origin (the
+// top-left corner of the panel window in pixels) added. A dpi of 0 counts as 96.
+PanelRect A11yRectToPixels(const A11yRect& rect, unsigned dpi, const PanelRect& origin);
+
+}  // namespace vitalis

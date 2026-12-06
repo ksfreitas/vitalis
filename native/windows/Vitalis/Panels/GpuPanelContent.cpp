@@ -378,4 +378,81 @@ void GpuPanelContent::DrawProcessCard(ID2D1RenderTarget* rt, const tokens::Theme
     }
 }
 
+std::wstring GpuPanelContent::SeriesLiveText(std::size_t index, const PanelData& data) const
+{
+    // The series are the GPUs in the order of gpuSlots_; each one's live text is the usage of its table column.
+    if (index >= gpuSlots_.size()) {
+        return {};
+    }
+    for (const PanelGpu& gpu : data.gpus) {
+        if (static_cast<unsigned>(gpu.slot) == gpuSlots_[index]) {
+            return panel::Utf16(gpu.usageText);
+        }
+    }
+    return {};
+}
+
+void GpuPanelContent::AppendAccessibleCards(PanelA11yBuilder& builder, const A11yRect& extraCard, float cardsBottom) const
+{
+    // The GPU table: per GPU, its header (slot, device name and kind), its usage and its text rows. Each name has the
+    // GPU in front, so that the rows of different GPUs stay apart.
+    if (gpuData_ && !gpuSlots_.empty()) {
+        const float count = static_cast<float>(gpuSlots_.size());
+        const float columnWidth = (kTextRight - kColumnsLeft - kColumnGap * (count - 1.0f)) / count;
+        const float headerTop = extraCard.top + panel::kPad;
+        const float usageTop = headerTop + kTableHeaderHeight + kTableHeaderGap;
+        for (std::size_t column = 0; column < gpuSlots_.size(); ++column) {
+            const unsigned slot = gpuSlots_[column];
+            const PanelGpu* gpu = FindGpu(*gpuData_, slot);
+            if (gpu == nullptr) {
+                continue;
+            }
+            const float left = kColumnsLeft + static_cast<float>(column) * (columnWidth + kColumnGap);
+            const float right = left + columnWidth;
+            const std::wstring slotLabel = panel::Text(SlotLabelId(slot));
+
+            std::wstring header = panel::Utf16(gpu->name);
+            const std::wstring kind = panel::Text(KindWordId(gpu->kind));
+            if (!kind.empty()) {
+                header += header.empty() ? kind : L", " + kind;
+            }
+            builder.AddText(slotLabel, header, L"",
+                            A11yRect{left, headerTop, right, headerTop + kTableHeaderHeight});
+            builder.AddText(slotLabel + L", " + panel::Text(strings::IDS_PANEL_GPU_ROW_USAGE),
+                            panel::Utf16(FieldOrDash(gpu->usageText)), L"",
+                            A11yRect{left, usageTop, right, usageTop + panel::kReadoutHeight});
+            for (std::size_t row = 0; row < kTableTextRows; ++row) {
+                const float y = usageTop + kTableUsagePitch + panel::kNumberRowPitch * static_cast<float>(row);
+                builder.AddText(slotLabel + L", " + panel::Text(kTableRows[row].labelId),
+                                panel::Utf16(FieldOrDash(gpu->*kTableRows[row].text)), L"",
+                                A11yRect{left, y, right, y + panel::kReadoutHeight});
+            }
+        }
+    }
+
+    // The note that says why the frame rate line is missing, under the table.
+    if (fpsNote_ != FpsNote::None) {
+        const float top = extraCard.top + FpsNoteTop(!gpuSlots_.empty());
+        builder.AddText(panel::Text(FpsNoteWordId(fpsNote_)), L"", L"",
+                        A11yRect{kTextLeft, top, kTextRight, top + panel::kCaptionHeight});
+    }
+
+    // The process card: the processes that have a process, with the GPU they use. The card starts one gap below the
+    // cards above it, and its rows start below its title, as DrawProcessCard lays them out.
+    const float rowsTop = cardsBottom + panel::kGap + panel::kPad + panel::kTitleHeight + panel::kGap;
+    for (std::size_t i = 0; i < gpuRows_.size(); ++i) {
+        if (!gpuRows_[i]) {
+            continue;
+        }
+        const PanelProcess& process = *gpuRows_[i];
+        std::wstring label = panel::Utf16(process.name);
+        if (process.gpuSlot) {
+            label += L", " + panel::Text(SlotLabelId(*process.gpuSlot));
+        }
+        const float top = rowsTop + static_cast<float>(i) * panel::kProcessRowPitch;
+        builder.AddText(label, panel::Utf16(process.text), L"",
+                        A11yRect{kTextLeft, top, kTextRight, top + panel::kProcessRowPitch});
+    }
+}
+
 }  // namespace vitalis

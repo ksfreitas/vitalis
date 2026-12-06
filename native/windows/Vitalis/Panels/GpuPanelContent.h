@@ -29,6 +29,9 @@ protected:
     float ExtraCardHeight() const override;
     void DrawExtraCard(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const panel::TextStyles& styles,
                        const tokens::ThemeColors& theme, const D2D1_RECT_F& rect) override;
+    void AppendAccessibleCards(PanelA11yBuilder& builder, const A11yRect& extraCard, float cardsBottom) const override;
+    // The usage text of the GPU of series index, the same text as its table column.
+    std::wstring SeriesLiveText(std::size_t index, const PanelData& data) const override;
 
 private:
     float ProcessCardHeight() const;

@@ -24,6 +24,7 @@ protected:
     float ExtraCardHeight() const override;
     void DrawExtraCard(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const panel::TextStyles& styles,
                        const tokens::ThemeColors& theme, const D2D1_RECT_F& card) override;
+    void AppendAccessibleCards(PanelA11yBuilder& builder, const A11yRect& extraCard, float cardsBottom) const override;
 
 private:
     std::optional<DayTotals> totals_;  // the day totals of the last data; absent when the data has none

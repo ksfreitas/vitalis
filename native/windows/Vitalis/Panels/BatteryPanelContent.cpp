@@ -17,7 +17,7 @@ ModulePanelSpec MakeBatterySpec()
     spec.chart.kind = ChartKind::StackedBars;
     spec.chart.unit = AxisUnit::Percent;
     spec.chart.series = {
-        {"bat.charge", strings::IDS_PANEL_BAT_CHARGE, 3},  // series-d
+        {"bat.charge", strings::IDS_PANEL_BAT_CHARGE, 3, "", true},  // series-d; the hero is the charge
     };
     spec.chart.unitSuffix = L"%";
     spec.chart.decimals = 0;

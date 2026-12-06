@@ -18,7 +18,7 @@ ModulePanelSpec MakeTemperatureSpec()
     spec.chart.kind = ChartKind::StackedBars;
     spec.chart.unit = AxisUnit::Other;
     spec.chart.series = {
-        {"tmp.max", strings::IDS_PANEL_TMP_MAX, 4},  // series-e
+        {"tmp.max", strings::IDS_PANEL_TMP_MAX, 4, "", true},  // series-e; the hero is the hottest zone
     };
     spec.chart.unitSuffix = L"\u00B0";  // degree sign
     spec.chart.decimals = 0;

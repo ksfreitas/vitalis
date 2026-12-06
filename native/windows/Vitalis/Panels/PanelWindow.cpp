@@ -1,5 +1,8 @@
 #include "PanelWindow.h"
 
+#include "PanelAccessibility.h"
+#include "Platform/PanelA11yModel.h"
+#include "Platform/PanelSizing.h"
 #include "Platform/Tokens.h"
 
 #include <windowsx.h>
@@ -8,8 +11,6 @@
 #include <shellscalingapi.h>
 #include <winreg.h>
 
-#include <algorithm>
-#include <cmath>
 #include <dxgiformat.h>
 #include <utility>
 
@@ -25,16 +26,11 @@ using Microsoft::WRL::ComPtr;
 
 constexpr wchar_t kWindowClassName[] = L"Vitalis.Panel";
 
-// Width of every panel in DIPs (design: HoverDetail, 340 px).
-constexpr int kPanelWidthDip = 340;
-constexpr float kPanelWidthDipF = 340.0f;
-// Margin from the edges of the work area, in DIPs (design HoverDetail: 8 px).
-constexpr int kEdgeMarginDip = 8;
-// Gap between the icon and the panel, in DIPs. It is the space-2 step of the design.
-constexpr int kAnchorGapDip = 8;
+// Width of every panel for the content, as a float. The width in DIPs and the sizing rule are in PanelSizing.h.
+constexpr float kPanelWidthDipF = static_cast<float>(kPanelWidthDip);
 // Timer id of the close timer. The window runs no other timer.
 constexpr UINT_PTR kCloseTimerId = 1;
-// DIPs are 1/96 inch.
+// DIPs are 1/96 inch. Used when the system reports no DPI.
 constexpr UINT kBaseDpi = 96;
 
 // Windows 11 22H2 is build 22621. The corner preference attribute needs it.
@@ -90,68 +86,10 @@ UINT MonitorDpi(HMONITOR monitor)
     return dpiX;
 }
 
-// Side of the monitor that the taskbar sits on. The work area is shorter than the monitor on that side.
-enum class Edge { Bottom, Top, Left, Right };
-
-Edge TaskbarEdge(const RECT& monitor, const RECT& work)
+// The pixel rectangle of a RECT, for the pure sizing functions of PanelSizing.h.
+PanelRect ToPanelRect(const RECT& rect)
 {
-    if (work.bottom < monitor.bottom) {
-        return Edge::Bottom;
-    }
-    if (work.top > monitor.top) {
-        return Edge::Top;
-    }
-    if (work.right < monitor.right) {
-        return Edge::Right;
-    }
-    if (work.left > monitor.left) {
-        return Edge::Left;
-    }
-    // No taskbar on this monitor (hidden or auto-hide): panels open above the icon, as on the usual bottom taskbar.
-    return Edge::Bottom;
-}
-
-// value kept inside [low, high]. An empty range (a panel larger than the work area) keeps the low end.
-int ClampAxis(int value, int low, int high)
-{
-    if (high < low) {
-        return low;
-    }
-    return std::clamp(value, low, high);
-}
-
-// Top-left corner of a panel of size width x height, in pixels, beside the icon on the side away from the taskbar.
-// Bottom and top taskbars right-align the panel to the icon; left and right taskbars bottom-align it.
-POINT PlaceBesideIcon(const RECT& icon, int width, int height, const RECT& work, Edge edge, int gap, int margin)
-{
-    POINT origin{};
-    switch (edge) {
-    case Edge::Bottom:
-        origin.x = icon.right - width;
-        origin.y = icon.top - gap - height;
-        break;
-    case Edge::Top:
-        origin.x = icon.right - width;
-        origin.y = icon.bottom + gap;
-        break;
-    case Edge::Left:
-        origin.x = icon.right + gap;
-        origin.y = icon.bottom - height;
-        break;
-    case Edge::Right:
-        origin.x = icon.left - gap - width;
-        origin.y = icon.bottom - height;
-        break;
-    }
-    origin.x = ClampAxis(origin.x, work.left + margin, work.right - margin - width);
-    origin.y = ClampAxis(origin.y, work.top + margin, work.bottom - margin - height);
-    return origin;
-}
-
-// Pixels for a DIP length at a DPI, rounded to the nearest pixel.
-int DipsToPx(int dips, UINT dpi)
-{
-    return MulDiv(dips, static_cast<int>(dpi), static_cast<int>(kBaseDpi));
+    return PanelRect{rect.left, rect.top, rect.right, rect.bottom};
 }
 
 // A render target size is at least one pixel.
@@ -243,6 +181,7 @@ void PanelWindow::Update(const PanelData& data)
     }
     Relayout();
     InvalidateRect(hwnd_, nullptr, FALSE);
+    NotifyAccessibility();
 }
 
 void PanelWindow::SetContent(std::unique_ptr<IPanelContent> content)
@@ -269,6 +208,7 @@ void PanelWindow::SetHistory(const HistoryResult& result)
     }
     if (hwnd_ != nullptr) {
         InvalidateRect(hwnd_, nullptr, FALSE);
+        NotifyAccessibility();
     }
 }
 
@@ -361,19 +301,19 @@ void PanelWindow::Relayout()
     EnsureTarget();  // the content may measure with the target; no target is accepted
     heightDip_ = content_->Measure(kPanelWidthDipF, target_.Get(), dwrite_.Get());
 
-    const int width = DipsToPx(kPanelWidthDip, dpi_);
-    const int height = static_cast<int>(std::ceil(heightDip_ * static_cast<float>(dpi_) / static_cast<float>(kBaseDpi)));
-    const POINT origin = PlaceBesideIcon(icon, width, height, info.rcWork,
-                                         TaskbarEdge(info.rcMonitor, info.rcWork), DipsToPx(kAnchorGapDip, dpi_),
-                                         DipsToPx(kEdgeMarginDip, dpi_));
+    // Pixels of the icon's monitor (dpi_). The window, its placement and its render target all use this one size.
+    const PanelSize size = PanelSizeForDpi(heightDip_, dpi_);
+    const PanelRect placed = PlacePanel(ToPanelRect(icon), size, ToPanelRect(info.rcWork),
+                                        PanelTaskbarEdge(ToPanelRect(info.rcMonitor), ToPanelRect(info.rcWork)),
+                                        PanelDipsToPixels(kPanelGapDip, dpi_), PanelDipsToPixels(kPanelMarginDip, dpi_));
 
-    const RECT placed{origin.x, origin.y, origin.x + width, origin.y + height};
-    if (!EqualRect(&placed, &placed_)) {
-        SetWindowPos(hwnd_, HWND_TOPMOST, origin.x, origin.y, width, height, SWP_NOACTIVATE);
-        placed_ = placed;
+    const RECT rect{placed.left, placed.top, placed.right, placed.bottom};
+    if (!EqualRect(&rect, &placed_)) {
+        SetWindowPos(hwnd_, HWND_TOPMOST, placed.left, placed.top, size.width, size.height, SWP_NOACTIVATE);
+        placed_ = rect;
     }
     if (target_) {
-        target_->Resize(D2D1::SizeU(AtLeastOne(width), AtLeastOne(height)));
+        target_->Resize(D2D1::SizeU(AtLeastOne(size.width), AtLeastOne(size.height)));
     }
 }
 
@@ -438,6 +378,56 @@ void PanelWindow::Paint()
     }
 }
 
+void PanelWindow::ServeAccessibility(PanelA11yRequest& request)
+{
+    if (!content_ || hwnd_ == nullptr) {
+        return;
+    }
+    switch (request.action) {
+    case PanelA11yRequest::Action::Capture: {
+        if (request.capture == nullptr) {
+            return;
+        }
+        const PanelA11yBuilder model = content_->AccessibleModel(kPanelWidthDipF, heightDip_);
+        request.capture->items = model.Items();
+        request.capture->rootName = model.RootName();
+        GetWindowRect(hwnd_, &request.capture->windowRect);
+        request.capture->dpi = dpi_;
+        request.ok = true;
+        return;
+    }
+    case PanelA11yRequest::Action::SelectRange:
+        // The same change as a click on the range button, so the history is asked again as after a click.
+        if (content_->AccessibleSelectRange(request.index)) {
+            InvalidateRect(hwnd_, nullptr, FALSE);
+            delegate_.OnPanelInteraction();
+        }
+        request.ok = true;
+        return;
+    case PanelA11yRequest::Action::FocusRange:
+        content_->AccessibleFocusRange(request.index);
+        InvalidateRect(hwnd_, nullptr, FALSE);
+        request.ok = true;
+        return;
+    }
+}
+
+void PanelWindow::NotifyAccessibility()
+{
+    // No client listening: nothing is read, nothing is built and nothing is raised (lightness, T094).
+    if (!a11y_ || !UiaClientsAreListening()) {
+        return;
+    }
+    PanelA11yCapture capture;
+    PanelA11yRequest request;
+    request.action = PanelA11yRequest::Action::Capture;
+    request.capture = &capture;
+    ServeAccessibility(request);
+    if (request.ok) {
+        a11y_->RaiseIfChanged(capture);
+    }
+}
+
 LRESULT CALLBACK PanelWindow::WindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
 {
     if (message == WM_NCCREATE) {
@@ -461,6 +451,11 @@ LRESULT CALLBACK PanelWindow::WindowProc(HWND hwnd, UINT message, WPARAM wParam,
 LRESULT PanelWindow::Dispatch(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
 {
     try {
+        if (message == PanelA11yMessage()) {
+            // A request of the UI Automation provider, from another thread (T094).
+            ServeAccessibility(*reinterpret_cast<PanelA11yRequest*>(lParam));
+            return 0;
+        }
         switch (message) {
         case WM_PAINT: {
             PAINTSTRUCT ps{};
@@ -507,6 +502,7 @@ LRESULT PanelWindow::Dispatch(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPa
             content_->OnClick(PixelsToDips(GET_X_LPARAM(lParam)), PixelsToDips(GET_Y_LPARAM(lParam)));
             InvalidateRect(hwnd, nullptr, FALSE);
             delegate_.OnPanelInteraction();
+            NotifyAccessibility();
             return 0;
         case WM_KEYDOWN:
             if (wParam == VK_ESCAPE) {
@@ -516,6 +512,7 @@ LRESULT PanelWindow::Dispatch(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPa
             if (content_->OnKey(static_cast<unsigned int>(wParam))) {
                 InvalidateRect(hwnd, nullptr, FALSE);
                 delegate_.OnPanelInteraction();
+                NotifyAccessibility();
             }
             return 0;
         case WM_SETFOCUS:
@@ -543,12 +540,19 @@ LRESULT PanelWindow::Dispatch(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPa
             InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
         case WM_GETOBJECT:
-            // Hook for the UI Automation fragment provider of the panel (T094, FR-036). Until it exists,
-            // the default answer applies.
+            // The UI Automation root of the panel (T094, FR-036). The provider is created for the first client only;
+            // other object ids keep the default answer.
+            if (static_cast<LONG>(lParam) == static_cast<LONG>(UiaRootObjectId)) {
+                if (!a11y_) {
+                    a11y_ = std::make_unique<PanelAccessibility>(hwnd);
+                }
+                return a11y_->Return(wParam, lParam);
+            }
             break;
         case WM_NCDESTROY:
             ReleaseDeviceResources();
             hwnd_ = nullptr;
+            a11y_.reset();
             break;
         default:
             break;

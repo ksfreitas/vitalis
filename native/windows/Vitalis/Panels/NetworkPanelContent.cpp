@@ -84,10 +84,12 @@ ModulePanelSpec MakeNetworkSpec()
     spec.chart.unit = AxisUnit::Other;
     spec.chart.unitSuffix = L" KiB/s";
     spec.chart.decimals = 0;
+    // Received is the download ("down") and sent is the upload ("up") of the numbers card.
     const unsigned names[] = {strings::IDS_PANEL_NET_SERIES_RECEIVED, strings::IDS_PANEL_NET_SERIES_SENT};
+    const char* const liveKeys[] = {"down", "up"};
     const std::vector<MirroredSeries> series = NetworkChartSeries();
     for (std::size_t i = 0; i < series.size() && i < 2; ++i) {
-        spec.chart.series.push_back(panel::ChartSeriesSpec{series[i].key, names[i], series[i].colorSlot});
+        spec.chart.series.push_back(panel::ChartSeriesSpec{series[i].key, names[i], series[i].colorSlot, liveKeys[i]});
     }
     spec.numbers = {
         {"down", strings::IDS_MODULE_NET_DOWN_NAME},
@@ -142,6 +144,21 @@ void NetworkPanelContent::DrawExtraCard(ID2D1RenderTarget* rt, IDWriteFactory* d
     };
     panel::DrawNumbersGrid(rt, dwrite, styles, theme, rows, kTextLeft, kTextRight,
                            card.top + panel::kPad + panel::kTitleHeight + panel::kGap);
+}
+
+void NetworkPanelContent::AppendAccessibleCards(PanelA11yBuilder& builder, const A11yRect& extraCard, float) const
+{
+    if (!totals_) {
+        return;
+    }
+    // The day totals, with the day in front of each label, e.g. "Today, Received: 1.2 GB".
+    const std::wstring today = panel::Text(strings::IDS_PANEL_NET_TODAY);
+    const float rowsTop = extraCard.top + panel::kPad + panel::kTitleHeight + panel::kGap;
+    builder.AddText(today + L", " + panel::Text(strings::IDS_PANEL_NET_SERIES_RECEIVED), panel::Utf16(totals_->received),
+                    L"", A11yRect{kTextLeft, rowsTop, kTextRight, rowsTop + panel::kReadoutHeight});
+    builder.AddText(today + L", " + panel::Text(strings::IDS_PANEL_NET_SERIES_SENT), panel::Utf16(totals_->sent), L"",
+                    A11yRect{kTextLeft, rowsTop + panel::kNumberRowPitch, kTextRight,
+                             rowsTop + panel::kNumberRowPitch + panel::kReadoutHeight});
 }
 
 }  // namespace vitalis

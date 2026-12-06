@@ -125,6 +125,15 @@ bool RangeSelector::OnClick(float x, float y)
     return changed;
 }
 
+bool RangeSelector::Select(std::size_t index)
+{
+    const bool changed = selection_.Select(index);
+    if (changed) {
+        RememberRange(module_, selection_.Selected());
+    }
+    return changed;
+}
+
 bool RangeSelector::OnKey(unsigned int virtualKey)
 {
     const RangeSelection::KeyOutcome outcome = selection_.OnKey(virtualKey);
