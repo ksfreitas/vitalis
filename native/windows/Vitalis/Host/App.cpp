@@ -511,6 +511,14 @@ void App::OnPanelInteraction()
     RefreshHistory();
 }
 
+void App::OnPanelFocusDenied(bool fallbackGranted)
+{
+    // The Log class has no warning level; Notice is the level kept for support.
+    log_.log(LogLevel::Notice, "panel keyboard focus not granted");
+    log_.log(LogLevel::Notice,
+             fallbackGranted ? "panel keyboard focus fallback: granted" : "panel keyboard focus fallback: not granted");
+}
+
 void App::ApplyPanelCommands(const std::vector<PanelCommand>& commands, const RECT& anchor)
 {
     for (const PanelCommand& command : commands) {
@@ -678,9 +686,15 @@ void App::OpenDebugPanel(const std::string& module)
     ApplyPanelCommands(panelController_.IconPopupOpen(module, first.slot), icon);
 }
 
-void App::OnSelect(std::uint16_t, const RECT&)
+void App::OnSelect(std::uint16_t slot, const RECT& anchor)
 {
-    // W3: a click on an indicator (touch) may open its panel. Ignored until then.
+    // A click or tap on an indicator (NIN_SELECT) opens the panel with the keyboard, as a keyboard select does,
+    // so people who do not hover can open it.
+    openStartTicks_ = PerformanceTicks();
+    ReleaseDestroyedPanel();
+    if (const std::optional<std::string> module = ModuleForSlot(slot)) {
+        ApplyPanelCommands(panelController_.Select(*module, slot), anchor);
+    }
 }
 
 }  // namespace vitalis::host

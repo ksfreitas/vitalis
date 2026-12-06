@@ -397,3 +397,63 @@ TEST(a11y_event_first_text_change_is_not_held_back)
     CHECK(vitalis::ShouldRaiseA11yEvent(Fingerprint(7, 42), Fingerprint(7, 43), vitalis::kA11yNeverRaised, 0) ==
           A11yEventKind::Text);
 }
+
+TEST(a11y_list_row_name_and_flags)
+{
+    // A selectable row of a list: its name is built like a text item, it is a focus stop and it selects its row index.
+    PanelA11yBuilder b(340, 600);
+    b.AddRow(L"Disk C", L"42%", L"Normal", true, 1, Box(24, 100, 316, 120));
+    CHECK(b.Items().size() == 1);
+    CHECK(b.Items()[0].role == A11yRole::ListItem);
+    CHECK(b.Items()[0].name == L"Disk C: 42%, Normal");
+    CHECK(b.Items()[0].focusable);
+    CHECK(b.Items()[0].selected);
+    CHECK(b.Items()[0].rowIndex == 1);
+    CHECK(b.Items()[0].rect.left == 24);
+    CHECK(b.Items()[0].rect.top == 100);
+    CHECK(b.Items()[0].rect.right == 316);
+    CHECK(b.Items()[0].rect.bottom == 120);
+}
+
+TEST(a11y_list_row_not_selected)
+{
+    // A row that is not the selected one is still a focus stop; only the selected flag changes.
+    PanelA11yBuilder b(340, 600);
+    b.AddRow(L"Disk C", L"42%", L"Normal", false, 1, Box(24, 100, 316, 120));
+    CHECK(b.Items().size() == 1);
+    CHECK(!b.Items()[0].selected);
+    CHECK(b.Items()[0].focusable);
+}
+
+TEST(a11y_list_row_empty_not_added)
+{
+    // A row with neither a label nor a value is not exposed, the same rule as a text item.
+    PanelA11yBuilder b(340, 600);
+    b.AddRow(L"", L"", L"", false, 0, Box(24, 100, 316, 120));
+    CHECK(b.Items().empty());
+}
+
+TEST(a11y_list_row_rect_clamped)
+{
+    // The rectangle is clamped to the panel: right to 340 and bottom to 600.
+    PanelA11yBuilder b(340, 600);
+    b.AddRow(L"Disk C", L"42%", L"Normal", false, 0, Box(24, 100, 400, 700));
+    CHECK(b.Items().size() == 1);
+    CHECK(b.Items()[0].rect.left == 24);
+    CHECK(b.Items()[0].rect.top == 100);
+    CHECK(b.Items()[0].rect.right == 340);
+    CHECK(b.Items()[0].rect.bottom == 600);
+}
+
+TEST(a11y_list_row_structure_differs_from_text)
+{
+    // The role is part of the structure: a text and a row with the same name have different structures.
+    PanelA11yBuilder text(340, 600);
+    text.AddText(L"Disk C", L"42%", L"Normal", Box(24, 100, 316, 120));
+    PanelA11yBuilder row(340, 600);
+    row.AddRow(L"Disk C", L"42%", L"Normal", false, 0, Box(24, 100, 316, 120));
+    CHECK(text.Items().size() == 1);
+    CHECK(row.Items().size() == 1);
+    CHECK(vitalis::FingerprintOf(text.RootName(), text.Items()).structure !=
+          vitalis::FingerprintOf(row.RootName(), row.Items()).structure);
+}

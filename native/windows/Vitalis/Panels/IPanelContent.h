@@ -17,6 +17,7 @@
 #include <d2d1.h>
 #include <dwrite.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -76,6 +77,11 @@ public:
     virtual bool AccessibleSelectRange(std::size_t) { return false; }
     // The keyboard focus moved to a range button through UI Automation (SetFocus).
     virtual void AccessibleFocusRange(std::size_t) {}
+    // A list row of the content (the disk list) was invoked or selected through UI Automation: the same change as a
+    // click on it. True when the selection changed.
+    virtual bool AccessibleSelectRow(std::size_t) { return false; }
+    // The keyboard focus moved to a list row through UI Automation.
+    virtual void AccessibleFocusRow(std::size_t) {}
 };
 
 }  // namespace vitalis

@@ -1,7 +1,7 @@
 #pragma once
 // UI Automation provider of a hover panel (T094, FR-036). The panel window draws with Direct2D and has no controls, so
-// this provider exposes its items: the header, the range buttons (Invoke and SelectionItem, with the selected range
-// marked), the chart summary, the numbers, the cards and the process rows. The items come from
+// this provider exposes its items: the header, the range buttons and the list rows (Invoke and SelectionItem, with the
+// selected one marked), the chart summary, the numbers, the cards and the process rows. The items come from
 // Platform/PanelA11yModel, built by the content when a client asks; nothing is kept per tick.
 //
 // Threading: UI Automation calls the provider from its own threads. Every call that needs the panel's data or changes its
@@ -41,9 +41,10 @@ struct PanelA11yCapture {
 
 // One request from the provider to the window thread. The window sets ok when it served the request.
 struct PanelA11yRequest {
-    enum class Action { Capture, SelectRange, FocusRange };
+    enum class Action { Capture, SelectRange, FocusRange, SelectRow, FocusRow };
     Action action = Action::Capture;
-    std::size_t index = 0;                // SelectRange and FocusRange: the range button
+    std::size_t index = 0;                // SelectRange and FocusRange: the range button;
+                                          // SelectRow and FocusRow: the list row
     PanelA11yCapture* capture = nullptr;  // Capture: receives the snapshot
     bool ok = false;                      // set by the window thread
 };

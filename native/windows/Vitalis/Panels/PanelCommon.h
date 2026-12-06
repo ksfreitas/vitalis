@@ -70,6 +70,10 @@ void FillDot(ID2D1RenderTarget* rt, float cx, float cy, float radius, const toke
 void DrawCard(ID2D1RenderTarget* rt, const D2D1_RECT_F& rect, const tokens::ThemeColors& theme);
 // Keyboard focus ring: 2 DIP stroke in focus, drawn inside rect (inset by 1 DIP).
 void DrawFocusRing(ID2D1RenderTarget* rt, const D2D1_RECT_F& rect, const tokens::ThemeColors& theme, float radius);
+// Keyboard focus ring outside the control: its inner edge touches the control and its outer edge is 2 DIP out. The
+// ring uses the corner radius of the control plus kFocusRingOffset (PanelGeometry.h), so the corners are concentric.
+void DrawOutsideFocusRing(ID2D1RenderTarget* rt, const D2D1_RECT_F& control, const tokens::ThemeColors& theme,
+                          float radius);
 
 // One line of text. The text top is rect.top; rect.left and rect.right bound it; no wrap; tabular figures for
 // every text; trimmed with an ellipsis when it does not fit. Silently does nothing when a factory call fails.
@@ -128,6 +132,5 @@ tokens::Rgba StateColor(const tokens::ThemeColors& theme, std::uint8_t state);
 wchar_t DecimalSeparator();            // user locale decimal separator (LOCALE_SDECIMAL, first character; '.' on failure)
 bool DayFirstDates();                  // user locale date order is day first (LOCALE_IDATE is 1 or 2)
 std::int32_t LocalUtcOffsetMinutes();  // local time minus UTC now, in minutes (FileTimeToLocalFileTime)
-bool ReducedMotion();                  // true when SPI_GETCLIENTAREAANIMATION reports animations off
 
 }  // namespace vitalis::panel

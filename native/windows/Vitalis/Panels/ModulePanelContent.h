@@ -49,6 +49,8 @@ public:
     PanelA11yBuilder AccessibleModel(float widthDip, float heightDip) const override;
     bool AccessibleSelectRange(std::size_t index) override;
     void AccessibleFocusRange(std::size_t index) override;
+    bool AccessibleSelectRow(std::size_t index) override;
+    void AccessibleFocusRow(std::size_t index) override;
 
 protected:
     // A layout card with rows of its own, placed between the numbers card and the process card (the disk list, the
@@ -60,6 +62,8 @@ protected:
     {
     }
     virtual bool OnExtraClick(const D2D1_RECT_F&, float, float) { return false; }
+    // Selects a row of the content's list (the disk list), as a click on it does. True when the selection changed.
+    virtual bool SelectRow(std::size_t) { return false; }
     // UI Automation (T094): adds the items of the cards a subclass draws, after the numbers and before the processes, in
     // reading order. extraCard is the layout card of ExtraCardHeight (empty when there is none). cardsBottom is the bottom
     // of the last card above the process card; the process card starts one gap below it.
@@ -72,6 +76,12 @@ protected:
     // Replaces the series of the chart (the disk chart follows the selected disk). The history is asked again only
     // when the series keys change; the old history is dropped at the change.
     void SetChartSeries(const std::vector<panel::ChartSeriesSpec>& series);
+
+    // Sets the rows of the list below the chart: rows is their number (0 for none) and selectedRow the row a Tab entry
+    // lands on.
+    void SetRowGroup(std::size_t rows, std::size_t selectedRow);
+    // The focused row of the list while the keyboard is on it; kNoRow otherwise.
+    std::size_t FocusedRow() const;
 
 private:
     // The history is asked again at most this often while the panel is open (GetTickCount64 milliseconds).

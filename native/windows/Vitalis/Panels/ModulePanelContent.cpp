@@ -283,6 +283,14 @@ bool ModulePanelContent::OnKey(unsigned int virtualKey)
         keyboardFocus_ = true;
         return chart_.OnKey(virtualKey);
     }
+    if (stop == kGroupStop) {
+        keyboardFocus_ = true;
+        const RangeSelection::KeyOutcome outcome = range_.Selection().OnKey(virtualKey);
+        if (outcome.selectRow != kNoRow) {
+            SelectRow(outcome.selectRow);
+        }
+        return outcome.handled;
+    }
     return false;
 }
 
@@ -332,6 +340,16 @@ void ModulePanelContent::SetChartSeries(const std::vector<panel::ChartSeriesSpec
     chart_ = panel::ChartView(spec_.chart);
     chart_.Layout(kTextLeft, kChartTop, kTextWidth);
     historyDirty_ = true;
+}
+
+void ModulePanelContent::SetRowGroup(std::size_t rows, std::size_t selectedRow)
+{
+    range_.Selection().SetRowGroup(rows, selectedRow);
+}
+
+std::size_t ModulePanelContent::FocusedRow() const
+{
+    return keyboardFocus_ ? range_.Selection().FocusedRow() : kNoRow;
 }
 
 std::wstring ModulePanelContent::SeriesLiveText(std::size_t index, const PanelData& data) const
@@ -442,6 +460,21 @@ void ModulePanelContent::AccessibleFocusRange(std::size_t index)
         range_.Selection().SetFocus(index);
         keyboardFocus_ = true;
     }
+}
+
+bool ModulePanelContent::AccessibleSelectRow(std::size_t index)
+{
+    const bool changed = SelectRow(index);
+    if (changed) {
+        historyDirty_ = true;
+    }
+    return changed;
+}
+
+void ModulePanelContent::AccessibleFocusRow(std::size_t index)
+{
+    range_.Selection().FocusRow(index);
+    keyboardFocus_ = true;
 }
 
 ModulePanelContent::Geometry ModulePanelContent::ComputeGeometry() const

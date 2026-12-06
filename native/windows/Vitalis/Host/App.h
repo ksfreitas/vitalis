@@ -83,6 +83,7 @@ public:
     void OnPanelCloseTimer() override;
     void OnPanelFirstPaint() override;
     void OnPanelInteraction() override;
+    void OnPanelFocusDenied(bool fallbackGranted) override;
 
 private:
     // Creates the core, the window, the tray and the timer. Returns kExitOk or the exit code of the failure.

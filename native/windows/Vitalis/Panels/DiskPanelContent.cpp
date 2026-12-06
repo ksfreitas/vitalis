@@ -104,16 +104,21 @@ std::vector<panel::ChartSeriesSpec> ChartSeriesOf(const std::string& volumeId)
     return out;
 }
 
+// The rectangle of the row that starts at top: the highlight of the selected row, and the control the focus ring
+// surrounds.
+D2D1_RECT_F RowRect(float top)
+{
+    return D2D1::RectF(kTextLeft - kHighlightInset, top - kHighlightTop, kTextRight + kHighlightInset,
+                       top + kRowPitch - kHighlightInset);
+}
+
 // One row of the disk list: the name and the note on the first line, the bar with the state color, the used
 // percentage and the state word on the second line. The selected row has a highlight behind it.
 void DrawDiskRow(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const panel::TextStyles& styles,
                  const tokens::ThemeColors& theme, const PanelDisk& disk, float top, bool selected)
 {
     if (selected) {
-        panel::FillRect(rt,
-                        D2D1::RectF(kTextLeft - kHighlightInset, top - kHighlightTop, kTextRight + kHighlightInset,
-                                    top + kRowPitch - kHighlightInset),
-                        theme.kSurface, panel::kSmallRadius);
+        panel::FillRect(rt, RowRect(top), theme.kSurface, panel::kSmallRadius);
     }
 
     panel::DrawLine(rt, dwrite, styles.label.Get(), DiskName(disk),
@@ -191,11 +196,13 @@ void DiskPanelContent::Refresh()
         // No disk list: the core's own hero (the first disk) is shown and there is no series to ask for.
         ModulePanelContent::Update(raw_);
         SetChartSeries({});
+        SetRowGroup(raw_.disks.size(), 0);
         return;
     }
     const PanelDisk& disk = raw_.disks[index];
     ModulePanelContent::Update(SelectedDiskView(raw_, disk));
     SetChartSeries(ChartSeriesOf(DiskVolumeId(disk)));
+    SetRowGroup(raw_.disks.size(), index);
 }
 
 void DiskPanelContent::Select(std::size_t index)
@@ -230,16 +237,25 @@ void DiskPanelContent::DrawExtraCard(ID2D1RenderTarget* rt, IDWriteFactory* dwri
         DrawDiskRow(rt, dwrite, styles, theme, raw_.disks[i], rowsTop + static_cast<float>(i) * kRowPitch,
                     i == selected);
     }
+
+    // The focus ring is drawn outside the row, on the card, like the period buttons.
+    const std::size_t focused = FocusedRow();
+    if (focused != kNoRow && focused < raw_.disks.size()) {
+        panel::DrawOutsideFocusRing(rt, RowRect(rowsTop + static_cast<float>(focused) * kRowPitch), theme,
+                                    panel::kSmallRadius);
+    }
 }
 
 void DiskPanelContent::AppendAccessibleCards(PanelA11yBuilder& builder, const A11yRect& extraCard, float) const
 {
-    // One row per monitored disk: its name, its used percentage, and its state word with its note (free space or the
-    // reason it is unavailable). The rows keep the order of the disk list.
+    // One list item per monitored disk, and each row can be selected: its name, its used percentage, and its state
+    // word with its note (free space or the reason it is unavailable). The rows keep the order of the disk list, and
+    // the selected disk is the selected row.
     if (raw_.disks.empty()) {
         return;
     }
     const float rowsTop = extraCard.top + panel::kPad + panel::kTitleHeight + panel::kGap;
+    const std::size_t selected = SelectedIndex();
     for (std::size_t i = 0; i < raw_.disks.size(); ++i) {
         const PanelDisk& disk = raw_.disks[i];
         std::wstring state = panel::StateWord(disk.state);
@@ -248,8 +264,8 @@ void DiskPanelContent::AppendAccessibleCards(PanelA11yBuilder& builder, const A1
             state += L", " + note;
         }
         const float top = rowsTop + static_cast<float>(i) * kRowPitch;
-        builder.AddText(DiskName(disk), panel::Utf16(DiskUsedText(disk, panel::DecimalSeparator())), state,
-                        A11yRect{kTextLeft, top, kTextRight, top + kRowPitch - kHighlightInset});
+        builder.AddRow(DiskName(disk), panel::Utf16(DiskUsedText(disk, panel::DecimalSeparator())), state,
+                       i == selected, i, A11yRect{kTextLeft, top, kTextRight, top + kRowPitch - kHighlightInset});
     }
 }
 
@@ -267,6 +283,16 @@ bool DiskPanelContent::OnExtraClick(const D2D1_RECT_F& card, float x, float y)
         }
     }
     return false;
+}
+
+bool DiskPanelContent::SelectRow(std::size_t index)
+{
+    if (index >= raw_.disks.size()) {
+        return false;
+    }
+    const std::size_t before = SelectedIndex();
+    Select(index);
+    return SelectedIndex() != before;
 }
 
 }  // namespace vitalis

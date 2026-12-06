@@ -3,7 +3,9 @@
 // subtitle is its free space (or its reason when it is unavailable), the numbers are its read and write rates, and the
 // history chart mirrors the read rate above the axis and the write rate below it, from the history of its volume. The
 // disk list shows every monitored disk; a click on a row selects that disk, and the hero, the numbers and the chart
-// follow it. The processes are ranked by I/O. The layout is ModulePanelContent; this class adds the disk list.
+// follow it. The disk rows are keyboard focus stops: Tab enters the list at the selected row, Up and Down move between
+// rows, Home and End go to the first and last, and Enter and Space select the focused row. The processes are ranked
+// by I/O. The layout is ModulePanelContent; this class adds the disk list.
 
 #include "ModulePanelContent.h"
 
@@ -26,6 +28,7 @@ protected:
     void DrawExtraCard(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const panel::TextStyles& styles,
                        const tokens::ThemeColors& theme, const D2D1_RECT_F& card) override;
     bool OnExtraClick(const D2D1_RECT_F& card, float x, float y) override;
+    bool SelectRow(std::size_t index) override;
     void AppendAccessibleCards(PanelA11yBuilder& builder, const A11yRect& extraCard, float cardsBottom) const override;
 
 private:

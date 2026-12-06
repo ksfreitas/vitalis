@@ -25,4 +25,23 @@ inline constexpr float ProcessCardHeight(std::size_t processCount)
     return kPad + kTitleHeight + kPad + kGap + kProcessRowPitch * static_cast<float>(ProcessRowsReserved(processCount));
 }
 
+// Edges of a rectangle in DIP.
+struct DipEdges {
+    float left = 0.0f;
+    float top = 0.0f;
+    float right = 0.0f;
+    float bottom = 0.0f;
+};
+
+inline constexpr float kFocusRingWidth = 2.0f;   // stroke width of the focus ring, DIP
+inline constexpr float kFocusRingOffset = 1.0f;  // distance from the control edge to the stroke centerline, DIP
+
+// The focus ring is a kFocusRingWidth stroke centered on the centerline, so its inner edge touches the control and its
+// outer edge is kFocusRingWidth DIP outside it. The centerline is the control inflated by kFocusRingOffset on each side.
+inline constexpr DipEdges FocusRingCenterline(const DipEdges& control)
+{
+    return DipEdges{control.left - kFocusRingOffset, control.top - kFocusRingOffset, control.right + kFocusRingOffset,
+                    control.bottom + kFocusRingOffset};
+}
+
 }  // namespace vitalis::panel

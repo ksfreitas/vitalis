@@ -104,6 +104,23 @@ D2D1_COLOR_F ToColor(const tokens::Rgba& color)
                         static_cast<float>(color.b) / 255.0f, static_cast<float>(color.a) / 255.0f);
 }
 
+// Foreground for a window that SetForegroundWindow refused. The calling thread shares the input queue of the current
+// foreground thread for the duration of the call (AttachThreadInput), which lets the call succeed. True when Windows
+// granted it.
+bool ForceForeground(HWND window)
+{
+    const HWND foreground = GetForegroundWindow();
+    const DWORD foregroundThread = GetWindowThreadProcessId(foreground, nullptr);
+    const DWORD thisThread = GetCurrentThreadId();
+    const bool attached = foregroundThread != 0 && foregroundThread != thisThread &&
+                          AttachThreadInput(thisThread, foregroundThread, TRUE) != FALSE;
+    const BOOL granted = SetForegroundWindow(window);
+    if (attached) {
+        AttachThreadInput(thisThread, foregroundThread, FALSE);
+    }
+    return granted != FALSE;
+}
+
 }  // namespace
 
 PanelWindow::PanelWindow(IPanelWindowDelegate& delegate, std::unique_ptr<IPanelContent> content, const RECT& anchorRect,
@@ -230,7 +247,15 @@ void PanelWindow::Activate()
     // The style is read when the window is activated, so clearing WS_EX_NOACTIVATE is enough.
     const LONG_PTR exStyle = GetWindowLongPtrW(hwnd_, GWL_EXSTYLE);
     SetWindowLongPtrW(hwnd_, GWL_EXSTYLE, exStyle & ~static_cast<LONG_PTR>(WS_EX_NOACTIVATE));
-    SetForegroundWindow(hwnd_);
+    if (SetForegroundWindow(hwnd_) != FALSE) {
+        return;
+    }
+    // Windows refused the foreground (another process owns it): try the attached input queue once more.
+    const bool fallbackGranted = ForceForeground(hwnd_);
+    if (!focusDenialReported_) {
+        focusDenialReported_ = true;
+        delegate_.OnPanelFocusDenied(fallbackGranted);
+    }
 }
 
 void PanelWindow::StartCloseTimer(std::uint32_t delayMs)
@@ -406,6 +431,19 @@ void PanelWindow::ServeAccessibility(PanelA11yRequest& request)
         return;
     case PanelA11yRequest::Action::FocusRange:
         content_->AccessibleFocusRange(request.index);
+        InvalidateRect(hwnd_, nullptr, FALSE);
+        request.ok = true;
+        return;
+    case PanelA11yRequest::Action::SelectRow:
+        // The same change as a click on the list row, so the history is asked again as after a click.
+        if (content_->AccessibleSelectRow(request.index)) {
+            InvalidateRect(hwnd_, nullptr, FALSE);
+            delegate_.OnPanelInteraction();
+        }
+        request.ok = true;
+        return;
+    case PanelA11yRequest::Action::FocusRow:
+        content_->AccessibleFocusRow(request.index);
         InvalidateRect(hwnd_, nullptr, FALSE);
         request.ok = true;
         return;

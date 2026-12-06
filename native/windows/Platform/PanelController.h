@@ -6,8 +6,8 @@
 // drives it with events and a fake clock.
 //
 // Rules:
-//   - Open on a hover (IconPopupOpen) or a keyboard focus (KeySelect). A hover opens without
-//     activation; a keyboard open activates the window, so Esc reaches it.
+//   - Open on a hover (IconPopupOpen), a keyboard focus (KeySelect) or a click (Select). A hover opens
+//     without activation; a keyboard or click open activates the window, so Esc reaches it.
 //   - Close 200 ms after the pointer has left both the icon and the panel. Entering either one
 //     again cancels the timer.
 //   - A hover on another indicator switches the module and keeps the panel open.
@@ -54,6 +54,8 @@ public:
     std::vector<PanelCommand> PanelMouseLeave();
     // Shell notification NIN_KEYSELECT: keyboard focus on an indicator.
     std::vector<PanelCommand> KeySelect(const std::string& module, std::uint16_t slot);
+    // Shell notification NIN_SELECT: a click or tap on an indicator. Opens and activates exactly as KeySelect does.
+    std::vector<PanelCommand> Select(const std::string& module, std::uint16_t slot);
     // Esc in the panel window.
     std::vector<PanelCommand> Escape();
     // The close timer fired.

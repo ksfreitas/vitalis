@@ -68,7 +68,7 @@
     <value>FPS indisponível</value>
   </data>
   <data name="panel.gpu.fps.needs_perf_log_users" xml:space="preserve">
-    <value>FPS indisponível: falta o grupo de log de desempenho</value>
+    <value>FPS indisponível: sem o grupo Usuários do Log de Desempenho</value>
   </data>
   <data name="panel.gpu.fps.unsupported_os" xml:space="preserve">
     <value>FPS indisponível: sistema não suportado</value>

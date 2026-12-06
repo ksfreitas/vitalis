@@ -80,10 +80,11 @@ void RangeSelector::Draw(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const Te
 
         const D2D1_RECT_F labelRect = D2D1::RectF(rect.left, rect.top + 5.0f, rect.right, rect.top + 19.0f);
         DrawLine(rt, dwrite, styles.caption.Get(), Text(LabelId(i)), labelRect, textColor, Align::Center);
+    }
 
-        if (keyboardFocus && selection_.Focus() == i) {
-            DrawFocusRing(rt, rect, theme, kSmallRadius);
-        }
+    if (keyboardFocus && selection_.Focus() < kRangeCount) {
+        // Drawn last and outside the segment, so the ring never covers a fill and is not hidden by a neighbour.
+        DrawOutsideFocusRing(rt, SegmentRect(selection_.Focus()), theme, kSmallRadius);
     }
 }
 

@@ -315,3 +315,52 @@ TEST(panel_fake_clock_without_pointer_never_opens)
     CHECK(!timer.Pending());
     CHECK(!controller.IsOpen());
 }
+
+// Select is the shell NIN_SELECT notification (a click or tap on an indicator). It behaves like KeySelect.
+
+TEST(panel_controller_select_opens_and_activates)
+{
+    PanelController controller;
+    CHECK_EQ(Describe(controller.Select("cpu", 1)), std::string("Open(cpu,1,activate)"));
+    CHECK(controller.IsOpen());
+    CHECK(controller.Activated());
+}
+
+TEST(panel_controller_select_after_hover_activates)
+{
+    PanelController controller;
+    controller.IconPopupOpen("cpu", 1);
+    CHECK_EQ(Describe(controller.Select("cpu", 1)), std::string("Activate"));
+    CHECK(controller.Activated());
+    CHECK(controller.IsOpen());
+    CHECK_EQ(controller.Module(), std::string("cpu"));
+}
+
+TEST(panel_controller_select_same_as_key_select)
+{
+    PanelController byKey;
+    PanelController bySelect;
+
+    const std::vector<PanelCommand> keyOpen = byKey.KeySelect("cpu", 1);
+    const std::vector<PanelCommand> selectOpen = bySelect.Select("cpu", 1);
+    CHECK_EQ(Describe(keyOpen), std::string("Open(cpu,1,activate)"));
+    CHECK(keyOpen == selectOpen);
+
+    const std::vector<PanelCommand> keyEnter = byKey.PanelMouseEnter();
+    const std::vector<PanelCommand> selectEnter = bySelect.PanelMouseEnter();
+    CHECK(keyEnter == selectEnter);
+
+    const std::vector<PanelCommand> keyEscape = byKey.Escape();
+    const std::vector<PanelCommand> selectEscape = bySelect.Escape();
+    CHECK_EQ(Describe(keyEscape), std::string("Close"));
+    CHECK(keyEscape == selectEscape);
+}
+
+TEST(panel_controller_select_switches_module)
+{
+    PanelController controller;
+    controller.IconPopupOpen("cpu", 1);
+    CHECK_EQ(Describe(controller.Select("disk", 2)), std::string("Switch(disk,2) Activate"));
+    CHECK(controller.Activated());
+    CHECK_EQ(controller.Module(), std::string("disk"));
+}

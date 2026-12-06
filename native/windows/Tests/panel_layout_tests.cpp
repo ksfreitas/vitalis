@@ -1,9 +1,12 @@
 // Tests of the card heights of the module panels (Vitalis/Panels/PanelGeometry.h). The process card always reserves
 // the same rows, so the height of the panel does not change from tick to tick when the number of processes changes.
+// The focus ring tests cover the keyboard focus ring of the range selector segments.
 #include "TestHarness.h"
 
 #include "Vitalis/Panels/PanelGeometry.h"
+#include "Vitalis/Panels/RangeSelector.h"
 
+#include <cmath>
 #include <cstddef>
 
 // The panel height does not depend on the number of processes in the data: 0, 1, 3 and 6 give one height.
@@ -21,4 +24,89 @@ TEST(panel_process_card_reserves_the_process_rows)
 {
     CHECK_EQ(vitalis::panel::kProcessRows, std::size_t{4});
     CHECK(vitalis::panel::ProcessCardHeight(0) > vitalis::panel::kProcessRowPitch * 3.0f);
+}
+
+// The 2 DIP ring is centered on the centerline, which lies 1 DIP outside the control on every side.
+TEST(panel_focus_ring_centerline_inflates_by_one_dip)
+{
+    const vitalis::panel::DipEdges control{24.0f, 104.0f, 80.0f, 128.0f};
+    const vitalis::panel::DipEdges centerline = vitalis::panel::FocusRingCenterline(control);
+    CHECK_EQ(centerline.left, 23.0f);
+    CHECK_EQ(centerline.top, 103.0f);
+    CHECK_EQ(centerline.right, 81.0f);
+    CHECK_EQ(centerline.bottom, 129.0f);
+}
+
+// The inner edge of the stroke is half the stroke width inside the centerline, so it lands on the control edge.
+TEST(panel_focus_ring_inner_edge_touches_control)
+{
+    const vitalis::panel::DipEdges control{24.0f, 104.0f, 80.0f, 128.0f};
+    const vitalis::panel::DipEdges centerline = vitalis::panel::FocusRingCenterline(control);
+    const float half = vitalis::panel::kFocusRingWidth / 2.0f;
+    CHECK_EQ(centerline.left + half, control.left);
+    CHECK_EQ(centerline.top + half, control.top);
+    CHECK_EQ(centerline.right - half, control.right);
+    CHECK_EQ(centerline.bottom - half, control.bottom);
+}
+
+// The outer edge of the stroke is exactly 2 DIP outside the control on all four sides.
+TEST(panel_focus_ring_outer_edge_two_dip_out)
+{
+    const vitalis::panel::DipEdges control{24.0f, 104.0f, 80.0f, 128.0f};
+    const vitalis::panel::DipEdges centerline = vitalis::panel::FocusRingCenterline(control);
+    const float half = vitalis::panel::kFocusRingWidth / 2.0f;
+    CHECK_EQ(centerline.left - half, control.left - 2.0f);
+    CHECK_EQ(centerline.top - half, control.top - 2.0f);
+    CHECK_EQ(centerline.right + half, control.right + 2.0f);
+    CHECK_EQ(centerline.bottom + half, control.bottom + 2.0f);
+}
+
+// Five segments of width 56 with kGap between them, the first one at x = 24 (as RangeSelector::Layout places them).
+// The rings of two neighbouring segments must not reach the fill of the other segment.
+TEST(panel_focus_ring_clears_neighbour)
+{
+    const float segmentWidth = 56.0f;
+    const float firstLeft = 24.0f;
+    const float gap = vitalis::panel::RangeSelector::kGap;
+    const float top = 104.0f;
+    const float bottom = top + vitalis::panel::RangeSelector::kHeight;
+    const vitalis::panel::DipEdges segment0{firstLeft, top, firstLeft + segmentWidth, bottom};
+    const float segment1Left = firstLeft + (segmentWidth + gap);
+    const vitalis::panel::DipEdges segment1{segment1Left, top, segment1Left + segmentWidth, bottom};
+
+    const float half = vitalis::panel::kFocusRingWidth / 2.0f;
+    const vitalis::panel::DipEdges ring0 = vitalis::panel::FocusRingCenterline(segment0);
+    const vitalis::panel::DipEdges ring1 = vitalis::panel::FocusRingCenterline(segment1);
+    const float ring0OuterRight = ring0.right + half;
+    const float ring1OuterLeft = ring1.left - half;
+
+    CHECK(ring0OuterRight <= segment1.left);
+    CHECK(ring1OuterLeft >= segment0.right);
+}
+
+// Converts a length in DIP to device pixels at the given DPI (96 DPI is 1 DIP per pixel).
+static float ToPixels(float dip, float dpi)
+{
+    return dip * dpi / 96.0f;
+}
+
+// The 1 DIP offset and the 2 DIP outer edge scale with the DPI: 1, 1.25 and 1.5 px offset, 2, 2.5 and 3 px outer edge.
+TEST(panel_focus_ring_scales_with_dpi)
+{
+    const vitalis::panel::DipEdges control{24.0f, 104.0f, 80.0f, 128.0f};
+    const vitalis::panel::DipEdges centerline = vitalis::panel::FocusRingCenterline(control);
+    const float half = vitalis::panel::kFocusRingWidth / 2.0f;
+    const float offsetDip = control.left - centerline.left;
+    const float outerDip = control.left - (centerline.left - half);
+
+    struct Case {
+        float dpi;
+        float offsetPx;
+        float outerPx;
+    };
+    const Case cases[] = {{96.0f, 1.0f, 2.0f}, {120.0f, 1.25f, 2.5f}, {144.0f, 1.5f, 3.0f}};
+    for (const Case& c : cases) {
+        CHECK(std::fabs(ToPixels(offsetDip, c.dpi) - c.offsetPx) < 1e-4f);
+        CHECK(std::fabs(ToPixels(outerDip, c.dpi) - c.outerPx) < 1e-4f);
+    }
 }

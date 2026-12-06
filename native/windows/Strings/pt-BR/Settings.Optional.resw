@@ -32,7 +32,7 @@
     <value>Medir a taxa de quadros</value>
   </data>
   <data name="settings.optional.fps.reason_needs_perf_log_users" xml:space="preserve">
-    <value>Para ler a taxa de quadros, sua conta precisa estar no grupo Usuários de log de desempenho.</value>
+    <value>Para ler a taxa de quadros, sua conta precisa estar no grupo Usuários do Log de Desempenho.</value>
   </data>
   <data name="settings.optional.fps.reason_unsupported_os" xml:space="preserve">
     <value>A taxa de quadros só está disponível no Windows.</value>
@@ -44,7 +44,7 @@
     <value>Uma vez só: abra o Prompt de Comando como administrador, execute o comando abaixo e depois saia do Windows e entre de novo.</value>
   </data>
   <data name="settings.optional.fps.command" xml:space="preserve">
-    <value>net localgroup "Usuários de log de desempenho" %USERNAME% /add</value>
+    <value>net localgroup "Usuários do Log de Desempenho" %USERNAME% /add</value>
   </data>
   <data name="settings.optional.fps.copy" xml:space="preserve">
     <value>Copiar comando</value>

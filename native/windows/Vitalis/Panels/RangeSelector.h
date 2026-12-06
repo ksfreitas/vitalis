@@ -26,6 +26,7 @@ public:
     std::size_t Index() const { return selection_.Selected(); }
     std::uint32_t Seconds() const { return selection_.Seconds(); }
     RangeSelection& Selection() { return selection_; }  // focus stops and keyboard state; the owner drives Tab
+    const RangeSelection& Selection() const { return selection_; }
 
     // String id of a button label (strings::IDS_PANEL_RANGE_H1, _H6, _H12, _H24, _D7) and of the axis text
     // "since" (strings::IDS_PANEL_AXIS_SINCE_H1 .. _D7). Index outside 0..4 gives the 12 h id.
@@ -34,7 +35,7 @@ public:
 
     // Five equal segments across width, kGap apart, kHeight high, left at x and top at y.
     void Layout(float x, float y, float width);
-    // Paints the segments. keyboardFocus draws the 2 DIP focus ring on the focused segment.
+    // Paints the segments. keyboardFocus draws the 2 DIP focus ring outside the focused segment.
     void Draw(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const TextStyles& styles, const tokens::ThemeColors& theme,
               bool keyboardFocus);
 

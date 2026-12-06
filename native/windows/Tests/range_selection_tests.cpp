@@ -1,7 +1,8 @@
 // Tests for the history range selector state (Platform/RangeSelection.{h,cpp}; design ModuleDetails).
 //
 // Pure state: no window and no Direct2D. The five ranges are 1 h, 6 h, 12 h (default), 24 h and 7 days.
-// Focus stops 0 to 4 are the range buttons, 5 is the chart and 6 means no stop has focus.
+// Focus stops 0 to 4 are the range buttons, 5 is the chart, 6 is the row group (only while it has rows) and
+// kNoFocus means no stop has focus.
 
 #include "TestHarness.h"
 
@@ -13,15 +14,19 @@
 namespace {
 
 using vitalis::kChartStop;
+using vitalis::kGroupStop;
 using vitalis::kNoFocus;
+using vitalis::kNoRow;
 using vitalis::kRangeCount;
 using vitalis::kRangeSeconds;
+using vitalis::kVkDown;
 using vitalis::kVkEnd;
 using vitalis::kVkHome;
 using vitalis::kVkLeft;
 using vitalis::kVkReturn;
 using vitalis::kVkRight;
 using vitalis::kVkSpace;
+using vitalis::kVkUp;
 using vitalis::RangeSelection;
 using vitalis::RememberedRange;
 using vitalis::RememberRange;
@@ -184,4 +189,255 @@ TEST(range_selection_remembers_per_module)
     CHECK_EQ(RememberedRange("test.range.mem"), std::size_t{2});
     RememberRange("test.range.cpu", 9);
     CHECK_EQ(RememberedRange("test.range.cpu"), std::size_t{4});
+}
+
+// Row group: the rows of a module list share the focus order after the chart. A group stop exists only while
+// the group has rows. Up and Down move the row focus, Home and End move it to the first and last row, and
+// Enter and Space return the focused row for the caller to select; none of these change the range selection.
+
+TEST(range_group_tab_enters_at_selected_row)
+{
+    RangeSelection selection;
+    selection.SetRowGroup(3, 2);
+    selection.MoveFocus(false);
+    CHECK_EQ(selection.Focus(), std::size_t{0});
+    selection.MoveFocus(false);
+    CHECK_EQ(selection.Focus(), std::size_t{1});
+    selection.MoveFocus(false);
+    CHECK_EQ(selection.Focus(), std::size_t{2});
+    selection.MoveFocus(false);
+    CHECK_EQ(selection.Focus(), std::size_t{3});
+    selection.MoveFocus(false);
+    CHECK_EQ(selection.Focus(), std::size_t{4});
+    selection.MoveFocus(false);
+    CHECK_EQ(selection.Focus(), kChartStop);
+    selection.MoveFocus(false);
+    CHECK_EQ(selection.Focus(), kGroupStop);
+    CHECK_EQ(selection.FocusedRow(), std::size_t{2});
+}
+
+TEST(range_group_tab_leaves_to_first_button)
+{
+    RangeSelection selection;
+    selection.SetRowGroup(3, 2);
+    selection.FocusRow(0);
+    CHECK_EQ(selection.Focus(), kGroupStop);
+    selection.MoveFocus(false);
+    CHECK_EQ(selection.Focus(), std::size_t{0});
+}
+
+TEST(range_group_shift_tab_enters_at_selected_row)
+{
+    RangeSelection selection;
+    selection.SetRowGroup(3, 2);
+    selection.MoveFocus(true);
+    CHECK_EQ(selection.Focus(), kGroupStop);
+    CHECK_EQ(selection.FocusedRow(), std::size_t{2});
+}
+
+TEST(range_group_shift_tab_leaves_to_chart)
+{
+    RangeSelection selection;
+    selection.SetRowGroup(3, 2);
+    selection.FocusRow(2);
+    CHECK_EQ(selection.Focus(), kGroupStop);
+    selection.MoveFocus(true);
+    CHECK_EQ(selection.Focus(), kChartStop);
+}
+
+TEST(range_group_no_rows_keeps_old_order)
+{
+    // Without SetRowGroup the group has no rows, so the chart is followed by the first button.
+    RangeSelection chart;
+    chart.SetFocus(kChartStop);
+    chart.MoveFocus(false);
+    CHECK_EQ(chart.Focus(), std::size_t{0});
+
+    // Shift+Tab from the first button goes back to the chart.
+    RangeSelection first;
+    first.SetFocus(0);
+    first.MoveFocus(true);
+    CHECK_EQ(first.Focus(), kChartStop);
+}
+
+TEST(range_group_up_down_clamp)
+{
+    RangeSelection selection;
+    selection.SetRowGroup(3, 0);
+    selection.FocusRow(0);
+    CHECK_EQ(selection.Focus(), kGroupStop);
+
+    const RangeSelection::KeyOutcome down1 = selection.OnKey(kVkDown);
+    CHECK(down1.handled);
+    CHECK_EQ(selection.FocusedRow(), std::size_t{1});
+    const RangeSelection::KeyOutcome down2 = selection.OnKey(kVkDown);
+    CHECK(down2.handled);
+    CHECK_EQ(selection.FocusedRow(), std::size_t{2});
+    const RangeSelection::KeyOutcome down3 = selection.OnKey(kVkDown);
+    CHECK(down3.handled);
+    CHECK_EQ(selection.FocusedRow(), std::size_t{2});
+
+    // Each step is checked, so a wrap from row 0 to row 2 cannot hide behind the final row.
+    const RangeSelection::KeyOutcome up1 = selection.OnKey(kVkUp);
+    CHECK(up1.handled);
+    CHECK_EQ(selection.FocusedRow(), std::size_t{1});
+    const RangeSelection::KeyOutcome up2 = selection.OnKey(kVkUp);
+    CHECK(up2.handled);
+    CHECK_EQ(selection.FocusedRow(), std::size_t{0});
+    const RangeSelection::KeyOutcome up3 = selection.OnKey(kVkUp);
+    CHECK(up3.handled);
+    CHECK_EQ(selection.FocusedRow(), std::size_t{0});
+    const RangeSelection::KeyOutcome up4 = selection.OnKey(kVkUp);
+    CHECK(up4.handled);
+    CHECK_EQ(selection.FocusedRow(), std::size_t{0});
+    const RangeSelection::KeyOutcome up5 = selection.OnKey(kVkUp);
+    CHECK(up5.handled);
+    CHECK_EQ(selection.FocusedRow(), std::size_t{0});
+    CHECK_EQ(selection.Focus(), kGroupStop);
+}
+
+TEST(range_group_home_end_move_focus_only)
+{
+    RangeSelection selection;
+    selection.SetRowGroup(3, 1);
+    selection.FocusRow(1);
+    CHECK_EQ(selection.Focus(), kGroupStop);
+    const std::size_t selected = selection.Selected();
+
+    const RangeSelection::KeyOutcome home = selection.OnKey(kVkHome);
+    CHECK(home.handled);
+    CHECK(!home.changed);
+    CHECK_EQ(home.selectRow, kNoRow);
+    CHECK_EQ(selection.FocusedRow(), std::size_t{0});
+    CHECK_EQ(selection.Selected(), selected);
+
+    const RangeSelection::KeyOutcome end = selection.OnKey(kVkEnd);
+    CHECK(end.handled);
+    CHECK(!end.changed);
+    CHECK_EQ(end.selectRow, kNoRow);
+    CHECK_EQ(selection.FocusedRow(), std::size_t{2});
+    CHECK_EQ(selection.Selected(), selected);
+}
+
+TEST(range_group_enter_space_return_row)
+{
+    RangeSelection enter;
+    enter.SetRowGroup(3, 0);
+    enter.FocusRow(1);
+    const std::size_t enterSelected = enter.Selected();
+    const RangeSelection::KeyOutcome enterOutcome = enter.OnKey(kVkReturn);
+    CHECK(enterOutcome.handled);
+    CHECK_EQ(enterOutcome.selectRow, std::size_t{1});
+    CHECK(!enterOutcome.changed);
+    CHECK_EQ(enter.Selected(), enterSelected);
+
+    RangeSelection space;
+    space.SetRowGroup(3, 0);
+    space.FocusRow(1);
+    const std::size_t spaceSelected = space.Selected();
+    const RangeSelection::KeyOutcome spaceOutcome = space.OnKey(kVkSpace);
+    CHECK(spaceOutcome.handled);
+    CHECK_EQ(spaceOutcome.selectRow, std::size_t{1});
+    CHECK(!spaceOutcome.changed);
+    CHECK_EQ(space.Selected(), spaceSelected);
+}
+
+TEST(range_group_left_right_not_handled)
+{
+    RangeSelection left;
+    left.SetRowGroup(3, 0);
+    left.FocusRow(1);
+    const RangeSelection::KeyOutcome leftOutcome = left.OnKey(kVkLeft);
+    CHECK(!leftOutcome.handled);
+    CHECK(!leftOutcome.changed);
+    CHECK_EQ(left.Focus(), kGroupStop);
+    CHECK_EQ(left.FocusedRow(), std::size_t{1});
+
+    RangeSelection right;
+    right.SetRowGroup(3, 0);
+    right.FocusRow(1);
+    const RangeSelection::KeyOutcome rightOutcome = right.OnKey(kVkRight);
+    CHECK(!rightOutcome.handled);
+    CHECK(!rightOutcome.changed);
+    CHECK_EQ(right.Focus(), kGroupStop);
+    CHECK_EQ(right.FocusedRow(), std::size_t{1});
+}
+
+TEST(range_group_zero_rows_drops_focus)
+{
+    RangeSelection selection;
+    selection.SetRowGroup(3, 1);
+    selection.FocusRow(1);
+    CHECK_EQ(selection.FocusedRow(), std::size_t{1});
+
+    selection.SetRowGroup(0, 0);
+    CHECK_EQ(selection.Focus(), kChartStop);
+    CHECK_EQ(selection.FocusedRow(), kNoRow);
+}
+
+TEST(range_group_focus_row_clamps)
+{
+    RangeSelection selection;
+    selection.SetRowGroup(3, 0);
+    selection.FocusRow(9);
+    CHECK_EQ(selection.Focus(), kGroupStop);
+    CHECK_EQ(selection.FocusedRow(), std::size_t{2});
+
+    // Without rows the group has no stop, so FocusRow changes nothing.
+    RangeSelection empty;
+    empty.FocusRow(0);
+    CHECK_EQ(empty.Focus(), kNoFocus);
+
+    RangeSelection chart;
+    chart.SetFocus(kChartStop);
+    chart.FocusRow(0);
+    CHECK_EQ(chart.Focus(), kChartStop);
+}
+
+TEST(range_group_selected_row_clamped)
+{
+    // The selected row 7 is beyond the two rows and enters at the last row, row 1.
+    RangeSelection selection;
+    selection.SetRowGroup(2, 7);
+    selection.MoveFocus(true);
+    CHECK_EQ(selection.Focus(), kGroupStop);
+    CHECK_EQ(selection.FocusedRow(), std::size_t{1});
+}
+
+TEST(range_group_focused_row_only_on_group)
+{
+    RangeSelection selection;
+    selection.SetRowGroup(3, 2);
+    CHECK_EQ(selection.FocusedRow(), kNoRow);
+
+    selection.SetFocus(0);
+    CHECK_EQ(selection.FocusedRow(), kNoRow);
+
+    selection.SetFocus(kChartStop);
+    CHECK_EQ(selection.FocusedRow(), kNoRow);
+
+    selection.FocusRow(1);
+    CHECK_EQ(selection.FocusedRow(), std::size_t{1});
+}
+
+TEST(range_group_buttons_keep_keys)
+{
+    RangeSelection selection;
+    selection.SetRowGroup(3, 0);
+    selection.SetFocus(2);
+
+    const RangeSelection::KeyOutcome right = selection.OnKey(kVkRight);
+    CHECK(right.handled);
+    CHECK_EQ(selection.Selected(), std::size_t{3});
+    CHECK_EQ(selection.Focus(), std::size_t{3});
+
+    const RangeSelection::KeyOutcome home = selection.OnKey(kVkHome);
+    CHECK(home.handled);
+    CHECK_EQ(selection.Selected(), std::size_t{0});
+}
+
+TEST(range_group_stop_values)
+{
+    CHECK(kNoFocus != kGroupStop);
+    CHECK(kGroupStop != kChartStop);
 }

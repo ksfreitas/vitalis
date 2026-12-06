@@ -28,6 +28,13 @@ std::wstring Join(const std::vector<std::wstring>& parts, const std::wstring& se
     return out;
 }
 
+// The label and the value joined with ": " when both are set, otherwise the one that is set. The name of a text row and
+// of a list row is built from it.
+std::wstring LabelledValue(const std::wstring& label, const std::wstring& value)
+{
+    return label.empty() ? value : (value.empty() ? label : label + L": " + value);
+}
+
 // A coordinate that is not a finite number counts as 0, so that no clamp sees a NaN.
 float Finite(float value)
 {
@@ -184,9 +191,24 @@ void PanelA11yBuilder::AddText(const std::wstring& label, const std::wstring& va
     }
     A11yItem item;
     item.role = A11yRole::Text;
-    const std::wstring labelled = label.empty() ? value : (value.empty() ? label : label + L": " + value);
-    item.name = Join({labelled, state}, L", ");
+    item.name = Join({LabelledValue(label, value), state}, L", ");
     item.rect = Clamp(rect);
+    items_.push_back(item);
+}
+
+void PanelA11yBuilder::AddRow(const std::wstring& label, const std::wstring& value, const std::wstring& state,
+                              bool selected, std::size_t rowIndex, const A11yRect& rect)
+{
+    if (label.empty() && value.empty()) {
+        return;
+    }
+    A11yItem item;
+    item.role = A11yRole::ListItem;
+    item.name = Join({LabelledValue(label, value), state}, L", ");
+    item.rect = Clamp(rect);
+    item.selected = selected;
+    item.focusable = true;
+    item.rowIndex = rowIndex;
     items_.push_back(item);
 }
 

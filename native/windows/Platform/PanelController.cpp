@@ -127,6 +127,11 @@ std::vector<PanelCommand> PanelController::KeySelect(const std::string& module, 
     return commands;
 }
 
+std::vector<PanelCommand> PanelController::Select(const std::string& module, std::uint16_t slot)
+{
+    return KeySelect(module, slot);
+}
+
 std::vector<PanelCommand> PanelController::Escape()
 {
     if (!open_) {

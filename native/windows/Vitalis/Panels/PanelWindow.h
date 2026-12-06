@@ -51,6 +51,9 @@ public:
     virtual void OnPanelFirstPaint() = 0;
     // A click or a key was used by the content: the owner may refresh the history now.
     virtual void OnPanelInteraction() = 0;
+    // The window asked for the keyboard and Windows refused it. fallbackGranted tells whether the attach fallback got it.
+    // Raised at most once per window.
+    virtual void OnPanelFocusDenied(bool /*fallbackGranted*/) {}
 };
 
 class PanelAccessibility;
@@ -83,6 +86,8 @@ public:
     // Re-anchors the window to another icon (a switch) and repaints.
     void MoveTo(const RECT& anchorRect);
     // Gives the window the keyboard: the window style loses WS_EX_NOACTIVATE and it becomes the foreground window.
+    // It asks for the foreground; when Windows refuses, it retries with an attached input queue and reports the refusal
+    // to the delegate once.
     void Activate();
     // Starts the one-shot close timer (OnPanelCloseTimer after delayMs). Replaces a timer that is running.
     void StartCloseTimer(std::uint32_t delayMs);
@@ -125,6 +130,7 @@ private:
     bool light_ = true;            // taskbar theme: light or dark tokens
     bool pointerInside_ = false;
     bool firstPaintDone_ = false;
+    bool focusDenialReported_ = false;
     HWND hwnd_ = nullptr;
     // The UI Automation root of this panel. Created by the first client (WM_GETOBJECT); absent while no client asks.
     std::unique_ptr<PanelAccessibility> a11y_;

@@ -44,10 +44,18 @@ long ControlTypeOf(const A11yItem* item)
         return UIA_RadioButtonControlTypeId;
     case A11yRole::Image:
         return UIA_ImageControlTypeId;
+    case A11yRole::ListItem:
+        return UIA_ListItemControlTypeId;
     case A11yRole::Text:
         break;
     }
     return UIA_TextControlTypeId;
+}
+
+// The range buttons and the list rows are the selectable items: they have the Invoke and SelectionItem patterns.
+bool HasSelectionPatterns(const A11yItem* item)
+{
+    return item != nullptr && (item->role == A11yRole::RadioButton || item->role == A11yRole::ListItem);
 }
 
 HRESULT SetString(VARIANT* out, const std::wstring& text)
@@ -145,8 +153,9 @@ public:
         if (FAILED(hr)) {
             return hr;
         }
-        // Only the range buttons have the patterns: Invoke selects them, SelectionItem shows which one is selected.
-        if (item == nullptr || item->role != A11yRole::RadioButton) {
+        // Only the range buttons and the list rows have the patterns: Invoke selects them, SelectionItem shows which one is
+        // selected.
+        if (!HasSelectionPatterns(item)) {
             return S_OK;
         }
         if (patternId == UIA_InvokePatternId) {
@@ -331,11 +340,17 @@ public:
         if (FAILED(hr)) {
             return hr;
         }
-        // Focus moves to a range button: the focus stop of the selector, which then shows its focus ring.
+        // Focus moves to a range button or a list row: the focus stop, which then shows its focus ring.
         if (item != nullptr && item->role == A11yRole::RadioButton) {
             PanelA11yRequest request;
             request.action = PanelA11yRequest::Action::FocusRange;
             request.index = item->rangeIndex;
+            return PanelA11yCall(window_, request) ? S_OK : kElementGone;
+        }
+        if (item != nullptr && item->role == A11yRole::ListItem && item->focusable) {
+            PanelA11yRequest request;
+            request.action = PanelA11yRequest::Action::FocusRow;
+            request.index = item->rowIndex;
             return PanelA11yCall(window_, request) ? S_OK : kElementGone;
         }
         return S_OK;
@@ -454,7 +469,7 @@ private:
         return S_OK;
     }
 
-    // Invoke and Select on a range button: the same change as a click on it.
+    // Invoke and Select on a range button or a list row: the same change as a click on it.
     HRESULT SelectThisRange()
     {
         PanelA11yCapture capture;
@@ -463,12 +478,16 @@ private:
         if (FAILED(hr)) {
             return hr;
         }
-        if (item == nullptr || item->role != A11yRole::RadioButton) {
+        PanelA11yRequest request;
+        if (item != nullptr && item->role == A11yRole::RadioButton) {
+            request.action = PanelA11yRequest::Action::SelectRange;
+            request.index = item->rangeIndex;
+        } else if (item != nullptr && item->role == A11yRole::ListItem) {
+            request.action = PanelA11yRequest::Action::SelectRow;
+            request.index = item->rowIndex;
+        } else {
             return kInvalidOperation;
         }
-        PanelA11yRequest request;
-        request.action = PanelA11yRequest::Action::SelectRange;
-        request.index = item->rangeIndex;
         return PanelA11yCall(window_, request) ? S_OK : kElementGone;
     }
 

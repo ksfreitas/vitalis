@@ -5,6 +5,7 @@
 
 #include "PanelCommon.h"
 
+#include "PanelGeometry.h"
 #include "Platform/Strings.h"
 #include "StringIds.h"
 
@@ -217,6 +218,14 @@ void StrokeRect(ID2D1RenderTarget* rt, const D2D1_RECT_F& rect, const tokens::Rg
     } else {
         rt->DrawRectangle(rect, brush.Get(), width);
     }
+}
+
+void DrawOutsideFocusRing(ID2D1RenderTarget* rt, const D2D1_RECT_F& control, const tokens::ThemeColors& theme,
+                          float radius)
+{
+    const DipEdges ring = FocusRingCenterline(DipEdges{control.left, control.top, control.right, control.bottom});
+    StrokeRect(rt, D2D1::RectF(ring.left, ring.top, ring.right, ring.bottom), theme.kFocus, radius + kFocusRingOffset,
+               kFocusRingWidth);
 }
 
 void FillDot(ID2D1RenderTarget* rt, float cx, float cy, float radius, const tokens::Rgba& color)
@@ -452,13 +461,6 @@ std::int32_t LocalUtcOffsetMinutes()
     // Both values are 100 ns ticks of the same instant, so the difference is the bias of the local zone.
     const std::int64_t ticks = FileTimeTicks(local) - FileTimeTicks(utc);
     return static_cast<std::int32_t>(ticks / kTicksPerMinute);
-}
-
-bool ReducedMotion()
-{
-    BOOL enabled = TRUE;
-    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &enabled, 0);
-    return enabled == FALSE;
 }
 
 }  // namespace vitalis::panel
