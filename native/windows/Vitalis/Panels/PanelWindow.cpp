@@ -29,8 +29,6 @@ constexpr wchar_t kWindowClassName[] = L"Vitalis.Panel";
 
 // Width of every panel for the content, as a float. The width in DIPs and the sizing rule are in PanelSizing.h.
 constexpr float kPanelWidthDipF = static_cast<float>(kPanelWidthDip);
-// Timer id of the close timer. The window runs no other timer.
-constexpr UINT_PTR kCloseTimerId = 1;
 // DIPs are 1/96 inch. Used when the system reports no DPI.
 constexpr UINT kBaseDpi = 96;
 
@@ -107,8 +105,7 @@ D2D1_COLOR_F ToColor(const tokens::Rgba& color)
 
 }  // namespace
 
-PanelWindow::PanelWindow(IPanelWindowDelegate& delegate, std::unique_ptr<IPanelContent> content, const RECT& anchorRect,
-                         bool activate)
+PanelWindow::PanelWindow(IPanelWindowDelegate& delegate, std::unique_ptr<IPanelContent> content, const RECT& anchorRect)
     : delegate_(delegate), content_(std::move(content)), anchor_(anchorRect)
 {
     static const bool classRegistered = [] {
@@ -140,11 +137,8 @@ PanelWindow::PanelWindow(IPanelWindowDelegate& delegate, std::unique_ptr<IPanelC
     }
     dwrite_.Attach(static_cast<IDWriteFactory*>(dwrite));
 
-    // Hidden at creation, sized and shown below. Keyboard opens take the keyboard; hover opens never do.
-    DWORD exStyle = WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
-    if (!activate) {
-        exStyle |= WS_EX_NOACTIVATE;
-    }
+    // Hidden at creation, sized and shown below. The panel opens by a click, so it is always activated.
+    const DWORD exStyle = WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
     hwnd_ = CreateWindowExW(exStyle, kWindowClassName, L"", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr,
                             GetModuleHandleW(nullptr), this);
     if (hwnd_ == nullptr) {
@@ -154,10 +148,8 @@ PanelWindow::PanelWindow(IPanelWindowDelegate& delegate, std::unique_ptr<IPanelC
 
     ApplyWindowAttributes();
     Relayout();
-    ShowWindow(hwnd_, activate ? SW_SHOWNORMAL : SW_SHOWNOACTIVATE);
-    if (activate) {
-        Activate();
-    }
+    ShowWindow(hwnd_, SW_SHOWNORMAL);
+    Activate();
     // Paints now, so the first frame is measured from the open request and not from a later message.
     UpdateWindow(hwnd_);
 }
@@ -228,9 +220,6 @@ void PanelWindow::Activate()
     if (hwnd_ == nullptr) {
         return;
     }
-    // The style is read when the window is activated, so clearing WS_EX_NOACTIVATE is enough.
-    const LONG_PTR exStyle = GetWindowLongPtrW(hwnd_, GWL_EXSTYLE);
-    SetWindowLongPtrW(hwnd_, GWL_EXSTYLE, exStyle & ~static_cast<LONG_PTR>(WS_EX_NOACTIVATE));
     if (SetForegroundWindow(hwnd_) != FALSE) {
         return;
     }
@@ -239,20 +228,6 @@ void PanelWindow::Activate()
     if (!focusDenialReported_) {
         focusDenialReported_ = true;
         delegate_.OnPanelFocusDenied(fallbackGranted);
-    }
-}
-
-void PanelWindow::StartCloseTimer(std::uint32_t delayMs)
-{
-    if (hwnd_ != nullptr) {
-        SetTimer(hwnd_, kCloseTimerId, delayMs, nullptr);
-    }
-}
-
-void PanelWindow::CancelCloseTimer()
-{
-    if (hwnd_ != nullptr) {
-        KillTimer(hwnd_, kCloseTimerId);
     }
 }
 
@@ -506,7 +481,6 @@ LRESULT PanelWindow::Dispatch(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPa
                 track.dwFlags = TME_LEAVE;
                 track.hwndTrack = hwnd;
                 TrackMouseEvent(&track);
-                delegate_.OnPanelPointerEnter();
             }
             return 0;
         }
@@ -514,7 +488,6 @@ LRESULT PanelWindow::Dispatch(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPa
             pointerInside_ = false;
             content_->OnMouseLeave();
             InvalidateRect(hwnd, nullptr, FALSE);
-            delegate_.OnPanelPointerLeave();
             return 0;
         case WM_LBUTTONDOWN:
             content_->OnMouseDown(PixelsToDips(GET_X_LPARAM(lParam)), PixelsToDips(GET_Y_LPARAM(lParam)));
@@ -545,10 +518,12 @@ LRESULT PanelWindow::Dispatch(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPa
             content_->OnKeyboardFocus(false);
             InvalidateRect(hwnd, nullptr, FALSE);
             break;
-        case WM_TIMER:
-            if (wParam == kCloseTimerId) {
-                KillTimer(hwnd, kCloseTimerId);
-                delegate_.OnPanelCloseTimer();
+        case WM_ACTIVATE:
+            // The panel lost the keyboard to another window: a click outside it, the taskbar or a menu. The owner's rule
+            // closes the panel then. The default processing runs first, so the window is still valid for the delegate.
+            if (LOWORD(wParam) == WA_INACTIVE) {
+                DefWindowProcW(hwnd, message, wParam, lParam);
+                delegate_.OnPanelDeactivated();
                 return 0;
             }
             break;

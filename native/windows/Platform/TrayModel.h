@@ -61,13 +61,21 @@ struct TrayIdentityDiff {
 // Compares two identity sequences without duplicates.
 TrayIdentityDiff DiffTrayIdentities(const std::vector<GUID>& previous, const std::vector<GUID>& next);
 
+// ---- Notification flags (pure)
+
+// uFlags of NIM_ADD: NIF_MESSAGE, NIF_GUID, NIF_TIP and NIF_SHOWTIP, plus NIF_ICON when hasIcon. NIF_SHOWTIP makes the
+// shell show szTip as the tooltip on hover, so the shell sends no NIN_POPUPOPEN for the icon.
+UINT TrayAddFlags(bool hasIcon);
+// uFlags of NIM_MODIFY: NIF_GUID and NIF_SHOWTIP, plus NIF_ICON when hasIcon and NIF_TIP when hasTip.
+UINT TrayModifyFlags(bool hasIcon, bool hasTip);
+
 // ---- Shell seam
 
 class ITrayApi {
 public:
     virtual ~ITrayApi() = default;
-    // NIM_ADD with NIF_MESSAGE, NIF_GUID and NIF_TIP (never NIF_SHOWTIP, so the shell sends
-    // NIN_POPUPOPEN and NIN_POPUPCLOSE). NIF_ICON is set only when icon is not null.
+    // NIM_ADD with the flags of TrayAddFlags (NIF_SHOWTIP included, so the tooltip shows on hover). NIF_ICON is set
+    // only when icon is not null.
     virtual bool Add(const GUID& id, HWND window, UINT callbackMessage, HICON icon, const std::wstring& tip) = 0;
     // NIM_MODIFY. An empty optional leaves that part of the icon unchanged.
     virtual bool Modify(const GUID& id, std::optional<HICON> icon, std::optional<std::wstring> tip) = 0;

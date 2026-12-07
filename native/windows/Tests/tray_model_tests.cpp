@@ -4,6 +4,8 @@
 
 #include "Platform/TrayModel.h"
 
+#include <shellapi.h>
+
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -553,7 +555,7 @@ TEST(tray_model_slot_at_point_finds_the_icon_under_the_anchor)
 
 TEST(tray_model_point_in_indicator_is_exact_with_no_nearest_fallback)
 {
-    // The close of a hover asks whether the pointer is on an indicator. Unlike FindSlot, the answer is no outside every
+    // PointInIndicator answers whether the pointer is on an indicator. Unlike FindSlot, the answer is no outside every
     // icon, even when an icon is the nearest one.
     Rig rig;
     rig.model.ApplyLayout(MakeLayout(1, {Slot(0, "cpu", "CPU", "cpu"), Slot(1, "mem", "MEM", "mem")}));
@@ -644,4 +646,29 @@ TEST(tray_tooltip_is_truncated_to_the_shell_limit)
     std::vector<VtReading> frame = {Reading(0, 0, 1, "53", "53%")};
     rig.model.ApplyFrame(frame);
     CHECK_EQ(rig.api.tips["cpu"].size(), vitalis::kMaxTooltipChars);
+}
+
+TEST(tray_add_flags_show_the_tooltip_and_the_callback)
+{
+    const UINT withIcon = vitalis::TrayAddFlags(true);
+    const UINT withoutIcon = vitalis::TrayAddFlags(false);
+    CHECK((withIcon & NIF_SHOWTIP) != 0);
+    CHECK((withoutIcon & NIF_SHOWTIP) != 0);
+    CHECK((withoutIcon & NIF_TIP) != 0);
+    CHECK((withoutIcon & NIF_MESSAGE) != 0);
+    CHECK((withoutIcon & NIF_GUID) != 0);
+    CHECK((withIcon & NIF_ICON) != 0);
+    CHECK((withoutIcon & NIF_ICON) == 0);
+}
+
+TEST(tray_modify_flags_show_the_tooltip_and_change_only_what_is_passed)
+{
+    CHECK((vitalis::TrayModifyFlags(false, false) & NIF_SHOWTIP) != 0);
+    CHECK((vitalis::TrayModifyFlags(false, false) & NIF_GUID) != 0);
+    CHECK((vitalis::TrayModifyFlags(false, false) & NIF_TIP) == 0);
+    CHECK((vitalis::TrayModifyFlags(false, false) & NIF_ICON) == 0);
+    CHECK((vitalis::TrayModifyFlags(true, false) & NIF_ICON) != 0);
+    CHECK((vitalis::TrayModifyFlags(true, false) & NIF_TIP) == 0);
+    CHECK((vitalis::TrayModifyFlags(false, true) & NIF_TIP) != 0);
+    CHECK((vitalis::TrayModifyFlags(true, true) & NIF_SHOWTIP) != 0);
 }

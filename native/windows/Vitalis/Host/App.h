@@ -73,18 +73,14 @@ public:
     void OnOpenSettings(WPARAM pageIndex) override;
 
     // ITrayHostDelegate
-    void OnPopupOpen(std::uint16_t slot, const RECT& rect, POINT point) override;
-    void OnPopupOpenUnmatched(POINT point) override;
-    void OnPopupClose(bool pointerOnIndicator, POINT point) override;
-    void OnKeySelect(std::uint16_t slot, const RECT& anchor) override;
-    void OnSelect(std::uint16_t slot, const RECT& anchor) override;
+    void OnPopupOpen(std::optional<std::uint16_t> slot, const RECT& rect, POINT point) override;
+    void OnPopupClose(POINT point) override;
+    void OnSelect(std::uint16_t slot, const RECT& rect, POINT point) override;
     void OnSettingsMenu(vitalis::ipc::SettingsPage page) override;
 
     // IPanelWindowDelegate
-    void OnPanelPointerEnter() override;
-    void OnPanelPointerLeave() override;
+    void OnPanelDeactivated() override;
     void OnPanelEscape() override;
-    void OnPanelCloseTimer() override;
     void OnPanelFirstPaint() override;
     void OnPanelInteraction() override;
     void OnPanelFocusDenied(bool fallbackGranted) override;
@@ -101,10 +97,11 @@ private:
     void ShowFirstRunHint();
     void RedrawIcons();
 
-    // Hover panel (W3, T089). The controller decides; these carry out its commands on the window, the timer and the core.
+    // Panel (W3, T089). The controller decides; these carry out its commands on the window and the core.
     void ApplyPanelCommands(const std::vector<vitalis::PanelCommand>& commands, const RECT& anchor);
-    // Creates the panel for module: the core gets the module first, then the window is created and shown.
-    void OpenPanel(const std::string& module, bool activate, const RECT& anchor);
+    // Creates the panel for module: the core gets the module first, then the window is created and shown. False when the
+    // window could not be created.
+    bool OpenPanel(const std::string& module, const RECT& anchor);
     // Shows another module in the open panel and re-anchors it to the icon of the new indicator.
     void SwitchPanel(const std::string& module, const RECT& anchor);
     // Destroys the panel window and clears the core's panel and the efficiency state. Safe inside the panel's own procedure.
@@ -136,7 +133,7 @@ private:
     std::optional<MessageWindow> window_;
     std::optional<PowerEvents> power_;
     std::optional<TrayHost> tray_;
-    // The hover panel: lifecycle state, the window while it exists, and the module it shows. Declared after the
+    // The panel: lifecycle state, the window while it exists, and the module it shows. Declared after the
     // tray, so they are destroyed before it. The window object is released on a later tick (ReleaseDestroyedPanel).
     PanelController panelController_;
     std::unique_ptr<PanelWindow> panelWindow_;

@@ -8,8 +8,8 @@
 // the corners. The transient backdrop of the design is not used (see ApplyWindowAttributes). It repaints on
 // demand: Update invalidates.
 //
-// The hover lifecycle is in Platform/PanelController. This window reports pointer, key and timer events to
-// its delegate and runs the one-shot close timer when asked.
+// The open and close rules are in Platform/PanelController. This window reports activation, key and paint events to
+// its delegate.
 //
 // Lifetime: the window is destroyed with Destroy(), which is safe inside its own window procedure. The
 // Direct2D and DirectWrite objects are released when the window is destroyed (FR-031). The C++ object is
@@ -39,14 +39,11 @@ class IPanelWindowDelegate {
 public:
     virtual ~IPanelWindowDelegate() = default;
 
-    // The pointer entered the panel (its first move, or a move after it left).
-    virtual void OnPanelPointerEnter() = 0;
-    // The pointer left the panel (WM_MOUSELEAVE).
-    virtual void OnPanelPointerLeave() = 0;
+    // The window lost the keyboard to another window: a click outside it, the taskbar or a menu. The panel closes
+    // (owner decision, 2026-12-06).
+    virtual void OnPanelDeactivated() = 0;
     // Esc was pressed in the panel.
     virtual void OnPanelEscape() = 0;
-    // The close timer started by StartCloseTimer fired.
-    virtual void OnPanelCloseTimer() = 0;
     // The first frame of this window was painted (WM_PAINT finished).
     virtual void OnPanelFirstPaint() = 0;
     // A click or a key was used by the content: the owner may refresh the history now.
@@ -61,12 +58,10 @@ struct PanelA11yRequest;
 
 class PanelWindow {
 public:
-    // Creates the window, sizes it from the content and shows it next to anchorRect (the indicator's icon, in
-    // screen pixels; an empty rectangle anchors to the cursor). activate gives the window the keyboard
-    // (keyboard open); otherwise it shows without activation (hover open). The first frame is painted
-    // before the constructor returns. Check IsAlive: it is false when the window could not be created.
-    PanelWindow(IPanelWindowDelegate& delegate, std::unique_ptr<IPanelContent> content, const RECT& anchorRect,
-                bool activate);
+    // Creates the window, sizes it from the content, shows it next to anchorRect (the indicator's icon, in screen
+    // pixels; an empty rectangle anchors to the cursor) and activates it, so Esc reaches it. The first frame is
+    // painted before the constructor returns. Check IsAlive: it is false when the window could not be created.
+    PanelWindow(IPanelWindowDelegate& delegate, std::unique_ptr<IPanelContent> content, const RECT& anchorRect);
     ~PanelWindow();
 
     PanelWindow(const PanelWindow&) = delete;
@@ -81,7 +76,7 @@ public:
 
     // Sets the details from vt_panel_details, resizes the window when the content height changed and repaints.
     void Update(const PanelData& data);
-    // Replaces the content (the module changed on a hover or keyboard switch). Measures again and repaints.
+    // Replaces the content (the module changed on a click or keyboard switch). Measures again and repaints.
     void SetContent(std::unique_ptr<IPanelContent> content);
     // The history query due now (see IPanelContent::HistoryDue), or nullopt.
     std::optional<PanelHistoryRequest> HistoryDue(std::uint64_t monoMs);
@@ -89,14 +84,9 @@ public:
     void SetHistory(const HistoryResult& result);
     // Re-anchors the window to another icon (a switch) and repaints.
     void MoveTo(const RECT& anchorRect);
-    // Gives the window the keyboard: the window style loses WS_EX_NOACTIVATE and it becomes the foreground window.
-    // It asks for the foreground; when Windows refuses, it retries with an attached input queue and reports the refusal
-    // to the delegate once.
+    // Gives the window the keyboard: it becomes the foreground window. It asks for the foreground; when Windows refuses,
+    // it retries with an attached input queue and reports the refusal to the delegate once.
     void Activate();
-    // Starts the one-shot close timer (OnPanelCloseTimer after delayMs). Replaces a timer that is running.
-    void StartCloseTimer(std::uint32_t delayMs);
-    // Stops the close timer when it runs.
-    void CancelCloseTimer();
     // Destroys the window. The Direct2D and DirectWrite objects are released with it.
     void Destroy();
 

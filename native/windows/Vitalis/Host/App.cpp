@@ -53,20 +53,20 @@ std::string ToUtf8(std::wstring_view text)
     return out;
 }
 
-// "(x,y)" of a point, for the hover diagnostics.
+// "(x,y)" of a point, for the diagnostics.
 std::string DescribePoint(POINT point)
 {
     return "(" + std::to_string(point.x) + "," + std::to_string(point.y) + ")";
 }
 
-// "(l,t,r,b)" of a rectangle, for the hover diagnostics.
+// "(l,t,r,b)" of a rectangle, for the diagnostics.
 std::string DescribeRect(const RECT& rect)
 {
     return "(" + std::to_string(rect.left) + "," + std::to_string(rect.top) + "," + std::to_string(rect.right) + "," +
            std::to_string(rect.bottom) + ")";
 }
 
-// "(l,t,w,h)" of the open panel, for the hover diagnostics. "none" when no panel is open.
+// "(l,t,w,h)" of the open panel, for the diagnostics. "none" when no panel is open.
 std::string DescribePanel(bool open, const PanelWindow* panel)
 {
     if (!open || panel == nullptr) {
@@ -77,7 +77,7 @@ std::string DescribePanel(bool open, const PanelWindow* panel)
            std::to_string(placed.right - placed.left) + "," + std::to_string(placed.bottom - placed.top) + ")";
 }
 
-// The commands of a controller decision by name, for the hover diagnostics. "none" for an empty list.
+// The commands of a controller decision by name, for the diagnostics. "none" for an empty list.
 std::string DescribeDecision(const std::vector<PanelCommand>& commands)
 {
     if (commands.empty()) {
@@ -97,12 +97,6 @@ std::string DescribeDecision(const std::vector<PanelCommand>& commands)
             break;
         case PanelCommandKind::Activate:
             text += "activate";
-            break;
-        case PanelCommandKind::StartCloseTimer:
-            text += "start-timer";
-            break;
-        case PanelCommandKind::CancelCloseTimer:
-            text += "cancel-timer";
             break;
         case PanelCommandKind::Close:
             text += "close";
@@ -552,60 +546,20 @@ void App::LaunchSettings(vitalis::ipc::SettingsPage page)
     }
 }
 
-void App::OnPopupOpen(std::uint16_t slot, const RECT& rect, POINT point)
+void App::OnPopupOpen(std::optional<std::uint16_t> slot, const RECT& rect, POINT point)
 {
-    openStartTicks_ = PerformanceTicks();
-    ReleaseDestroyedPanel();
-    std::string decision = "none";
-    if (const std::optional<std::string> module = ModuleForSlot(slot)) {
-        const std::vector<PanelCommand> commands = panelController_.IconPopupOpen(*module, slot);
-        ApplyPanelCommands(commands, rect);
-        decision = DescribeDecision(commands);
-    }
-    // One Notice line per hover open: the raw anchor of wParam, the indicator, its icon rectangle, the DPI the panel was
-    // sized with, the panel rectangle that resulted and the controller decision.
-    const std::string dpi = panelOpen_ && panelWindow_ ? std::to_string(panelWindow_->Dpi()) : std::string("none");
-    log_.log(LogLevel::Notice, "popup open: anchor=" + DescribePoint(point) + " slot=" + std::to_string(slot) +
-                                   " rect=" + DescribeRect(rect) + " dpi=" + dpi +
-                                   " panel=" + DescribePanel(panelOpen_, panelWindow_.get()) + " decision=" + decision);
+    // Hover opens no panel (owner decision, 2026-12-06): the system tooltip shows the value. One Notice line per hover
+    // open, for the diagnostics: the raw anchor, the indicator and its icon rectangle, and the open panel.
+    const std::string target = slot ? std::to_string(*slot) : std::string("none");
+    const std::string iconRect = slot ? DescribeRect(rect) : std::string("none");
+    log_.log(LogLevel::Notice, "popup open: anchor=" + DescribePoint(point) + " slot=" + target + " rect=" + iconRect +
+                                   " panel=" + DescribePanel(panelOpen_, panelWindow_.get()) + " (no panel)");
 }
 
-void App::OnPopupOpenUnmatched(POINT point)
+void App::OnPopupClose(POINT point)
 {
-    // No indicator matched the anchor: the pointer is handled as a leave, so an open panel closes 200 ms later
-    // instead of staying open for ever.
-    const std::vector<PanelCommand> commands = panelController_.IconPopupClose(false);
-    ApplyPanelCommands(commands, RECT{});
-    log_.log(LogLevel::Notice, "popup open: anchor=" + DescribePoint(point) +
-                                   " slot=none rect=none decision=" + DescribeDecision(commands) + " (handled as leave)");
-}
-
-void App::OnPopupClose(bool pointerOnIndicator, POINT point)
-{
-    const std::vector<PanelCommand> commands = panelController_.IconPopupClose(pointerOnIndicator);
-    ApplyPanelCommands(commands, RECT{});
-    log_.log(LogLevel::Notice, "popup close: anchor=" + DescribePoint(point) +
-                                   " on_indicator=" + (pointerOnIndicator ? "1" : "0") +
-                                   " decision=" + DescribeDecision(commands));
-}
-
-void App::OnKeySelect(std::uint16_t slot, const RECT& anchor)
-{
-    openStartTicks_ = PerformanceTicks();
-    ReleaseDestroyedPanel();
-    if (const std::optional<std::string> module = ModuleForSlot(slot)) {
-        ApplyPanelCommands(panelController_.KeySelect(*module, slot), anchor);
-    }
-}
-
-void App::OnPanelPointerEnter()
-{
-    ApplyPanelCommands(panelController_.PanelMouseEnter(), RECT{});
-}
-
-void App::OnPanelPointerLeave()
-{
-    ApplyPanelCommands(panelController_.PanelMouseLeave(), RECT{});
+    // Logged only (owner decision, 2026-12-06): closing a panel never waits for the pointer.
+    log_.log(LogLevel::Notice, "popup close: anchor=" + DescribePoint(point));
 }
 
 void App::OnPanelEscape()
@@ -613,14 +567,16 @@ void App::OnPanelEscape()
     ApplyPanelCommands(panelController_.Escape(), RECT{});
 }
 
-void App::OnPanelCloseTimer()
+void App::OnPanelDeactivated()
 {
-    ApplyPanelCommands(panelController_.TimerFired(), RECT{});
+    // The panel lost the keyboard: a click outside it closes it (owner decision, 2026-12-06). The controller ignores the
+    // event when no panel is open.
+    ApplyPanelCommands(panelController_.Deactivate(GetTickCount64()), RECT{});
 }
 
 void App::OnPanelFirstPaint()
 {
-    // SC-009: from the open request (the shell's NIN_POPUPOPEN or NIN_KEYSELECT) to the first painted frame.
+    // SC-009: from the click (NIN_SELECT or NIN_KEYSELECT) to the first painted frame.
     log_.log(LogLevel::Info, "panel: opened " + panelModule_ + " in " + FormatMs(ElapsedMs(openStartTicks_)) + " ms");
 }
 
@@ -642,7 +598,10 @@ void App::ApplyPanelCommands(const std::vector<PanelCommand>& commands, const RE
     for (const PanelCommand& command : commands) {
         switch (command.kind) {
         case PanelCommandKind::Open:
-            OpenPanel(command.module, command.activate, anchor);
+            if (!OpenPanel(command.module, anchor)) {
+                // The window was not created: the controller forgets the open, so its state matches the window.
+                panelController_.AbandonOpen();
+            }
             break;
         case PanelCommandKind::Switch:
             SwitchPanel(command.module, anchor);
@@ -652,16 +611,6 @@ void App::ApplyPanelCommands(const std::vector<PanelCommand>& commands, const RE
                 panelWindow_->Activate();
             }
             break;
-        case PanelCommandKind::StartCloseTimer:
-            if (panelWindow_) {
-                panelWindow_->StartCloseTimer(command.delayMs);
-            }
-            break;
-        case PanelCommandKind::CancelCloseTimer:
-            if (panelWindow_) {
-                panelWindow_->CancelCloseTimer();
-            }
-            break;
         case PanelCommandKind::Close:
             ClosePanel();
             break;
@@ -669,12 +618,12 @@ void App::ApplyPanelCommands(const std::vector<PanelCommand>& commands, const RE
     }
 }
 
-void App::OpenPanel(const std::string& module, bool activate, const RECT& anchor)
+bool App::OpenPanel(const std::string& module, const RECT& anchor)
 {
     ReleaseDestroyedPanel();
     ClosePanel();
     if (!core_) {
-        return;
+        return false;
     }
 
     // The core samples the panel's sources from here on (architecture Decision 11). The module is set before the
@@ -684,17 +633,18 @@ void App::OpenPanel(const std::string& module, bool activate, const RECT& anchor
     panelModule_ = module;
 
     auto content = CreatePanelContent(module);
-    panelWindow_ = std::make_unique<PanelWindow>(*this, std::move(content), anchor, activate);
+    panelWindow_ = std::make_unique<PanelWindow>(*this, std::move(content), anchor);
     if (!panelWindow_->IsAlive()) {
         log_.log(LogLevel::Error, "panel: window could not be created");
         panelWindow_.reset();
         panelModule_.clear();
         core_->SetPanel(std::nullopt);
         controller_.SetPanelOpen(false);
-        return;
+        return false;
     }
     panelOpen_ = true;
     RefreshPanel();
+    return true;
 }
 
 void App::SwitchPanel(const std::string& module, const RECT& anchor)
@@ -802,18 +752,27 @@ void App::OpenDebugPanel(const std::string& module)
         }
     }
     openStartTicks_ = PerformanceTicks();
-    ApplyPanelCommands(panelController_.IconPopupOpen(module, first.slot), icon);
+    ApplyPanelCommands(panelController_.Select(module, first.slot, GetTickCount64()), icon);
 }
 
-void App::OnSelect(std::uint16_t slot, const RECT& anchor)
+void App::OnSelect(std::uint16_t slot, const RECT& rect, POINT point)
 {
-    // A click or tap on an indicator (NIN_SELECT) opens the panel with the keyboard, as a keyboard select does,
-    // so people who do not hover can open it.
+    // A click or tap on an indicator (NIN_SELECT), or Enter or Space on a focused one (NIN_KEYSELECT), opens the panel
+    // activated. A second click on the same indicator closes it (PanelController::Select).
     openStartTicks_ = PerformanceTicks();
     ReleaseDestroyedPanel();
+    std::string decision = "none";
     if (const std::optional<std::string> module = ModuleForSlot(slot)) {
-        ApplyPanelCommands(panelController_.Select(*module, slot), anchor);
+        const std::vector<PanelCommand> commands = panelController_.Select(*module, slot, GetTickCount64());
+        ApplyPanelCommands(commands, rect);
+        decision = DescribeDecision(commands);
     }
+    // One Notice line per click: the raw anchor, the indicator, its icon rectangle, the DPI the panel was sized with,
+    // the panel rectangle that resulted and the controller decision.
+    const std::string dpi = panelOpen_ && panelWindow_ ? std::to_string(panelWindow_->Dpi()) : std::string("none");
+    log_.log(LogLevel::Notice, "panel open: anchor=" + DescribePoint(point) + " slot=" + std::to_string(slot) +
+                                   " rect=" + DescribeRect(rect) + " dpi=" + dpi +
+                                   " panel=" + DescribePanel(panelOpen_, panelWindow_.get()) + " decision=" + decision);
 }
 
 }  // namespace vitalis::host

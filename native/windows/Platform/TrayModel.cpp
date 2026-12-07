@@ -349,17 +349,37 @@ TrayIdentityDiff DiffTrayIdentities(const std::vector<GUID>& previous, const std
 
 // ---- Shell calls
 
+UINT TrayAddFlags(bool hasIcon)
+{
+    UINT flags = NIF_MESSAGE | NIF_GUID | NIF_TIP | NIF_SHOWTIP;
+    if (hasIcon) {
+        flags |= NIF_ICON;
+    }
+    return flags;
+}
+
+UINT TrayModifyFlags(bool hasIcon, bool hasTip)
+{
+    UINT flags = NIF_GUID | NIF_SHOWTIP;
+    if (hasIcon) {
+        flags |= NIF_ICON;
+    }
+    if (hasTip) {
+        flags |= NIF_TIP;
+    }
+    return flags;
+}
+
 bool ShellTrayApi::Add(const GUID& id, HWND window, UINT callbackMessage, HICON icon, const std::wstring& tip)
 {
     window_ = window;
     NOTIFYICONDATAW data{};
     data.cbSize = sizeof(data);
     data.hWnd = window;
-    data.uFlags = NIF_MESSAGE | NIF_TIP | NIF_GUID;
+    data.uFlags = TrayAddFlags(icon != nullptr);
     data.uCallbackMessage = callbackMessage;
     data.guidItem = id;
     if (icon != nullptr) {
-        data.uFlags |= NIF_ICON;
         data.hIcon = icon;
     }
     CopyTip(data, tip);
@@ -372,17 +392,16 @@ bool ShellTrayApi::Add(const GUID& id, HWND window, UINT callbackMessage, HICON 
 
 bool ShellTrayApi::Modify(const GUID& id, std::optional<HICON> icon, std::optional<std::wstring> tip)
 {
+    const bool hasIcon = icon.has_value() && *icon != nullptr;
     NOTIFYICONDATAW data{};
     data.cbSize = sizeof(data);
     data.hWnd = window_;
-    data.uFlags = NIF_GUID;
+    data.uFlags = TrayModifyFlags(hasIcon, tip.has_value());
     data.guidItem = id;
-    if (icon.has_value() && *icon != nullptr) {
-        data.uFlags |= NIF_ICON;
+    if (hasIcon) {
         data.hIcon = *icon;
     }
     if (tip.has_value()) {
-        data.uFlags |= NIF_TIP;
         CopyTip(data, *tip);
     }
     return Shell_NotifyIconW(NIM_MODIFY, &data) != FALSE;

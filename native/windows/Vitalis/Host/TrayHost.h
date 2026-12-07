@@ -3,7 +3,7 @@
 // calls and rendering seams, turns the tray callbacks into ITrayHostDelegate calls for the panels,
 // and shows the context menu. The UI-free model lives in Platform/TrayModel.
 // Adapted from telaviva-oled's TrayHost: many icons instead of one, the GUID table of TrayModel,
-// no NIF_SHOWTIP (so the shell sends NIN_POPUPOPEN and NIN_POPUPCLOSE), rendered HICONs.
+// NIF_SHOWTIP (the system tooltip shows the value on hover), rendered HICONs.
 
 #include "CoreBridge.h"
 #include "Platform/CoreJson.h"
@@ -24,18 +24,14 @@ class ITrayHostDelegate {
 public:
     virtual ~ITrayHostDelegate() = default;
 
-    // The pointer entered an indicator (NIN_POPUPOPEN): open its panel, anchored to the icon. point is the anchor from
-    // wParam, kept for the diagnostics.
-    virtual void OnPopupOpen(std::uint16_t slot, const RECT& rect, POINT point) = 0;
-    // The pointer entered a point that FindSlot could not match to an indicator. The panel layer treats it as a leave.
-    virtual void OnPopupOpenUnmatched(POINT point) = 0;
-    // The pointer left an indicator (NIN_POPUPCLOSE). The close has no icon identity: pointerOnIndicator tells whether the
-    // pointer is on an indicator now. Closing waits for the 200 ms rule of the panel layer.
-    virtual void OnPopupClose(bool pointerOnIndicator, POINT point) = 0;
-    // Keyboard focus on an indicator (NIN_KEYSELECT).
-    virtual void OnKeySelect(std::uint16_t slot, const RECT& anchor) = 0;
-    // A click on an indicator (NIN_SELECT). Touch has no hover, so the panel layer may open the panel here.
-    virtual void OnSelect(std::uint16_t slot, const RECT& anchor) = 0;
+    // The pointer entered an indicator (NIN_POPUPOPEN). Hover opens no panel (owner decision, 2026-12-06): the delegate
+    // only logs it. slot is nullopt when no indicator matched the anchor; rect is the icon rectangle (empty then).
+    virtual void OnPopupOpen(std::optional<std::uint16_t> slot, const RECT& rect, POINT point) = 0;
+    // The pointer left an indicator (NIN_POPUPCLOSE). Logged only.
+    virtual void OnPopupClose(POINT point) = 0;
+    // A click or tap on an indicator (NIN_SELECT), or Enter or Space on a focused one (NIN_KEYSELECT). slot is the
+    // LayoutSlot.slot of the indicator and rect its icon in screen pixels. The panel layer opens or toggles the panel.
+    virtual void OnSelect(std::uint16_t slot, const RECT& rect, POINT point) = 0;
     // The Settings or About item of the context menu (T106): the settings process opens on that page.
     virtual void OnSettingsMenu(vitalis::ipc::SettingsPage page) = 0;
 };

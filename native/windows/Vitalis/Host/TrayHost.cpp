@@ -321,28 +321,22 @@ void TrayHost::OnTrayCallback(WPARAM wParam, LPARAM lParam)
     const POINT anchor{GET_X_LPARAM(wParam), GET_Y_LPARAM(wParam)};
     switch (LOWORD(lParam)) {
     case NIN_POPUPOPEN:
+        // Hover opens no panel (owner decision, 2026-12-06). The icons show the system tooltip (NIF_SHOWTIP), so the shell
+        // normally sends no NIN_POPUPOPEN; when it does, the delegate only logs it.
         if (const std::optional<TrayHit> hit = impl_->model.FindSlot(anchor)) {
             delegate_.OnPopupOpen(hit->slot, hit->rect, anchor);
         } else {
-            delegate_.OnPopupOpenUnmatched(anchor);
+            delegate_.OnPopupOpen(std::nullopt, RECT{}, anchor);
         }
         break;
-    case NIN_POPUPCLOSE: {
-        // The close carries no icon identity. The pointer position tells whether it is still on an indicator, which
-        // means the close belongs to an icon the pointer has already left (PanelController::IconPopupClose).
-        POINT cursor{};
-        GetCursorPos(&cursor);
-        delegate_.OnPopupClose(impl_->model.PointInIndicator(cursor), anchor);
+    case NIN_POPUPCLOSE:
+        delegate_.OnPopupClose(anchor);
         break;
-    }
     case NIN_KEYSELECT:
-        if (const std::optional<TrayHit> hit = impl_->model.FindSlot(anchor)) {
-            delegate_.OnKeySelect(hit->slot, hit->rect);
-        }
-        break;
     case NIN_SELECT:
+        // A click or tap, or Enter or Space on a focused icon: the delegate opens the panel or toggles it.
         if (const std::optional<TrayHit> hit = impl_->model.FindSlot(anchor)) {
-            delegate_.OnSelect(hit->slot, hit->rect);
+            delegate_.OnSelect(hit->slot, hit->rect, anchor);
         }
         break;
     case WM_CONTEXTMENU:
