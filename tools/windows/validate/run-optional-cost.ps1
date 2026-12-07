@@ -80,6 +80,8 @@ if (-not (Test-Path -LiteralPath $vitalisFull -PathType Leaf)) {
 if (@(Get-Process -Name 'Vitalis', 'VitalisSettings' -ErrorAction SilentlyContinue).Count -gt 0) {
     throw 'A Vitalis or VitalisSettings process is already running. Close it first; this helper does not attach to an instance it did not start.'
 }
+# The run file's folder is created before the run, so a missing folder does not fail after the measurement.
+[void][System.IO.Directory]::CreateDirectory((Split-Path -Parent $outputFull))
 
 $settingsFull = $null
 $settingsText = 'defaults (no settings.json)'

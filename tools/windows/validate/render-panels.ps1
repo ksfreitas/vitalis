@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Renders every hover panel fixture with the offscreen panel renderer and checks the PNG files.
+Renders every click panel fixture with the offscreen panel renderer and checks the PNG files.
 
 .DESCRIPTION
 Runs Vitalis.exe --render-panel for each built-in fixture (cpu, cpu-hybrid, mem, gpu, disk, net, net-elevated, tmp) at 96
@@ -10,7 +10,7 @@ creates no window, no tray icon and no mutex, and it reads and writes no data fo
 
 Checks per file (the colours are the design tokens of Platform/Tokens.h, kDark and kLight):
   - the file exists and is larger than 4 KB;
-  - the width is 340 DIP at the DPI (340, 425 or 510 pixels), and the height is at least 100 pixels;
+  - the width is 340 DIP at the DPI (340 pixels at 96 DPI, 425 pixels at 120 DPI), and the height is at least 100 pixels;
   - the picture is not blank: more than 40 distinct colours (a blank panel has 3 or 4; the smallest real panel, the
     temperature one, has about 60);
   - the card colour (kSurfaceRaised) covers at least 5 % of the picture;
@@ -18,8 +18,9 @@ Checks per file (the colours are the design tokens of Platform/Tokens.h, kDark a
     (kBorder) than the surface colour (kSurface), so the bottom edge is not clipped.
 Then the CPU panel at 120 DPI dark is rendered a second time and its SHA-256 must equal the first (byte-identical renders).
 
-The run refuses to start while another Vitalis or VitalisSettings process runs. It checks that %LOCALAPPDATA%\Vitalis is
-unchanged and that no Vitalis process is left running after each render.
+The run refuses to start while another Vitalis or VitalisSettings process runs. It records whether %LOCALAPPDATA%\Vitalis
+exists before and after the renders (presence only; the folder contents are not compared) and checks that no Vitalis
+process is left running after each render.
 
 .PARAMETER VitalisPath
 Vitalis.exe to run. Default: native\windows\build\Release\x64\Vitalis.exe under the repository root (the Directory.Build.props
@@ -156,6 +157,8 @@ $fixtures = @(
     @{ Name = 'tmp';          Module = 'tmp' }
 )
 $dpis = @(96, 120)
+# A render that has not exited after this many milliseconds is stopped and counts as a failure.
+$renderTimeoutMs = 60000
 
 $localAppData = Join-Path $env:LOCALAPPDATA 'Vitalis'
 $localAppDataBefore = Test-Path -LiteralPath $localAppData
@@ -164,7 +167,8 @@ $utf8 = New-Object System.Text.UTF8Encoding($false)
 $dataDir = Join-Path ([System.IO.Path]::GetTempPath()) ('vitalis-render-' + [guid]::NewGuid().ToString('N'))
 [void][System.IO.Directory]::CreateDirectory($dataDir)
 
-# One render: runs Vitalis.exe with the options, waits for it, and returns its exit code and log line.
+# One render: runs Vitalis.exe with the options and waits for it up to $renderTimeoutMs. Returns its exit code, its log
+# line and whether it timed out. A render that is still running after the wait is stopped by this function.
 function Invoke-Render {
     param([string]$Module, [string]$Fixture, [int]$Dpi, [string]$Theme, [string]$File)
     $logFile = Join-Path ([System.IO.Path]::GetTempPath()) ('vitalis-render-log-' + [guid]::NewGuid().ToString('N') + '.txt')
@@ -172,15 +176,27 @@ function Invoke-Render {
         ' --fixture ' + $Fixture + ' --locale pt-BR --lang pt-BR'
     $env:VITALIS_NO_LOGIN_ITEM = '1'
     $env:VITALIS_DATA_DIR = $dataDir
+    $proc = $null
     try {
-        $proc = Start-Process -FilePath $vitalisFull -ArgumentList $arguments -Wait -PassThru -RedirectStandardError $logFile
+        $proc = Start-Process -FilePath $vitalisFull -ArgumentList $arguments -PassThru -RedirectStandardError $logFile
+        # Reading the handle keeps the exit code available after WaitForExit (PowerShell 5.1 otherwise returns it empty).
+        $null = $proc.Handle
+        $timedOut = -not $proc.WaitForExit($renderTimeoutMs)
+        if ($timedOut) {
+            $proc.Kill()
+            [void]$proc.WaitForExit(10000)
+        }
         $log = ''
         if (Test-Path -LiteralPath $logFile -PathType Leaf) {
             $log = ([System.IO.File]::ReadAllText($logFile, [System.Text.Encoding]::UTF8)).Trim()
         }
-        return [pscustomobject]@{ ExitCode = $proc.ExitCode; Log = $log }
+        return [pscustomobject]@{ ExitCode = $proc.ExitCode; Log = $log; TimedOut = $timedOut }
     }
     finally {
+        if ($null -ne $proc -and -not $proc.HasExited) {
+            $proc.Kill()
+            [void]$proc.WaitForExit(10000)
+        }
         Remove-Item Env:VITALIS_NO_LOGIN_ITEM -ErrorAction SilentlyContinue
         Remove-Item Env:VITALIS_DATA_DIR -ErrorAction SilentlyContinue
         if (Test-Path -LiteralPath $logFile) {
@@ -205,7 +221,12 @@ try {
                 $render = Invoke-Render -Module $fixture.Module -Fixture $fixture.Name -Dpi $dpi -Theme $theme.Name -File $file
                 $leftover = @(Get-Process -Name 'Vitalis' -ErrorAction SilentlyContinue).Count
                 $problems = New-Object System.Collections.Generic.List[string]
-                if ($render.ExitCode -ne 0) { $problems.Add('exit code ' + [string]$render.ExitCode) }
+                if ($render.TimedOut) {
+                    $problems.Add('render timed out')
+                }
+                elseif ($render.ExitCode -ne 0) {
+                    $problems.Add('exit code ' + [string]$render.ExitCode)
+                }
                 if ($leftover -gt 0) { $problems.Add('Vitalis still running') }
                 if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
                     $problems.Add('no file')
@@ -214,23 +235,32 @@ try {
                     $produced.Add($file)
                     $bytes = (Get-Item -LiteralPath $file).Length
                     if ($bytes -le 4096) { $problems.Add("file is $bytes bytes") }
-                    $metrics = [PanelPixels]::Measure($file, $theme.Card, $theme.Surface, $theme.Border, 2)
-                    $expectedWidth = [int][math]::Round(340 * $dpi / 96.0, [MidpointRounding]::AwayFromZero)
-                    if ($metrics[0] -ne $expectedWidth) { $problems.Add("width $($metrics[0]), expected $expectedWidth") }
-                    if ($metrics[1] -lt 100) { $problems.Add("height $($metrics[1]) is too small") }
-                    if ($metrics[2] -le 40) { $problems.Add("only $($metrics[2]) distinct colours (blank?)") }
-                    $cardShare = 100.0 * $metrics[3] / ([double]($metrics[0] * $metrics[1]))
-                    if ($cardShare -lt 5.0) { $problems.Add(('card colour covers {0:N1} %' -f $cardShare)) }
-                    if ($metrics[5] -ne 1) { $problems.Add('bottom border not found in the last three rows') }
-                    $rows.Add([pscustomobject]@{
-                        File = $name + '.png'
-                        Bytes = $bytes
-                        Size = "$($metrics[0]) x $($metrics[1])"
-                        Colours = $metrics[2]
-                        Card = ('{0:N1} %' -f $cardShare)
-                        Border = $(if ($metrics[5] -eq 1) { 'yes' } else { 'NO' })
-                        Result = $(if ($problems.Count -eq 0) { 'PASS' } else { 'FAIL: ' + ($problems -join '; ') })
-                    })
+                    $metrics = $null
+                    try {
+                        $metrics = [PanelPixels]::Measure($file, $theme.Card, $theme.Surface, $theme.Border, 2)
+                    }
+                    catch {
+                        # A truncated or corrupt PNG cannot be decoded. The failure is recorded for this file and the run goes on.
+                        $problems.Add('cannot be decoded as a PNG: ' + $_.Exception.Message)
+                    }
+                    if ($null -ne $metrics) {
+                        $expectedWidth = [int][math]::Round(340 * $dpi / 96.0, [MidpointRounding]::AwayFromZero)
+                        if ($metrics[0] -ne $expectedWidth) { $problems.Add("width $($metrics[0]), expected $expectedWidth") }
+                        if ($metrics[1] -lt 100) { $problems.Add("height $($metrics[1]) is too small") }
+                        if ($metrics[2] -le 40) { $problems.Add("only $($metrics[2]) distinct colours (blank?)") }
+                        $cardShare = 100.0 * $metrics[3] / ([double]($metrics[0] * $metrics[1]))
+                        if ($cardShare -lt 5.0) { $problems.Add(('card colour covers {0:N1} %' -f $cardShare)) }
+                        if ($metrics[5] -ne 1) { $problems.Add('bottom border not found in the last three rows') }
+                        $rows.Add([pscustomobject]@{
+                            File = $name + '.png'
+                            Bytes = $bytes
+                            Size = "$($metrics[0]) x $($metrics[1])"
+                            Colours = $metrics[2]
+                            Card = ('{0:N1} %' -f $cardShare)
+                            Border = $(if ($metrics[5] -eq 1) { 'yes' } else { 'NO' })
+                            Result = $(if ($problems.Count -eq 0) { 'PASS' } else { 'FAIL: ' + ($problems -join '; ') })
+                        })
+                    }
                 }
                 if ($problems.Count -gt 0) {
                     $failures.Add($name + ': ' + ($problems -join '; '))
@@ -254,6 +284,10 @@ try {
     if ($again.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $second -PathType Leaf)) {
         $failures.Add('determinism: the second render failed')
         $hashText = 'not rendered'
+    }
+    elseif (-not (Test-Path -LiteralPath $first -PathType Leaf)) {
+        $failures.Add('determinism: cpu-120-dark.png is missing, so the two renders cannot be compared')
+        $hashText = 'first render missing'
     }
     else {
         $hashFirst = (Get-FileHash -LiteralPath $first -Algorithm SHA256).Hash

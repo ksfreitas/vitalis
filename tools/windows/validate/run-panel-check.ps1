@@ -14,7 +14,8 @@ Then it waits for Vitalis to exit by its own timer, appends the process facts an
 call) and deletes the temporary folder.
 
 The run refuses to start while another Vitalis or VitalisSettings process runs. It never reads or writes the
-HKCU Run value except to read it before and after, and it checks that %LOCALAPPDATA%\Vitalis is unchanged.
+HKCU Run value except to read it before and after, and it records whether %LOCALAPPDATA%\Vitalis exists before and after
+the run (presence only; the folder contents are not compared).
 
 .PARAMETER OutputPath
 Markdown run file. The section of this run is appended, so several runs can share one file.
@@ -30,6 +31,10 @@ Seconds after the start before the UI Automation dump and the window (3 to 120).
 
 .PARAMETER VitalisPath
 Vitalis.exe to run. Default: dist\Vitalis\Vitalis.exe under the repository root (the Release package).
+
+.PARAMETER ScreenshotPath
+Optional PNG file for the panel window. After the warm-up the window's UI Automation rectangle (screen pixels) is copied
+from the screen into this file, and the dump records the rectangle and the path. Omit it for no screenshot.
 
 .EXAMPLE
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\windows\validate\run-panel-check.ps1 -OutputPath specs\vitalis-system-monitor\validation\runs\T096-gpu-panel-2026-12-06.md -Module gpu -Minutes 1
@@ -73,6 +78,8 @@ if (-not (Test-Path -LiteralPath $vitalisFull -PathType Leaf)) {
 if (@(Get-Process -Name 'Vitalis', 'VitalisSettings' -ErrorAction SilentlyContinue).Count -gt 0) {
     throw 'A Vitalis or VitalisSettings process is already running. Close it first; this helper does not attach to an instance it did not start.'
 }
+# The run file's folder is created before Vitalis starts, so a missing folder does not fail after the whole run.
+[void][System.IO.Directory]::CreateDirectory((Split-Path -Parent $outputFull))
 
 # Reads the HKCU Run value and the local app data folder, without changing either.
 function Get-HostState {

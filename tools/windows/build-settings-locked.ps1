@@ -45,7 +45,16 @@ $ErrorActionPreference = 'Stop'
 
 $lockName = 'Global\vitalis-settings-build'
 $lockTimeoutMs = 20 * 60 * 1000
+# The Community edition path is tried first. When it is missing, vswhere finds the MSBuild of another edition
+# (Professional, Enterprise or Build Tools), as update-golden.ps1 does.
 $msbuild = 'C:\Program Files\Microsoft Visual Studio\2022\Community\MSBuild\Current\Bin\MSBuild.exe'
+if (-not (Test-Path -LiteralPath $msbuild -PathType Leaf)) {
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+    if (Test-Path -LiteralPath $vswhere -PathType Leaf) {
+        $found = & $vswhere -latest -products '*' -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\MSBuild.exe' | Select-Object -First 1
+        if ($found) { $msbuild = [string]$found }
+    }
+}
 
 function Fail {
     param([string]$Message)

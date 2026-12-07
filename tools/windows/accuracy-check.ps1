@@ -23,7 +23,8 @@ Pass or fail is decided on "% Processor Utility" for the CPU. "% Processor Time"
 
 Thermal is not compared. The sampler reports it as unavailable, and the script records the reason.
 
-The script prints a Markdown table and a per-second table. It writes nothing except temporary files under %TEMP%,
+The script prints a Markdown table and a per-second table. Apart from the build of the example, which cargo writes into
+the target folder of the repository (cargo build --release), it writes nothing except temporary files under %TEMP%,
 which it removes together with its jobs. It needs no elevation and changes no system setting. It runs on
 Windows PowerShell 5.1 with cargo on PATH. Exit code 1 means at least one reading failed.
 

@@ -6,8 +6,9 @@ Dumps the UI Automation tree of the Vitalis panel window of one process (read-on
 Finds the top-level windows of the given process whose class is Vitalis.Panel, prints every element with
 its control type, name, bounding rectangle and focusability, and checks each element: a radio button must
 expose InvokePattern, no element may have an empty name, and every element must lie inside its window.
-The last line is a SUMMARY line. With -InvokeFirst the first radio button of the panel is invoked and the
-tree is printed again. Nothing else is changed.
+The last line is a SUMMARY line. When the process has no Vitalis.Panel window, the last line is a FAIL line and the
+exit code is 1. With -InvokeFirst the first radio button of the panel is invoked and the tree is printed again.
+Nothing else is changed.
 
 Copied from the earlier validation helper (%TEMP%\vitalis-a11y-scripts\walk-uia.ps1) so that the run
 scripts do not depend on a temporary folder. Windows PowerShell 5.1, no elevation.
@@ -35,6 +36,7 @@ $script:elements = 0
 $script:radios = 0
 $script:selected = 0
 $script:panelName = ''
+$script:panelWindows = 0
 $script:radioNames = @()
 
 function Test-Inside($r, $w) {
@@ -52,8 +54,12 @@ function Show-Node($el, [int]$depth, $winRect) {
     if ($c.ControlType -eq [System.Windows.Automation.ControlType]::RadioButton) {
         $script:radios++
         $script:radioNames += $c.Name
-        $sel = $el.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
-        if ($sel.Current.IsSelected) { $script:selected++; $extra = ' SELECTED' }
+        # GetCurrentPattern throws for a pattern the element does not support, so the supported patterns are checked first.
+        if ($patterns -match '^SelectionItemPattern') {
+            $sel = $el.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
+            if ($sel.Current.IsSelected) { $script:selected++; $extra = ' SELECTED' }
+        }
+        else { $script:problems++; $extra += ' [no SelectionItemPattern]' }
         if (-not ($patterns -match '^InvokePattern')) { $script:problems++; $extra += ' [no InvokePattern]' }
     }
     if ([string]::IsNullOrEmpty($c.Name)) { $script:problems++; $extra += ' [empty name]' }
@@ -73,6 +79,7 @@ foreach ($w in $tops) {
     $wc = $w.Current
     Write-Output ("window class='{0}' name='{1}' hwnd={2} rect={3},{4} {5}x{6}" -f $wc.ClassName, $wc.Name, $wc.NativeWindowHandle, [int]$wc.BoundingRectangle.X, [int]$wc.BoundingRectangle.Y, [int]$wc.BoundingRectangle.Width, [int]$wc.BoundingRectangle.Height)
     if ($wc.ClassName -ne 'Vitalis.Panel') { continue }
+    $script:panelWindows++
     $script:panelName = $wc.Name
     $winRect = $wc.BoundingRectangle
     Show-Node $w 0 $winRect
@@ -84,13 +91,24 @@ foreach ($w in $tops) {
             $child = $walker.GetNextSibling($child)
         }
         if ($null -ne $first) {
-            $inv = $first.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
-            $inv.Invoke()
-            Start-Sleep -Milliseconds 600
-            Write-Output "after Invoke of '$($first.Current.Name)':"
-            $script:radios = 0; $script:selected = 0; $script:radioNames = @(); $script:elements = 0
-            Show-Node $w 0 $winRect
+            # Same check as Show-Node: an element without InvokePattern is reported and not invoked, so the dump does not abort.
+            $invokable = @($first.GetSupportedPatterns() | Where-Object { $_.ProgrammaticName -match '^InvokePattern' })
+            if ($invokable.Count -eq 0) {
+                Write-Output "first radio button '$($first.Current.Name)' has no InvokePattern; not invoked"
+            }
+            else {
+                $inv = $first.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+                $inv.Invoke()
+                Start-Sleep -Milliseconds 600
+                Write-Output "after Invoke of '$($first.Current.Name)':"
+                $script:radios = 0; $script:selected = 0; $script:radioNames = @(); $script:elements = 0
+                Show-Node $w 0 $winRect
+            }
         }
     }
+}
+if ($script:panelWindows -eq 0) {
+    Write-Output "FAIL no Vitalis.Panel window for pid $ProcessId"
+    exit 1
 }
 Write-Output "SUMMARY panel='$script:panelName' elements=$script:elements radioButtons=$script:radios selectedRadio=$script:selected problems=$script:problems"
