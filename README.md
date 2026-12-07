@@ -28,6 +28,7 @@ Vitalis has no main window. Each enabled indicator is one small icon in the Wind
 - **History.** A fixed-size file keeps up to seven days of history. A hidden indicator keeps recording history unless you turn off **Keep history while hidden**, which is on by default.
 - **Settings.** A separate window with the pages General, Indicators, Disks, Optional and About. It runs only while it is open.
 - **Optional readings.** Off by default: frame rate for the graphics panel (Windows only, with a one-time administrator command that Settings shows) and latency (an ICMP echo to the default gateway or to a host you type).
+- **Elevated mode.** Off by default, and needed only for the per-process list of the Network panel. You turn it on in Settings, a UAC prompt confirms it, and Vitalis then starts elevated through a logon task with the highest privileges. Otherwise Vitalis runs without administrator rights. It is not verified on hardware yet.
 - **Disabled means free.** The design rule is that a disabled indicator or optional reading is not sampled, has no timer, writes no history and makes no network request. Hidden indicators are still sampled while **Keep history while hidden** is on. The cost is not verified by instrumentation yet; see [Status](#status).
 
 Screenshots: not added yet.
@@ -57,7 +58,7 @@ No release has been published yet, so build the package first (see [Build and te
    powershell -NoProfile -ExecutionPolicy Bypass -File .\Install-Vitalis.ps1
    ```
 
-The installer works for your user account only, and needs no administrator rights. It copies the app to `%LOCALAPPDATA%\Programs\Vitalis`, adds a Start menu shortcut, and adds a sign-in entry for your user. Vitalis does not install a driver or a service. To uninstall, run `Uninstall-Vitalis.ps1` from the install folder. Your settings stay in `%LOCALAPPDATA%\Vitalis` unless you add `-RemoveUserData`.
+The installer works for your user account only, and needs no administrator rights. Vitalis runs without administrator rights too, except in the optional elevated mode, which is off by default and which you turn on in Settings. It copies the app to `%LOCALAPPDATA%\Programs\Vitalis`, adds a Start menu shortcut, and adds a sign-in entry for your user. Vitalis does not install a driver or a service. To uninstall, run `Uninstall-Vitalis.ps1` from the install folder. Your settings stay in `%LOCALAPPDATA%\Vitalis` unless you add `-RemoveUserData`.
 
 The zip is not code-signed yet, so Windows may show an unknown publisher warning. [`docs/user-guide.md`](docs/user-guide.md) has the steps and the options, and [`packaging/windows/README.md`](packaging/windows/README.md) describes the package.
 
@@ -100,7 +101,7 @@ The native code builds at MSVC warning level 4, and `native\windows\Platform` tr
 
 ### Continuous integration
 
-- `.github/workflows/windows.yml` (workflow "Windows checks") has two jobs. `rust` runs the format, lint and test gates. `native` builds the solution, runs the native tests, builds the package and zip, and runs the install round trip. The job uploads the zip and its `.sha256` file. CI runs no hardware checks.
+- `.github/workflows/windows.yml` (workflow "Windows checks") has two jobs. `rust` runs the format, lint and test gates. `native` builds the solution, runs the native tests, builds the package and zip, and runs the install round trip twice: on a fake package and on the packaged folder. The job uploads the zip and its `.sha256` file. CI runs no hardware checks.
 - `.github/workflows/macos.yml` runs the Rust gates on macOS 14. The native macOS job is added in phase M3.
 
 ## Repository layout
@@ -108,7 +109,7 @@ The native code builds at MSVC warning level 4, and `native\windows\Platform` tr
 | Path | Contents |
 | --- | --- |
 | `crates/vitalis-core/` | The platform-free core: settings, catalog, planner, thresholds, formatting, history, optional network logic and the C ABI. |
-| `crates/vitalis-sensors/` | The sampler trait, the Windows and macOS samplers, and a fake sampler for tests. |
+| `crates/vitalis-sensors/` | The sampler trait, the Windows samplers, the macOS samplers (planned, phase M1), and a fake sampler for tests. |
 | `include/` | The hand-written C header `vitalis_core.h`. |
 | `native/windows/` | The resident Win32 app, the UI-free `Platform/` library, the WinUI 3 settings app, the native strings and the native tests. |
 | `native/macos/` | The Swift and AppKit app (macOS phases). |
@@ -135,7 +136,7 @@ Vitalis follows the design package in [`design/vitalis-design-system/`](design/v
 
 Vitalis makes network requests in two cases only.
 
-- **Update check.** It runs when About opens, or when you press **Check for updates**. Vitalis asks the GitHub releases API for the latest release of the configured repository. The request has a generic `User-Agent` with the app version, and no account, token or device identifier. It downloads nothing. In this build no repository is set, so no request is made.
+- **Update check.** It runs when About opens, or when you press **Check now**. Vitalis asks the GitHub releases API for the latest release of the configured repository. The request has a generic `User-Agent` with the app version, and no account, token or device identifier. It downloads nothing. In this build no repository is set, so no request is made.
 - **Latency**, only while it is turned on (off by default). The echoes go to the default gateway or to the host you type. For a host name, the DNS servers of your PC resolve the name first, and they see it.
 
 Vitalis keeps its files in `%LOCALAPPDATA%\Vitalis`: your settings, the first-run flag, the day's network totals, the result of the last update check, the history (up to seven days), the sensors it found, and the diagnostic log. The [user guide](docs/user-guide.md#files-on-your-pc) lists them.

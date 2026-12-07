@@ -12,12 +12,12 @@ Clicking an icon opens a panel. Pressing Enter or Space on a focused icon does t
 
 Vitalis has no main window. Settings, About and Quit are in the tray menu, which opens with a right-click on an icon.
 
-Vitalis is built to be light. It reads only what a visible indicator or an open panel needs. A disabled indicator is not sampled, has no timer, writes no history and makes no network request. The measured cost is recorded in [`validation/resource-baseline.md`](../specs/vitalis-system-monitor/validation/resource-baseline.md).
+Vitalis is built to be light. It reads only what a visible indicator or an open panel needs. A disabled indicator is not sampled, has no timer, writes no history and makes no network request. This is implemented, and it is **not verified yet** by instrumentation: a run with every indicator hidden measured only the CPU, and no instrument counts reads, timers, history writes or network requests. The measured cost is recorded in [`validation/resource-baseline.md`](../specs/vitalis-system-monitor/validation/resource-baseline.md).
 
 ## Requirements
 
 - Windows 10 version 22H2 or Windows 11, 64-bit.
-- No administrator rights. Vitalis does not install a driver or a service.
+- No administrator rights by default. The optional elevated mode, which is off by default, runs Vitalis with administrator rights. See [Elevated mode](#elevated-mode-optional). Vitalis does not install a driver or a service.
 
 ## Install
 
@@ -109,7 +109,7 @@ Units are binary (KiB, MiB, GiB). Numbers follow the Windows regional format: th
   - **No alert**: the rates (network) have no thresholds.
 - **Color the value on alert** in **Settings > Indicators** turns the color off for one indicator. The state words stay.
 
-## Hover panels
+## Panels
 
 Click an indicator to open its panel, or press Enter or Space on a focused indicator. Hovering over an indicator shows only its tooltip. The panel closes when you click outside it, press Esc, or click the same indicator again. Moving the pointer away from the panel does not close it.
 
@@ -131,7 +131,7 @@ The CPU, graphics, memory and disk panels also list the four processes that use 
 | Network | Download and upload rates, the connection type (Wi-Fi, Ethernet, Cellular or Other connection), the connected state, **Today** received and sent totals, and **Latency** when that reading is on. The processes that use the network are listed when the elevated mode is on. | mirrored bars: received above, sent below |
 | Temperature | The hottest reading, **Zone 1** to **Zone 8** when they are reported, and the maximum. | stacked bars |
 
-The totals on the network panel start at zero at local midnight. They are kept across restarts.
+The totals on the network panel start at zero at local midnight. They are kept across restarts, which is **not verified yet**.
 
 The network panel lists the processes that use the network, most first, with the rate each one receives and the rate it sends; that card needs the elevated mode, and without it the panel shows the day totals only.
 
@@ -144,13 +144,15 @@ Process rates are shown in full, such as 1.023,9 MiB/s, and the labels and value
 ### Keyboard
 
 - Move focus to an indicator and press Enter or Space to open its panel.
-- **Tab** moves between the range buttons and the chart. **Shift+Tab** moves backward.
+- **Tab** moves between the range buttons and the chart. In the Disk panel, it also reaches the disk list. **Shift+Tab** moves backward.
 - **Left** and **Right** move between the range buttons. **Home** and **End** go to the first and the last one.
 - **Space** or **Enter** selects the range button that has focus.
 - **Esc** closes the panel.
-- The disk rows do not respond to the keyboard in this build.
+- In the Disk panel, the disk list is a keyboard stop too: Tab enters it at the selected disk, Up and Down move between the disks, Home and End go to the first and the last, and Enter or Space selects the focused disk. This is built and **not verified yet**.
 
 ## Settings
+
+**Not verified yet.** The Settings pages are built, but their UI checks have not run, because they need the unlocked desktop (SC-011 in the [Windows checklist](../specs/vitalis-system-monitor/validation/windows-checklist.md)).
 
 Open Settings from the tray menu: right-click the Vitalis icon and choose **Settings**. Settings is a separate window with five pages: **General**, **Indicators**, **Disks**, **Optional** and **About**. The window can be resized. It runs only while it is open.
 
@@ -221,7 +223,7 @@ Each reading says in Settings what it costs: the frame rate costs a little CPU, 
 
 ## Resource use
 
-Vitalis follows one rule: a disabled indicator or optional reading costs nothing. In practice:
+Vitalis follows one rule: a disabled indicator or optional reading costs nothing. The core planner implements the rule. It is **not verified yet** by instrumentation. In practice:
 
 - A hidden indicator is not sampled when **Keep history while hidden** is off. That option is on by default for every indicator.
 - The process lists are collected only while a panel that shows them is open.
@@ -247,7 +249,7 @@ This mode is built and covered by tests with fake Windows services. Its flow on 
 
 Vitalis makes network requests in two cases only.
 
-1. **Update check.** When About opens, and when you choose **Check for updates**. Vitalis asks GitHub for the latest release of the Vitalis repository. The request has only a generic `User-Agent` with the app version. It carries no account, token or device identifier. As with any request, GitHub sees your IP address. In a build with no repository set, no request is made.
+1. **Update check.** When About opens, and when you choose **Check now**. Vitalis asks GitHub for the latest release of the Vitalis repository. The request has only a generic `User-Agent` with the app version. It carries no account, token or device identifier. As with any request, GitHub sees your IP address. In a build with no repository set, no request is made.
 2. **Latency**, only while it is on. The echoes go to the default gateway or to the host you typed. For a host name, your DNS servers resolve the name first, and they see it. An echo to a host outside your network leaves your network.
 
 Vitalis has no other network use. A new one would need a new decision record first. [ADR 0006](../adr/0006-network-uses.md) lists the two uses. A network capture of a full session would confirm this, and it has not been run yet (SC-014).

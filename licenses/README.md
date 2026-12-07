@@ -17,6 +17,7 @@ Generated from `cargo metadata --format-version 1 --locked` on 2026-12-05, for t
 - **Source**: `crates.io` for registry crates; their checksums are recorded in `Cargo.lock`. `workspace path` for the workspace members.
 - **Used by**: the workspace members whose dependency graph includes the crate. `itself` for a workspace member.
 - **Ships in app**: `Yes` when the crate is linked into the app (`vitalis-core` as a static library, and `vitalis-sensors`), with the platform(s) where it is linked. `No` for `tools/gen-assets` and `tools/gen-tokens`, which are build-time tools and not shipped; for the crates only those tools use; and for procedural macros (`serde_derive` and the crates only it uses), which run inside the compiler and are not linked into the app.
+- **Notices**: the copyright notices and the full license texts of the crates marked `Ships in app: Yes` are in `THIRD-PARTY-NOTICES.md`. The release zip ships this folder under `licenses\`, so the file ships with the app.
 
 | Crate | Version | License | Source | Used by | Ships in app |
 |---|---|---|---|---|---|
@@ -90,7 +91,7 @@ Contents, kept as delivered:
 - `assets/Icons/`: 11 SVG icons (battery, clock, cpu, disk, fan, gpu, memory, network, power, sensors, weather) and `README.md`.
 - `assets/Logo/`: `vitalis-app.svg`, `vitalis-app-small.svg`, `vitalis-app-macos.svg`, `vitalis-mark.svg`, `vitalis-app-1024.png` and `README.md`.
 - `assets/Tray/`: `digits-3x5.json` (tray digit data, input of `tools/gen-assets`) and `README.md`.
-- `components/`: 12 component folders (specifications and previews) and `bundle.js`.
+- `components/`: 13 component folders (specifications and previews) and `bundle.js`.
 
 ## Tray glyph data derived from the design package (`tools/gen-assets/data/net-glyphs.json`)
 
@@ -110,22 +111,43 @@ Contents, kept as delivered:
 
 The fourteen icons of the settings window (gear, bars, disk, sliders, info, drag handle, chevron, plus, pin, refresh, license, ping, frames and pixel) are copied from the SVG symbol sprite on line 75 of the owner's design package, `design/vitalis-design-system/components/WindowsSettings/preview.html`. They are the owner's design, used under the project's MIT license, and not a third-party asset; no icon from another application is used. The generator, `cargo run -p gen-assets`, turns them into fill-only geometry: the strokes are outlined with the tiny-skia stroker, and the knob fills of the sliders icon, which the sprite paints in the background colour, are applied as knockouts that cut the bars. The coordinates are rounded to three decimals. The owner's design package itself is not edited. The C++ header and the XAML dictionary are regenerated with the other gen-assets outputs and are not part of a shipped binary until a shell includes them.
 
-## Pending entries (to be filled when added)
+## Build property file from Microsoft (`native/windows/HybridCRT.props`)
 
-### Windows App SDK 2.5.1 runtime (settings process)
+- **Provenance**: `native/windows/HybridCRT.props`, imported by `native/windows/Directory.Build.props:23`. Its header reads "Copyright (c) Microsoft Corporation. All rights reserved. Licensed under the MIT License."
+- **License**: MIT, as the file header states. The file is a build input and is not copied into the app.
+- **Effect on the binaries**: for Debug and Release it links the runtime and the STL statically and the C runtime dynamically (the Universal CRT import library). So code of the Microsoft Visual C++ runtime and STL is in the built executables. This file does not record the terms of that code. The owner decides whether an entry is needed.
 
-**Status: to be filled when added.** Fields to complete: files shipped, license file path, source and the owner's decision.
+## Icon derived from the design package (`native/windows/Vitalis/Resources/Vitalis.ico`)
 
-- **Use**: `VitalisSettings` only (WinUI 3, unpackaged, self-contained). `Vitalis.exe` never loads it (ADR 0001, `specs/vitalis-system-monitor/architecture.md`).
-- **Redistribution**: self-contained deployment, so the pruned runtime ships in the Windows package (plan T114).
-- **License**: Microsoft Software License Terms (`license.txt` of the NuGet package `Microsoft.WindowsAppSDK` 2.5.1), not an open-source license. The telaviva-oled record keeps the text as `licenses/windows/WINDOWSAPPSDK-LICENSE.txt` and reads section 3(a)(i) as allowing redistribution of files binplaced by the package.
-- **Open question**: telaviva-oled ADR 0025 (status Proposed, owner decision open) records that this runtime conflicts with the open-source-only rule. Its options are (a) accept the Microsoft terms as a named exception to the rule, (b) replace the shell framework so that no Microsoft-licensed runtime is redistributed, and (c) build the Windows App SDK runtime from its MIT-licensed source. ADR 0025 chooses none of them. `specs/vitalis-system-monitor/architecture.md` records the same open question. Vitalis has no ADR for it yet, so this entry stays open until the owner decides.
+- **Provenance**: generated by `tools/gen-assets` (`tools/gen-assets/src/main.rs:28-29` and `:38`) from the design package logo files `vitalis-app.svg` and `vitalis-app-small.svg`, at 16 to 256 px. Both executables carry it: `native/windows/Vitalis/Resources/Vitalis.rc:8` (`IDI_APP`) and `native/windows/VitalisSettings/VitalisSettings.rc:3`.
+- **Ownership and license**: the same design package as above, owned by the project owner and used under the project's MIT license. It is not a third-party asset.
 
-### Microsoft.Windows.CppWinRT 3.0.260818.1 (settings process, build time)
+## Documentation images (`docs/assets/`)
 
-**Status: to be filled when added.**
+- **Provenance**: `docs/assets/vitalis-app-1024.png` and `docs/assets/vitalis-app.svg` are copies of `design/vitalis-design-system/assets/Logo/vitalis-app-1024.png` and `vitalis-app.svg`. The SHA-256 values of each pair are equal (checked 2026-12-07).
+- **Ownership and license**: the same design package as above. It is not a third-party asset.
 
-- **Use**: build time only, the C++/WinRT projection headers for `VitalisSettings`. Not redistributed.
-- **License**: MIT, as recorded in telaviva-oled `licenses/DEPENDENCIES.md` (package `LICENSE`). Confirm against the package file when added.
-- **Source**: https://github.com/Microsoft/cppwinrt
-- **License file**: to be filled when added. It is not copied because the package is not redistributed.
+## Microsoft packages and files
+
+### Windows App SDK 2.5.1 (settings process)
+
+**Status: open.** The facts are recorded below. The license is not an open-source license, and the owner decides how the rule applies (see Open question).
+
+- **Package**: `Microsoft.WindowsAppSDK` 2.5.1, referenced by `native/windows/VitalisSettings/VitalisSettings.vcxproj:48`. Its nuspec depends on `Microsoft.WindowsAppSDK.Runtime` 2.5.1 and on the other `Microsoft.WindowsAppSDK.*` packages it lists (Base, Foundation, InteractiveExperiences, WinUI, DWrite, Widgets, AI, ML and Search). Checked in the NuGet cache on 2026-12-07.
+- **Source**: NuGet, `https://api.nuget.org/v3/index.json` (from the package's `.nupkg.metadata`). Project: https://github.com/microsoft/windowsappsdk (nuspec `projectUrl`).
+- **Use**: `VitalisSettings` only (WinUI 3, unpackaged, self-contained: `VitalisSettings.vcxproj:37` and `:40`). `Vitalis.exe` never loads it (ADR 0001).
+- **Files shipped**: `packaging/windows/build-app.ps1` copies the `VitalisSettings` build output, which holds the runtime files, into the app folder (lines 160 to 173). It then removes the names in `$unusedComponents` (lines 201 to 219: DirectML.dll, onnxruntime.dll and the AI, vision, semantic search, workload, imaging and image creation files). The files that remain depend on the build output, which this entry does not list.
+- **License**: Microsoft Software License Terms, the `license.txt` of the package, copied unchanged to `licenses/WINDOWSAPPSDK-LICENSE.txt` (12,637 bytes, SHA-256 `5B11E634...`). The same file is in the `Microsoft.WindowsAppSDK` and `Microsoft.WindowsAppSDK.Runtime` packages. These terms are not an open-source license. Section 3(a)(i) says that files binplaced by the NuGet package are permitted to be redistributed. Section 3(b) lists conditions for "any code you distribute", and how they apply to the binplaced files is for the owner to decide. Section 4(e) bars distribution of the software except distributable code.
+- **Notices**: the package's `NOTICE.txt` (340,893 bytes) lists third-party components that the runtime includes, for example Newtonsoft.Json 13.0.1 under the MIT license. It is not in `licenses/`. The owner decides whether to add it.
+- **Redistribution**: self-contained deployment, so the runtime ships in the Windows zip (plan T114, `specs/vitalis-system-monitor/plan.md:220`).
+- **Open question**: telaviva-oled ADR 0025 (status Proposed, owner decision open) records that this runtime conflicts with the open-source-only rule. Its options are (a) accept the Microsoft terms as a named exception to the rule, (b) replace the shell framework so that no Microsoft-licensed runtime is redistributed, and (c) build the Windows App SDK runtime from its MIT-licensed source. ADR 0025 chooses none of them. `specs/vitalis-system-monitor/architecture.md` (line 305) records the same open question. Vitalis has no ADR for it yet. Keeping this runtime needs an exception to the open-source-only rule, recorded as an `## Amendment` of an ADR. This change does not write that amendment, because `adr/` is outside its scope. The owner confirms the decision, and the entry stays open until then.
+
+### Microsoft.Windows.CppWinRT 3.0.260818.1 (native projects, build time)
+
+**Status: recorded** from the package in the NuGet cache, checked 2026-12-07.
+
+- **Use**: the C++/WinRT build tool (`bin\cppwinrt.exe`) and the build targets of the package. Referenced by `native/windows/VitalisSettings/VitalisSettings.vcxproj:49`, `native/windows/Vitalis/Vitalis.vcxproj:14`, `native/windows/Platform/Platform.vcxproj:14` and `native/windows/Tests/Tests.vcxproj:14`. Its files are not copied into the zip.
+- **License**: MIT, `Copyright (c) Microsoft Corporation.`, from the package's `LICENSE` file (1,141 bytes).
+- **Source**: https://github.com/Microsoft/cppwinrt (nuspec `projectUrl`).
+- **License file**: not copied, because the package files are not redistributed as such.
+- **Open point**: `native/windows/Platform/Platform.vcxproj:12` and `native/windows/Vitalis/Vitalis.vcxproj:12` say the package supplies the `winrt/*.h` headers that `CoreJson` uses. The package has only `bin` and `build` folders and no `winrt` headers, so the headers may come from another source. Whether code from this package reaches `Vitalis.exe` or `VitalisSettings.exe` is not settled. The owner confirms whether its MIT notice must ship in the zip.

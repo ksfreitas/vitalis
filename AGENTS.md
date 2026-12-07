@@ -30,6 +30,7 @@ The feature is specified in `specs/vitalis-system-monitor/` and built in this re
 - **Disabled means free.** A disabled indicator or optional reading causes no sampling, no timer, no history write and no network use. The planner (`crates/vitalis-core/src/planner.rs`) decides what each tick reads. Do not add a source outside that plan.
 - **Core returns codes.** The core returns status codes, reason codes and numbers, never display text. Shells own their strings.
 - **Strings in both languages.** Every user-visible string exists in pt-BR and en-US, comes from the shell's resource files and is never hard-coded. Unknown system languages fall back to pt-BR. Text follows the tone of the design package: direct, short nouns as labels, no emoji, no exclamation marks and no marketing text.
+  - Exception: the tray labels in the `kPolicies` table of `native/windows/VitalisSettings/IndicatorsModel.cpp` (for example `CPU`, `DN` and `UP`) and the unit letters of the rates are literals that mirror the icon labels of the core catalog. They are the accepted exception to this rule.
 - **Design package as standard.** `design/vitalis-design-system/` defines the surfaces, tokens, tray rules and tone. Its `README.md` wins over component files, and component files win over comments in the token files. Do not copy art, names, layouts or text from another monitor, and do not ship font files.
 - **One thread per core handle.** A shell calls one core handle from one thread. The core starts no thread of its own. The only extra threads are the optional readings, and only while they are enabled. The ETW readings of the Network panel exist only while that panel is open (ADR 0009).
 - **The ABI is a contract.** `include/vitalis_core.h` and the Rust structs change together, and the header contract test must pass. Struct sizes and field offsets are part of the ABI. The per-tick path passes binary data only; JSON is for cold calls.
@@ -79,6 +80,6 @@ Write each test before the code it checks and see it fail first, as the plan req
 ## Version
 
 - The version has one source: the `version` field in `[workspace.package]` of the root `Cargo.toml`, which `crates/vitalis-core` inherits (`version.workspace = true`).
-- Its copies are checked by `crates/vitalis-core/tests/version_consistency.rs`: `native/windows/Vitalis/app.manifest` (written as `X.Y.Z.0`) and `native/macos/Vitalis/Info.plist`. The test skips files that do not exist yet.
+- Its copies are checked by `crates/vitalis-core/tests/version_consistency.rs`: `native/windows/Vitalis/app.manifest` (written as `X.Y.Z.0`), `native/macos/Vitalis/Info.plist`, `native/windows/Vitalis/Resources/Vitalis.rc`, `native/windows/VitalisSettings/VitalisSettings.rc` and `native/windows/VitalisSettings/app.manifest`. The `.rc` files write the numeric version fields as `X,Y,Z,0` and the text fields as `X.Y.Z.0`. The test skips files that do not exist yet.
 - Cargo updates `Cargo.lock`. Do not edit it by hand.
 - On a release, rename `## Unreleased` in `CHANGELOG.md` to the version heading and open a new empty `## Unreleased` section.

@@ -20,10 +20,10 @@ Every function that returns `VtStatus` returns one of these values. `ffi.rs` map
 | Code | Value | When it is returned |
 |---|---|---|
 | `VT_OK` | 0 | The call succeeded. |
-| `VT_ERR_INVALID_ARGUMENT` | 1 | A required pointer is NULL. A text is not UTF-8, is longer than its limit or is empty where it must not be. A module code or an activity value is unknown. A series list is empty. `range_s` is 0. The options object is malformed, misses a key or has an unknown key. The running version of an update answer cannot be parsed, or its body is longer than 1 MiB. |
+| `VT_ERR_INVALID_ARGUMENT` | 1 | A required pointer is NULL. A text is not UTF-8, is longer than its limit or is empty where it must not be. A module code or an activity value is unknown. A series list is empty or names more than 64 series. `range_s` is 0. The options object is malformed, misses a key or has an unknown key. The running version of an update answer cannot be parsed, or its body is longer than 1 MiB. |
 | `VT_ERR_INVALID_HANDLE` | 2 | The pointer is not a live handle from `vt_create`. The pointer is not read. |
 | `VT_ERR_VALIDATION` | 3 | `vt_settings_update` rejected the patch. The error object is in `out_error_or_null` when that pointer is not NULL. |
-| `VT_ERR_IO` | 4 | A file the call needs cannot be written (`vt_settings_update`), or the history file is not open (`vt_history_query`). On the settings role, `vt_capabilities` returns it when `capabilities.json` is missing, unreadable or invalid. |
+| `VT_ERR_IO` | 4 | A file the call needs cannot be written, or `settings.json` cannot be read (`vt_settings_update`, which then writes nothing until `vt_settings_reload` reads the file). `vt_history_query` returns it when the history file is not open or cannot be read. On the settings role, `vt_capabilities` returns it when `capabilities.json` is missing, unreadable or invalid. |
 | `VT_ERR_PANIC` | 5 | A panic was caught inside the core. It did not unwind into the caller. |
 | `VT_ERR_UNSUPPORTED` | 6 | `vt_tick` and `vt_history_query` on the settings role. `vt_create` for the resident role in a build that has no sampler for its platform. This is the case for the core built for macOS in this repository, because the macOS sampler is planned. |
 
@@ -34,6 +34,8 @@ Limits enforced by `ffi.rs`:
 | Options JSON of `vt_create` | 64 KiB |
 | Text arguments: patch, series list, module code, separators | 64 KiB each |
 | HTTP body of `vt_update_evaluate` | 1 MiB |
+| Series names in one `vt_history_query` | 64 names |
+| `settings.json` after a patch | 256 KiB. A larger result is `VT_ERR_VALIDATION` (`too_long`, field `settings`) and nothing is written. |
 
 A text longer than its limit is `VT_ERR_INVALID_ARGUMENT`. The scan of a text never reads past its limit.
 
@@ -52,6 +54,7 @@ A text longer than its limit is `VT_ERR_INVALID_ARGUMENT`. The scan of a text ne
 | `VT_REASON_OFFLINE` | 6 | Offline |
 | `VT_REASON_NOT_CONFIGURED` | 7 | Target not configured |
 | `VT_REASON_DRIVER_MISSING_FIELD` | 8 | Driver does not report this value |
+| `VT_REASON_NEEDS_ELEVATION` | 9 | No Windows string of its own; the Windows app shows the generic `Unavailable`. The network panel uses this code in `processes_reason` (see `vt_panel_details`) and hides its process card. |
 
 ## Enumerations
 
@@ -149,7 +152,7 @@ The struct is 24 bytes on a 64-bit build and 20 bytes on a 32-bit build. The `re
 
 | Value | Name | Meaning |
 |---|---|---|
-| 1 | (reserved) | The first bit, counted from 1, is reserved and never set. The header calls it "bit 1". |
+| 1 (0x01) | (reserved) | Reserved, and the core never sets it: `flags` keeps only the values 2 and 4. The header calls it "bit 1"; it was the flag of the removed weather reading. |
 | 2 | `VT_FRAME_CAPABILITIES_CHANGED` | `capabilities.json` was rewritten. Read `vt_capabilities`. |
 | 4 | `VT_FRAME_STATE_DIRTY` | The state has changes that are not written yet. |
 
@@ -160,7 +163,7 @@ The struct is 24 bytes on a 64-bit build and 20 bytes on a 32-bit build. The `re
 - One thread per handle. A shell calls a given handle from one thread only. Calls on the same handle never overlap across threads. This includes `vt_destroy`.
 - Handles are not shared between threads. A shell may create handles on several threads, because the registry of live handles is protected by a mutex.
 - The core records the thread that created a handle. Debug builds assert, in the core's methods, that calls run on that thread, and a failed assertion is reported as `VT_ERR_PANIC`. Release builds do not check it, so the rule is the shell's responsibility.
-- The core starts no thread of its own. The optional readings, latency and frame rate, each run a worker thread only while they are enabled.
+- The core starts no thread of its own. The optional readings, latency and frame rate, each run a worker thread only while they are enabled. The per-process network list runs its ETW consumer thread only while the Network panel is open and the process is elevated (ADR 0009; `crates/vitalis-sensors/src/windows/net_processes.rs:644-646`).
 
 ### Unwinding
 
@@ -280,6 +283,8 @@ Samples once and writes the frame to `*out`. `*out` is NULL until the call succe
 
 The planner samples only what the visible indicators, the open panel and the enabled optional readings need. Hidden indicators are not sampled unless their history is kept. Returns `VT_ERR_UNSUPPORTED` on the settings role. The frame stays valid until the next tick or `vt_destroy` (see [Frames](#frames)).
 
+While `VT_PAUSED` (see `vt_set_activity`), the call returns `VT_OK` with the last frame and samples nothing. Before the first frame, `readings` is NULL and `count` is 0. A paused tick before the first frame returns that empty frame; a paused tick after a frame returns the last frame, with its readings.
+
 ### `vt_set_activity`
 
 ```c
@@ -320,7 +325,7 @@ VtStatus vt_panel_details(VtCore* core, VtBuffer* out);
 
 Writes the JSON of the open panel to `*out`. Free it with `vt_buffer_free`. With no panel open the JSON is `{"module": null}`.
 
-The envelope has the keys `module`, `hero`, `subtitle`, `numbers` and `processes`. `hero` has `value`, `unit`, `text` and `state`, and `warn` and `crit` when its indicator has thresholds and the value is a number. The disk panel has `free_total_bytes` and the memory panel has `total_bytes`. `numbers` is a list of `{key, text}` entries. Each module uses its own keys, for example `user`, `system`, `efficiency_cores` and `performance_cores` for the processor, `app`, `cached`, `free`, `commit` and `swap` for memory, and `down`, `up`, `today_down`, `today_up` and `latency` for the network. `processes` holds at most four entries, for the processor, graphics, memory and disk panels. The full shape and an example are in `contracts.md`.
+The envelope has the keys `module`, `hero`, `subtitle`, `numbers` and `processes`. `hero` has `value`, `unit`, `text` and `state`, and `warn` and `crit` when its indicator has thresholds and the value is a number. The disk panel has `free_total_bytes` and the memory panel has `total_bytes`. `numbers` is a list of `{key, text}` entries. Each module uses its own keys, for example `user`, `system`, `efficiency_cores` and `performance_cores` for the processor, `app`, `cached`, `free`, `commit` and `swap` for memory, and `down`, `up`, `today_down`, `today_up` and `latency` for the network. `processes` holds at most four entries, for the processor, graphics, memory, disk and network panels. The network panel leaves `processes` out when the list needs elevation, and then `processes_reason` holds the reason code as a number (9 = `VT_REASON_NEEDS_ELEVATION`), so the shell hides that card. The full shape and an example are in `contracts.md`.
 
 ### `vt_history_query`
 
@@ -330,7 +335,7 @@ VtStatus vt_history_query(VtCore* core, const char* series_csv, uint32_t range_s
 
 Writes a binary history response to `*out`. Free it with `vt_buffer_free`.
 
-- `series_csv`: a comma-separated list of series keys, for example `cpu.user,cpu.system`. The keys are listed in `contracts.md` ("Series"). An unknown key reads as a gap.
+- `series_csv`: a comma-separated list of series keys, for example `cpu.user,cpu.system`. The keys are listed in `contracts.md` ("Series"). An unknown key reads as a gap. At most 64 names are accepted; a longer list is `VT_ERR_INVALID_ARGUMENT`.
 - `range_s`: the length of the range in seconds, ending at the wall-clock time of the last successful `vt_tick`. Before the first successful tick that time is Unix time 0, so call this only after a tick. 0 is `VT_ERR_INVALID_ARGUMENT`. Ranges longer than 7 days use the 7-day tier.
 - `bars`: the number of bars, clamped to 1 to 2000.
 
@@ -344,7 +349,7 @@ The response is little-endian and has this layout:
 | Series blocks | For each series in request order: `bars` pairs of `f32 avg`, `f32 max`. NaN marks a gap. |
 | Period peaks | One `f32 period_peak` per series, in request order. |
 
-The settings role returns `VT_ERR_UNSUPPORTED`. If the history file is not open, the call returns `VT_ERR_IO`.
+The settings role returns `VT_ERR_UNSUPPORTED`. If the history file is not open, or cannot be read, the call returns `VT_ERR_IO`.
 
 ### `vt_capabilities`
 
@@ -374,8 +379,10 @@ Applies a JSON patch to the settings.
 - A `null` removes the member, so it takes its default. A section is reset this way, for example `{"indicators": null}`; the reset patches are in `contracts.md` ("Reset a section").
 - The result is validated. On success the core writes `settings.json` atomically (a temporary file and a rename) and takes the new settings.
 - On `VT_ERR_VALIDATION`, a non-NULL `out_error_or_null` receives the error object. Free it with `vt_buffer_free`.
-- `out_error_or_null` is cleared on every call.
-- `VT_ERR_IO` means the settings file could not be written. The previous settings stay in force.
+- `out_error_or_null` is cleared on every call. The patch is refused with `VT_ERR_INVALID_ARGUMENT` when it is NULL, is not UTF-8 or is longer than 64 KiB.
+- A UTF-8 byte order mark at the start of the patch is accepted.
+- `VT_ERR_IO` means the settings file could not be written, or it cannot be read. The previous settings stay in force. While `settings.json` cannot be read, the call writes nothing and fails with `VT_ERR_IO` until `vt_settings_reload` reads the file again.
+- A fraction in `update_interval_s` or in a disk `slot` is refused with `invalid_value`. Nothing is truncated.
 
 The error object:
 
@@ -388,11 +395,11 @@ The error object:
 | Code | Meaning |
 |---|---|
 | `out_of_range` | A number is outside its range. `min` and `max` are present. |
-| `invalid_value` | A value has the wrong type or is not allowed by the rules of its field. |
+| `invalid_value` | A value has the wrong type or is not allowed by the rules of its field. A fraction in `update_interval_s` or in a disk `slot` is `invalid_value`. |
 | `duplicate` | A disk slot or a disk id appears twice. |
 | `unknown_indicator` | An indicator id is not in the catalog. |
 | `invalid_json` | The patch is not one JSON object, or it has repeated keys or trailing data. |
-| `too_long` | The patch or the disk list is longer than its limit. |
+| `too_long` | A list or text is longer than its limit: more than eight disks, a disk label of more than 4 characters (`disks[i].label`), a disk id of more than 128 characters (`disks[i].id`), or a `settings.json` that would be larger than 256 KiB (field `settings`). |
 | `not_supported` | A member is set on an indicator that has no such member, for example `unit` on any indicator other than `net.down` and `net.up`. |
 
 The ranges and the defaults are in `contracts.md` ("settings.json").
@@ -404,6 +411,10 @@ VtStatus vt_settings_reload(VtCore* core);
 ```
 
 Reloads `settings.json` from disk, for example after the settings process wrote it. Stored values are clamped to their ranges, as on the first load. A file that is not valid JSON is moved to `settings.json.corrupt`, and the defaults are used. The layout is rebuilt, and its revision goes up, only when the content changed.
+
+A file that exists but cannot be read (for example a sharing violation, access denied, or a directory in its place) is left alone. The handle keeps the settings it has, records the diagnostic `settings_unreadable`, and blocks writes until a reload reads the file. A missing file gives the defaults and creates nothing. At `vt_create`, an unreadable file gives the defaults in memory, with the same block.
+
+A UTF-8 byte order mark at the start of `settings.json` is accepted.
 
 ### `vt_update_request`
 
@@ -454,6 +465,19 @@ VtStatus vt_diagnostics_drain(VtCore* core, VtBuffer* out);
 ```
 
 Writes the pending diagnostic events to `*out` as JSON lines, oldest first, and empties the list. Free it with `vt_buffer_free`. Each line is one JSON object with `seq` (a counter that keeps counting across drains), `wall_ms`, `level` (`info`, `warn` or `error`), `code` and `message`. The list keeps at most 256 events; when it is full, the oldest event is dropped.
+
+The codes recorded when a file is read at start-up or on reload:
+
+| Code | Level | Meaning |
+|---|---|---|
+| `settings_corrupt` | warn | `settings.json` was invalid and was moved to `settings.json.corrupt`; the defaults are in use. |
+| `settings_corrupt_not_moved` | warn | `settings.json` was invalid and could not be moved aside; the defaults are in use. |
+| `settings_unreadable` | error | `settings.json` could not be read; settings are not written until a read succeeds. |
+| `state_corrupt_not_moved` | warn | `state.json` was invalid and could not be moved aside; the next write replaces it. |
+| `state_unreadable` | error | `state.json` could not be read; it is not written until a read succeeds. |
+| `state_unknown_schema` | warn | `state.json` has a schema this version does not know; it is kept and not written. |
+| `history_corrupt` | warn | `history.vtr` was damaged and was moved to `history.vtr.corrupt`; a new file was started. |
+| `history_unavailable` | error | `history.vtr` could not be opened; the resident handle runs without a history file. |
 
 ### `vt_buffer_free`
 
