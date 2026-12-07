@@ -31,7 +31,7 @@ inline constexpr BuiltInFixture kBuiltInFixtures[] = {
  "module": "cpu",
  "hero": {"value": 45.6, "unit": 1, "text": "46%", "state": 0, "warn": 70, "crit": 90},
  "subtitle": [{"key": "frequency", "text": "5,15 GHz"}],
- "numbers": [{"key": "user", "text": "33%"}, {"key": "system", "text": "13%"}],
+ "numbers": [{"key": "user", "text": "33%"}, {"key": "system", "text": "13%"}, {"key": "uptime", "text": "1:22:15:20"}],
  "processes": [
   {"name": "Navegador", "value": 17.7, "text": "17,7%"},
   {"name": "Code", "value": 9.4, "text": "9,4%"},
@@ -55,7 +55,7 @@ inline constexpr BuiltInFixture kBuiltInFixtures[] = {
  "hero": {"value": 39.6, "unit": 1, "text": "40%", "state": 1, "warn": 30, "crit": 60},
  "subtitle": [{"key": "frequency", "text": "5,30 GHz"}],
  "numbers": [
-  {"key": "user", "text": "27%"}, {"key": "system", "text": "13%"},
+  {"key": "user", "text": "27%"}, {"key": "system", "text": "13%"}, {"key": "uptime", "text": "0:03:05:09"},
   {"key": "efficiency_cores", "text": "24%"}, {"key": "performance_cores", "text": "60%"}],
  "processes": [
   {"name": "Navegador", "value": 11.2, "text": "11,2%"},
@@ -78,7 +78,7 @@ inline constexpr BuiltInFixture kBuiltInFixtures[] = {
  "module": "cpu",
  "hero": {"value": 3.1, "unit": 1, "text": "3%", "state": 0, "warn": 70, "crit": 90},
  "subtitle": [{"key": "frequency", "text": "1,20 GHz"}],
- "numbers": [{"key": "user", "text": "2%"}, {"key": "system", "text": "1%"}],
+ "numbers": [{"key": "user", "text": "2%"}, {"key": "system", "text": "1%"}, {"key": "uptime", "text": "12:00:00:01"}],
  "processes": [],
  "core_groups": {"performance": 3.1},
  "model": "AMD Ryzen 7 9800X3D"})JSON"},

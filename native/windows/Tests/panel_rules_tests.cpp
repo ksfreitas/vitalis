@@ -114,6 +114,34 @@ TEST(panel_rules_number_rows_are_empty_without_matching_keys)
     CHECK(vitalis::BuildNumberRows({}, other, LabelFor).empty());
 }
 
+// The CPU numbers card is user, system and up time, in that order. Without an uptime entry from the core the card has no
+// uptime row, and the rows of the other two keys stay.
+TEST(panel_rules_cpu_numbers_end_with_uptime_and_skip_it_when_missing)
+{
+    const std::vector<vitalis::NumberSpec> numbers = {
+        vitalis::NumberSpec{"user", str::IDS_PANEL_NUMBER_USER},
+        vitalis::NumberSpec{"system", str::IDS_PANEL_NUMBER_SYSTEM},
+        vitalis::NumberSpec{"uptime", str::IDS_PANEL_NUMBER_UPTIME}};
+    const std::vector<vitalis::PanelText> withUptime = {Entry("uptime", "1:22:15:20"), Entry("system", "13%"), Entry("user", "33%")};
+    const std::vector<panel::NumberRow> rows = vitalis::BuildNumberRows(numbers, withUptime, LabelFor);
+    CHECK_EQ(rows.size(), static_cast<std::size_t>(3));
+    if (rows.size() == 3) {
+        CHECK_EQ(rows[0].label, LabelFor(str::IDS_PANEL_NUMBER_USER));
+        CHECK_EQ(rows[1].label, LabelFor(str::IDS_PANEL_NUMBER_SYSTEM));
+        CHECK_EQ(rows[2].label, LabelFor(str::IDS_PANEL_NUMBER_UPTIME));
+        CHECK_EQ(rows[2].value, std::wstring(L"1:22:15:20"));
+    }
+
+    // No uptime entry: the card keeps its user and system rows, and no row carries the uptime label.
+    const std::vector<vitalis::PanelText> withoutUptime = {Entry("system", "13%"), Entry("user", "33%")};
+    const std::vector<panel::NumberRow> missing = vitalis::BuildNumberRows(numbers, withoutUptime, LabelFor);
+    CHECK_EQ(missing.size(), static_cast<std::size_t>(2));
+    if (missing.size() == 2) {
+        CHECK_EQ(missing[0].label, LabelFor(str::IDS_PANEL_NUMBER_USER));
+        CHECK_EQ(missing[1].label, LabelFor(str::IDS_PANEL_NUMBER_SYSTEM));
+    }
+}
+
 TEST(panel_rules_find_text_returns_the_entry_with_the_key)
 {
     const std::vector<vitalis::PanelText> entries = {Entry("user", "16%"), Entry("idle", "80%")};

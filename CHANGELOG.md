@@ -25,6 +25,7 @@ All notable changes to this project are documented in this file. The format foll
 - Optional elevated mode, off by default. The user turns it on in Settings and confirms the UAC prompt. Vitalis then starts elevated through a logon task with the highest privileges. The mode is needed only for the per-process network list. Not verified on hardware yet.
 - Network unit option: automatic, KiB or MiB for the tray numbers of download and upload.
 - CPU model and per-core readings in the CPU panel.
+- Up time row in the CPU panel, next to User and System, shown as days:hours:minutes:seconds when the system reports it.
 - Numbers and rates follow the decimal mark and digit grouping of the Windows region.
 - Restore defaults on the General and Indicators pages.
 - Keep history while hidden is on for every indicator by default.

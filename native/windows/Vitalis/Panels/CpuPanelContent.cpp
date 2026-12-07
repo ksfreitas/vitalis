@@ -11,8 +11,8 @@
 namespace vitalis {
 namespace {
 
-// The layout of the CPU panel: the chart stacks the user and system use, the numbers are user and system. The core groups
-// are on the cores card, not in the numbers.
+// The layout of the CPU panel: the chart stacks the user and system use, the numbers are user, system and up time (the
+// uptime row is left out when the core sends no uptime). The core groups are on the cores card, not in the numbers.
 ModulePanelSpec MakeCpuSpec()
 {
     ModulePanelSpec spec;
@@ -30,6 +30,7 @@ ModulePanelSpec MakeCpuSpec()
     spec.numbers = {
         {"user", strings::IDS_PANEL_NUMBER_USER},
         {"system", strings::IDS_PANEL_NUMBER_SYSTEM},
+        {"uptime", strings::IDS_PANEL_NUMBER_UPTIME},
     };
     spec.percentProcessBars = true;
     return spec;

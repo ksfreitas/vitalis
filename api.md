@@ -299,7 +299,7 @@ Sets `VT_ACTIVE` or `VT_PAUSED`. Any other value is `VT_ERR_INVALID_ARGUMENT`. `
 VtStatus vt_set_panel(VtCore* core, const char* module_or_null);
 ```
 
-Sets the open panel to a module code: `cpu`, `gpu`, `mem`, `disk`, `net` or `tmp`. NULL closes the panel. An unknown code is `VT_ERR_INVALID_ARGUMENT`, and the open panel does not change. While a panel is open, its own sources and its process list are sampled.
+Sets the open panel to a module code: `cpu`, `gpu`, `mem`, `disk`, `net` or `tmp`. NULL closes the panel. An unknown code is `VT_ERR_INVALID_ARGUMENT`, and the open panel does not change. While a panel is open, its own sources and its process list are sampled. The open CPU panel adds the uptime source, which is read once per refresh and kept in no history.
 
 ### `vt_set_locale`
 
@@ -325,7 +325,7 @@ VtStatus vt_panel_details(VtCore* core, VtBuffer* out);
 
 Writes the JSON of the open panel to `*out`. Free it with `vt_buffer_free`. With no panel open the JSON is `{"module": null}`.
 
-The envelope has the keys `module`, `hero`, `subtitle`, `numbers` and `processes`. `hero` has `value`, `unit`, `text` and `state`, and `warn` and `crit` when its indicator has thresholds and the value is a number. The disk panel has `free_total_bytes` and the memory panel has `total_bytes`. `numbers` is a list of `{key, text}` entries. Each module uses its own keys, for example `user`, `system`, `efficiency_cores` and `performance_cores` for the processor, `app`, `cached`, `free`, `commit` and `swap` for memory, and `down`, `up`, `today_down`, `today_up` and `latency` for the network. `processes` holds at most four entries, for the processor, graphics, memory, disk and network panels. The network panel leaves `processes` out when the list needs elevation, and then `processes_reason` holds the reason code as a number (9 = `VT_REASON_NEEDS_ELEVATION`), so the shell hides that card. The full shape and an example are in `contracts.md`.
+The envelope has the keys `module`, `hero`, `subtitle`, `numbers` and `processes`. `hero` has `value`, `unit`, `text` and `state`, and `warn` and `crit` when its indicator has thresholds and the value is a number. The disk panel has `free_total_bytes` and the memory panel has `total_bytes`. `numbers` is a list of `{key, text}` entries. Each module uses its own keys, for example `user`, `system`, `uptime`, `efficiency_cores` and `performance_cores` for the processor, `app`, `cached`, `free`, `commit` and `swap` for memory, and `down`, `up`, `today_down`, `today_up` and `latency` for the network. The processor's `uptime` entry is the system uptime as `days:hours:minutes:seconds` (for example `1:22:15:20`), and it is left out when the uptime cannot be read. `processes` holds at most four entries, for the processor, graphics, memory, disk and network panels. The network panel leaves `processes` out when the list needs elevation, and then `processes_reason` holds the reason code as a number (9 = `VT_REASON_NEEDS_ELEVATION`), so the shell hides that card. The full shape and an example are in `contracts.md`.
 
 ### `vt_history_query`
 

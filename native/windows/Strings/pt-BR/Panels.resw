@@ -70,6 +70,9 @@
   <data name="panel.number.system" xml:space="preserve">
     <value>Sistema</value>
   </data>
+  <data name="panel.number.uptime" xml:space="preserve">
+    <value>Tempo de atividade</value>
+  </data>
   <data name="panel.number.app" xml:space="preserve">
     <value>Em uso</value>
   </data>

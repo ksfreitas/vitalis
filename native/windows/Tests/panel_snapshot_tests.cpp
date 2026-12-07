@@ -16,6 +16,7 @@
 #include <initializer_list>
 #include <iterator>
 #include <optional>
+#include <regex>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -82,6 +83,13 @@ std::string ProcessText(const std::vector<vitalis::PanelProcess>& processes, std
         }
     }
     return std::string();
+}
+
+// True for the core's up time text, days:hh:mm:ss: the days in digits, then two digits each for hours, minutes and seconds.
+bool IsUptimeText(const std::string& text)
+{
+    static const std::regex uptime(R"(\d+:\d{2}:\d{2}:\d{2})");
+    return std::regex_match(text, uptime);
 }
 
 }  // namespace
@@ -392,6 +400,31 @@ TEST(panel_snapshot_cpu_hybrid_fixture_has_two_classes)
     CHECK_EQ(efficiency, std::size_t{8});
     CHECK(data->coreGroups.performance.has_value());
     CHECK(data->coreGroups.efficiency.has_value());
+}
+
+// The three CPU fixtures carry the up time as a numbers entry after the system use, in the core's form days:hh:mm:ss.
+TEST(panel_snapshot_cpu_fixtures_carry_the_uptime_after_system)
+{
+    for (const char* name : {"cpu", "cpu-hybrid", "cpu-idle"}) {
+        const std::optional<PanelData> data = Fixture(name);
+        CHECK(data.has_value());
+        if (!data) {
+            continue;
+        }
+        std::size_t systemAt = data->numbers.size();
+        std::size_t uptimeAt = data->numbers.size();
+        for (std::size_t i = 0; i < data->numbers.size(); ++i) {
+            if (data->numbers[i].key == "system") {
+                systemAt = i;
+            } else if (data->numbers[i].key == "uptime") {
+                uptimeAt = i;
+            }
+        }
+        CHECK(systemAt < data->numbers.size());
+        CHECK(uptimeAt < data->numbers.size());
+        CHECK(systemAt < uptimeAt);
+        CHECK(IsUptimeText(TextOf(data->numbers, "uptime")));
+    }
 }
 
 // The memory fixture: 64 GiB of DDR5 at 6000 MT/s in two modules, and the app, cached and free numbers.
