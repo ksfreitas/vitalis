@@ -41,3 +41,37 @@ The documented Win32 API has no call that opts a process's popup menus into dark
 - The exports are called only on the UI thread, where the menu is shown.
 - The glyph code points are in the Basic Multilingual Plane. A code point above U+FFFF would need a surrogate pair, which the renderer does not build.
 - The anchor is the cursor from the tray callback. Placement with the taskbar on the top or a side of the screen is not checked yet.
+
+## Amendment 2026-12-06: custom drawn menu
+
+**Why.** The owner compared the menu with the reference, telaviva-oled's flyout, and rejected the HMENU look. The dark HMENU of decision 2 still has tight rows, a small corner radius and no hover pill, and the system menu does not let an app change them. The reference is a rounded card with a border, rows of 36 DIP, and a pill with 8 DIP corners for the hovered or focused row.
+
+**Decision.** This amendment replaces decision 1 (the HMENU), decisions 2 and 3 (the dark-mode opt-in through the uxtheme ordinals), and decisions 4 and 5 (the icon bitmaps). Decision 6 (no font file) still holds. The context menu is now a Direct2D popup window, `Vitalis/Host/TrayMenuWindow`:
+
+1. The window is created when the menu opens and destroyed when it closes. Nothing stays resident: no window, timer or Direct2D or DirectWrite object exists between two openings. `TrayHost::ShowContextMenu` runs it as a modal loop, as `TrackPopupMenu` did, and runs the chosen command after the menu has gone, with the same dispatch as before.
+2. The metrics are the values of telaviva-oled's `TrayMenuWindow.xaml`, kept as named constants in `Platform/TrayMenuLayout.h`: rows 36 DIP (`MinHeight`; the owner's brief said about 40), 12 DIP side padding, 16 DIP glyph, 12 DIP between glyph and label, 8 DIP pill corners, 4 DIP card padding, minimum width 220 DIP, and a 4 DIP gap to the taskbar. Font sizes are whole pixels at the DPI.
+3. The colors are design tokens of the apps theme (`AppsUseLightTheme`, as the reference reads the app background): card `surface-raised`, frame `border`, pill `surface-sunken`, text and glyphs `ink`, keyboard focus ring 2 px in `focus`. High contrast uses the system menu colors and no transparency.
+4. The card corners are the DWM round corners of the window, as in the reference, and the shadow is the window class's drop shadow, as in the hover panels.
+5. Keyboard: Up and Down move with wrap, Home and End jump to the ends, Enter and Space run the focused item, Escape closes. Hovering an item focuses it, and the first Down after a hover continues from it. The focus ring is drawn only for keyboard focus.
+6. Dismissal: Escape, a press outside the card (the mouse is captured while the menu is open), another window taking the activation once the menu has been active, or a command.
+
+**Alternatives considered.**
+
+- *WinUI 3 `MenuFlyout` window, as in telaviva-oled.* It gives the modern flyout through documented APIs. Rejected: it loads the XAML runtime into the resident process, against the lightness rule in AGENTS.md. WinUI 3 stays in the settings process only.
+- *Keep the HMENU.* Rejected by the owner (see Why).
+
+**Consequences.**
+
+- Accessibility is ours. `Vitalis/Host/TrayMenuAccessibility` is a UI Automation provider: a root `Menu` named by the product name, and `MenuItem` children named by their labels, with the Invoke pattern, keyboard focusable, with their bounding rectangles and with focus change events. The system no longer provides it. Nothing is built until a client asks for the root, and focus events are raised only while a client listens.
+- The uxtheme ordinals 135 and 136 are no longer used, and `Host/TrayMenuStyle` is deleted. The menu does not follow the system menu animation.
+- The menu draws its own glyphs from Segoe Fluent Icons, with Segoe MDL2 Assets as the fallback. No font file is shipped.
+- The menu follows the apps theme, as the reference does. The hover panels follow the taskbar theme, so the two surfaces can differ in a mixed setup.
+- The design package README (Principles, "Interface nativa") says that the system draws menus. That no longer holds for the tray menu. This amendment does not change `design/`; the owner decides whether the README changes.
+- The pill uses `surface-sunken` in both themes. In the dark theme that is darker than the card, while the reference's dark hover is lighter. `border` is lighter, but its usage note limits it to dividers, so it was not used. This is a choice for the owner to review by eye.
+- The look is not verified yet. The owner checks it on Windows 11. The renders that `tests.exe` writes when `VITALIS_MENU_RENDER_DIR` is set are inputs to that check, not validation records.
+
+**Constraints.**
+
+- The layout, the keyboard model and the placement are pure (`Platform/TrayMenuLayout`, no Win32), and the drawing takes an `ID2D1RenderTarget` at 96 DPI (`Platform/TrayMenuDraw`), so the tests draw into a WIC bitmap without a window.
+- The placement is computed in the menu's own code rather than through `PlacePanel`: the hover panels' placement is changing separately, and the menu must not follow that change.
+- `--debug-open-menu` opens the menu at start for a diagnostic run.

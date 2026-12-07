@@ -147,6 +147,8 @@ Task IDs are sequential. `[P]` marks tasks that touch different files with no or
 - [x] T083 [P] [US8] Write `tools/windows/measure-idle.ps1` (CPU time, private bytes and Explorer CPU over N minutes; timer wakeups while locked) and `specs/vitalis-system-monitor/validation/resource-baseline.md`.
 - [x] T084 [US8] Run the MVP on this machine and record SC-001, SC-005, SC-006 and SC-008 (at the current scale) in the validation files.
 - [x] T147 [US2] Network tray icon layout of 2026-12-06 (DN/UP label, vector arrow, unit letter in the number row, 4x7/3x5 pixel glyphs): catalog, TrayModel, TrayRenderer, PixelMaster, gen-assets, IndicatorsModel, tests, goldens
+- [ ] T148 [US2] CPU panel ring per core (sensors CPU_CORES, panel details cores and core_groups done in this change; shell card: CpuPanelContent ring card, strings pt-BR and en-US, UIA names)
+- [ ] T149 [US2] Network panel per-process list (sensors NET_PROCESSES, planner, panel details done; shell card NetworkPanelContent shown only when elevated, strings, UIA; owner verification of the ETW layout in an elevated run)
 
 **Checkpoint**: ✋ MVP: live tray icons with states, efficiency mode and pausing, measured.
 

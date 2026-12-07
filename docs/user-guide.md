@@ -8,7 +8,7 @@ This guide describes the Windows app as it is in this repository. The macOS app 
 
 Vitalis is a small system monitor for the Windows notification area, next to the clock. Each enabled indicator is one square icon. It shows one live reading: processor, graphics, memory, disk, network download, network upload, temperature or battery.
 
-Hovering over an icon, or moving keyboard focus to it, opens a panel. The panel shows the current value and a history chart. For the processor, graphics, memory and disk, it also lists the processes that use the resource most.
+Clicking an icon opens a panel. Pressing Enter or Space on a focused icon does the same. Hovering over an icon shows its tooltip. The panel shows the current value and a history chart. For the processor, graphics, memory and disk, it also lists the processes that use the resource most.
 
 Vitalis has no main window. Settings, About and Quit are in the tray menu, which opens with a right-click on an icon.
 
@@ -96,7 +96,7 @@ Each indicator can use one of three styles, chosen in **Settings > Indicators > 
 
 The network icons show the value with a unit letter glued to the number, in the same size: `K` is KiB/s, `M` is MiB/s and `G` is GiB/s. For example, `25K` is 25 KiB/s. The arrow in front of `DN` or `UP` is drawn by the app.
 
-Units are binary (KiB, MiB, GiB). Numbers use the decimal separator of your system language.
+Units are binary (KiB, MiB, GiB). Numbers follow the Windows regional format: the decimal mark and the thousands separator of your region (for example `14.776 KiB/s` in Brazilian Portuguese). The digits inside the tray icon have no thousands separator.
 
 ### Colors and state words
 
@@ -112,13 +112,13 @@ Units are binary (KiB, MiB, GiB). Numbers use the decimal separator of your syst
 
 ## Hover panels
 
-Hover over an indicator, or move keyboard focus to it, to open its panel. The panel closes 200 ms after the pointer leaves both the icon and the panel.
+Click an indicator to open its panel, or press Enter or Space on a focused indicator. Hovering over an indicator shows only its tooltip. The panel closes when you click outside it, press Esc, or click the same indicator again. Moving the pointer away from the panel does not close it.
 
 Every panel has:
 
 - the current value and its state word;
 - secondary numbers;
-- a history chart with the range buttons **1 hour**, **6 hours**, **12 hours** (the default), **24 hours** and **7 days**. Hovering over the chart shows the time and the value of each series at that point;
+- a history chart with the range buttons **1 hour** (the default), **6 hours**, **12 hours**, **24 hours** and **7 days**. Each start of Vitalis selects 1 hour; a range you choose stays selected while Vitalis runs. Hovering over the chart shows the time and the value of each series at that point;
 - **Period peak**, the highest value in the selected range.
 
 The CPU, graphics, memory and disk panels also list the four processes that use the resource most. A process list is collected only while its panel is open.
@@ -139,7 +139,7 @@ The network panel does not list processes. Per-process network traffic is not bu
 
 ### Keyboard
 
-- Move focus to an indicator to open its panel.
+- Move focus to an indicator and press Enter or Space to open its panel.
 - **Tab** moves between the range buttons and the chart. **Shift+Tab** moves backward.
 - **Left** and **Right** move between the range buttons. **Home** and **End** go to the first and the last one.
 - **Space** or **Enter** selects the range button that has focus.
@@ -161,7 +161,7 @@ Open Settings from the tray menu: right-click the Vitalis icon and choose **Sett
 
 - **Preview**: the tray as it looks on a **Light taskbar** and on a **Dark taskbar**.
 - **Order and appearance**: one row per indicator, with **Show in the tray**, **Style**, the **Warning** and **Critical** thresholds, **Color the value on alert**, **Keep history while hidden**, and buttons to move the indicator up or down.
-- **Keep history while hidden**: a hidden indicator is not shown, but its history is still recorded. Off by default. While it is on, the indicator is sampled although it is not shown.
+- **Keep history while hidden**: a hidden indicator is not shown, but its history is still recorded. It is on by default for every indicator, so a hidden indicator is sampled although it is not shown. Turn it off and a hidden indicator costs nothing: Vitalis reads nothing for it and writes no history.
 
 If a value is not accepted, Settings shows the reason and keeps the previous value.
 
@@ -210,7 +210,7 @@ Settings says the optional readings **cost a little more CPU and, for latency, u
 
 Vitalis follows one rule: a disabled indicator or optional reading costs nothing. In practice:
 
-- A hidden indicator is not sampled, unless **Keep history while hidden** is on.
+- A hidden indicator is not sampled when **Keep history while hidden** is off. That option is on by default for every indicator.
 - The process lists are collected only while a panel that shows them is open.
 - The optional readings are off by default and have no timer or session while off.
 - The app asks Windows to run it in efficiency mode while no panel is open. The check for the closed-panel state passed on the development PC. The check for the open-panel state is not verified yet.

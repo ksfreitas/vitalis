@@ -50,7 +50,7 @@ ADRs 0001 to 0007 (plan tasks T009 to T013) record decisions 1, 3, 4, 5, 6, 12 a
 ## Data Flows
 
 1. **Tick.** The timer calls `vt_tick` with monotonic time, wall-clock time and the UTC offset. The planner selects the sources, the samplers read the counters, and the core computes rates, states, text, history buckets and day totals. The shell redraws only the readings marked as changed.
-2. **Panel.** Hovering or focusing an indicator opens its panel at the icon. `vt_set_panel` enables the panel-only sources and turns EcoQoS off. Each tick refreshes the panel, and a range change queries the history. The panel closes 200 ms after the pointer leaves both the icon and the panel.
+2. **Panel.** A click on an indicator, or Enter or Space on a focused one, opens its panel at the icon, with the keyboard. `vt_set_panel` enables the panel-only sources and turns EcoQoS off. Each tick refreshes the panel, and a range change queries the history. A click outside the panel, Esc, or a second click on the same indicator closes it. Hovering shows only the system tooltip.
 3. **Settings.** The settings process writes through `vt_settings_update`, which validates and writes atomically. It then posts `Vitalis.SettingsChanged`. The resident process reloads the settings, lays out the indicators again and adds, removes or reorders icons.
 4. **History.** Completed buckets stay in memory and are written in place every 5 minutes, on pause and on exit. A bucket counts only when its slot stamp matches, so a torn write reads as a gap and never as wrong data.
 5. **Optional network.** The core decides when a request is due and builds its URL. The shell performs HTTPS off the UI thread and passes back the status and body. The core parses, validates and caches the result.
@@ -99,6 +99,10 @@ Status 2026-12-06. Built: the shared core and the C ABI (`crates/`, `include/`),
 - In crisp mode at 16 px, a network icon whose text the pixel tables cover is drawn whole by the pixel master: the arrow and `DN` or `UP` come from `DrawNetLabel16`, and the value from `DrawNetNumber16`. Other network icons use vector drawing. This extends the amendment to decision 7 in `specs/vitalis-system-monitor/architecture.md`.
 - The network icon proportions in `native/windows/Platform/TrayRenderer.cpp` (arrow, label and number rows) match the amendment to decision 7.
 
+### Tray context menu (Windows)
+
+The right-click menu of an indicator is a topmost popup window drawn with Direct2D (`Host/TrayMenuWindow`), created when it opens and destroyed when it closes. Its geometry and keyboard model are pure (`Platform/TrayMenuLayout`); its drawing is in `Platform/TrayMenuDraw`. It has its own UI Automation provider (`Host/TrayMenuAccessibility`). The native HMENU of the first version is gone (ADR 0008, amendment of 2026-12-06).
+
 ### Latency and frame rate (Windows, optional)
 
 - The latency worker (`crates/vitalis-sensors/src/windows/latency.rs`) sends one echo every 10 s, with a 32-byte payload and a 1 s timeout. From the third failed probe on, each further failure doubles the interval, up to 60 s, and one reply resets it. Disabling sets a stop flag and returns at once. Dropping the probe waits for the worker for at most 2 s and then detaches it. Latency does not use the HTTPS flow of Data Flows item 5. The host name lookup and its rules are in the ADR 0006 amendments.
@@ -122,7 +126,7 @@ Status 2026-12-06. Built: the shared core and the C ABI (`crates/`, `include/`),
 
 - There is no `Panels/PanelLayouts`. Each module has its own panel content class (`Panels/CpuPanelContent`, `GpuPanelContent`, `MemoryPanelContent`, `DiskPanelContent`, `NetworkPanelContent`, `TemperaturePanelContent`, `BatteryPanelContent`), built by `PanelContentFactory` on the shared base `ModulePanelContent`.
 - The strings are one `.resw` file per area and language (for example `Settings.Indicators.resw` and `Panels.Gpu.resw`), plus `Resources.resw`, not one file per language.
-- `Host/` holds `App`, `CoreBridge`, `MessageWindow`, `TrayHost`, `PowerEvents` and `TrayMenuStyle`, the context menu of ADR 0008.
+- `Host/` holds `App`, `CoreBridge`, `MessageWindow`, `TrayHost`, `PowerEvents`, `TrayMenuWindow` and `TrayMenuAccessibility`, the context menu of ADR 0008 (a Direct2D window since its amendment of 2026-12-06).
 - `Platform/` also holds units the plan does not list, among them `PanelSizing`, `PanelA11yModel`, `GpuPanelModel`, `ChartGeometry`, `ChartReadout`, `RangeSelection`, `ProcessRows`, `WindowSizing`, `Win32Efficiency` and `UpdateChecker`.
 - `crates/vitalis-core/src/` also has `engine.rs` and `panel.rs`. `panel.rs` ranks the processes of a panel and keeps at most four of them.
 
@@ -135,7 +139,7 @@ Status 2026-12-06. Built: the shared core and the C ABI (`crates/`, `include/`),
 - 0005: Persistent history in a fixed-size tiered round-robin file (Accepted; amended 2026-12-06).
 - 0006: Network use limited to the update check and the ICMP latency probe (Accepted; amended 2026-12-06).
 - 0007: Private IOReport and IOHIDEventSystemClient APIs for macOS readings (Accepted; macOS not built).
-- 0008: Tray context menu, a native menu with the undocumented dark-mode opt-in (Accepted).
+- 0008: Tray context menu, first a native menu with the undocumented dark-mode opt-in, then a custom drawn Direct2D window (Accepted; amended 2026-12-06).
 
 ## CodeAdvisor Conventions
 

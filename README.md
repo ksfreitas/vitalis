@@ -1,41 +1,72 @@
-# Vitalis
+<p align="center">
+  <img src="docs/assets/vitalis-app.svg" alt="Vitalis icon" width="128">
+</p>
 
-Vitalis is a lightweight system monitor for the Windows notification area and the macOS menu bar. Each enabled indicator shows one live reading: processor, graphics, memory, disk, network, temperature and battery. Hovering an indicator opens a panel with the current value, a history chart and, for the main resources, the processes that use them most.
+<h1 align="center">Vitalis</h1>
 
-The core is written in Rust and shared by both platforms. Each platform has a native shell: Win32 with Direct2D and a separate WinUI 3 settings window on Windows, and AppKit with SwiftUI on macOS. Minimum CPU and memory use is the first criterion for every choice, and a feature that is turned off costs nothing.
+<p align="center">
+  A lightweight system monitor for the Windows notification area and the macOS menu bar.
+</p>
 
-## Platforms
+<p align="center">
+  <a href="https://github.com/ksfreitas/vitalis/actions/workflows/windows.yml"><img alt="Windows checks" src="https://github.com/ksfreitas/vitalis/actions/workflows/windows.yml/badge.svg"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
+  <img alt="Platforms: Windows 10/11, macOS planned" src="https://img.shields.io/badge/platforms-Windows%2010%2F11%20%7C%20macOS%20planned-lightgrey.svg">
+</p>
 
-- Windows 10 22H2 and Windows 11, x64.
-- macOS 14 or later on Apple Silicon. The macOS shell is planned for later phases on a Mac.
+<p align="center">
+  Rust core and native UI.
+</p>
+
+## What it does
+
+Vitalis has no main window. Each enabled indicator is one small icon in the Windows notification area, and it shows one live reading.
+
+- **Indicators.** Processor (`CPU`), graphics (`GPU`, or one icon per GPU), memory (`MEM`), the system disk (`SSD`, with up to eight disks in total), network download and upload (`DN` and `UP`), and battery (`BAT`, on a PC that has one) are on by default. Temperature (`TMP`), graphics temperature (`GTP`) and video memory (`VRAM`) are off by default. Each indicator shows its number, a bar, or the last five samples as columns.
+- **Panels.** Click an indicator, or press Enter or Space on it, to open its panel. Hovering shows only the tooltip. A panel shows the current value and its state, the secondary numbers, and a history chart with ranges from 1 hour to 7 days. The processor, graphics, memory and disk panels also list the four processes that use each resource most.
+- **States.** Most indicators have a warning and a critical threshold that you can change in Settings; the network rates have none. The state is also written in words, so it never depends on color alone.
+- **History.** A fixed-size file keeps up to seven days of history. A hidden indicator keeps recording history unless you turn off **Keep history while hidden**, which is on by default.
+- **Settings.** A separate window with the pages General, Indicators, Disks, Optional and About. It runs only while it is open.
+- **Optional readings.** Off by default: frame rate for the graphics panel (Windows only, with a one-time administrator command that Settings shows) and latency (an ICMP echo to the default gateway or to a host you type).
+- **Disabled means free.** The design rule is that a disabled indicator or optional reading is not sampled, has no timer, writes no history and makes no network request. Hidden indicators are still sampled while **Keep history while hidden** is on. The cost is not verified by instrumentation yet; see [Status](#status).
+
+Screenshots: not added yet.
 
 ## Status
 
-- **Windows**: implemented. The shared core, the tray indicators, the hover panels, the settings window, the history, the optional readings, the update check and the installer are in the repository.
-- **macOS**: planned. The shell has not been started, and nothing has been run on a Mac.
-- **Verification**: nothing is verified on hardware unless a validation record says so. The records are in [`specs/vitalis-system-monitor/validation/`](specs/vitalis-system-monitor/validation/).
-- **Release**: none yet.
+The Windows requirements are Windows 10 version 22H2 or Windows 11, 64-bit. The validation records so far come from Windows 11 only. macOS 14 or later on Apple Silicon is planned.
 
-The specification and the plan are in [`specs/vitalis-system-monitor/`](specs/vitalis-system-monitor/).
+| Area | State |
+| --- | --- |
+| Windows | Implemented. The shared core, the tray indicators, the panels, the settings window, the history, the optional readings and the installer are in the repository. Automated tests pass on the last run. |
+| Hardware checks | Partial. The records are in [`specs/vitalis-system-monitor/validation/`](specs/vitalis-system-monitor/validation/). Many checks are not run yet or need the owner. Anything that is not in a record is not verified yet. |
+| macOS | Planned. The macOS shell has not been started, and nothing has been built or run on a Mac. |
+| Update check | Not configured. This build has no release repository set, so About shows "Updates are not configured" and sends no request. |
+| Release | None published yet. The Windows zip is not code-signed. |
+
+Resource use is measured in the validation records, not in this README.
 
 ## Install
 
-For end users, the Windows install is a zip file with a SHA-256 file. It installs per user, without administrator rights:
+No release has been published yet, so build the package first (see [Build and test](#build-and-test)). Then:
 
-1. Check the zip against its `.sha256` file.
-2. Extract the zip, then run `Install-Vitalis.ps1` from the extracted folder.
+1. Check the zip against its `.sha256` file. In PowerShell, run `Get-FileHash -Algorithm SHA256 .\dist\Vitalis-<version>-win-x64.zip` and compare the hash with the first word in the `.sha256` file.
+2. Extract the zip, then run the installer from the extracted folder:
 
-[`docs/user-guide.md`](docs/user-guide.md) has the steps, the options and the uninstall.
+   ```powershell
+   powershell -NoProfile -ExecutionPolicy Bypass -File .\Install-Vitalis.ps1
+   ```
 
-## Build
+The installer works for your user account only, and needs no administrator rights. It copies the app to `%LOCALAPPDATA%\Programs\Vitalis`, adds a Start menu shortcut, and adds a sign-in entry for your user. Vitalis does not install a driver or a service. To uninstall, run `Uninstall-Vitalis.ps1` from the install folder. Your settings stay in `%LOCALAPPDATA%\Vitalis` unless you add `-RemoveUserData`.
+
+The zip is not code-signed yet, so Windows may show an unknown publisher warning. [`docs/user-guide.md`](docs/user-guide.md) has the steps and the options, and [`packaging/windows/README.md`](packaging/windows/README.md) describes the package.
+
+## Build and test
 
 ### Requirements (Windows)
 
 - Windows 11 x64 with Windows PowerShell 5.1.
-- Visual Studio 2022, version 17.14 or newer, with these components:
-  - Desktop development with C++;
-  - the C++ WinUI app development tools (`Microsoft.VisualStudio.ComponentGroup.WindowsAppSDK.Cpp`);
-  - the Roslyn compiler.
+- Visual Studio 2022, version 17.14 or newer, with the Desktop development with C++ workload, the C++ WinUI app development tools (`Microsoft.VisualStudio.ComponentGroup.WindowsAppSDK.Cpp`) and the Roslyn compiler.
 - Windows 11 SDK, version 10.0.26100.
 - Rust 1.80 or newer for the `x86_64-pc-windows-msvc` host.
 
@@ -50,14 +81,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-windows.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File packaging\windows\build-app.ps1
 ```
 
-- `scripts\build-windows.ps1` checks the toolchain, builds `native\windows\Vitalis.sln` for x64, and runs `tests.exe`. The outputs are in `native\windows\build\Release\x64\`: `Vitalis.exe`, `VitalisSettings.exe` and `tests.exe`. The Rust core is built inside the same MSBuild run.
+- `scripts\build-windows.ps1` builds `native\windows\Vitalis.sln` for x64 and runs the native tests (`tests.exe`). The outputs are in `native\windows\build\<Configuration>\x64\`: `Vitalis.exe`, `VitalisSettings.exe` and `tests.exe`. The Rust core is built in the same MSBuild run.
 - `packaging\windows\build-app.ps1` packages the last build. It writes `dist\Vitalis\` and `dist\Vitalis-<version>-win-x64.zip`, with a `.sha256` file next to the zip. It does not run MSBuild.
 
-Both scripts accept `-Configuration Debug` and `-VitalisBuildRoot <folder>`. Pass the same values to both.
+Both scripts accept `-Configuration` and `-VitalisBuildRoot <folder>`. Pass the same values to both.
 
 ### Tests and quality gates
 
-These commands are the gates that run before each commit (see [`AGENTS.md`](AGENTS.md)):
+These are the gates that run before each commit (see [`AGENTS.md`](AGENTS.md)):
 
 ```powershell
 cargo fmt --all -- --check
@@ -65,48 +96,57 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --all-targets --locked
 ```
 
-The native tests are `tests.exe`, which `scripts\build-windows.ps1` builds and runs. The native code builds at MSVC warning level 4, and `native\windows\Platform` treats warnings as errors.
-
-The header contract test, `crates\vitalis-core\tests\header_contract.rs`, checks [`include/vitalis_core.h`](include/vitalis_core.h) against the Rust exports.
+The native code builds at MSVC warning level 4, and `native\windows\Platform` treats warnings as errors. The header contract test, `crates\vitalis-core\tests\header_contract.rs`, checks [`include/vitalis_core.h`](include/vitalis_core.h) against the Rust exports.
 
 ### Continuous integration
 
-- `.github/workflows/windows.yml`: the Rust checks on Windows, the native build and tests, the release package and the install round trip.
-- `.github/workflows/macos.yml`: the Rust checks on macOS 14. The native macOS job is added in phase M3.
-
-## Packaging
-
-`packaging\windows\build-app.ps1` produces:
-
-- `dist\Vitalis\`: the app folder, with `Vitalis.exe`, `VitalisSettings.exe`, the runtime files of the settings app and `licenses\`.
-- `dist\Vitalis-<version>-win-x64.zip` and its `.sha256` file. The zip is deterministic and holds the same folder at its root, with the installer scripts.
-
-`packaging\windows\Test-InstallRoundTrip.ps1` installs and uninstalls the package in scratch folders and a scratch registry key. It does not write the real sign-in entry or the real settings folder. The packaging details are in [`packaging/windows/README.md`](packaging/windows/README.md).
+- `.github/workflows/windows.yml` (workflow "Windows checks") has two jobs. `rust` runs the format, lint and test gates. `native` builds the solution, runs the native tests, builds the package and zip, and runs the install round trip. The job uploads the zip and its `.sha256` file. CI runs no hardware checks.
+- `.github/workflows/macos.yml` runs the Rust gates on macOS 14. The native macOS job is added in phase M3.
 
 ## Repository layout
 
-- `crates/vitalis-core/`: the platform-free core: settings, catalog, planner, thresholds, formatting, history, optional network logic and the C ABI.
-- `crates/vitalis-sensors/`: the sampler trait, the Windows and macOS samplers, and a fake sampler for tests.
-- `include/`: the hand-written C header `vitalis_core.h`.
-- `native/windows/`: the resident Win32 app (`Vitalis/`), the UI-free `Platform/` library, the WinUI 3 settings app (`VitalisSettings/`), the native strings (`Strings/`) and the native tests (`Tests/`).
-- `native/macos/`: the Swift and AppKit app (macOS phases).
-- `design/vitalis-design-system/`: the design package, which is the visual standard.
-- `specs/`: specifications, plans, contracts and validation records.
-- `adr/`: architecture decision records.
-- `docs/`: the user guide.
-- `licenses/`, `packaging/`, `scripts/`, `tools/`: licenses, packaging, build scripts and generators.
+| Path | Contents |
+| --- | --- |
+| `crates/vitalis-core/` | The platform-free core: settings, catalog, planner, thresholds, formatting, history, optional network logic and the C ABI. |
+| `crates/vitalis-sensors/` | The sampler trait, the Windows and macOS samplers, and a fake sampler for tests. |
+| `include/` | The hand-written C header `vitalis_core.h`. |
+| `native/windows/` | The resident Win32 app, the UI-free `Platform/` library, the WinUI 3 settings app, the native strings and the native tests. |
+| `native/macos/` | The Swift and AppKit app (macOS phases). |
+| `design/vitalis-design-system/` | The design package, which is the visual standard. |
+| `specs/`, `adr/`, `docs/` | Specifications and validation records, architecture decision records, and the user guide. |
+| `licenses/`, `packaging/`, `scripts/`, `tools/` | Third-party licenses, packaging, build scripts and generators. |
 
 ## Documentation
 
-- [`docs/user-guide.md`](docs/user-guide.md): install, the indicators and panels, settings, optional readings, privacy and troubleshooting.
+- [`docs/user-guide.md`](docs/user-guide.md): install, indicators, panels, settings, optional readings, privacy and troubleshooting.
 - [`api.md`](api.md): the C ABI reference.
 - [`ARCHITECTURE.md`](ARCHITECTURE.md): the architecture summary and the project conventions.
-- [`specs/vitalis-system-monitor/`](specs/vitalis-system-monitor/): specification, architecture, contracts, plan and validation records.
-- [`design/vitalis-design-system/`](design/vitalis-design-system/): tokens, icons and component previews.
+- [`specs/vitalis-system-monitor/`](specs/vitalis-system-monitor/): the specification, architecture, contracts, plan and validation records.
 - [`adr/`](adr/): architecture decision records.
-- [`AGENTS.md`](AGENTS.md): rules for contributors and coding agents.
+- [`design/vitalis-design-system/`](design/vitalis-design-system/): tokens, icons and component previews.
 - [`CHANGELOG.md`](CHANGELOG.md): the change history.
+- [`AGENTS.md`](AGENTS.md): rules for contributors and coding agents.
+
+## Design
+
+Vitalis follows the design package in [`design/vitalis-design-system/`](design/vitalis-design-system/). It defines the surfaces, the light and dark tokens, the tray icon rules at each display scale, and the tone of the text. Its README wins over the component files. It also forbids copying art, names, layouts or text from other monitors. The app icon in [`docs/assets/`](docs/assets/) is a copy of the package logo.
+
+## Privacy
+
+Vitalis makes network requests in two cases only.
+
+- **Update check.** It runs when About opens, or when you press **Check for updates**. Vitalis asks the GitHub releases API for the latest release of the configured repository. The request has a generic `User-Agent` with the app version, and no account, token or device identifier. It downloads nothing. In this build no repository is set, so no request is made.
+- **Latency**, only while it is turned on (off by default). The echoes go to the default gateway or to the host you type. For a host name, the DNS servers of your PC resolve the name first, and they see it.
+
+Vitalis keeps its files in `%LOCALAPPDATA%\Vitalis`: your settings, the first-run flag, the day's network totals, the result of the last update check, the history (up to seven days), the sensors it found, and the diagnostic log. The [user guide](docs/user-guide.md#files-on-your-pc) lists them.
+
+## Contributing
+
+Read [`AGENTS.md`](AGENTS.md) and [`ARCHITECTURE.md`](ARCHITECTURE.md) before you change the code. Two rules from them:
+
+- Commit messages are in en-US, with the subject `type(scope): Sentence-case imperative subject`. The types are `feat`, `bug`, `hotfix` and `chore`.
+- Before each commit, run the three cargo gates in [Tests and quality gates](#tests-and-quality-gates). A failure blocks the commit.
 
 ## License
 
-Vitalis is licensed under the [MIT License](LICENSE). Third-party dependencies and assets keep their own licenses, which are recorded in [`licenses/`](licenses/).
+Vitalis is licensed under the [MIT License](LICENSE). Third-party dependencies and assets keep their own licenses, which are recorded in [`licenses/`](licenses/README.md).

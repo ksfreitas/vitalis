@@ -99,6 +99,13 @@ Contents, kept as delivered:
 - **Changes made**: the letter N is 101/111/111/111/101 instead of the shipped 110/101/101/101/101, which has no diagonal and reads as a broken D. The owner's design package itself is not edited. The file records the change in its `correction` field. No other glyph was changed.
 - **Use**: input of `tools/gen-assets`, which writes the net tables into `native/windows/Platform/PixelMasterData.h`. The generated tables are compiled into the app.
 
+## Module icon geometry derived from the design package (`native/windows/Platform/ModuleIconData.h`, `native/windows/VitalisSettings/ModuleIcons.xaml`)
+
+- **Provenance**: the path geometry of the ten module icons (cpu, gpu, memory, disk, network, battery, sensors, fan, power and clock) from the design package `assets/Icons/*.svg`. `tools/gen-assets/src/icon_paths.rs` reads the SVGs through the usvg tree that the tool already uses (no new dependency) and writes them as absolute path commands. The weather icon is not used: weather was removed from the product, and it is left out of both files.
+- **Ownership and license**: the same design package as above, owned by the project owner and used under the project's MIT license. It is not a third-party asset.
+- **Changes made**: the shapes are the owner's. The generator applies the group and path transforms, writes rectangles and circles as paths, converts quadratic and arc segments to cubic curves, and rounds numbers to three decimals. The ink colour is not carried over: the shell paints each icon with its own colour. The owner's design package itself is not edited.
+- **Use**: input of `tools/gen-assets`. The C++ header is for the native shells, as code that draws the icons includes it; the XAML dictionary is for `VitalisSettings` only. Until a shell includes them, neither file is part of a shipped binary.
+
 ## Pending entries (to be filled when added)
 
 ### Windows App SDK 2.5.1 runtime (settings process)

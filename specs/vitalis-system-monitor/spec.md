@@ -33,6 +33,11 @@ Owner decisions, recorded so they are not lost.
 3. **Standards (2026-12-05).** The Vitalis design package is the visual standard. telaviva-oled is the reference for repository structure, engineering conventions and UI technology.
 4. **Decision change: weather removed (owner, 2026-12-06).** Weather, Open-Meteo forecast and geocoding, the location setting and the weather indicator and panel are removed from the product; the only network uses are the update check and the ICMP latency probe.
 5. **Decision change: network tray label is DN/UP with the unit letter in the number row (owner, 2026-12-06).** The arrow is drawn as a vector shape by the shell; the number row shows the value with its binary unit letter, for example `25K`, `181K`, `2M` (see FR-010 and FR-011).
+6. **Decision change: keep history while hidden is on by default for every indicator (owner, 2026-12-06).** A hidden indicator keeps its history and is sampled for it unless the user turns its option off, and then it is free again (FR-022d, F5). The sampling cost of default-hidden indicators (temperature, GPU temperature and GPU memory) must be re-measured (SC-001).
+7. **Decision change: panel period defaults to 1 hour on every start (owner, 2026-12-06).** Every module panel opens at the 1 hour range each time the application starts, and its first history query asks for 1 hour. A range the person picks stays selected while the application runs, so a panel opened later in the same run keeps it. Nothing is written to the settings or the history files, so each start begins at 1 hour.
+7. **Decision change: numbers use the thousands separator and decimal mark of the Windows regional format (owner, 2026-12-06); tray icon digits are exempt.** The digits follow the user's regional format, for example `14.776 KiB/s` in pt-BR, and the tray icon digits stay without a separator because an icon has room for four characters at most (FR-009).
+8. **Decision change: the CPU panel shows a ring per logical CPU, colored by core class (efficiency / performance), with the group averages (owner, 2026-12-06).** A symmetric CPU has one class: every ring takes the performance color and one legend line is shown. The per-processor usage is the panel-only source `CPU_CORES`.
+9. **Decision change: panels open only by click (owner, 2026-12-06).** Panels open only by click (or Enter or Space on a focused indicator) and close only by a click outside, Esc, or a second click on the same indicator. Hovering shows the system tooltip only. The 200 ms close delay no longer exists (FR-017, SC-009).
 
 Answers to the first round of clarification (2026-12-05):
 
@@ -61,7 +66,7 @@ Second round (2026-12-05). The owner asked to proceed with design and plan and t
 | F2 | Latency target | ICMP echo (no administrator rights) to the default gateway by default, or a host the user types. One probe every 10 seconds while enabled. |
 | F3 | GPU frame rate | Windows only, off by default. It works when the user belongs to the "Performance Log Users" group (a one-time step the user does); otherwise Settings shows it as unavailable with that reason. macOS shows it as unavailable. |
 | F4 | Tray labels for the new GPU indicators | `GTP` for GPU temperature and `VRAM` for GPU memory. |
-| F5 | History of hidden indicators | Recorded only for visible indicators, with a per-module "keep history while hidden" option, off by default. |
+| F5 | History of hidden indicators | Recorded for a hidden indicator only while its "keep history while hidden" option is on; the option is per indicator. Changed by owner decision 2026-12-06: on by default for every indicator (Decision 6). |
 
 ## Requirements *(mandatory)*
 
@@ -112,8 +117,8 @@ Second round (2026-12-05). The owner asked to proceed with design and plan and t
 
 #### Panels
 
-- **FR-017**: Hovering an indicator or giving it keyboard focus MUST open its module panel anchored to it (native flyout on Windows, native popover on macOS); the panel MUST close 200 ms after the pointer leaves both the indicator and the panel. A panel MUST NOT open on a timer without user interaction.
-- **FR-018**: Processor, Memory, Disk and Network panels MUST show the current value, secondary numbers, a history chart with a range selector (1 h, 6 h, 12 h default, 24 h, 7 days), the period peak, and the four processes using the resource most (for Network only where the platform reports per-process traffic without administrator rights; otherwise the panel shows the day totals in that space). Processor and memory charts use stacked bars; disk and network use mirrored bars (read or received above the axis, write or sent below). Hovering the chart shows the time and each series value. Status 2026-12-06: built as the fallback this requirement allows. The Network panel shows rates, latency and day totals and no process list, because per-process traffic needs elevation or a kernel event source whose cost was not evaluated (Vitalis never elevates, FR-032). A per-process list stays a possible later addition, owner decision.
+- **FR-017**: Hovering an indicator or giving it keyboard focus MUST open its module panel anchored to it (native flyout on Windows, native popover on macOS); the panel MUST close 200 ms after the pointer leaves both the indicator and the panel. A panel MUST NOT open on a timer without user interaction. Decision change 2026-12-06 (owner): panels open only by click (or Enter/Space on a focused indicator) and close only by a click outside, Esc, or a second click on the same indicator; hovering shows the system tooltip only. The 200 ms close delay no longer exists.
+- **FR-018**: Processor, Memory, Disk and Network panels MUST show the current value, secondary numbers, a history chart with a range selector (1 h default, 6 h, 12 h, 24 h, 7 days), the period peak, and the four processes using the resource most (for Network only where the platform reports per-process traffic without administrator rights; otherwise the panel shows the day totals in that space). Processor and memory charts use stacked bars; disk and network use mirrored bars (read or received above the axis, write or sent below). Hovering the chart shows the time and each series value. Status 2026-12-06: per-process list implemented from ETW Kernel-Network while the Network panel is open, only in the optional elevated mode (ADR 0009 and 0010); without elevation the list is not shown and the panel keeps rates, latency and day totals.
 - **FR-019**: The GPU panel MUST show 1 to 4 GPUs together, each with a fixed series color, its name and type, its per-GPU numbers, an overlapping-line history chart and the processes using any GPU, with a badge of which GPU.
 - **FR-020**: Temperature and Battery panels MUST follow the Processor panel layout: current value, state word, secondary numbers and a history chart with the same range selector.
 - **FR-021**: The process list MUST be collected only while a panel that shows it is open.
@@ -124,7 +129,7 @@ Second round (2026-12-05). The owner asked to proceed with design and plan and t
 - **FR-022a**: History MUST keep full resolution for the most recent period and coarser aggregates for older periods, so storage and memory stay bounded regardless of uptime. Data older than 7 days MUST be removed automatically.
 - **FR-022b**: Writing history MUST NOT wake the disk on every sample; writes are batched. Opening a panel MUST show the selected range without a perceptible delay.
 - **FR-022c**: A missing or unreadable history store MUST NOT block startup: Vitalis keeps the unreadable store aside, starts a new one and records the event in the local diagnostic log.
-- **FR-022d**: A metric whose indicator is hidden MUST NOT be sampled or stored, unless the user turns on that module's "keep history while hidden" option, off by default (F5).
+- **FR-022d**: A metric whose indicator is hidden MUST NOT be sampled or stored once the user turns off that indicator's "keep history while hidden" option. The option is on by default for every indicator (F5, Decision 6).
 
 #### Settings and app lifecycle
 
@@ -176,7 +181,7 @@ The owner set no fixed budget: lightness is the minimum possible. Each value is 
 - **SC-006**: While the session is locked or the screens are off, Vitalis causes no wakeups from its own timers beyond one per minute.
 - **SC-007**: Readings match the system tools (Task Manager on Windows, Activity Monitor on macOS) within 3 percentage points for usage and 5% for rates, sampled at the same moments.
 - **SC-008** `[Windows]`: Tray icons are pixel-exact (no stretched bitmap) at 100%, 125%, 150%, 200% and 250% scale on light and dark taskbars.
-- **SC-009**: A panel opens within 150 ms of hover and shows the selected history range, including the 7-day range, immediately.
+- **SC-009**: A panel opens within 150 ms of hover and shows the selected history range, including the 7-day range, immediately. Now measured from the click to the first paint.
 - **SC-010**: History from before an app restart and before a system restart is visible in the panels afterwards.
 - **SC-011**: Every module, style, threshold, disk selection and alert-color option in Settings changes the indicator within one update interval and survives an app restart.
 - **SC-012**: Every interface string exists in pt-BR and en-US, and no string is shown untranslated.

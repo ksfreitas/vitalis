@@ -35,7 +35,7 @@ Network labels (Windows, from 2026-12-06): the label is `DN` or `UP` and the dir
 
 **States** (`VtState`): `0 normal`, `1 warning`, `2 critical`, `3 unavailable`, `4 no_thresholds` (rates).
 
-**Unavailable reasons** (`reason` code, mapped to strings by each shell): `no_hardware`, `no_sensor`, `needs_perf_log_users`, `unsupported_os`, `disk_disconnected`, `offline`, `not_configured` (update check without a repository), `driver_missing_field`.
+**Unavailable reasons** (`reason` code, mapped to strings by each shell): `no_hardware`, `no_sensor`, `needs_perf_log_users`, `unsupported_os`, `disk_disconnected`, `offline`, `not_configured` (update check without a repository), `driver_missing_field`, `needs_elevation` (code 9, the per-process network list without elevation; added 2026-12-06 as an additive value, ADR 0009). The C header declares the same codes as `VT_REASON_*`, and the header contract test checks them with the Rust values.
 
 ### settings.json
 
@@ -64,7 +64,7 @@ Indicator:
 | `warn` | number or null | 0 to 100 (or °C for temperatures, 0 to 120); null for modules without thresholds |
 | `crit` | number or null | same; `crit >= warn` (or `crit <= warn` for battery) |
 | `alert_color` | bool | default true |
-| `keep_history_hidden` | bool | default false |
+| `keep_history_hidden` | bool | default true for every indicator (owner decision, 2026-12-06): a hidden indicator keeps its history and is sampled for it; false makes a hidden indicator free |
 
 Disk:
 
@@ -86,8 +86,8 @@ Example:
   "crisp_icon": false,
   "gpu_tray_mode": "busiest",
   "indicators": [
-    {"id": "cpu", "visible": true, "style_windows": "number", "style_macos": "chart", "warn": 70, "crit": 90, "alert_color": true, "keep_history_hidden": false},
-    {"id": "disk:0", "visible": true, "style_windows": "bar", "style_macos": "read_write", "warn": 70, "crit": 90, "alert_color": true, "keep_history_hidden": false}
+    {"id": "cpu", "visible": true, "style_windows": "number", "style_macos": "chart", "warn": 70, "crit": 90, "alert_color": true, "keep_history_hidden": true},
+    {"id": "disk:0", "visible": true, "style_windows": "bar", "style_macos": "read_write", "warn": 70, "crit": 90, "alert_color": true, "keep_history_hidden": true}
   ],
   "disks": [{"slot": 0, "id": "", "label": "SSD"}],
   "latency": {"enabled": false, "target": "gateway"},  "fps": {"enabled": false}
@@ -241,6 +241,11 @@ Additive fields of version 1 (no other key changes):
 
 - Disk panel, each entry of `disks`: `volume_id` is the id of the history series of that disk (`disk.<volume_id>.used`, `.read` and `.write`). For the system disk, whose `id` in settings is the empty string, it is the real volume id. The key is omitted when no volume matches the setting.
 - GPU panel, top level: `fps_reason` is the reason code as an integer from 1 to 8 (1 `no_hardware`, 2 `no_sensor`, 3 `needs_perf_log_users`, 4 `unsupported_os`, 5 `disk_disconnected`, 6 `offline`, 7 `not_configured`, 8 `driver_missing_field`). It is present only while the frame-rate option is on and the latest frame-rate reading is unavailable; then `numbers` has no `fps` entry.
+- CPU panel, top level: `cores` lists one ring per logical processor in processor-number order, each as `{"usage": <percent from 0 to 100, one decimal>, "class": "performance" | "efficiency"}`. `core_groups` holds the mean usage of each class that has cores, as `{"performance": <percent>, "efficiency": <percent>}`; a class without cores has no key, so a symmetric processor has `performance` only. Both come from the `CPU_CORES` source, which the planner requests only while the CPU panel is open. Until the first tick with the panel open has run, both keys are absent. The first reading after the panel opens is a gap: `cores` is an empty list and `core_groups` is `{}`. When the per-processor reading is unavailable, `cores` and `core_groups` are absent and `cores_reason` is the reason code as an integer from 1 to 8, as in `fps_reason`. The class of a processor comes from the efficiency class of its core: the highest class value of the machine is `performance` and every lower value is `efficiency`; a machine with one class has only `performance`.
+- CPU panel, top level: `model` is the processor name, for example `AMD Ryzen 7 9800X3D`. It is hardware data, not localized text, and the core does not truncate it. The sensor removes the trademark marks (`(R)`, `(TM)`), the trailing core count and words (`8-Core`, `Processor`, `CPU`) and an Intel-style ` @ 3.60GHz` suffix, then trims the name. It is read once, the first time the CPU panel asks, and kept for the life of the sampler. It is absent while the CPU panel is closed, and absent when the name is unreadable or empty (no placeholder text).
+- macOS (not implemented, not verified, for the macOS phase): the equivalent of `CPU_CORES` is `host_processor_info` per CPU plus the `hw.perflevelN` sysctls (performance level 0 is `performance`, higher levels are `efficiency`).
+- Memory panel, top level: `hardware` describes the installed memory from the SMBIOS table (`GetSystemFirmwareTable('RSMB')`, which needs no elevation and no driver). The source `MEMORY_INFO` is requested only while the Memory panel is open, and the table is read once, the first time it is requested, and kept for the life of the sampler. `hardware` holds `modules`, the number of installed modules. It also holds, when known: `installed_bytes`, the sum of the module sizes in bytes (omitted when no module reports its size; the shell then shows the total memory it already has); `type`, the memory type as `DDR2`, `DDR3`, `DDR4`, `DDR5`, `LPDDR2`, `LPDDR3`, `LPDDR4` or `LPDDR5` (omitted for any other SMBIOS type); and `speed_mts`, an integer in mega-transfers per second. `speed_mts` is the configured speed (SMBIOS Configured Memory Speed) when a module reports one, the most common value among the modules with ties going to the lower speed; without any configured speed it is the nominal speed. When the table cannot be read or lists no installed module, `hardware` is absent and `hardware_reason` holds the reason code as an integer from 1 to 8, as in `fps_reason`. CAS latency (CL) is not reported: it is stored in the module's SPD, and reading the SPD needs a kernel driver, which Vitalis never installs (FR-032). A value the platform does not give is left out, never guessed.
+- Network panel, top level: `processes` is the list of the processes that use the network, at most four, most first. Each entry has the row shape of the other panels (`name`, `value` = download plus upload bytes per second, `text` = that total) and `down_text` and `up_text` for the two directions. The list comes from the `NET_PROCESSES` source, which the planner requests only while the Network panel is open, and which reads only in an elevated process (ADR 0009 and ADR 0010). The first reading after the panel opens is a gap: `processes` is `[]`. Ties are ordered by total, then by name without case, then by process ID. Without elevation the source reports `needs_elevation` (reason code 9): the `processes` key is then absent, `processes_reason` holds the code as an integer, and the shell hides the list. Any other unavailable reason is sent in the same way. Example row: `{"name": "Navegador", "value": 3145728.0, "text": "3 MiB/s", "down_text": "2 MiB/s", "up_text": "1 MiB/s"}`.
 
 `vt_history_query` binary response, little-endian. Fixed header: `u32 bars`, `u32 series`, `i64 start_wall_ms`, `u32 step_ms`, `u32 reserved`. Then all series blocks, one after another, in series order: each series block is `bars` pairs of `f32 avg`, `f32 max` (NaN = gap). Then one `f32 period_peak` per series, in series order, after the last series block.
 
@@ -283,10 +288,13 @@ ACTIVE --quit--> STOPPED                                    (flush, icons remove
 **Panel**
 
 ```
-CLOSED --NIN_POPUPOPEN | NIN_KEYSELECT--> OPEN    (vt_set_panel(module), EcoQoS off, panel sources on)
-OPEN --pointer outside indicator and panel for 200 ms | Esc--> CLOSED (window destroyed, vt_set_panel(NULL), EcoQoS on)
-OPEN --hover another indicator--> OPEN(other module)
+CLOSED --NIN_SELECT | NIN_KEYSELECT (click, tap, Enter or Space)--> OPEN(slot)   (window activated, vt_set_panel(module), EcoQoS off, panel sources on)
+OPEN --NIN_SELECT | NIN_KEYSELECT on another indicator--> OPEN(other slot)   (window switched and activated, vt_set_panel(other module))
+OPEN --window deactivated (click outside) | Esc | NIN_SELECT on the same indicator--> CLOSED   (window destroyed, vt_set_panel(NULL), EcoQoS on)
+CLOSED --NIN_SELECT on the indicator that a deactivation closed, within 300 ms--> CLOSED   (the click that closed the panel; no reopen)
 ```
+
+Hover (NIN_POPUPOPEN, NIN_POPUPCLOSE) changes no state: the system tooltip shows the value (NIF_SHOWTIP). The panel never closes on a timer or on the pointer's movement. In practice a click on another indicator first deactivates the open panel (CLOSED), and then opens the panel of the other indicator.
 
 **Module availability**
 
@@ -306,7 +314,9 @@ RUNNING --3 failures--> DEGRADED("—", backoff) --success--> RUNNING
 any --disabled in Settings, or no longer requested by the tick plan--> OFF
 ```
 
-Release on OFF. Latency: the worker is released shortly after the probe is disabled. It ends by itself after at most one echo or one DNS lookup in flight, and the tick thread never waits for it. Frame rate: the ETW session is stopped and its consumer thread is joined before the disable call returns.
+Release on OFF. Latency: the worker is released shortly after the probe is disabled. It ends by itself after at most one echo or one DNS lookup in flight, and the tick thread never waits for it. Frame rate: the ETW session is stopped and its consumer thread is joined before the disable call returns, and while it runs the value is the busiest process that shares the foreground app's image file name (helper processes included), refreshed at most once a second and never a sum of processes.
+
+**Per-process network list (`NET_PROCESSES`, ADR 0009).** The ETW session `Vitalis-NET` (provider `Microsoft-Windows-Kernel-Network`, keywords IPv4 `0x10` and IPv6 `0x20`, level Informational) and its consumer thread exist only while the Network panel is open in an elevated process. Closing the panel stops the session and joins the thread, as the frame-rate session does. Without elevation nothing starts and the reason is `needs_elevation`. Observed, not yet a validation record: an elevated probe run by the owner on 2026-12-06, Windows 11 build 26300, showed that the send and receive events (IDs 10, 26, 42, 58 and 11, 27, 43, 59) carry the `PID`, `size`, `daddr` and `saddr` properties, and that `PID` is the owner, not the event header process. Not yet run: the whole sampler in an elevated process. The owner's self-check, after `cargo build -p vitalis-sensors --example net_probe --locked`, in an elevated PowerShell: `target\debug\examples\net_probe.exe --sampler --seconds 8`. It prints the list each second, the event counts by ID and the decoded fields, and it stops only its own session.
 
 **Indicator state**
 
