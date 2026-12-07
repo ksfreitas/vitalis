@@ -165,6 +165,37 @@ TEST(number_format_parses_locale_grouping)
     CHECK(ParseGrouping(L"x").empty());
 }
 
+TEST(number_format_too_large_for_the_scale_gives_whole_digits)
+{
+    // 1e307 times 100 overflows the scaling, so the value is written as whole digits: no decimal mark follows.
+    CHECK(FormatNumber(1e307, 2, vitalis::EnglishUnitedStatesStyle()).find(L'.') == std::wstring::npos);
+}
+
+TEST(number_format_decimals_are_clamped_to_zero_and_fifteen)
+{
+    // Decimals above 15 give 15 places; a negative count gives none, and the value rounds half away from zero.
+    CHECK(FormatNumber(1.0 / 3.0, 20, vitalis::EnglishUnitedStatesStyle()) == L"0.333333333333333");
+    CHECK(FormatNumber(1.5, -3, vitalis::EnglishUnitedStatesStyle()) == L"2");
+}
+
+TEST(number_format_last_group_size_applies_once)
+{
+    // Sizes {3, 2}: the groups from the right are 3, then 2 repeated; {3}: one group of 3, the digits left of it are not
+    // grouped.
+    NumberStyle twoSizes = IndianStyle();
+    twoSizes.grouping = {3, 2};
+    CHECK(FormatNumber(12345678.0, 0, twoSizes) == L"123,45,678");
+    NumberStyle oneSize = IndianStyle();
+    oneSize.grouping = {3};
+    CHECK(FormatNumber(1234567.0, 0, oneSize) == L"1234,567");
+}
+
+TEST(number_format_parse_grouping_rejects_an_overflowing_size)
+{
+    CHECK(ParseGrouping(L"10000").empty());
+    CHECK(ParseGrouping(L"9999") == std::vector<int>({9999}));
+}
+
 TEST(number_format_user_style_is_sensible)
 {
     // Read-only: this checks the shape of the answer on whatever machine runs the test, not its values.

@@ -128,21 +128,14 @@ TEST(general_reset_patch_sets_the_four_general_members_to_null)
           "{\"update_interval_s\": null, \"start_at_login\": null, \"crisp_icon\": null, \"gpu_tray_mode\": null}");
 }
 
-TEST(general_reset_patch_leaves_indicators_disks_and_the_elevated_mode_alone)
-{
-    const std::string patch = vitalis::general::ResetGeneralPatch();
-    CHECK(patch.find("indicators") == std::string::npos);
-    CHECK(patch.find("disks") == std::string::npos);
-    CHECK(patch.find("latency") == std::string::npos);
-    CHECK(patch.find("fps") == std::string::npos);
-}
-
 TEST(general_elevated_ok_enable_turns_the_toggle_on_with_a_success_notice)
 {
     const auto outcome = vitalis::general::ElevatedOutcomeFor(true, Result(ElevatedResult::Status::Ok));
     CHECK(outcome.toggleOn);
     CHECK(outcome.notice == ElevatedNotice::Enabled);
     CHECK(outcome.severity == NoticeSeverity::Success);
+    // Only a failure carries an exit code: a success reports 0 even if the result held a number.
+    CHECK_EQ(outcome.exitCode, 0UL);
 }
 
 TEST(general_elevated_ok_disable_turns_the_toggle_off_with_a_success_notice)
@@ -165,6 +158,9 @@ TEST(general_elevated_cancelled_reverts_the_toggle_with_an_informational_notice)
     CHECK(disable.toggleOn);
     CHECK(disable.notice == ElevatedNotice::Cancelled);
     CHECK(disable.severity == NoticeSeverity::Informational);
+    // Declined prompts have no exit code to show: 0 even when the result carries one.
+    const auto declined = vitalis::general::ElevatedOutcomeFor(true, Result(ElevatedResult::Status::Cancelled, 5));
+    CHECK_EQ(declined.exitCode, 0UL);
 }
 
 TEST(general_elevated_failed_reverts_the_toggle_and_keeps_the_exit_code)

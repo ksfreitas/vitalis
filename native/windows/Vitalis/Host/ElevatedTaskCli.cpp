@@ -1,12 +1,14 @@
 #include "ElevatedTaskCli.h"
 
 #include "CoreBridge.h"
+#include "StringIds.h"
 #include "Platform/AppPaths.h"
 #include "Platform/ElevatedTask.h"
 #include "Platform/Log.h"
 #include "Platform/LoginItem.h"
 #include "Platform/SettingsIpc.h"
 #include "Platform/SettingsLauncher.h"
+#include "Platform/Strings.h"
 
 #include <windows.h>
 
@@ -78,6 +80,16 @@ public:
 
     std::wstring ResidentPath() override { return elevated::ResidentPathBeside(ModulePath()); }
 
+    // The Description of the logon task, in the language of the system; pt-BR when that language has no text.
+    std::wstring TaskDescription() override
+    {
+        std::wstring text = LoadStringForLanguage(strings::IDS_ELEVATED_TASK_DESCRIPTION, SystemLanguage());
+        if (text.empty()) {
+            text = LoadStringForLanguage(strings::IDS_ELEVATED_TASK_DESCRIPTION, kLangPtBr);
+        }
+        return text;
+    }
+
     elevated::ITaskStore& Tasks() override { return tasks_; }
 
     bool QuitResident(DWORD timeoutMs) override
@@ -85,10 +97,12 @@ public:
         return elevated::QuitResidentProcess(ipc::SystemTransport(), timeoutMs);
     }
 
-    // The same reading the resident does at its start: the core opens the settings file of the data folder.
+    // The same setting the resident reads at its start. The settings role reads settings.json only: no sampling, no
+    // capabilities rewrite and no history file, because the resident may still run while the helper works.
     std::optional<bool> StartAtLogin() override
     {
-        std::optional<CoreBridge> core = CoreBridge::Create(CoreBridgeOptions{paths_.root()}, &log_);
+        std::optional<CoreBridge> core =
+            CoreBridge::Create(CoreBridgeOptions{paths_.root(), CoreRole::Settings}, &log_);
         if (!core) {
             return std::nullopt;
         }

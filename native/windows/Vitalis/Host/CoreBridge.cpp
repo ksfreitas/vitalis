@@ -88,7 +88,8 @@ std::optional<std::string> BuildOptionsJson(const CoreBridgeOptions& options, co
     if (!dataDir) {
         return std::nullopt;
     }
-    return "{\"data_dir\":" + JsonQuote(*dataDir) + ",\"role\":\"resident\",\"decimal_sep\":" + JsonQuote(decimalSep) +
+    const std::string role = options.role == CoreRole::Settings ? "settings" : "resident";
+    return "{\"data_dir\":" + JsonQuote(*dataDir) + ",\"role\":\"" + role + "\",\"decimal_sep\":" + JsonQuote(decimalSep) +
            ",\"group_sep\":" + JsonQuote(groupSep) + ",\"os\":\"windows\"}";
 }
 

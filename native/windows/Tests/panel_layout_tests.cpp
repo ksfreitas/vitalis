@@ -3,6 +3,7 @@
 // The focus ring tests cover the keyboard focus ring of the range selector segments.
 #include "TestHarness.h"
 
+#include "Platform/ChartGeometry.h"
 #include "Vitalis/Panels/PanelGeometry.h"
 #include "Vitalis/Panels/RangeSelector.h"
 
@@ -84,13 +85,8 @@ TEST(panel_focus_ring_clears_neighbour)
     CHECK(ring1OuterLeft >= segment0.right);
 }
 
-// Converts a length in DIP to device pixels at the given DPI (96 DPI is 1 DIP per pixel).
-static float ToPixels(float dip, float dpi)
-{
-    return dip * dpi / 96.0f;
-}
-
 // The 1 DIP offset and the 2 DIP outer edge scale with the DPI: 1, 1.25 and 1.5 px offset, 2, 2.5 and 3 px outer edge.
+// The conversion is the Platform rule of DIP to pixels (DipsToPixels), not a copy of it.
 TEST(panel_focus_ring_scales_with_dpi)
 {
     const vitalis::panel::DipEdges control{24.0f, 104.0f, 80.0f, 128.0f};
@@ -106,7 +102,7 @@ TEST(panel_focus_ring_scales_with_dpi)
     };
     const Case cases[] = {{96.0f, 1.0f, 2.0f}, {120.0f, 1.25f, 2.5f}, {144.0f, 1.5f, 3.0f}};
     for (const Case& c : cases) {
-        CHECK(std::fabs(ToPixels(offsetDip, c.dpi) - c.offsetPx) < 1e-4f);
-        CHECK(std::fabs(ToPixels(outerDip, c.dpi) - c.outerPx) < 1e-4f);
+        CHECK(std::fabs(vitalis::DipsToPixels(offsetDip, c.dpi) - c.offsetPx) < 1e-4f);
+        CHECK(std::fabs(vitalis::DipsToPixels(outerDip, c.dpi) - c.outerPx) < 1e-4f);
     }
 }

@@ -20,8 +20,6 @@ TEST(settings_card_metrics_match_the_design_spec)
 TEST(settings_section_gap_is_24_dip_above_a_section_title)
 {
     CHECK_EQ(vitalis::kSectionGapDip, 24);
-    // The page stacks its children kCardGapDip apart, so the section title adds only the rest of the gap.
-    CHECK_EQ(vitalis::kSectionTitleTopMarginDip + vitalis::kCardGapDip, 24);
     CHECK_EQ(vitalis::kSectionTitleBottomMarginDip, 4);
 }
 

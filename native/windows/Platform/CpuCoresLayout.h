@@ -51,7 +51,8 @@ CoreRingGrid CoreRingGridFor(std::size_t count);
 // The height of the rings block of a grid: its rows and the gaps between them. 0 for an empty grid.
 float CoreRingsHeight(const CoreRingGrid& grid);
 
-// The number of rings in row (0 based) of count rings in the grid: columns in every row but the last.
+// The number of rings in row (0 based) of count rings in the grid: count / rows in each row, and one more in the first
+// count % rows rows, so the rows differ by at most one ring.
 std::size_t CoreRingsInRow(const CoreRingGrid& grid, std::size_t count, std::size_t row);
 
 // The square that bounds ring index (0 based, in reading order) of count rings. Each row is centered between left and

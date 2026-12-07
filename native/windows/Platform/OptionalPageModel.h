@@ -2,7 +2,9 @@
 // The rules of the Optional and About pages of the settings window (VitalisSettings: OptionalPage and AboutPage). They are
 // pure functions with no WinUI, no core and no text: each returns a code, and the shell maps the code to its own string,
 // so tests.exe checks the rules without a window. The frame rate reasons are the ones of contracts.md (fps.reason in
-// capabilities.json); the host rules are the ones the core accepts (settings.json, latency.target).
+// capabilities.json). The host rules are stricter than the core's: the core accepts any non-empty text of letters,
+// digits, dots, hyphens, colons and underscores (settings.json, latency.target), and this shell also checks the label
+// and IPv4/IPv6 structure, so every target the shell accepts the core accepts too.
 #include <cstddef>
 #include <string>
 #include <string_view>

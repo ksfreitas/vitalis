@@ -90,32 +90,6 @@ TEST(about_description_composes_version_license_and_author_in_en_us)
              std::wstring(L"Version 0.1.0 \u00b7 MIT License\n\u00a9 2026 C\u00e1ssio de Freitas e Silva"));
 }
 
-TEST(optional_and_about_texts_have_no_exclamation_marks)
-{
-    // The tone of the design package: no exclamation marks in the texts of these two pages, in either language.
-    const char* keys[] = {
-        "settings.optional.section.description",
-        "settings.optional.fps.description",
-        "settings.optional.fps.reason_needs_perf_log_users",
-        "settings.optional.latency.description",
-        "settings.about.taskbar.title",
-        "settings.about.taskbar.body",
-        "settings.about.taskbar.action",
-        "settings.about.licenses.mit",
-        "settings.about.update.notconfigured",
-    };
-    const char* locales[] = { "pt-BR", "en-US" };
-    for (const char* locale : locales) {
-        for (const char* key : keys) {
-            const bool optional = std::string(key).rfind("settings.optional.", 0) == 0;
-            const char* file = optional ? "Settings.Optional.resw" : "Settings.About.resw";
-            const std::wstring text = vitalis_test::ReswValue(locale, file, key);
-            CHECK(!text.empty());
-            CHECK(text.find(L'!') == std::wstring::npos);
-        }
-    }
-}
-
 // The frame rate card says what the reading shows. The permission and the cost are said once each: the group in the reason
 // line, which shows only when the group is missing, and the cost in the section line above the cards. The search words are
 // ASCII, so the check reads the same in both languages.

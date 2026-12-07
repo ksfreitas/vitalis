@@ -16,7 +16,8 @@ namespace vitalis {
 inline constexpr std::uint32_t kDiskChipIconPx = 32;
 
 // The spec of the chip. warn and crit are the warn and crit members of the disk's indicator, empty when it has none.
-// State 3 (unavailable, a dash and no bar) when the usage is unknown; otherwise 2 at or above crit, 1 at or above warn, and 0
+// State 3 (unavailable, a dash and no bar) when the usage is unknown or the volume has no size; otherwise 2 at or above
+// crit, 1 at or above warn, and 0
 // below, or without thresholds. alertColor and lightTaskbar go to the spec unchanged.
 TrayIconSpec DiskChipSpec(const std::wstring& label, const VolumeUsage& usage, std::optional<double> warn,
                           std::optional<double> crit, bool alertColor, bool lightTaskbar);

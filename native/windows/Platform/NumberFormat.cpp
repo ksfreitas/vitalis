@@ -214,7 +214,9 @@ NumberStyle EnglishUnitedStatesStyle()
 
 NumberStyle UserNumberStyle()
 {
-    // The fallback is the en-US style, the same that the core falls back to.
+    // The fallback, when the system reports no separator, is the en-US style that CoreBridge also uses for its own
+    // fallback. The core's default (pt-BR, format.rs) is not used here: the shell formats numbers itself and the
+    // pt-BR fallback rule of AGENTS.md covers the strings, which come from the resource files.
     NumberStyle style = EnglishUnitedStatesStyle();
     if (const std::optional<std::wstring> decimal = LocaleText(LOCALE_SDECIMAL); decimal && !decimal->empty()) {
         style.decimal = (*decimal)[0];

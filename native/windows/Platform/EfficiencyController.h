@@ -3,7 +3,9 @@
 // below-normal priority class are applied once, at startup. Process EcoQoS is
 // then turned off only while a panel is open (SetPanelOpen). Thread-level
 // exemptions cover the UI thread and the hook threads. Not thread-safe: call
-// from the UI thread, and call onStartup before any other method.
+// from the UI thread. Call onStartup once. SetPanelOpen and onWindowVisibilityChanged
+// before it are recorded, and onStartup applies them; registerExemptThread before
+// it does nothing.
 #include "IEfficiency.h"
 
 #include <cstdint>

@@ -89,6 +89,11 @@ inline int runTests(const std::string& filter, bool listOnly)
         return 0;
     }
     std::printf("%d tests run, %d failed, %d failed checks\n", ran, failedTests, failedChecks());
+    // A filter that names no test runs nothing, so it cannot pass: a typo in the name is a failed run.
+    if (!filter.empty() && ran == 0) {
+        std::printf("no test name contains \"%s\"\n", filter.c_str());
+        return 1;
+    }
     return failedChecks() == 0 ? 0 : 1;
 }
 

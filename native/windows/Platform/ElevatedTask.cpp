@@ -88,7 +88,8 @@ DWORD RunEnable(IElevatedHelperHost& host)
         host.Record(LogLevel::Error, "elevated mode: the executable path or the user name is unknown; nothing changed");
         return kExitRegisterFailed;
     }
-    if (!host.Tasks().RegisterTask(kTaskFolder, kTaskName, BuildLogonTaskXml(exePath, user), error)) {
+    const std::wstring xml = BuildLogonTaskXml(exePath, user, host.TaskDescription());
+    if (!host.Tasks().RegisterTask(kTaskFolder, kTaskName, xml, error)) {
         host.Record(LogLevel::Error, "elevated mode: the task could not be registered: " + ToUtf8(error));
         return kExitRegisterFailed;
     }
@@ -147,13 +148,11 @@ DWORD RunDisable(IElevatedHelperHost& host)
         }
         return kExitDeleteFailed;
     }
-    if (!host.Tasks().DeleteFolderIfEmpty(kTaskFolder, error)) {
+    // The task is gone, so the mode is off whatever happens to its folder. A folder that cannot be deleted is logged
+    // and reported as kExitDeleteFailed, but only after the logon start and the start without elevation have run.
+    const bool folderDeleted = host.Tasks().DeleteFolderIfEmpty(kTaskFolder, error);
+    if (!folderDeleted) {
         host.Record(LogLevel::Error, "elevated mode: the task folder could not be deleted: " + ToUtf8(error));
-        std::wstring startError;
-        if (!host.StartUnelevated(exePath, startError)) {
-            host.Record(LogLevel::Error, "elevated mode: Vitalis could not be started: " + ToUtf8(startError));
-        }
-        return kExitDeleteFailed;
     }
     host.Record(LogLevel::Info, "elevated mode: task deleted");
 
@@ -167,22 +166,24 @@ DWORD RunDisable(IElevatedHelperHost& host)
         return kExitRunFailed;
     }
     host.Record(LogLevel::Info, "elevated mode: off; Vitalis started without elevation");
-    return kExitOk;
+    return folderDeleted ? kExitOk : kExitDeleteFailed;
 }
 
 }  // namespace
 
-std::wstring BuildLogonTaskXml(const std::wstring& exePath, const std::wstring& userName)
+std::wstring BuildLogonTaskXml(const std::wstring& exePath, const std::wstring& userName,
+                               const std::wstring& description)
 {
     const std::wstring user = XmlEscape(userName);
     const std::wstring command = XmlEscape(exePath);
     const std::wstring folder = XmlEscape(FolderOf(exePath));
+    const std::wstring text = XmlEscape(description);
 
     std::wstring xml;
     xml += L"<?xml version=\"1.0\" encoding=\"UTF-16\"?>\n";
     xml += L"<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\n";
     xml += L"  <RegistrationInfo>\n";
-    xml += L"    <Description>Starts Vitalis elevated at sign-in (optional elevated mode, ADR 0010).</Description>\n";
+    xml += L"    <Description>" + text + L"</Description>\n";
     xml += L"  </RegistrationInfo>\n";
     xml += L"  <Triggers>\n";
     xml += L"    <LogonTrigger>\n";

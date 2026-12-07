@@ -63,14 +63,15 @@ public:
             return std::nullopt;
         }
 
-        // No cookie store, so nothing from an earlier answer goes back out.
-        DWORD disableCookies = WINHTTP_DISABLE_COOKIES;
+        // No cookie store, so nothing from an earlier answer goes back out. Redirects are followed, but never from https
+        // to http. Certificate validation stays on (the default).
+        const RequestPolicy policy = DefaultRequestPolicy();
+        DWORD disableCookies = static_cast<DWORD>(policy.disableFeatures);
         if (!WinHttpSetOption(request_.get(), WINHTTP_OPTION_DISABLE_FEATURE, &disableCookies,
                               static_cast<DWORD>(sizeof(disableCookies)))) {
             return std::nullopt;
         }
-        // Redirects are followed, but never from https to http. Certificate validation stays on (the default).
-        DWORD redirectPolicy = WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP;
+        DWORD redirectPolicy = static_cast<DWORD>(policy.redirectPolicy);
         if (!WinHttpSetOption(request_.get(), WINHTTP_OPTION_REDIRECT_POLICY, &redirectPolicy,
                               static_cast<DWORD>(sizeof(redirectPolicy)))) {
             return std::nullopt;
@@ -113,6 +114,12 @@ private:
 };
 
 }  // namespace
+
+RequestPolicy DefaultRequestPolicy()
+{
+    return RequestPolicy{static_cast<unsigned long>(WINHTTP_DISABLE_COOKIES),
+                         static_cast<unsigned long>(WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP)};
+}
 
 std::optional<HttpsTarget> ParseHttpsUrl(std::string_view url)
 {

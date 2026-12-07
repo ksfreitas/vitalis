@@ -9,6 +9,8 @@
 #include "TestHarness.h"
 
 #include "Platform/ChartGeometry.h"
+#include "Platform/ChartReadout.h"
+#include "Platform/NumberFormat.h"
 
 #include <cmath>
 #include <cstddef>
@@ -134,6 +136,16 @@ TEST(chart_stacked_bars_clip_at_axis_max)
     CHECK(BarSpans(FindBar(g, 1, 1), 0.0f, 20.0f));
 }
 
+// A negative value in a stack counts as nothing: it draws no bar, and the next series starts at the bottom.
+TEST(chart_stacked_negative_value_counts_as_zero)
+{
+    const ChartGeometry g = ComputeChartGeometry(Input(
+        ChartKind::StackedBars, kPlot, 100.0f,
+        {Series(L"A", {Value(-10)}), Series(L"B", {Value(55)})}));
+    CHECK(FindBar(g, 0, 0) == nullptr);
+    CHECK(BarSpans(FindBar(g, 1, 0), 45.0f, 100.0f));
+}
+
 // Gaps drop bars: a missing series leaves no bar, a bucket without data has no bars, and the other
 // bars keep their bucket position.
 TEST(chart_stacked_bars_drop_gaps)
@@ -175,6 +187,18 @@ TEST(chart_mirrored_bars_above_and_below_a_shared_scale)
     CHECK(FindBar(g, 0, 3) == nullptr);               // gap above
     CHECK(BarSpans(FindBar(g, 1, 3), 50.0f, 54.8f));  // 10 of 100 -> 4.8 DIP below
     CHECK_EQ(BarsInSample(g, 4), std::size_t{0});
+}
+
+// A negative value in a mirrored chart is drawn as zero (no bar on its side), and a value above the axis
+// maximum stops at the full scale.
+TEST(chart_mirrored_negative_is_zero_and_above_axis_is_full_scale)
+{
+    const ChartGeometry g = ComputeChartGeometry(Input(
+        ChartKind::MirroredBars, kPlot, 100.0f,
+        {Series(L"Up", {Value(-20), Value(150)}), Series(L"Down", {Value(50), Value(0)})}));
+    CHECK(FindBar(g, 0, 0) == nullptr);
+    CHECK(BarSpans(FindBar(g, 1, 0), 50.0f, 74.0f));  // 50 of 100 -> 24 DIP below the line
+    CHECK(BarSpans(FindBar(g, 0, 1), 2.0f, 50.0f));   // 150 clamps to the axis: 48 DIP up
 }
 
 // The zero line sits at the middle of the plot, offset included; stacked charts have none.
@@ -244,6 +268,16 @@ TEST(chart_lines_break_at_gaps)
     CHECK_EQ(g.lines[4].points.size(), std::size_t{1});
 }
 
+// A line value above the axis maximum is drawn at the top of the plot, not above it.
+TEST(chart_line_value_above_axis_max_is_drawn_at_the_top)
+{
+    const ChartGeometry g = ComputeChartGeometry(Input(ChartKind::Lines, kPlot, 100.0f, {Series(L"A", {Value(150)})}));
+    CHECK_EQ(g.lines.size(), std::size_t{1});
+    if (g.lines.size() == 1 && g.lines[0].points.size() == 1) {
+        CHECK(Near(g.lines[0].points[0].y, 0.0f));
+    }
+}
+
 // Nice maximum: 1, 2, 2.5, 5 or 10 times a power of ten, the smallest that holds the value. No
 // data, or a value that is not positive, gives 1.
 TEST(chart_nice_axis_maximum_rules)
@@ -289,6 +323,10 @@ TEST(chart_rate_axis_uses_nice_maximum_of_the_peak)
                2.5f, 1e-6f));
     // Gaps do not count; all gaps give 1.
     CHECK(Near(AutoAxisMax(ChartKind::Lines, AxisUnit::Other, {Series(L"A", {Gap(), Gap()})}), 1.0f, 1e-6f));
+    // A negative value is drawn as zero in a stack, so it does not reduce the total: 55 alone gives 100.
+    CHECK(Near(AutoAxisMax(ChartKind::StackedBars, AxisUnit::Other,
+                           {Series(L"A", {Value(-10)}), Series(L"B", {Value(55)})}),
+               100.0f, 1e-3f));
 }
 
 // One bar per bucket: the plot width is split into equal slots, one per bucket, and each bar is
@@ -394,6 +432,28 @@ TEST(chart_hit_test_formats_values_with_separator_and_unit)
     const ChartGeometry g = ComputeChartGeometry(input);
     const ChartHit hit = HitTest(g, 10.0f);
     CHECK(!hit.valueTexts.empty() && hit.valueTexts[0] == L"App 14,4 GiB");
+}
+
+// The readout and the peak label share one formatter: four decimals are shown with three, as the peak shows them.
+TEST(chart_hit_test_readout_clamps_decimals_like_the_peak_label)
+{
+    ChartInput input = Input(ChartKind::StackedBars, kPlot, 48.0f, {Series(L"App", {Value(1.23456f)})});
+    input.decimals = 4;
+    input.numbers = vitalis::PortugueseBrazilStyle();
+    const ChartGeometry g = ComputeChartGeometry(input);
+    const ChartHit hit = HitTest(g, 10.0f);
+    CHECK(!hit.valueTexts.empty() && hit.valueTexts[0] == L"App 1,235");
+    CHECK(vitalis::FormatChartValue(1.23456f, 4, vitalis::PortugueseBrazilStyle(), L"") == L"1,235");
+}
+
+// A non-finite average reads as the em dash alone: the unit is not appended to it.
+TEST(chart_hit_test_infinite_value_reads_as_a_dash_without_unit)
+{
+    ChartInput input = Input(ChartKind::StackedBars, kPlot, 48.0f, {Series(L"App", {Value(std::numeric_limits<float>::infinity())})});
+    input.unit = L" GiB";
+    const ChartGeometry g = ComputeChartGeometry(input);
+    const ChartHit hit = HitTest(g, 10.0f);
+    CHECK(!hit.valueTexts.empty() && hit.valueTexts[0] == L"App \u2014");  // U+2014, the em dash of a non-finite value
 }
 
 // Readout values group the thousands with the locale's separator, as the panel texts do.

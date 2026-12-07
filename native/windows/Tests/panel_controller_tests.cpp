@@ -132,6 +132,9 @@ TEST(panel_deactivation_when_closed_is_ignored)
     PanelController controller;
     CHECK_EQ(Describe(controller.Deactivate(0)), std::string("none"));
     CHECK(!controller.IsOpen());
+    // The ignored close is not recorded: the next click on the same indicator opens the panel at once.
+    CHECK_EQ(Describe(controller.Select("cpu", 0, 10)), std::string("Open(cpu,0)"));
+    CHECK(controller.IsOpen());
 }
 
 TEST(panel_escape_closes_the_panel)
@@ -235,8 +238,3 @@ TEST(panel_toggle_window_is_300_ms)
     CHECK_EQ(PanelController::kToggleWindowMs, std::uint64_t{300});
 }
 
-TEST(panel_api_has_no_hover_or_close_timer)
-{
-    // The checks are the static_asserts above, which fail the build. This test only names them in the run list.
-    CHECK(!HasIconPopupOpen<PanelController>::value);
-}

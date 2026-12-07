@@ -145,6 +145,42 @@ TEST(pm_every_digit_matches_its_cell_bitmap)
     }
 }
 
+// The 3 x 5 digit glyphs written out row by row (three cells per row, 1 = lit), so a wrong cell in the data table fails here.
+TEST(pm_digit_glyphs_match_the_written_design)
+{
+    const std::array<std::array<const char*, 5>, 10> glyphs = {{
+        {"111", "101", "101", "101", "111"},  // 0
+        {"010", "110", "010", "010", "111"},  // 1
+        {"111", "001", "111", "100", "111"},  // 2
+        {"111", "001", "111", "001", "111"},  // 3
+        {"101", "101", "111", "001", "001"},  // 4
+        {"111", "100", "111", "001", "111"},  // 5
+        {"111", "100", "111", "101", "111"},  // 6
+        {"111", "001", "001", "001", "001"},  // 7
+        {"111", "101", "111", "101", "111"},  // 8
+        {"111", "101", "111", "001", "111"},  // 9
+    }};
+    for (std::size_t digit = 0; digit < glyphs.size(); ++digit) {
+        Icon icon;
+        const char text[2] = {static_cast<char>('0' + static_cast<int>(digit)), '\0'};
+        DrawDigits(icon.data(), 16, 0, 0, std::string_view(text, 1), kOpaqueWhite);
+        int mismatches = 0;
+        for (int y = 0; y < 16; ++y) {
+            for (int x = 0; x < 16; ++x) {
+                bool lit = false;
+                if (x < 6 && y < 10) {
+                    const char* row = glyphs[digit][static_cast<std::size_t>(y / 2)];
+                    lit = row[x / 2] == '1';
+                }
+                if (lit != (icon.px[static_cast<std::size_t>(y * 16 + x)].a != 0)) {
+                    ++mismatches;
+                }
+            }
+        }
+        CHECK_EQ(mismatches, 0);
+    }
+}
+
 // Two digits: the second starts 7 px to the right (6 px glyph + 1 px gap); the gap column stays empty.
 TEST(pm_two_digits_gap_and_offset)
 {
@@ -222,6 +258,8 @@ TEST(pm_premultiply_argb)
     CHECK_EQ(PremultiplyArgb(0x80FF0000u), 0x80800000u);
     CHECK_EQ(PremultiplyArgb(0x40FFFFFFu), 0x40404040u);
     CHECK_EQ(PremultiplyArgb(0x00123456u), 0u);
+    // 10 * 200 / 255 = 7.84 rounds to 8; a truncating premultiply would give 7.
+    CHECK_EQ(PremultiplyArgb(0xC80A0000u), 0xC8080000u);
 }
 
 // Source-over: a premultiplied color onto transparent is written as is; onto opaque white it is

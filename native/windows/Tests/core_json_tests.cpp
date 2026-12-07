@@ -76,9 +76,14 @@ TEST(core_json_layout_reads_alert_color_false)
     const std::optional<vitalis::Layout> layout = vitalis::ParseLayout(
         R"json({"layout_revision": 1, "slots": [{"slot": 0, "indicator": "mem", "label": "MEM", "style": "bar", "module": "mem", "alert_color": false}]})json");
     CHECK(layout.has_value());
-    if (layout && layout->slots.size() == 1) {
-        CHECK(!layout->slots[0].alertColor);
+    if (!layout) {
+        return;
     }
+    CHECK_EQ(layout->slots.size(), std::size_t{1});
+    if (layout->slots.size() != 1) {
+        return;
+    }
+    CHECK(!layout->slots[0].alertColor);
 }
 
 TEST(core_json_layout_defaults_alert_color_to_true)
@@ -86,11 +91,16 @@ TEST(core_json_layout_defaults_alert_color_to_true)
     const std::optional<vitalis::Layout> layout = vitalis::ParseLayout(
         R"json({"layout_revision": 1, "slots": [{"slot": 4, "indicator": "disk:0", "label": "SSD", "style": "columns", "module": "disk"}]})json");
     CHECK(layout.has_value());
-    if (layout && layout->slots.size() == 1) {
-        CHECK(layout->slots[0].alertColor);
-        CHECK_EQ(layout->slots[0].slot, std::uint16_t{4});
-        CHECK(!layout->slots[0].gpuSlot.has_value());
+    if (!layout) {
+        return;
     }
+    CHECK_EQ(layout->slots.size(), std::size_t{1});
+    if (layout->slots.size() != 1) {
+        return;
+    }
+    CHECK(layout->slots[0].alertColor);
+    CHECK_EQ(layout->slots[0].slot, std::uint16_t{4});
+    CHECK(!layout->slots[0].gpuSlot.has_value());
 }
 
 TEST(core_json_layout_ignores_unknown_fields)
@@ -275,16 +285,16 @@ TEST(core_json_panel_details_reads_codes_and_reasons)
     // A subtitle entry may carry a code instead of text: the shell maps the code to words. The hero keeps the
     // reason code of an unavailable module.
     const std::optional<vitalis::PanelData> coded = vitalis::ParsePanelDetails(
-        R"json({"module": "cpu", "hero": {"value": 18, "unit": 2, "text": "18%", "state": 1},
- "subtitle": [{"key": "mode", "code": "boost"}],
- "numbers": [{"key": "uptime", "text": "2:05"}], "processes": []})json");
+        R"json({"module": "net", "hero": {"value": 18, "unit": 3, "text": "18 B/s", "state": 1},
+ "subtitle": [{"key": "connection", "code": "wifi"}],
+ "numbers": [{"key": "latency", "text": "12 ms"}], "processes": []})json");
     CHECK(coded.has_value());
     if (coded) {
         CHECK_EQ(coded->subtitle.size(), std::size_t{1});
-        CHECK(coded->subtitle.size() == 1 && coded->subtitle[0].key == "mode");
-        CHECK(coded->subtitle.size() == 1 && coded->subtitle[0].code == "boost");
+        CHECK(coded->subtitle.size() == 1 && coded->subtitle[0].key == "connection");
+        CHECK(coded->subtitle.size() == 1 && coded->subtitle[0].code == "wifi");
         CHECK(coded->subtitle.size() == 1 && coded->subtitle[0].text.empty());
-        CHECK(coded->numbers.size() == 1 && coded->numbers[0].text == "2:05");
+        CHECK(coded->numbers.size() == 1 && coded->numbers[0].text == "12 ms");
         CHECK(coded->numbers.size() == 1 && coded->numbers[0].code.empty());
         CHECK_EQ(static_cast<int>(coded->hero.reason), 0);
     }
@@ -308,13 +318,75 @@ TEST(core_json_panel_details_rejects_missing_or_mistyped_members)
     CHECK(!vitalis::ParsePanelDetails("{not json").has_value());
 }
 
+// A disk reason is the integer code of vitalis_sensors::Reason. A disconnected disk sends 5; the healthy disk beside it
+// is kept, and so is the disconnected one.
+TEST(core_json_panel_disk_numeric_reason_is_kept_beside_a_healthy_disk)
+{
+    const std::optional<vitalis::PanelData> data = vitalis::ParsePanelDetails(
+        R"json({"module": "disk", "hero": {"text": "40%"},
+ "disks": [
+   {"id": "", "label": "SSD", "used_pct": 40, "state": 0, "free_text": "60 GiB"},
+   {"id": "vol-d", "label": "D", "used_pct": null, "state": 3, "reason": 5}
+ ]})json");
+    CHECK(data.has_value());
+    if (!data) {
+        return;
+    }
+    CHECK_EQ(data->disks.size(), std::size_t{2});
+    if (data->disks.size() != 2) {
+        return;
+    }
+    CHECK(data->disks[0].label == "SSD");
+    CHECK_EQ(static_cast<int>(data->disks[0].reason), 0);
+    CHECK(data->disks[1].id == "vol-d");
+    CHECK_EQ(static_cast<int>(data->disks[1].reason), 5);
+}
+
+// A disk reason outside 1 to 9 is left out: the disk stays in the list with no reason and its free text, and the
+// other disks are kept.
+TEST(core_json_panel_disk_reason_out_of_range_keeps_the_disk)
+{
+    const std::optional<vitalis::PanelData> data = vitalis::ParsePanelDetails(
+        R"json({"module": "disk", "hero": {"text": "40%"},
+ "disks": [
+   {"id": "", "label": "SSD", "used_pct": 40, "state": 0, "free_text": "60 GiB"},
+   {"id": "vol-e", "label": "E", "used_pct": null, "state": 3, "reason": 42}
+ ]})json");
+    CHECK(data.has_value());
+    if (!data) {
+        return;
+    }
+    CHECK_EQ(data->disks.size(), std::size_t{2});
+    if (data->disks.size() != 2) {
+        return;
+    }
+    CHECK(data->disks[0].freeText == "60 GiB");
+    CHECK(data->disks[1].id == "vol-e");
+    CHECK_EQ(static_cast<int>(data->disks[1].reason), 0);
+}
+
+// The module and the hero text are required: a number in their place gives nullopt. The hero reason is optional and
+// read leniently (CoreJson.h): a string in its place keeps the default and the panel still parses.
+TEST(core_json_panel_details_refuses_a_mistyped_required_member)
+{
+    CHECK(!vitalis::ParsePanelDetails(R"json({"module": 5, "hero": {"text": "1"}})json").has_value());
+    CHECK(!vitalis::ParsePanelDetails(R"json({"module": "gpu", "hero": {"text": 1}})json").has_value());
+
+    const std::optional<vitalis::PanelData> lenient =
+        vitalis::ParsePanelDetails(R"json({"module": "gpu", "hero": {"text": "1", "reason": "no_hardware"}})json");
+    CHECK(lenient.has_value());
+    if (lenient) {
+        CHECK_EQ(static_cast<int>(lenient->hero.reason), 0);
+    }
+}
+
 TEST(core_json_validation_error_bounds_are_optional)
 {
     const std::optional<vitalis::ValidationError> error =
-        vitalis::ParseValidationError(R"json({"field": "latency.target", "code": "invalid_host", "extra": true})json");
+        vitalis::ParseValidationError(R"json({"field": "latency.target", "code": "invalid_value", "extra": true})json");
     CHECK(error.has_value());
     if (error) {
-        CHECK(error->code == "invalid_host");
+        CHECK(error->code == "invalid_value");
         CHECK(!error->min.has_value());
         CHECK(!error->max.has_value());
     }

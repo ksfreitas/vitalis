@@ -2,6 +2,7 @@
 // height, the keyboard focus ring and the hit test. The card metrics are the panel's own (Vitalis/Panels/PanelCommon.h).
 #include "TestHarness.h"
 
+#include "Platform/ChartGeometry.h"
 #include "Platform/DiskRowsLayout.h"
 #include "Vitalis/Panels/PanelGeometry.h"
 
@@ -44,12 +45,6 @@ Rect PillOf(std::size_t index)
     return RowPill(RowContent(RowTop(RowsTopOf(), index), kTextLeft, kTextRight));
 }
 
-// Converts a length in DIP to device pixels at the given DPI (96 DPI is 1 DIP per pixel).
-float ToPixels(float dip, float dpi)
-{
-    return dip * dpi / 96.0f;
-}
-
 }  // namespace
 
 // The pill is the content inflated by 8 DIP on each side horizontally and 6 DIP above and below.
@@ -90,8 +85,8 @@ TEST(disk_row_pill_padding_scales_with_dpi)
     };
     const Case cases[] = {{96.0f, 8.0f, 6.0f}, {120.0f, 10.0f, 7.5f}, {144.0f, 12.0f, 9.0f}};
     for (const Case& c : cases) {
-        CHECK(std::fabs(ToPixels(content.left - pill.left, c.dpi) - c.padXPx) < 1e-4f);
-        CHECK(std::fabs(ToPixels(content.top - pill.top, c.dpi) - c.padYPx) < 1e-4f);
+        CHECK(std::fabs(vitalis::DipsToPixels(content.left - pill.left, c.dpi) - c.padXPx) < 1e-4f);
+        CHECK(std::fabs(vitalis::DipsToPixels(content.top - pill.top, c.dpi) - c.padYPx) < 1e-4f);
     }
 }
 

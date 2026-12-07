@@ -14,9 +14,11 @@
 namespace vitalis::elevated {
 
 // The Task Scheduler XML of the logon task (schema 1.2). The task starts "<exePath>" --background at the sign-in of
-// userName, elevated (RunLevel HighestAvailable). XML-special characters in the paths and the user name are escaped.
+// userName, elevated (RunLevel HighestAvailable). description is the Description the Task Scheduler shows; the shell
+// passes its localized text. XML-special characters in the paths, the user name and the description are escaped.
 // Lines end with LF. The working folder is the folder of exePath without its trailing separator.
-std::wstring BuildLogonTaskXml(const std::wstring& exePath, const std::wstring& userName);
+std::wstring BuildLogonTaskXml(const std::wstring& exePath, const std::wstring& userName,
+                               const std::wstring& description);
 
 // What the resident does at its start, given the task, the setting and the command line (ADR 0010, table C).
 struct StartInputs {
@@ -56,6 +58,8 @@ public:
     virtual std::wstring UserName() = 0;
     // Full path of Vitalis.exe.
     virtual std::wstring ResidentPath() = 0;
+    // The Description of the logon task in the language of the system (a shell string).
+    virtual std::wstring TaskDescription() = 0;
     virtual ITaskStore& Tasks() = 0;
     // Quits the running resident, if any, and waits up to timeoutMs. True when none runs or it exited.
     virtual bool QuitResident(DWORD timeoutMs) = 0;
@@ -75,8 +79,9 @@ public:
 //   enable:  not elevated -> 10. Register the task (11). Remove the Run value. Quit the running resident (13). Run the
 //            task when start at login is on, else start Vitalis directly (14). On 13 or 14 the registration is rolled
 //            back, and on 14 Vitalis is started without elevation. Otherwise 0.
-//   disable: not elevated -> 10. Quit the running resident (13). Delete the task and an empty folder (12). Restore the
-//            Run value when start at login is on. Start Vitalis without elevation (14). Otherwise 0.
+//   disable: not elevated -> 10. Quit the running resident (13). Delete the task (12). An empty folder that cannot be
+//            deleted is logged and gives 12 after the rest: restore the Run value when start at login is on, and start
+//            Vitalis without elevation (14). Otherwise 0.
 DWORD RunElevatedTask(ElevatedTaskVerb verb, IElevatedHelperHost& host);
 
 }  // namespace vitalis::elevated

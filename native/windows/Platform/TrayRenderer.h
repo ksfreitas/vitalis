@@ -11,7 +11,8 @@
 // arrow is geometry, never a glyph of the font. Crisp mode (16 px only) draws with the pixel master
 // (PixelMaster): one or two digits for the other indicators, and the whole label and number of a
 // network icon with the net tables of the pixel master. The renderer owns no windows: Direct2D,
-// DirectWrite and WIC objects only. The one Win32 call besides COM setup is CreateIconIndirect in CreateIcon.
+// DirectWrite and WIC objects only. Besides COM setup, CreateIcon makes the icon with GetDC, ReleaseDC, CreateDIBSection,
+// CreateBitmap, CreateIconIndirect and DeleteObject; no other Win32 call is made here.
 //
 // Colors come from Tokens.h: tray-ink of the taskbar theme for the ink and the label,
 // tray-track for the empty part of the bar and columns, and status-warn or status-crit for the
@@ -84,6 +85,12 @@ struct NetArrowShape {
 // rounded half up to whole pixels.
 NetArrowShape ComputeNetArrowShape(std::uint32_t sizePx);
 
+// The pixel counts that a bar and a column draw at sizePx: the fill of a bar level (0 to 1) across the track, and the
+// height of one column value (0 to 1) over the columns area. The icon cache key hashes these counts (TrayModel's
+// DataHash), so two readings that draw the same pixels share one icon. Values outside 0 to 1 are clamped; NaN reads as 0.
+int BarFillPixels(float level, std::uint32_t sizePx);
+int ColumnHeightPixels(float value, std::uint32_t sizePx);
+
 class TrayRenderer {
 public:
     static constexpr std::uint32_t kMinSizePx = 16;
@@ -98,6 +105,9 @@ public:
 
     // True when all three factories exist.
     bool IsReady() const { return d2d_ && dwrite_ && wic_; }
+
+    // The text family the renderer draws with: Segoe UI Variable Text when it is installed, else Segoe UI.
+    const std::wstring& FontFamily() const { return fontFamily_; }
 
     // Renders spec into a sizePx x sizePx premultiplied BGRA buffer, stride sizePx * 4, row 0 at the top.
     // Returns false for an unsupported size or when rendering fails.

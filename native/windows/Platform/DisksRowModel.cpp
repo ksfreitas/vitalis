@@ -98,17 +98,23 @@ LabelCheck CheckLabel(std::wstring_view text)
     return length > kMaxTrayLabelChars ? LabelCheck::TooLong : LabelCheck::Valid;
 }
 
-std::wstring LivePreviewLabel(std::wstring_view typed, std::wstring_view stored)
+std::wstring LivePreviewLabel(std::wstring_view typed, std::wstring_view stored, std::wstring_view placeholder)
 {
     switch (CheckLabel(typed)) {
     case LabelCheck::Valid:
         return TrimLabel(typed);
     case LabelCheck::Empty:
-        return L"?";
+        return std::wstring(placeholder);
     case LabelCheck::TooLong:
         break;
     }
     return std::wstring(stored);
+}
+
+std::wstring LivePreviewLabel(std::wstring_view typed, std::wstring_view stored)
+{
+    // Only the legacy callers reach this text; it goes away with them.
+    return LivePreviewLabel(typed, stored, L"?");
 }
 
 AddState AddAvailabilityOf(std::size_t disks, bool anyVolume, bool freeVolume)

@@ -23,8 +23,8 @@ TEST(process_empty_word_id_is_zero_without_a_line)
     CHECK_EQ(ProcessEmptyWordId(ProcessEmptyText::None), 0u);
 }
 
-// The four lines of the owner's request are different texts, so the ids are different except the CPU and the memory line, which
-// say the same thing in the same words.
+// The GPU, disk and network lines are different texts, so their ids differ pairwise. The CPU and memory ids are checked by
+// the first test only, not compared here.
 TEST(process_empty_word_ids_differ_between_gpu_disk_and_network)
 {
     CHECK(ProcessEmptyWordId(ProcessEmptyText::Gpu) != ProcessEmptyWordId(ProcessEmptyText::Disk));

@@ -14,7 +14,8 @@ TrayIconSpec DiskChipSpec(const std::wstring& label, const VolumeUsage& usage, s
     spec.alertColor = alertColor;
     spec.lightTaskbar = lightTaskbar;
 
-    if (!usage.known) {
+    // An unknown volume and a known volume with no size are both unavailable, as UsageLine says for them.
+    if (!usage.known || usage.totalBytes == 0) {
         spec.state = 3;  // unavailable: the renderer draws a dash in place of the bar
         return spec;
     }

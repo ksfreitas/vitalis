@@ -94,6 +94,24 @@ TEST(memory_subtitle_total_alone_gives_the_size)
     CHECK_EQ(text, std::wstring(L"16 GiB"));
 }
 
+TEST(memory_subtitle_zero_installed_size_is_absent_like_a_zero_total)
+{
+    // A zero size from the hardware is no size: the total gives it, or the size is left out, as for a zero total.
+    CHECK_EQ(vitalis::ComposeMemorySubtitle(Hardware(0ull, "DDR5", 6000), 16ull * kGiB, vitalis::PortugueseBrazilStyle(),
+                                            Units()),
+             std::wstring(L"16 GiB DDR5 6.000 MT/s"));
+    CHECK_EQ(vitalis::ComposeMemorySubtitle(Hardware(0ull, "DDR5", 6000), std::nullopt, vitalis::PortugueseBrazilStyle(),
+                                            Units()),
+             std::wstring(L"DDR5 6.000 MT/s"));
+}
+
+TEST(memory_subtitle_zero_speed_is_left_out)
+{
+    CHECK_EQ(vitalis::ComposeMemorySubtitle(Hardware(64 * kGiB, "DDR5", 0), std::nullopt, vitalis::PortugueseBrazilStyle(),
+                                            Units()),
+             std::wstring(L"64 GiB DDR5"));
+}
+
 TEST(memory_subtitle_without_hardware_and_total_is_empty)
 {
     CHECK_EQ(vitalis::ComposeMemorySubtitle(std::nullopt, std::nullopt, vitalis::PortugueseBrazilStyle(), Units()),

@@ -112,7 +112,8 @@ float NiceCeiling(float value);
 
 // Axis maximum from the data. Percent: 100. Other: NiceCeiling of the peak, where the peak is the
 // largest stacked total of one bucket (StackedBars), the largest value of either direction
-// (MirroredBars), or the largest value of any line (Lines). Gaps are ignored; no data gives 1.
+// (MirroredBars), or the largest value of any line (Lines). Gaps are ignored, and a negative value counts as zero (it
+// draws no bar); no data gives 1.
 float AutoAxisMax(ChartKind kind, AxisUnit unit, const std::vector<ChartSeries>& series);
 
 ChartGeometry ComputeChartGeometry(const ChartInput& input);

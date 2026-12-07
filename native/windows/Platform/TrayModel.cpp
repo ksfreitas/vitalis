@@ -47,9 +47,6 @@ constexpr TrayGuidEntry kTrayGuids[] = {
     {"GPU3", {0x6f7a836a, 0x8727, 0x4430, {0x80, 0x5f, 0x30, 0x76, 0x70, 0x8d, 0x2d, 0x31}}},
 };
 
-// Tooltip format used when the string table has none (the en-US default).
-constexpr wchar_t kFallbackTooltipFormat[] = L"{0}: {1} - {2}";
-
 bool SameGuid(const GUID& a, const GUID& b)
 {
     return std::memcmp(&a, &b, sizeof(GUID)) == 0;
@@ -177,18 +174,17 @@ float UnitInterval(float value)
     return std::clamp(value, 0.0f, 1.0f);
 }
 
-// What changes the pixels of a bar or a column, in pixels, so an icon with the same data is reused.
-// The number style needs none: its text decides the pixels.
+// What changes the pixels of a bar or a column, as the pixel counts the renderer draws, so an icon with the same
+// drawn pixels is reused. The number style needs none: its text decides the pixels.
 std::uint64_t DataHash(const TrayIconSpec& spec, std::uint32_t sizePx)
 {
-    const float edge = static_cast<float>(sizePx);
     if (spec.style == TrayIconSpec::Style::Bar) {
-        return static_cast<std::uint64_t>(std::lround(spec.level * edge));
+        return static_cast<std::uint64_t>(BarFillPixels(spec.level, sizePx));
     }
     if (spec.style == TrayIconSpec::Style::Columns) {
         std::uint64_t hash = 14695981039346656037ULL;  // FNV-1a offset basis
         for (const float column : spec.columns) {
-            hash ^= static_cast<std::uint64_t>(std::lround(column * edge));
+            hash ^= static_cast<std::uint64_t>(ColumnHeightPixels(column, sizePx));
             hash *= 1099511628211ULL;  // FNV-1a prime
         }
         return hash;
@@ -525,26 +521,28 @@ void TrayModel::ApplyLayout(const Layout& layout)
 
 void TrayModel::ApplyFrame(std::span<const VtReading> readings)
 {
-    // Stores the latest reading of each slot. Readings for slots outside the layout are ignored.
-    std::vector<bool> changed(entries_.size(), false);
+    // Stores the latest reading of each slot. Readings for slots outside the layout are ignored. The changed flag
+    // lives in each entry, so a frame allocates nothing.
+    for (Entry& entry : entries_) {
+        entry.changed = false;
+    }
     for (const VtReading& reading : readings) {
-        for (std::size_t i = 0; i < entries_.size(); ++i) {
-            if (entries_[i].slot.slot == reading.slot) {
-                entries_[i].last = reading;
-                changed[i] = reading.changed != 0;
+        for (Entry& entry : entries_) {
+            if (entry.slot.slot == reading.slot) {
+                entry.last = reading;
+                entry.changed = reading.changed != 0;
                 break;
             }
         }
     }
 
-    for (std::size_t i = 0; i < entries_.size(); ++i) {
-        Entry& entry = entries_[i];
+    for (Entry& entry : entries_) {
         if (!entry.shown) {
             // The shell refused the add earlier, so it is tried again. The icon is drawn on the next frame.
             AddEntry(entry);
             continue;
         }
-        if ((changed[i] || entry.pendingDraw) && entry.last) {
+        if ((entry.changed || entry.pendingDraw) && entry.last) {
             Redraw(entry);
             entry.pendingDraw = false;
         }
@@ -584,9 +582,10 @@ void TrayModel::Redraw(Entry& entry)
 
 std::wstring TrayModel::TooltipFor(const Entry& entry, const VtReading& reading) const
 {
-    std::wstring format = seams_.text.Text("tooltip.format");
+    // The format comes from the string table only. A missing key gives an empty tooltip, not a copy of the text in code.
+    const std::wstring format = seams_.text.Text("tooltip.format");
     if (format.empty()) {
-        format = kFallbackTooltipFormat;
+        return {};
     }
     const std::wstring name = seams_.text.Text(NameKey(entry.slot));
     const std::wstring value = Widen(Field(reading.long_text, sizeof(reading.long_text)));

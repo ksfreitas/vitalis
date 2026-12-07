@@ -8,7 +8,8 @@ namespace vitalis {
 
 namespace {
 
-// Boost-style hash combine. The constant is the 32-bit golden-ratio value, so the mix is the same on 32-bit and 64-bit builds.
+// Boost-style hash combine. The constant is the 32-bit golden-ratio value. The hash lives in this process only, so its
+// value need not match across builds.
 void HashCombine(std::size_t& seed, std::size_t value)
 {
     seed ^= value + static_cast<std::size_t>(0x9e3779b9u) + (seed << 6) + (seed >> 2);

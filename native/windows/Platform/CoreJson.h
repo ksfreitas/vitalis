@@ -11,9 +11,14 @@
 // apartment, and RPC_E_CHANGED_MODE from the attempt is accepted. The apartment that this module
 // starts lasts until the thread exits.
 //
-// Errors: the functions never throw. Malformed JSON, a missing required member, a member of the
-// wrong type or an out-of-range value gives std::nullopt. Unknown members are ignored, so a newer
-// core can add fields without breaking this shell (additive changes keep the contract version).
+// Errors: the functions never throw. Malformed JSON, a missing required member, a required member
+// of the wrong type and a required value out of range give std::nullopt. So does an optional member
+// of the wrong type or out of range, except the optional members that ParsePanelDetails reads
+// leniently: those keep their default. They are the hero's unit, state and reason; busiest_slot;
+// fps_reason; free_total_partial; a process's gpu_slot; the GPU texts; a disk's reason; and the text,
+// code or value of a subtitle or numbers entry while one of them is valid. Unknown members are
+// ignored, so a newer core can add fields without breaking this shell (additive changes keep the
+// contract version).
 
 #include <cstdint>
 #include <map>
@@ -106,7 +111,7 @@ struct PanelDisk {
     std::string label;
     std::optional<double> usedPct;  // occupied percentage; absent (null) when the disk is unavailable
     uint8_t state = 0;              // VtState
-    std::string reason;             // reason code when the disk is unavailable; empty otherwise
+    uint8_t reason = 0;             // reason code (1 to 9) when the disk is unavailable; 0 when none
     std::string freeText;           // formatted free space; empty when absent
     std::string readText;           // formatted read rate; empty when absent
     std::string writeText;          // formatted write rate; empty when absent
@@ -198,7 +203,8 @@ struct PanelData {
 // the CPU, Memory and Network panels: "model", "cores", "core_groups", "cores_reason", "hardware", "hardware_reason" and
 // "processes_reason". module and hero (with text) are required; the lists are empty when absent. An entry needs a key and
 // one of text, code or a boolean value; an entry without them gives nullopt. Each disk of "disks" needs id, label and
-// state (0 to 4); used_pct is optional and may be null, and the texts and volume_id are optional strings. Each GPU needs
+// state (0 to 4); used_pct is optional and may be null, the texts and volume_id are optional strings, and reason (1 to 9)
+// is kept only when it is in range. Each GPU needs
 // slot (0 to 3), name and kind; its usage is optional, and its texts are empty when absent. Each core needs usage (0 to
 // 100) and class ("performance" or "efficiency"). A reason code is an integer from 1 to 9. The network list is read only
 // for the module "net", from the same "processes" array as the generic list. The hero's "warn" and "crit" are optional numbers;

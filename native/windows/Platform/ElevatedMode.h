@@ -1,7 +1,9 @@
 #pragma once
-// Optional elevated mode (ADR 0010). The mode is on when the Task Scheduler task \Vitalis\Vitalis exists for the
-// current user. That task starts Vitalis.exe elevated at sign-in. Vitalis has no other elevation: no service, no
-// driver and no elevated child process. The elevation is needed only for the per-process network list (ADR 0009).
+// Optional elevated mode (ADR 0010). The mode is on when the Task Scheduler task \Vitalis\Vitalis exists and its
+// principal is the current user. That task starts Vitalis.exe elevated at sign-in. Vitalis has no other elevation: no
+// service, no driver and no elevated process that stays running. The helper (Vitalis.exe --elevated-task) runs once for
+// each change and exits; when start at login is off it starts the resident elevated itself, directly. The elevation is
+// needed only for the per-process network list (ADR 0009).
 //
 // The functions here are UI-free. The settings process calls QueryElevationState and the Request functions; the
 // resident calls IsProcessElevated and ResidentQuitMessage; the helper (Vitalis.exe --elevated-task) runs the logic
@@ -75,8 +77,9 @@ class ITaskStore {
 public:
     virtual ~ITaskStore() = default;
 
-    // True only when the task exists. Read-only, so no elevation is needed. False on any failure.
-    virtual bool TaskExists(const std::wstring& folder, const std::wstring& name) = 0;
+    // The principal user of the task (the account it runs for, as the task service reports it) in userId. True only when
+    // the task exists and its principal was read. Read-only, so no elevation is needed. False on any failure.
+    virtual bool TaskOwner(const std::wstring& folder, const std::wstring& name, std::wstring& userId) = 0;
 
     // Creates or replaces the task from its XML (TASK_CREATE_OR_UPDATE). Creates the folder when it is missing.
     virtual bool RegisterTask(const std::wstring& folder, const std::wstring& name, const std::wstring& xml,
@@ -97,7 +100,7 @@ public:
 // does its work and releases everything; nothing is kept between calls.
 class TaskSchedulerStore final : public ITaskStore {
 public:
-    bool TaskExists(const std::wstring& folder, const std::wstring& name) override;
+    bool TaskOwner(const std::wstring& folder, const std::wstring& name, std::wstring& userId) override;
     bool RegisterTask(const std::wstring& folder, const std::wstring& name, const std::wstring& xml,
                       std::wstring& error) override;
     bool DeleteTask(const std::wstring& folder, const std::wstring& name, std::wstring& error) override;
@@ -105,9 +108,11 @@ public:
     bool RunTask(const std::wstring& folder, const std::wstring& name, std::wstring& error) override;
 };
 
-// The state of the elevated mode: the token of this process and the task. The test overload takes both facts
-// as inputs; the production overload reads them. A failing task service gives taskInstalled false.
-ElevationState QueryElevationState(ITaskStore& tasks, bool processElevated);
+// The state of the elevated mode: the token of this process and the task. The test overload takes the facts as inputs:
+// userName is the account of this process ("DOMAIN\user"). The task counts as installed only when its principal is that
+// account (compared without case). The production overload reads the facts. A failing task service gives taskInstalled
+// false.
+ElevationState QueryElevationState(ITaskStore& tasks, bool processElevated, const std::wstring& userName);
 ElevationState QueryElevationState();
 
 // True when the token of this process is elevated (TokenElevation).

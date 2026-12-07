@@ -1,8 +1,14 @@
 // WinHTTP GET rules through the injected transport seam: URL validation and cracking, the response cap, the
-// timeout check and the public refusals. No test here opens a network connection: the fake transport answers
-// in memory, and the only public call made is one that is refused before WinHTTP is used.
+// timeout check, the per-request policy and the public refusals. No test here opens a network connection: the fake
+// transport answers in memory, and every public call made is refused before WinHTTP is used.
 #include "TestHarness.h"
 #include "Platform/WinHttpGet.h"
+
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <winhttp.h>
 
 #include <algorithm>
 #include <cstddef>
@@ -20,7 +26,8 @@ using detail::HttpsTarget;
 struct FakeTransport final : detail::IHttpTransport {
     std::optional<uint16_t> sendStatus = uint16_t{200};
     bool failRead = false;
-    bool oversizedRead = false;  // returns more bytes than requested
+    bool failReadAfterData = false;  // the first read serves data, the next one fails
+    bool oversizedRead = false;      // returns more bytes than requested
     std::string served;
     std::size_t offset = 0;
     int sendCalls = 0;
@@ -41,7 +48,7 @@ struct FakeTransport final : detail::IHttpTransport {
     std::optional<std::string> Read(std::size_t maxBytes) override
     {
         ++readCalls;
-        if (failRead) {
+        if (failRead || (failReadAfterData && offset > 0)) {
             return std::nullopt;
         }
         if (oversizedRead) {
@@ -146,6 +153,20 @@ TEST(winhttp_url_refuses_empty_and_too_long)
     CHECK(!detail::ParseHttpsUrl(tooLong).has_value());
 }
 
+// A URL of exactly the limit is accepted; the test URL prefix "https://example.test/" is 21 bytes.
+TEST(winhttp_url_accepts_exactly_the_length_limit)
+{
+    const std::string atLimit = "https://example.test/" + repeat('a', detail::kMaxUrlBytes - 21);
+    CHECK_EQ(atLimit.size(), detail::kMaxUrlBytes);
+    CHECK(detail::ParseHttpsUrl(atLimit).has_value());
+}
+
+// Port 0 is refused, whether WinHTTP reports it as 0 or refuses the URL.
+TEST(winhttp_url_refuses_port_zero)
+{
+    CHECK(!detail::ParseHttpsUrl("https://example.test:0/").has_value());
+}
+
 // ---- response cap (pure) ----
 
 TEST(winhttp_cap_appends_within_limit)
@@ -246,6 +267,36 @@ TEST(winhttp_exchange_fails_on_read_larger_than_requested)
     CHECK(!detail::GetHttpsWith(transport, "https://example.test/", L"Vitalis/0.1.0", 10000).has_value());
 }
 
+// A read that fails after part of the body arrived is a failure, not a truncated answer.
+TEST(winhttp_exchange_fails_when_read_fails_after_part_of_body)
+{
+    FakeTransport transport;
+    transport.served = repeat('z', detail::kChunkBytes + 10);
+    transport.failReadAfterData = true;
+    CHECK(!detail::GetHttpsWith(transport, "https://example.test/", L"Vitalis/0.1.0", 10000).has_value());
+    CHECK_EQ(transport.readCalls, 2);
+}
+
+// The timeout bounds are inclusive: 1 ms and the largest accepted value both reach the transport.
+TEST(winhttp_exchange_accepts_timeout_bounds)
+{
+    FakeTransport transport;
+    CHECK(detail::GetHttpsWith(transport, "https://example.test/", L"Vitalis/0.1.0", 1).has_value());
+    CHECK_EQ(transport.lastTimeoutMs, 1u);
+    CHECK(detail::GetHttpsWith(transport, "https://example.test/", L"Vitalis/0.1.0", detail::kMaxTimeoutMs).has_value());
+    CHECK_EQ(transport.lastTimeoutMs, detail::kMaxTimeoutMs);
+    CHECK_EQ(transport.sendCalls, 2);
+}
+
+// Cookies stay off and a redirect never goes from https to http. The values are the WinHTTP flags the transport sets
+// on every request.
+TEST(winhttp_request_policy_disables_cookies_and_https_downgrade)
+{
+    const detail::RequestPolicy policy = detail::DefaultRequestPolicy();
+    CHECK_EQ(policy.disableFeatures, static_cast<unsigned long>(WINHTTP_DISABLE_COOKIES));
+    CHECK_EQ(policy.redirectPolicy, static_cast<unsigned long>(WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP));
+}
+
 TEST(winhttp_exchange_refuses_http_without_touching_transport)
 {
     FakeTransport transport;
@@ -266,7 +317,7 @@ TEST(winhttp_exchange_refuses_timeout_out_of_range)
 
 // ---- public entry point, refusals only: nothing here reaches the network ----
 
-TEST(winhttp_public_refuses_http_and_empty_urls)
+TEST(winhttp_public_refuses_http_empty_url_and_zero_timeout)
 {
     CHECK(!vitalis::WinHttpGetUtf8("http://example.invalid/", L"Vitalis/0.1.0", 10000).has_value());
     CHECK(!vitalis::WinHttpGetUtf8("", L"Vitalis/0.1.0", 10000).has_value());

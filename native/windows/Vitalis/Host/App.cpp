@@ -227,6 +227,7 @@ int App::Start()
 
     // The optional elevated mode (ADR 0010): the token of this process and the logon task, read once at start.
     const elevated::ElevationState elevation = elevated::QueryElevationState();
+    taskInstalled_ = elevation.taskInstalled;
     log_.log(LogLevel::Info, elevation.processElevated ? "process: elevated" : "process: not elevated");
     log_.log(LogLevel::Info, elevation.taskInstalled ? "elevated mode: logon task present" : "elevated mode: off");
 
@@ -285,12 +286,13 @@ int App::Start()
         tray_->SetCrispIcon(crispIcon_);
 
         if (elevation.processElevated) {
-            // UIPI (ADR 0010): the settings process and a second start are not elevated. Their messages must still reach
-            // this window, so each one is allowed through the filter.
+            // UIPI (ADR 0010): the settings process, a second start and explorer.exe (TaskbarCreated) are not elevated.
+            // Their messages must still reach this window, so each one is allowed through the filter.
             const bool settingsOk = window_->AllowFromLowerIntegrity(SettingsChangedMessage());
             const bool openOk = window_->AllowFromLowerIntegrity(OpenSettingsMessage());
             const bool quitOk = window_->AllowFromLowerIntegrity(elevated::ResidentQuitMessage());
-            if (settingsOk && openOk && quitOk) {
+            const bool taskbarOk = window_->AllowFromLowerIntegrity(TaskbarCreatedMessage());
+            if (settingsOk && openOk && quitOk && taskbarOk) {
                 log_.log(LogLevel::Info, "elevated: messages from the user's other processes allowed (UIPI filter)");
             } else {
                 log_.log(LogLevel::Error, "elevated: the UIPI filter could not be set for every message");
@@ -552,7 +554,6 @@ void App::OnSettingsChanged()
         tray_->ApplyLayout(*layout);
         log_.log(LogLevel::Info, "layout applied, revision " + std::to_string(layout->revision));
     }
-    // start_at_login is applied at start only (T081); a change made in Settings takes effect at the next start.
     const std::optional<SettingsSummary> settings = core_->Settings();
     if (!settings) {
         return;
@@ -562,6 +563,10 @@ void App::OnSettingsChanged()
     if (tray_) {
         tray_->SetCrispIcon(crispIcon_);
     }
+    // start_at_login takes effect now, as at the start: the Run value follows the setting, or stays absent while the
+    // elevated mode task starts Vitalis (ADR 0010, PlanStart).
+    const elevated::StartInputs inputs{taskInstalled_, settings->startAtLogin, false, false};
+    ApplyStartAtLogin(elevated::PlanStart(inputs).runValue == elevated::RunValueAction::Write, taskInstalled_);
     // A paused clock stays paused; the new interval applies when it resumes.
     if (!paused_ && window_ && !window_->StartTick(intervalMs_)) {
         log_.log(LogLevel::Error, "tick timer could not restart with the new interval");

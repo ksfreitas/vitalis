@@ -151,6 +151,8 @@ private:
     bool crispIcon_ = false;  // the "crisp icon" setting, applied to the tray (TrayHost::SetCrispIcon)
     bool tickRefused_ = false;
     bool exitAtStart_ = false;  // Start decided that this background start exits (ADR 0010, PlanStart)
+    // The elevated mode task, read once at Start; a settings change applies start at login with it (OnSettingsChanged).
+    bool taskInstalled_ = false;
 };
 
 }  // namespace vitalis::host

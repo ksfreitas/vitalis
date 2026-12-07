@@ -225,12 +225,14 @@ TEST(range_selection_keys_not_handled)
 
 TEST(range_selection_remembers_per_module)
 {
-    CHECK_EQ(RememberedRange("test.range.cpu"), std::size_t{0});
-    RememberRange("test.range.cpu", 4);
-    CHECK_EQ(RememberedRange("test.range.cpu"), std::size_t{4});
-    CHECK_EQ(RememberedRange("test.range.mem"), std::size_t{0});
-    RememberRange("test.range.cpu", 9);
-    CHECK_EQ(RememberedRange("test.range.cpu"), std::size_t{4});
+    // The map is process-wide, so these names are used by this test only.
+    CHECK_EQ(RememberedRange("test.range.remember.cpu"), kDefaultRangeIndex);
+    RememberRange("test.range.remember.cpu", 2);
+    CHECK_EQ(RememberedRange("test.range.remember.cpu"), std::size_t{2});
+    CHECK_EQ(RememberedRange("test.range.remember.mem"), kDefaultRangeIndex);
+    // An index past the last range is clamped to it, not ignored: a write that was ignored would keep 2.
+    RememberRange("test.range.remember.cpu", 9);
+    CHECK_EQ(RememberedRange("test.range.remember.cpu"), kRangeCount - 1);
 }
 
 TEST(range_selection_initial_history_range_is_one_hour_for_every_panel)
@@ -501,8 +503,23 @@ TEST(range_group_buttons_keep_keys)
     CHECK_EQ(selection.Selected(), std::size_t{0});
 }
 
-TEST(range_group_stop_values)
+TEST(range_group_shift_tab_from_first_button_enters_the_group_at_the_selected_row)
 {
-    CHECK(kNoFocus != kGroupStop);
-    CHECK(kGroupStop != kChartStop);
+    // Shift+Tab from the first button goes to the last stop, which is the row group while it has rows.
+    RangeSelection selection;
+    selection.SetRowGroup(3, 2);
+    selection.SetFocus(0);
+    selection.MoveFocus(true);
+    CHECK_EQ(selection.Focus(), kGroupStop);
+    CHECK_EQ(selection.FocusedRow(), std::size_t{2});
+}
+
+TEST(range_group_shrinking_the_rows_clamps_the_focused_row)
+{
+    RangeSelection selection;
+    selection.SetRowGroup(3, 0);
+    selection.FocusRow(2);
+    CHECK_EQ(selection.FocusedRow(), std::size_t{2});
+    selection.SetRowGroup(2, 0);
+    CHECK_EQ(selection.FocusedRow(), std::size_t{1});
 }

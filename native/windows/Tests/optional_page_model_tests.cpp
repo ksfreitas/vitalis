@@ -5,6 +5,7 @@
 
 #include "Platform/OptionalPageModel.h"
 
+#include <cstddef>
 #include <string>
 
 namespace {
@@ -74,6 +75,9 @@ TEST(latency_destination_of_the_saved_target)
     // An empty target is the settings default, which is the gateway.
     CHECK(vitalis::settings::LatencyDestinationOf(L"") == LatencyDestination::Gateway);
     CHECK(vitalis::settings::LatencyDestinationOf(L"gateway") == LatencyDestination::Gateway);
+    // The reserved word is the same in any case as the typed-text check and the core's probe (which ignores case).
+    CHECK(vitalis::settings::LatencyDestinationOf(L"GATEWAY") == LatencyDestination::Gateway);
+    CHECK(vitalis::settings::LatencyDestinationOf(L"Gateway") == LatencyDestination::Gateway);
     CHECK(vitalis::settings::LatencyDestinationOf(L"8.8.8.8") == LatencyDestination::Host);
     CHECK(vitalis::settings::LatencyDestinationOf(L"example.com") == LatencyDestination::Host);
 }
@@ -120,6 +124,14 @@ TEST(latency_host_check_rejects_bad_ipv6_addresses)
     CHECK(vitalis::settings::CheckLatencyTarget(L"1:2:3:4:5:6:7:8:9") == HostCheck::Invalid);
 }
 
+TEST(latency_host_check_accepts_an_ipv4_tail_in_ipv6)
+{
+    CHECK(vitalis::settings::CheckLatencyTarget(L"::ffff:1.2.3.4") == HostCheck::Ok);
+    CHECK(vitalis::settings::CheckLatencyTarget(L"1:2:3:4:5:6:1.2.3.4") == HostCheck::Ok);
+    // Seven groups and an IPv4 tail make nine: too many.
+    CHECK(vitalis::settings::CheckLatencyTarget(L"1:2:3:4:5:6:7:1.2.3.4") == HostCheck::Invalid);
+}
+
 TEST(latency_host_check_rejects_bad_host_names)
 {
     CHECK(vitalis::settings::CheckLatencyTarget(L"-bad.com") == HostCheck::Invalid);
@@ -140,6 +152,12 @@ TEST(latency_host_check_empty_and_length_limit)
     CHECK(vitalis::settings::CheckLatencyTarget(label + L"." + label + L"." + label + L"." + label) ==
           HostCheck::Invalid);
     CHECK_EQ(vitalis::settings::kMaxLatencyTargetChars, 253u);
+    // The boundary: 253 characters (labels of 63, 63, 63 and 61) are accepted, 254 are not.
+    const std::wstring host253 = Repeat(L'a', 63) + L"." + Repeat(L'b', 63) + L"." + Repeat(L'c', 63) + L"." + Repeat(L'd', 61);
+    CHECK_EQ(host253.size(), std::size_t{253});
+    CHECK(vitalis::settings::CheckLatencyTarget(host253) == HostCheck::Ok);
+    const std::wstring host254 = Repeat(L'a', 63) + L"." + Repeat(L'b', 63) + L"." + Repeat(L'c', 63) + L"." + Repeat(L'd', 62);
+    CHECK(vitalis::settings::CheckLatencyTarget(host254) == HostCheck::Invalid);
 }
 
 TEST(latency_host_check_reserves_gateway_in_any_case)

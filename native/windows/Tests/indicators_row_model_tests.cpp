@@ -383,6 +383,11 @@ TEST(indicators_row_field_path_of_validation_error)
     CHECK(!settings::ParseIndicatorField("indicators[x].warn").has_value());
     CHECK(!settings::ParseIndicatorField("indicators[2]").has_value());
     CHECK(!settings::ParseIndicatorField("").has_value());
+    // The index limit is 1000000: that index is read, the next one is not.
+    CHECK(settings::ParseIndicatorField("indicators[1000000].warn").has_value());
+    CHECK(!settings::ParseIndicatorField("indicators[1000001].warn").has_value());
+    // A member name must follow the dot.
+    CHECK(!settings::ParseIndicatorField("indicators[2].").has_value());
 }
 
 // Regression guard for E_INVALIDARG (0x80070057): Windows App SDK 2.5.1 refuses a geometry taken from the application resources
@@ -399,9 +404,10 @@ TEST(indicators_row_page_sets_path_data_only_from_copies)
 
     std::size_t calls = 0;
     std::size_t copies = 0;
-    for (std::size_t at = source.find("Data("); at != std::string::npos; at = source.find("Data(", at + 1)) {
+    // Only a call on an object (".Data(") counts, so a longer name ending in Data( does not; each call must take the copy.
+    for (std::size_t at = source.find(".Data("); at != std::string::npos; at = source.find(".Data(", at + 1)) {
         ++calls;
-        if (source.compare(at, std::string("Data(ui::IconGeometryOf(").size(), "Data(ui::IconGeometryOf(") == 0) {
+        if (source.compare(at + 1, std::string("Data(ui::IconGeometryOf(").size(), "Data(ui::IconGeometryOf(") == 0) {
             ++copies;
         }
     }

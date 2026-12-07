@@ -139,7 +139,11 @@ TEST(gpu_missing_field_renders_em_dash)
 
     const std::optional<vitalis::PanelData> data = vitalis::ParsePanelDetails(kGpuPanelExample);
     CHECK(data.has_value());
-    if (!data || data->gpus.size() != 2) {
+    if (!data) {
+        return;
+    }
+    CHECK_EQ(data->gpus.size(), std::size_t{2});
+    if (data->gpus.size() != 2) {
         return;
     }
     CHECK(vitalis::FieldOrDash(data->gpus[0].fanText) == kEmDash);  // no fan on the integrated GPU
@@ -187,12 +191,14 @@ TEST(gpu_panel_json_parses_gpus_busiest_and_process_slots)
 TEST(gpu_panel_json_busiest_is_absent_without_gpus)
 {
     const std::optional<vitalis::PanelData> data = vitalis::ParsePanelDetails(
-        R"json({"module": "gpu", "hero": {"value": null, "text": "—", "reason": "no_hardware"},
+        R"json({"module": "gpu", "hero": {"value": null, "text": "—", "reason": 1},
  "busiest_slot": null, "gpus": []})json");
     CHECK(data.has_value());
     if (data) {
         CHECK(!data->busiestSlot.has_value());
         CHECK(data->gpus.empty());
+        // The hero reason is an integer code: 1 is no_hardware.
+        CHECK_EQ(static_cast<int>(data->hero.reason), 1);
     }
 }
 

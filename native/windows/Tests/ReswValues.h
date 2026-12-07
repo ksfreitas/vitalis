@@ -50,7 +50,12 @@ inline std::wstring DecodeUtf8(const std::string& utf8)
 // Empty when the folder, the file or the key is missing, so a test that compares against it fails loudly.
 inline std::wstring ReswValue(const char* locale, const char* file, const char* key)
 {
-    const std::filesystem::path path = reswdetail::StringsFolder() / locale / file;
+    const std::filesystem::path strings = reswdetail::StringsFolder();
+    if (strings.empty()) {
+        // No Strings folder found: no relative path is opened, so the check that uses the value fails.
+        return {};
+    }
+    const std::filesystem::path path = strings / locale / file;
     std::ifstream in(path, std::ios::binary);
     if (!in) {
         return {};

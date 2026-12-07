@@ -199,18 +199,24 @@ std::wstring CurrentModulePath()
 
 }  // namespace
 
-ElevationState QueryElevationState(ITaskStore& tasks, bool processElevated)
+ElevationState QueryElevationState(ITaskStore& tasks, bool processElevated, const std::wstring& userName)
 {
     ElevationState state;
     state.processElevated = processElevated;
-    state.taskInstalled = tasks.TaskExists(kTaskFolder, kTaskName);
+    std::wstring owner;
+    if (userName.empty() || !tasks.TaskOwner(kTaskFolder, kTaskName, owner)) {
+        return state;
+    }
+    // CompareStringOrdinal with ignore-case: account names are compared as Windows compares them.
+    state.taskInstalled = CompareStringOrdinal(owner.c_str(), static_cast<int>(owner.size()), userName.c_str(),
+                                               static_cast<int>(userName.size()), TRUE) == CSTR_EQUAL;
     return state;
 }
 
 ElevationState QueryElevationState()
 {
     TaskSchedulerStore store;
-    return QueryElevationState(store, IsProcessElevated());
+    return QueryElevationState(store, IsProcessElevated(), CurrentUserSamName());
 }
 
 bool IsProcessElevated()
@@ -287,7 +293,7 @@ UINT ResidentQuitMessage()
     return message;
 }
 
-bool TaskSchedulerStore::TaskExists(const std::wstring& folder, const std::wstring& name)
+bool TaskSchedulerStore::TaskOwner(const std::wstring& folder, const std::wstring& name, std::wstring& userId)
 {
     ComApartment apartment;
     HRESULT hr = S_OK;
@@ -301,7 +307,24 @@ bool TaskSchedulerStore::TaskExists(const std::wstring& folder, const std::wstri
     }
     ScopedBstr taskName(name.c_str());
     ComPtr<IRegisteredTask> task;
-    return SUCCEEDED(dir->GetTask(taskName.get(), task.receive()));
+    if (FAILED(dir->GetTask(taskName.get(), task.receive()))) {
+        return false;
+    }
+    ComPtr<ITaskDefinition> definition;
+    if (FAILED(task->get_Definition(definition.receive()))) {
+        return false;
+    }
+    ComPtr<IPrincipal> principal;
+    if (FAILED(definition->get_Principal(principal.receive()))) {
+        return false;
+    }
+    BSTR owner = nullptr;
+    const bool read = SUCCEEDED(principal->get_UserId(&owner)) && owner != nullptr;
+    if (read) {
+        userId.assign(owner, SysStringLen(owner));
+    }
+    SysFreeString(owner);  // SysFreeString accepts null
+    return read;
 }
 
 bool TaskSchedulerStore::RegisterTask(const std::wstring& folder, const std::wstring& name, const std::wstring& xml,

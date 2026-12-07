@@ -8,6 +8,7 @@
 #include "Platform/NumberFormat.h"
 #include "Platform/PanelA11yModel.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <limits>
@@ -122,6 +123,43 @@ TEST(cpu_cores_grid_rings_per_row_follow_the_balance)
     CHECK_EQ(vitalis::CoreRingsInRow(g17, 17, 2), static_cast<std::size_t>(5));
 }
 
+TEST(cpu_cores_grid_spreads_the_rings_when_the_count_does_not_divide)
+{
+    // 25 rings in four rows: the rows differ by at most one ring and the first row takes the extra ring: 7, 6, 6, 6.
+    const CoreRingGrid g25 = vitalis::CoreRingGridFor(25);
+    CHECK_EQ(g25.rows, static_cast<std::size_t>(4));
+    CHECK_EQ(vitalis::CoreRingsInRow(g25, 25, 0), static_cast<std::size_t>(7));
+    CHECK_EQ(vitalis::CoreRingsInRow(g25, 25, 1), static_cast<std::size_t>(6));
+    CHECK_EQ(vitalis::CoreRingsInRow(g25, 25, 2), static_cast<std::size_t>(6));
+    CHECK_EQ(vitalis::CoreRingsInRow(g25, 25, 3), static_cast<std::size_t>(6));
+    // The last ring of 25 is the sixth ring of the last row.
+    const A11yRect last = vitalis::CoreRingRect(g25, 25, 24, 24.0f, 316.0f, 100.0f);
+    CHECK(Near(last.top, 100.0f + 3.0f * g25.pitch));
+
+    // 19 rings in three rows: 7, 6, 6.
+    const CoreRingGrid g19 = vitalis::CoreRingGridFor(19);
+    CHECK_EQ(vitalis::CoreRingsInRow(g19, 19, 0), static_cast<std::size_t>(7));
+    CHECK_EQ(vitalis::CoreRingsInRow(g19, 19, 1), static_cast<std::size_t>(6));
+    CHECK_EQ(vitalis::CoreRingsInRow(g19, 19, 2), static_cast<std::size_t>(6));
+
+    // Every count from 1 to 40: the rows add up to the count, differ by at most one and the widest row is the grid's columns.
+    for (std::size_t count = 1; count <= 40; ++count) {
+        const CoreRingGrid grid = vitalis::CoreRingGridFor(count);
+        std::size_t total = 0;
+        std::size_t most = 0;
+        std::size_t fewest = count;
+        for (std::size_t row = 0; row < grid.rows; ++row) {
+            const std::size_t inRow = vitalis::CoreRingsInRow(grid, count, row);
+            total += inRow;
+            most = std::max(most, inRow);
+            fewest = std::min(fewest, inRow);
+        }
+        CHECK_EQ(total, count);
+        CHECK(most <= fewest + 1);
+        CHECK_EQ(most, grid.columns);
+    }
+}
+
 TEST(cpu_cores_placement_centers_each_row_in_the_text_column)
 {
     // 16 rings: two full rows of eight, 292 DIP wide, so the first ring starts at the text column's left edge.
@@ -232,6 +270,24 @@ TEST(cpu_cores_state_unavailable_hides_the_card_and_a_later_reading_shows_it_aga
     CHECK(state.Visible());
 }
 
+TEST(cpu_cores_state_reason_then_gap_stays_hidden)
+{
+    // A reason hides the card until a reading with rings; a gap reading after it must not show the old rings again.
+    CpuCoresState state;
+    state.Apply(ReadingWith(MakeCores(8, 8), 40.0, std::nullopt));
+    CHECK(state.Visible());
+    PanelData unavailable;
+    unavailable.module = "cpu";
+    unavailable.coresReason = 2;
+    state.Apply(unavailable);
+    CHECK(!state.Visible());
+    state.Apply(ReadingWith({}, std::nullopt, std::nullopt));  // the gap reading
+    CHECK(!state.Visible());
+    CHECK_EQ(state.Rings().size(), static_cast<std::size_t>(8));
+    state.Apply(ReadingWith(MakeCores(8, 8), 40.0, std::nullopt));
+    CHECK(state.Visible());
+}
+
 TEST(cpu_cores_state_reserves_the_largest_count_seen)
 {
     CpuCoresState state;
@@ -323,6 +379,35 @@ TEST(cpu_cores_layout_percent_uses_the_locale_style_and_no_decimals)
     CHECK_EQ(vitalis::CorePercentText(51.4, vitalis::PortugueseBrazilStyle()), std::wstring(L"51%"));
     CHECK_EQ(vitalis::CorePercentText(std::numeric_limits<double>::quiet_NaN(), vitalis::PortugueseBrazilStyle()),
              std::wstring(L"\u2014"));
+    // A thousands group shows the locale's separator: "." in pt-BR, "," in en-US.
+    CHECK_EQ(vitalis::CorePercentText(1234.0, vitalis::PortugueseBrazilStyle()), std::wstring(L"1.234%"));
+    CHECK_EQ(vitalis::CorePercentText(1234.0, vitalis::EnglishUnitedStatesStyle()), std::wstring(L"1,234%"));
+    CHECK_EQ(vitalis::CorePercentText(std::numeric_limits<double>::infinity(), vitalis::PortugueseBrazilStyle()),
+             std::wstring(L"\u2014"));
+}
+
+TEST(cpu_cores_placement_of_a_partial_row_and_out_of_range_indices)
+{
+    // 9 rings: the second row holds 4 rings, so it is centered: its first ring starts 62 DIP in from the text column's
+    // left edge at 24 (the row is 168 DIP wide in 292 DIP).
+    const CoreRingGrid g9 = vitalis::CoreRingGridFor(9);
+    const A11yRect partialFirst = vitalis::CoreRingRect(g9, 9, 5, 24.0f, 316.0f, 100.0f);
+    CHECK(Near(partialFirst.left, 86.0f));
+    // An index equal to the count, or past it, gives an empty rectangle.
+    const A11yRect past = vitalis::CoreRingRect(g9, 9, 9, 24.0f, 316.0f, 100.0f);
+    CHECK(Near(past.right - past.left, 0.0f));
+    CHECK(Near(past.bottom - past.top, 0.0f));
+}
+
+TEST(cpu_cores_arc_end_clamps_usage_and_maps_non_finite_to_zero)
+{
+    // Usage above 100 stops at the top again, and a NaN usage is drawn as 0 percent.
+    const vitalis::CorePoint full = vitalis::CoreArcEnd(150.0, 10.0f, 50.0f, 50.0f);
+    CHECK(Near(full.x, 50.0f));
+    CHECK(Near(full.y, 40.0f));
+    const vitalis::CorePoint nan = vitalis::CoreArcEnd(std::numeric_limits<double>::quiet_NaN(), 10.0f, 50.0f, 50.0f);
+    CHECK(Near(nan.x, 50.0f));
+    CHECK(Near(nan.y, 40.0f));
 }
 
 TEST(cpu_cores_layout_is_empty_while_hidden)

@@ -165,6 +165,15 @@ TEST(disks_live_label_shows_a_placeholder_when_empty_and_the_stored_label_when_t
     CHECK_EQ(vitalis::LivePreviewLabel(L"ABCDE", L"D:"), std::wstring(L"D:"));
 }
 
+TEST(disks_live_label_takes_the_empty_placeholder_from_the_caller)
+{
+    // The placeholder is the caller's string (the string table), so the rule never adds a text of its own.
+    CHECK_EQ(vitalis::LivePreviewLabel(L"", L"SSD", L"-"), std::wstring(L"-"));
+    CHECK_EQ(vitalis::LivePreviewLabel(L"  ", L"SSD", L"-"), std::wstring(L"-"));
+    CHECK_EQ(vitalis::LivePreviewLabel(L"X", L"SSD", L"-"), std::wstring(L"X"));
+    CHECK_EQ(vitalis::LivePreviewLabel(L"ABCDE", L"D:", L"-"), std::wstring(L"D:"));
+}
+
 // ---- Add and Remove
 
 TEST(disks_add_is_enabled_below_the_limit_with_a_free_volume)
@@ -252,10 +261,30 @@ TEST(disks_chip_state_follows_the_disk_thresholds)
              std::uint8_t{ 0 });
 }
 
+TEST(disks_chip_state_thresholds_are_inclusive_and_need_both_limits)
+{
+    // Exactly 70 percent used is at warn (the comparison is at or above); exactly 90 percent is at crit.
+    CHECK_EQ(vitalis::DiskChipSpec(L"D:", Known(1000, 300), 70.0, 90.0, true, false).state, std::uint8_t{ 1 });
+    CHECK_EQ(vitalis::DiskChipSpec(L"D:", Known(1000, 100), 70.0, 90.0, true, false).state, std::uint8_t{ 2 });
+    // One limit alone gives the normal state, at 75 percent used.
+    CHECK_EQ(vitalis::DiskChipSpec(L"D:", Known(1000, 250), 70.0, std::nullopt, true, false).state, std::uint8_t{ 0 });
+    CHECK_EQ(vitalis::DiskChipSpec(L"D:", Known(1000, 250), std::nullopt, 90.0, true, false).state, std::uint8_t{ 0 });
+}
+
 TEST(disks_chip_of_an_unavailable_volume_shows_no_bar)
 {
     const vitalis::TrayIconSpec spec = vitalis::DiskChipSpec(L"D:", vitalis::VolumeUsage{}, 70.0, 90.0, true, true);
     CHECK_EQ(spec.state, std::uint8_t{ 3 });
     CHECK(std::fabs(spec.level) < 0.001f);
     CHECK(spec.lightTaskbar);
+}
+
+TEST(disks_chip_of_a_known_empty_volume_shows_no_bar_like_the_usage_line)
+{
+    // A known volume with no size: the usage line says unavailable, so the chip shows no bar either.
+    const vitalis::TrayIconSpec spec = vitalis::DiskChipSpec(L"D:", Known(0, 0), 70.0, 90.0, true, false);
+    CHECK_EQ(spec.state, std::uint8_t{ 3 });
+    CHECK(std::fabs(spec.level) < 0.001f);
+    CHECK_EQ(vitalis::UsageLine(Known(0, 0), kUsagePtBr, kUnavailablePtBr, vitalis::PortugueseBrazilStyle()),
+             kUnavailablePtBr);
 }

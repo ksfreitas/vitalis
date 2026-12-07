@@ -11,6 +11,12 @@ namespace vitalis_test {
 bool g_updateGoldenMode = false;
 }  // namespace vitalis_test
 
+// The harness checks its own filter rule: a name that matches no test gives a failed run, not a pass.
+TEST(harness_filter_naming_no_test_fails)
+{
+    CHECK(vitalis_test::runTests("no_such_test_name_for_the_harness", false) != 0);
+}
+
 int main(int argc, char** argv)
 {
     const bool listOnly = argc > 1 && std::strcmp(argv[1], "--list") == 0;

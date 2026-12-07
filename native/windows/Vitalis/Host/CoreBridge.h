@@ -25,9 +25,16 @@
 
 namespace vitalis::host {
 
+// The role of a core handle (contracts.md, "C ABI"). Resident samples, owns history and state, and needs a sampler.
+// Settings reads and writes settings and reads the capabilities; it takes no samples and writes no history.
+enum class CoreRole { Resident, Settings };
+
 struct CoreBridgeOptions {
     // Folder for settings.json, state.json and history.vtr (AppPaths::root()).
     std::filesystem::path dataDir;
+    // Resident for the tray process. The elevated-mode helper reads start_at_login with Settings, so that it does not
+    // sample the hardware, rewrite capabilities.json or open history while the resident may still run.
+    CoreRole role = CoreRole::Resident;
 };
 
 // Clock values for vt_tick, sampled together.

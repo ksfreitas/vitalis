@@ -161,6 +161,15 @@ TEST(history_decode_rejects_padded)
     CHECK(!vitalis::DecodeHistoryResult(padded).has_value());
 }
 
+TEST(history_decode_rejects_an_oversize_header_without_allocating)
+{
+    // Counts that could never fit in the body are rejected before anything is sized from them.
+    const auto huge = vitalis::DecodeHistoryResult(Header(0xFFFFFFFFu, 0xFFFFFFFFu, kStartWallMs, kStepMs));
+    CHECK(!huge.has_value());
+    const auto one = vitalis::DecodeHistoryResult(Header(0xFFFFFFFFu, 1, kStartWallMs, kStepMs));
+    CHECK(!one.has_value());
+}
+
 TEST(history_decode_is_little_endian)
 {
     // Hand-written header: bars = 1 (bytes 01 00 00 00), series = 0, the rest zero. A big-endian

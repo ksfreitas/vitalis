@@ -3,6 +3,7 @@
 #include "Platform/DiskRowsLayout.h"
 #include "Platform/DiskSubtitleText.h"
 #include "Platform/PanelDetailViews.h"
+#include "PanelWording.h"
 #include "StringIds.h"
 
 #include <algorithm>
@@ -37,18 +38,6 @@ constexpr unsigned kChartNameIds[] = {strings::IDS_PANEL_DISK_NUMBER_READ, strin
 // The numbers of the selected disk that hold the current rates of the two series (SelectedDiskView).
 constexpr const char* kChartLiveKeys[] = {"read", "write"};
 
-// The reason word of an unavailable disk, by its reason code. Zero for a code the panel does not word.
-unsigned ReasonWordId(const std::string& code)
-{
-    if (code == "disk_disconnected") {
-        return strings::IDS_REASON_DISK_DISCONNECTED;
-    }
-    if (code == "driver_missing_field") {
-        return strings::IDS_REASON_DRIVER_MISSING_FIELD;
-    }
-    return 0;
-}
-
 // The name of a disk: its label, or the word "Disk" when the label is empty.
 std::wstring DiskName(const PanelDisk& disk)
 {
@@ -59,8 +48,8 @@ std::wstring DiskName(const PanelDisk& disk)
 // The note of a disk: its reason when it is unavailable, otherwise its free space.
 std::wstring DiskNote(const PanelDisk& disk)
 {
-    if (!disk.reason.empty()) {
-        return panel::Text(ReasonWordId(disk.reason));
+    if (disk.reason != 0) {
+        return panel::Text(panels::ReasonWordId(disk.reason));
     }
     if (!disk.freeText.empty()) {
         return FillPlaceholder(panel::Text(strings::IDS_PANEL_DISK_FREE_AVAILABLE), panel::Utf16(disk.freeText));
@@ -314,7 +303,7 @@ std::wstring DiskPanelContent::SubtitleFor(const PanelData& data, float maxWidth
     // With it, the total leads. The rest is the selected disk's reason when it is unavailable: its free space is in the total.
     std::wstring rest;
     const std::size_t index = SelectedIndex();
-    if (index != kNoDisk && !raw_.disks[index].reason.empty()) {
+    if (index != kNoDisk && raw_.disks[index].reason != 0) {
         rest = DiskNote(raw_.disks[index]);
     }
     DiskSubtitleWords words;

@@ -13,6 +13,7 @@ namespace {
 
 const std::wstring kExe = L"C:\\Vitalis\\Vitalis.exe";
 const std::wstring kUser = L"DESK\\cassio";
+const std::wstring kDescription = L"Starts Vitalis with administrator rights when you sign in.";
 
 // Every fake appends the operations it performs to one shared list, so a test can check their order.
 class FakeTasks : public ITaskStore {
@@ -25,7 +26,11 @@ public:
     bool runOk = true;
     std::wstring registeredXml;
 
-    bool TaskExists(const std::wstring&, const std::wstring&) override { return exists; }
+    bool TaskOwner(const std::wstring&, const std::wstring&, std::wstring& userId) override
+    {
+        userId = kUser;
+        return exists;
+    }
 
     bool RegisterTask(const std::wstring&, const std::wstring&, const std::wstring& xml, std::wstring& error) override
     {
@@ -73,15 +78,19 @@ public:
     bool runValueOk = true;
     bool directOk = true;
     bool unelevatedOk = true;
+    std::wstring exePath = kExe;
+    std::wstring user = kUser;
     std::vector<std::string> calls;
     std::vector<std::string> messages;
+    std::vector<LogLevel> levels;  // one per entry of messages
     FakeTasks tasks;
 
     FakeHost() { tasks.calls = &calls; }
 
     bool ProcessElevated() override { return elevated; }
-    std::wstring UserName() override { return kUser; }
-    std::wstring ResidentPath() override { return kExe; }
+    std::wstring UserName() override { return user; }
+    std::wstring ResidentPath() override { return exePath; }
+    std::wstring TaskDescription() override { return kDescription; }
     ITaskStore& Tasks() override { return tasks; }
 
     bool QuitResident(DWORD timeoutMs) override
@@ -120,7 +129,11 @@ public:
         return unelevatedOk;
     }
 
-    void Record(LogLevel, const std::string& message) override { messages.push_back(message); }
+    void Record(LogLevel level, const std::string& message) override
+    {
+        levels.push_back(level);
+        messages.push_back(message);
+    }
 
     DWORD lastQuitTimeout = 0;
 };
@@ -129,6 +142,17 @@ bool contains(const std::vector<std::string>& list, const std::string& item)
 {
     for (const std::string& entry : list) {
         if (entry == item) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// True when the host recorded an Error line that contains text.
+bool hasErrorMentioning(const FakeHost& host, const std::string& text)
+{
+    for (std::size_t i = 0; i < host.messages.size(); ++i) {
+        if (host.levels[i] == LogLevel::Error && host.messages[i].find(text) != std::string::npos) {
             return true;
         }
     }
@@ -162,8 +186,28 @@ TEST(elevated_helper_enable_with_setting_on_registers_then_runs_task)
     CHECK_EQ(RunElevatedTask(ElevatedTaskVerb::Enable, host), kExitOk);
     const std::vector<std::string> expected = {"task-register", "run-value:remove", "quit", "task-run"};
     CHECK(host.calls == expected);
-    CHECK(host.tasks.registeredXml == BuildLogonTaskXml(kExe, kUser));
+    CHECK(host.tasks.registeredXml == BuildLogonTaskXml(kExe, kUser, kDescription));
+    CHECK(host.tasks.registeredXml.find(L"<Description>" + kDescription + L"</Description>") != std::wstring::npos);
     CHECK_EQ(host.lastQuitTimeout, kResidentQuitTimeoutMs);
+}
+
+// Without the executable path or the user name nothing is registered, and the error says so.
+TEST(elevated_helper_enable_empty_exe_path_registers_nothing)
+{
+    FakeHost host;
+    host.exePath = L"";
+    CHECK_EQ(RunElevatedTask(ElevatedTaskVerb::Enable, host), kExitRegisterFailed);
+    CHECK(host.calls.empty());
+    CHECK(hasErrorMentioning(host, "executable path"));
+}
+
+TEST(elevated_helper_enable_empty_user_name_registers_nothing)
+{
+    FakeHost host;
+    host.user = L"";
+    CHECK_EQ(RunElevatedTask(ElevatedTaskVerb::Enable, host), kExitRegisterFailed);
+    CHECK(host.calls.empty());
+    CHECK(hasErrorMentioning(host, "user name"));
 }
 
 TEST(elevated_helper_enable_registration_failure_exits_11_and_starts_nothing)
@@ -229,14 +273,15 @@ TEST(elevated_helper_enable_direct_start_failure_exits_14_and_starts_unelevated)
     CHECK(contains(host.calls, "unelevated-start"));
 }
 
-// A Run value that cannot be removed is logged; the flow goes on, because the mutex keeps one resident per session.
+// A Run value that cannot be removed is logged as an error; the flow goes on, because the mutex keeps one resident per
+// session.
 TEST(elevated_helper_enable_run_value_failure_is_logged_and_flow_continues)
 {
     FakeHost host;
     host.runValueOk = false;
     CHECK_EQ(RunElevatedTask(ElevatedTaskVerb::Enable, host), kExitOk);
     CHECK(contains(host.calls, "task-run"));
-    CHECK(!host.messages.empty());
+    CHECK(hasErrorMentioning(host, "Run value"));
 }
 
 // Disable: quit the elevated copy, delete the task and its folder, restore the Run value when the setting is on, and
@@ -278,11 +323,17 @@ TEST(elevated_helper_disable_delete_failure_exits_12_and_starts_unelevated)
     CHECK(!contains(host.calls, "run-value:restore"));
 }
 
+// The task is gone, so the logon start is restored and Vitalis starts without elevation; the folder failure is still
+// reported as 12.
 TEST(elevated_helper_disable_folder_failure_exits_12)
 {
     FakeHost host;
     host.tasks.folderOk = false;
     CHECK_EQ(RunElevatedTask(ElevatedTaskVerb::Disable, host), kExitDeleteFailed);
+    const std::vector<std::string> expected = {"quit", "task-delete", "folder-delete", "run-value:restore",
+                                               "unelevated-start"};
+    CHECK(host.calls == expected);
+    CHECK(hasErrorMentioning(host, "task folder"));
 }
 
 TEST(elevated_helper_disable_start_failure_exits_14)

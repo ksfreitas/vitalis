@@ -327,7 +327,13 @@ TEST(tray_menu_render_look_pngs)
     wchar_t folderBuffer[1024] = {};
     const DWORD folderLength = GetEnvironmentVariableW(L"VITALIS_MENU_RENDER_DIR", folderBuffer,
                                                        static_cast<DWORD>(std::size(folderBuffer)));
-    const bool write = folderLength > 0 && folderLength < std::size(folderBuffer);
+    // GetEnvironmentVariableW returns the length needed, with the terminator, when the buffer is too small: that is a failure, not a skip.
+    const bool tooLong = folderLength >= std::size(folderBuffer);
+    if (tooLong) {
+        std::printf("VITALIS_MENU_RENDER_DIR is longer than %zu characters: no PNG is written\n", std::size(folderBuffer) - 1);
+        CHECK(false);
+    }
+    const bool write = folderLength > 0 && !tooLong;
     const std::filesystem::path folder = write ? std::filesystem::path(std::wstring(folderBuffer, folderLength))
                                                : std::filesystem::path();
     const Families families = ChooseFamilies(env);
@@ -355,6 +361,8 @@ TEST(tray_menu_render_look_pngs)
                 const char* stateName = state == 0 ? "none" : (state == 1 ? "hover1" : "focus2");
                 Canvas canvas;
                 CHECK(Render(env, layout, painter, palette, model.Focused(), model.FocusFromKeyboard(), dpi, canvas));
+                // The left padding is card in every state, so the render is not blank and the card is where it belongs.
+                CHECK(Near(PixelAt(canvas, 2, static_cast<int>(canvas.height) / 2), palette.card));
                 if (write) {
                     const std::filesystem::path file =
                         folder / (std::string(theme.name) + "_" + std::to_string(dpi) + "_" + stateName + ".png");
@@ -390,8 +398,9 @@ TEST(tray_menu_target_is_configured_to_96_dpi)
     CHECK_EQ(dpiX, 120.0f);
     vitalis::ConfigureTrayMenuTarget(target.Get());
     target->GetDpi(&dpiX, &dpiY);
-    CHECK_EQ(dpiX, vitalis::kTrayMenuTargetDpi);
-    CHECK_EQ(dpiY, vitalis::kTrayMenuTargetDpi);
+    // The layout is in pixels at 96 DPI, so the target must read exactly 96 (not only the constant that names it).
+    CHECK_EQ(dpiX, 96.0f);
+    CHECK_EQ(dpiY, 96.0f);
 }
 
 // Each row's ink stays inside the row's rectangle at the window's DPI: the label and the glyph of one row, drawn alone, lie
@@ -492,9 +501,41 @@ TEST(tray_menu_icon_centers_are_one_row_pitch_apart_at_window_dpi)
         const double pitch = layout.items[1].row.top - layout.items[0].row.top;
         const double measured = centers[1] - centers[0];
         if (std::fabs(measured - pitch) > 1.0) {
-            std::printf("icon centers at %u DPI: %.1f and %.1f, pitch %.1f, row pitch %.1f\n", dpi, centers[0], centers[1],
-                        measured, pitch);
+            std::printf("icon centers at %u DPI: %.1f and %.1f, measured pitch %.1f, row pitch %.1f\n", dpi, centers[0],
+                        centers[1], measured, pitch);
+            std::printf("  text family %ls, icon family %ls\n", families.text.c_str(), families.icon.c_str());
         }
         CHECK(std::fabs(measured - pitch) <= 1.0);
     }
+}
+
+// MeasureLabels gives one width per entry: the width of the label text in the menu's font, and 0 for an empty label. The
+// measured widths size the menu, so a label that measures 0 would give a menu too narrow for its text.
+TEST(tray_menu_measure_labels_gives_one_width_per_entry)
+{
+    const Environment env;
+    CHECK(env.ready);
+    if (!env.ready) {
+        return;
+    }
+    const Families families = ChooseFamilies(env);
+    const TrayMenuLayout layout = vitalis::LayoutTrayMenu(ThreeEntries(), kShortLabels, 96);
+    const TrayMenuPainter painter(env.dwrite.Get(), layout.fontPx, layout.iconPx, families.text, families.icon);
+    CHECK(painter.IsReady());
+
+    std::vector<TrayMenuEntry> entries = ThreeEntries();  // Settings, About, Quit
+    entries[1].label.clear();
+    const std::vector<int> widths = painter.MeasureLabels(entries);
+    CHECK_EQ(widths.size(), entries.size());
+    if (widths.size() != entries.size()) {
+        return;
+    }
+    CHECK(widths[0] > 0);
+    CHECK_EQ(widths[1], 0);
+    CHECK(widths[2] > 0);
+    // "Settings" has more letters than "Quit" in any font the system has, so its width is the larger.
+    CHECK(widths[0] > widths[2]);
+
+    const std::vector<TrayMenuEntry> none;
+    CHECK(painter.MeasureLabels(none).empty());
 }

@@ -50,7 +50,7 @@ constexpr const char* kMemUnavailable = R"json({"module": "mem", "hero": {"text"
 // The Network panel with its process list (contracts.md example row).
 constexpr const char* kNetProcesses = R"json({
   "module": "net",
-  "hero": {"value": 3145728.0, "text": "3 MiB/s", "unit": 4, "state": 0},
+  "hero": {"value": 3145728.0, "text": "3 MiB/s", "unit": 3, "state": 0},
   "processes": [
     {"name": "Navegador", "value": 3145728.0, "text": "3 MiB/s", "down_text": "2 MiB/s", "up_text": "1 MiB/s"},
     {"name": "Sincronizador", "value": 1024.0, "text": "1 KiB/s", "down_text": "1 KiB/s", "up_text": "0 B/s"}
@@ -219,6 +219,7 @@ TEST(core_json_panel_fields_reads_network_processes_with_both_directions)
     if (!data) {
         return;
     }
+    CHECK_EQ(static_cast<int>(data->hero.unit), 3);  // BytesPerS, the unit of the network hero
     CHECK_EQ(data->netProcesses.size(), static_cast<std::size_t>(2));
     if (data->netProcesses.size() == 2) {
         const vitalis::PanelNetProcess& first = data->netProcesses[0];

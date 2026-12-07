@@ -82,7 +82,6 @@ TEST(efficiency_startup_requests_process_ecoqos_once)
         CHECK(fake.processCalls[0]);
     }
     CHECK(controller.state() == EfficiencyState::EcoQoSRequested);
-    CHECK_EQ(controller.stateString(), std::string("efficiency: ecoqos-requested"));
 }
 
 TEST(efficiency_startup_sets_below_normal_priority_once)
@@ -125,7 +124,6 @@ TEST(efficiency_forced_efficiency_mode_sets_nothing)
     CHECK(fake.threadCalls.empty());
     CHECK_EQ(fake.priorityCalls, 0);
     CHECK(controller.state() == EfficiencyState::UserManaged);
-    CHECK_EQ(controller.stateString(), std::string("efficiency: user-managed"));
 }
 
 TEST(efficiency_idle_priority_class_is_user_managed)
@@ -136,7 +134,7 @@ TEST(efficiency_idle_priority_class_is_user_managed)
     controller.onStartup();
     CHECK(fake.processCalls.empty());
     CHECK_EQ(fake.priorityCalls, 0);
-    CHECK_EQ(controller.stateString(), std::string("efficiency: user-managed"));
+    CHECK(controller.state() == EfficiencyState::UserManaged);
 }
 
 TEST(efficiency_unreadable_state_is_unsupported_and_silent)
@@ -148,7 +146,7 @@ TEST(efficiency_unreadable_state_is_unsupported_and_silent)
     controller.onWindowVisibilityChanged(1);
     CHECK(fake.processCalls.empty());
     CHECK(fake.threadCalls.empty());
-    CHECK_EQ(controller.stateString(), std::string("efficiency: unsupported"));
+    CHECK(controller.state() == EfficiencyState::Unsupported);
 }
 
 TEST(efficiency_failed_process_request_is_unsupported)
@@ -161,7 +159,72 @@ TEST(efficiency_failed_process_request_is_unsupported)
     controller.registerExemptThread(kHookThread);
     CHECK_EQ(fake.processCalls.size(), std::size_t{1});
     CHECK(fake.threadCalls.empty());
-    CHECK_EQ(controller.stateString(), std::string("efficiency: unsupported"));
+    CHECK(controller.state() == EfficiencyState::Unsupported);
+}
+
+// A refused priority change leaves the Normal class, which is harmless: the process request still goes on.
+TEST(efficiency_failed_priority_request_still_requests_ecoqos)
+{
+    FakeEfficiency fake;
+    fake.priorityOk = false;
+    EfficiencyController controller(fake, kUiThread);
+    controller.onStartup();
+    CHECK_EQ(fake.priorityCalls, 1);
+    CHECK_EQ(fake.processCalls.size(), std::size_t{1});
+    CHECK(controller.state() == EfficiencyState::EcoQoSRequested);
+}
+
+// A failed UI exemption is not recorded, so the next visibility change asks again.
+TEST(efficiency_failed_ui_exemption_is_retried_on_next_change)
+{
+    FakeEfficiency fake;
+    EfficiencyController controller(fake, kUiThread);
+    controller.onStartup();
+    fake.threadOk = false;
+    controller.onWindowVisibilityChanged(1);
+    CHECK_EQ(fake.threadCalls.size(), std::size_t{1});
+
+    fake.threadOk = true;
+    controller.onWindowVisibilityChanged(2);
+    CHECK_EQ(fake.threadCalls.size(), std::size_t{2});
+    // The exemption is now recorded as on, so the release is applied.
+    controller.onWindowVisibilityChanged(0);
+    CHECK_EQ(fake.threadCalls.size(), std::size_t{3});
+    CHECK(controller.state() == EfficiencyState::EcoQoSRequested);
+}
+
+// A refused hook exemption changes no state: the process request stays as it was.
+TEST(efficiency_failed_hook_exemption_changes_no_state)
+{
+    FakeEfficiency fake;
+    fake.threadOk = false;
+    EfficiencyController controller(fake, kUiThread);
+    controller.onStartup();
+    controller.registerExemptThread(kHookThread);
+    CHECK_EQ(fake.threadCalls.size(), std::size_t{1});
+    CHECK(controller.state() == EfficiencyState::EcoQoSRequested);
+}
+
+// The diagnostics line names each state; the log shows these words.
+TEST(efficiency_state_strings_name_each_state)
+{
+    FakeEfficiency fake;
+    EfficiencyController controller(fake, kUiThread);
+    CHECK_EQ(controller.stateString(), std::string("efficiency: not-started"));
+    controller.onStartup();
+    CHECK_EQ(controller.stateString(), std::string("efficiency: ecoqos-requested"));
+
+    FakeEfficiency managed;
+    managed.reading = ProcessEfficiencyReading{true, false, true, false};
+    EfficiencyController userManaged(managed, kUiThread);
+    userManaged.onStartup();
+    CHECK_EQ(userManaged.stateString(), std::string("efficiency: user-managed"));
+
+    FakeEfficiency unreadable;
+    unreadable.reading = ProcessEfficiencyReading{false, false, false, false};
+    EfficiencyController unsupported(unreadable, kUiThread);
+    unsupported.onStartup();
+    CHECK_EQ(unsupported.stateString(), std::string("efficiency: unsupported"));
 }
 
 TEST(efficiency_ui_exemption_follows_window_visibility)
@@ -180,7 +243,7 @@ TEST(efficiency_ui_exemption_follows_window_visibility)
         CHECK_EQ(fake.threadCalls[1].thread, kUiThread);
         CHECK(!fake.threadCalls[1].exempt);
     }
-    CHECK_EQ(controller.stateString(), std::string("efficiency: ecoqos-requested"));
+    CHECK(controller.state() == EfficiencyState::EcoQoSRequested);
 }
 
 TEST(efficiency_ui_exemption_never_applies_in_user_managed_state)
@@ -221,9 +284,10 @@ TEST(efficiency_hook_thread_exempt_when_it_registers)
 TEST(efficiency_hook_thread_not_exempt_in_user_managed_state)
 {
     FakeEfficiency fake;
-    fake.reading = ProcessEfficiencyReading{false, true, false, false};
+    fake.reading = ProcessEfficiencyReading{true, true, false, false};
     EfficiencyController controller(fake, kUiThread);
     controller.onStartup();
+    CHECK(controller.state() == EfficiencyState::UserManaged);
     controller.registerExemptThread(kHookThread);
     CHECK(fake.threadCalls.empty());
 }
@@ -236,7 +300,7 @@ TEST(efficiency_events_before_startup_do_nothing_until_started)
     controller.registerExemptThread(kHookThread);
     CHECK(fake.threadCalls.empty());
     CHECK(fake.processCalls.empty());
-    CHECK_EQ(controller.stateString(), std::string("efficiency: not-started"));
+    CHECK(controller.state() == EfficiencyState::NotStarted);
 
     // A window already visible at startup gets its exemption right away.
     controller.onStartup();
@@ -354,16 +418,21 @@ TEST(efficiency_panel_open_does_nothing_when_unsupported)
     controller.SetPanelOpen(true);
     controller.SetPanelOpen(false);
     CHECK_EQ(fake.processCalls.size(), std::size_t{1});
-    CHECK_EQ(controller.stateString(), std::string("efficiency: unsupported"));
+    CHECK(controller.state() == EfficiencyState::Unsupported);
 }
 
-// Real OS round trip on the test process only. Restores the priority class afterwards.
+// Real OS round trip on the test process only. Puts the EcoQoS state and the priority class back as they were. Where the
+// OS refuses process EcoQoS, the test prints a skip line and checks nothing.
 TEST(win32_efficiency_round_trip_on_test_process)
 {
     const DWORD priorityBefore = GetPriorityClass(GetCurrentProcess());
     Win32Efficiency win32;
+    const bool throttledBefore = win32.IsThrottled();
 
-    CHECK(win32.setProcessEcoQoS(true));
+    if (!win32.setProcessEcoQoS(true)) {
+        std::printf("skipped: the OS refuses process EcoQoS on this machine\n");
+        return;
+    }
     CHECK(win32.IsThrottled());
     CHECK(win32.setProcessEcoQoS(false));
     CHECK(!win32.IsThrottled());
@@ -373,6 +442,7 @@ TEST(win32_efficiency_round_trip_on_test_process)
     CHECK(win32.setBelowNormalPriority());
     CHECK_EQ(GetPriorityClass(GetCurrentProcess()), static_cast<DWORD>(BELOW_NORMAL_PRIORITY_CLASS));
 
+    CHECK(win32.setProcessEcoQoS(throttledBefore));
     if (priorityBefore != 0) {
         static_cast<void>(SetPriorityClass(GetCurrentProcess(), priorityBefore));
     }

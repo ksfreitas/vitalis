@@ -43,23 +43,33 @@ float CoreRingsHeight(const CoreRingGrid& grid)
 
 std::size_t CoreRingsInRow(const CoreRingGrid& grid, std::size_t count, std::size_t row)
 {
-    if (grid.columns == 0 || row >= grid.rows) {
+    if (grid.rows == 0 || row >= grid.rows) {
         return 0;
     }
-    const std::size_t first = row * grid.columns;
-    if (first >= count) {
-        return 0;
-    }
-    return std::min(grid.columns, count - first);
+    // The count is shared evenly: every row holds count / rows rings, and the first count % rows rows hold one more.
+    const std::size_t base = count / grid.rows;
+    const std::size_t extra = count % grid.rows;
+    return base + (row < extra ? std::size_t{1} : std::size_t{0});
 }
 
 A11yRect CoreRingRect(const CoreRingGrid& grid, std::size_t count, std::size_t index, float left, float right, float top)
 {
-    if (grid.columns == 0 || index >= count) {
+    if (grid.rows == 0 || index >= count) {
         return A11yRect{};
     }
-    const std::size_t row = index / grid.columns;
-    const std::size_t column = index % grid.columns;
+    // Rows of wide rings come first (see CoreRingsInRow), then rows of base rings.
+    const std::size_t base = count / grid.rows;
+    const std::size_t extra = count % grid.rows;
+    const std::size_t wide = base + 1;
+    std::size_t row = 0;
+    std::size_t column = 0;
+    if (index < extra * wide) {
+        row = index / wide;
+        column = index % wide;
+    } else {
+        row = extra + (index - extra * wide) / base;
+        column = (index - extra * wide) % base;
+    }
     const std::size_t inRow = CoreRingsInRow(grid, count, row);
     const float rowWidth = static_cast<float>(inRow) * grid.diameter + static_cast<float>(inRow - 1) * kCoreRingGap;
     const float x = left + (right - left - rowWidth) / 2.0f + static_cast<float>(column) * grid.pitch;
@@ -96,11 +106,15 @@ CorePoint CoreArcEnd(double usagePercent, float radius, float centerX, float cen
 
 void CpuCoresState::Apply(const PanelData& data)
 {
-    reason_ = data.coresReason.has_value();
     if (data.cores.empty()) {
-        // A gap reading (the first after the panel opens) or an unavailable reading: the last rings and groups stay.
+        // A gap reading (the first after the panel opens) or an unavailable reading: the last rings and groups stay, and
+        // so does a reason from an earlier reading. Only a reading with a reason can set it here.
+        if (data.coresReason.has_value()) {
+            reason_ = true;
+        }
         return;
     }
+    reason_ = data.coresReason.has_value();
     rings_ = data.cores;
     groups_ = data.coreGroups;
     haveRings_ = true;

@@ -126,6 +126,11 @@ TEST(state_line_ignores_a_limit_that_is_not_a_number)
 {
     const double nan = std::nan("");
     CHECK_EQ(Line(0, nan, 90.0, L"%", vitalis::PortugueseBrazilStyle(), PortugueseWords(0)), std::wstring(L"Normal"));
+    // Infinite limits are absent too, on either side.
+    const double inf = std::numeric_limits<double>::infinity();
+    CHECK_EQ(Line(0, inf, 90.0, L"%", vitalis::PortugueseBrazilStyle(), PortugueseWords(0)), std::wstring(L"Normal"));
+    CHECK_EQ(Line(0, -inf, 90.0, L"%", vitalis::PortugueseBrazilStyle(), PortugueseWords(0)), std::wstring(L"Normal"));
+    CHECK_EQ(Line(1, 70.0, inf, L"%", vitalis::PortugueseBrazilStyle(), PortugueseWords(1)), std::wstring(L"Aten\u00e7\u00e3o"));
 }
 
 // A line wider than the room loses its limit and keeps the word; a line that fits is kept whole.
@@ -141,8 +146,10 @@ TEST(state_line_drops_the_limit_when_too_wide)
     CHECK_EQ(cut, std::wstring(L"Normal"));
 }
 
-// A state with no limit and a state that is unknown to the table give the word only.
+// An unknown state code gives the word that was passed in, and no limit text, even when both limits are sent.
 TEST(state_line_unknown_state_is_the_word_of_its_code)
 {
-    CHECK_EQ(Line(9, 70.0, 90.0, L"%", vitalis::PortugueseBrazilStyle(), PortugueseWords(3)), std::wstring(L"Indispon\u00edvel"));
+    vitalis::StateLineWords words = PortugueseWords(3);
+    words.stateWord = L"Estado";
+    CHECK_EQ(Line(9, 70.0, 90.0, L"%", vitalis::PortugueseBrazilStyle(), words), std::wstring(L"Estado"));
 }

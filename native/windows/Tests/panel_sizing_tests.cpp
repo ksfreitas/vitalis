@@ -153,3 +153,14 @@ TEST(panel_with_auto_hide_taskbar_sits_above_the_icon)
     CheckRect(placed, 480, 360, 905, 1015);
     CHECK(placed.bottom < icon.top);
 }
+
+TEST(panel_taller_than_the_work_area_keeps_the_top_margin)
+{
+    // The range of the top is empty (the panel is 2200 tall in a 2100 high work area), so the top keeps the margin
+    // instead of going negative above the work area.
+    const PanelRect icon{672, 1025, 712, 1065};
+    const PanelRect work{0, 0, 3840, 2100};
+    const PanelRect placed = vitalis::PlacePanel(icon, PanelSize{425, 2200}, work, PanelEdge::Bottom, 10, 10);
+    CHECK_EQ(placed.top, 10);
+    CHECK_EQ(placed.bottom, 2210);
+}

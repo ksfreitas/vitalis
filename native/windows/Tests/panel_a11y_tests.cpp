@@ -78,9 +78,10 @@ TEST(a11y_header_name_has_title_value_and_state_word)
     CHECK(b.Items()[0].name == L"CPU, 53%, Normal");
 }
 
-TEST(a11y_state_word_is_present_for_every_state)
+TEST(a11y_header_appends_the_state_word_it_is_given)
 {
-    // The state is a word, never only a color (FR-036): each state word reaches the accessible name.
+    // The builder appends the word it is given; the mapping of each state to its word is the caller's (the panel
+    // content), so this test checks that every word given reaches the name (FR-036: the state is a word, never only a color).
     const std::wstring words[] = {L"Normal", L"Aten\u00E7\u00E3o", L"Cr\u00EDtico", L"Indispon\u00EDvel"};
     for (const std::wstring& word : words) {
         PanelA11yBuilder b(kWidth, kHeight);
@@ -208,6 +209,22 @@ TEST(a11y_text_name_adds_state_word_when_given)
     CHECK(b.Items()[0].name == L"Disk: 40%, Normal");
 }
 
+TEST(a11y_range_button_with_an_empty_label_is_skipped_and_keeps_its_index)
+{
+    // The empty label gives no button; the third button keeps its own range index and its selected flag.
+    PanelA11yBuilder b(kWidth, kHeight);
+    const std::vector<std::wstring> labels = {L"1 h", L"", L"12 h"};
+    const std::vector<A11yRect> rects = {Box(24, 104, 80, 128), Box(84, 104, 140, 128), Box(144, 104, 200, 128)};
+    b.AddRange(labels, 2, rects);
+    CHECK_EQ(b.Items().size(), std::size_t{2});
+    if (b.Items().size() == 2) {
+        CHECK(b.Items()[0].name == L"1 h");
+        CHECK(b.Items()[1].name == L"12 h");
+        CHECK_EQ(b.Items()[1].rangeIndex, std::size_t{2});
+        CHECK(b.Items()[1].selected);
+    }
+}
+
 TEST(a11y_empty_rows_are_not_exposed)
 {
     PanelA11yBuilder b(kWidth, kHeight);
@@ -296,6 +313,15 @@ TEST(a11y_dip_rect_scales_with_dpi_from_window_origin)
 TEST(a11y_dip_rect_at_96_dpi_is_unchanged)
 {
     const PanelRect pixels = vitalis::A11yRectToPixels(Box(12, 68, 328, 300), 96, PanelRect{0, 0, 0, 0});
+    CHECK(pixels.left == 12);
+    CHECK(pixels.top == 68);
+    CHECK(pixels.right == 328);
+    CHECK(pixels.bottom == 300);
+}
+
+TEST(a11y_dip_rect_with_dpi_zero_counts_as_96)
+{
+    const PanelRect pixels = vitalis::A11yRectToPixels(Box(12, 68, 328, 300), 0, PanelRect{0, 0, 0, 0});
     CHECK(pixels.left == 12);
     CHECK(pixels.top == 68);
     CHECK(pixels.right == 328);

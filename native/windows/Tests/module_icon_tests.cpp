@@ -44,20 +44,22 @@ TEST(module_icon_unknown_key_resolves_to_nothing)
     CHECK(icons::FindIconByKey("unknown") == nullptr);
 }
 
+// Every lookup key the shells use and the design icon it resolves to, so a swapped entry fails here.
 TEST(module_icon_keys_map_to_the_design_icons)
 {
-    const icons::Icon* tmp = icons::FindIconByKey("tmp");
-    const icons::Icon* mem = icons::FindIconByKey("mem");
-    const icons::Icon* net = icons::FindIconByKey("net");
-    CHECK(tmp != nullptr && tmp->name == "sensors");
-    CHECK(mem != nullptr && mem->name == "memory");
-    CHECK(net != nullptr && net->name == "network");
+    struct KeyIcon {
+        std::string_view key;
+        std::string_view name;
+    };
+    const KeyIcon expected[] = {
+        {"cpu", "cpu"},       {"gpu", "gpu"},         {"mem", "memory"},  {"disk", "disk"},  {"net", "network"},
+        {"tmp", "sensors"},   {"clock", "clock"},     {"power", "power"}, {"fan", "fan"},
+    };
+    for (const KeyIcon& entry : expected) {
+        const icons::Icon* icon = icons::FindIconByKey(entry.key);
+        CHECK(icon != nullptr && icon->name == entry.name);
+    }
     CHECK(icons::IconById(icons::IconId::Cpu).name == "cpu");
-}
-
-TEST(module_icon_view_box_is_positive)
-{
-    CHECK(icons::kViewBoxSize > 0.0f);
 }
 
 TEST(module_icon_weather_is_not_present)

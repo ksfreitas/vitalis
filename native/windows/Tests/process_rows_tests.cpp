@@ -142,6 +142,30 @@ TEST(process_rows_equal_values_order_by_name)
     }
 }
 
+// Same name and same value: the text decides, so the order does not depend on the core's list either.
+TEST(process_rows_same_name_and_value_order_by_text)
+{
+    const std::vector<PanelProcess> forward = {
+        Process("Chrome", 2.0, "2%"),
+        Process("Chrome", 2.0, "1%"),
+    };
+    const std::vector<PanelProcess> backward = {
+        Process("Chrome", 2.0, "1%"),
+        Process("Chrome", 2.0, "2%"),
+    };
+    const std::vector<ProcessRow> first = BuildProcessRows(forward, true);
+    const std::vector<ProcessRow> second = BuildProcessRows(backward, true);
+    CHECK_EQ(first.size(), std::size_t{2});
+    CHECK_EQ(second.size(), std::size_t{2});
+    if (first.size() != 2 || second.size() != 2) {
+        return;
+    }
+    CHECK_EQ(first[0].text, std::string("1%"));
+    CHECK_EQ(first[1].text, std::string("2%"));
+    CHECK_EQ(second[0].text, std::string("1%"));
+    CHECK_EQ(second[1].text, std::string("2%"));
+}
+
 // A NaN value ranks after every number.
 TEST(process_rows_nan_ranks_last)
 {
@@ -191,6 +215,24 @@ TEST(process_rows_all_zero_sizes)
         return;
     }
     CHECK(Near(static_cast<double>(rows[0].fraction), 0.0));
+    CHECK(Near(static_cast<double>(rows[1].fraction), 0.0));
+}
+
+// A positive infinite value on a size scale is the largest one: it draws a full bar, and the finite value beside it
+// draws none (its fraction is zero against an infinite largest value).
+TEST(process_rows_infinite_size_takes_the_full_bar)
+{
+    const std::vector<PanelProcess> processes = {
+        Process("Huge", std::numeric_limits<double>::infinity(), "inf"),
+        Process("Four", 4.0, "4.0 GB"),
+    };
+    const std::vector<ProcessRow> rows = BuildProcessRows(processes, false);
+    CHECK_EQ(rows.size(), std::size_t{2});
+    if (rows.size() != 2) {
+        return;
+    }
+    CHECK_EQ(rows[0].name, std::string("Huge"));
+    CHECK(Near(static_cast<double>(rows[0].fraction), 1.0));
     CHECK(Near(static_cast<double>(rows[1].fraction), 0.0));
 }
 

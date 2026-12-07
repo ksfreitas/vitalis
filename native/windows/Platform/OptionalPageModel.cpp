@@ -114,7 +114,8 @@ bool IsIpv6(std::wstring_view text)
 }
 
 // A host name: dot-separated labels of letters, digits, hyphens and underscores. A label has one to 63 characters
-// and does not start or end with a hyphen. The core accepts the same characters.
+// and does not start or end with a hyphen. The core checks only the character set and that the text is not empty,
+// so these label rules make this check stricter than the core's.
 bool IsHostName(std::wstring_view text)
 {
     std::size_t start = 0;
@@ -206,7 +207,8 @@ bool FpsShowsCommand(FpsStatus status)
 
 LatencyDestination LatencyDestinationOf(std::wstring_view target)
 {
-    if (target.empty() || target == kGatewayTarget) {
+    // The same case-insensitive reserved word as CheckLatencyTarget; the core's probe also matches it ignoring case.
+    if (target.empty() || EqualsAsciiIgnoreCase(target, kGatewayTarget)) {
         return LatencyDestination::Gateway;
     }
     return LatencyDestination::Host;

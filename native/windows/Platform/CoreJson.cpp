@@ -419,11 +419,16 @@ std::optional<PanelDisk> ParsePanelDisk(const json::JsonObject& object)
     const std::optional<std::int64_t> state = IntegerMember(object, L"state", 0, 4);
     PanelDisk disk;
     if (!id || !label || !state || !ReadOptionalNumber(object, L"used_pct", disk.usedPct) ||
-        !ReadOptionalString(object, L"volume_id", disk.volumeId) || !ReadOptionalString(object, L"reason", disk.reason) ||
+        !ReadOptionalString(object, L"volume_id", disk.volumeId) ||
         !ReadOptionalString(object, L"free_text", disk.freeText) ||
         !ReadOptionalString(object, L"read_text", disk.readText) ||
         !ReadOptionalString(object, L"write_text", disk.writeText)) {
         return std::nullopt;
+    }
+    // The reason is a code from 1 to 9. A code outside that range, or of another type, is left out instead of refusing
+    // the disk: a refused disk would take the whole disk list down with it.
+    if (const std::optional<std::int64_t> reason = IntegerMember(object, L"reason", 1, 9)) {
+        disk.reason = static_cast<uint8_t>(*reason);
     }
     disk.id = *id;
     disk.label = *label;

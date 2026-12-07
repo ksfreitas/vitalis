@@ -9,6 +9,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <iterator>
+#include <limits>
 #include <map>
 #include <optional>
 #include <set>
@@ -532,8 +534,8 @@ TEST(tray_model_icon_spec_follows_style_theme_metrics_and_alert_color)
     CHECK_EQ(rig.icons.lastKey.sizePx, std::uint32_t{24});
     CHECK(rig.icons.lastKey.lightTheme);
     CHECK(!rig.icons.lastKey.alertColor);
-    // A bar at 0.5 is 12 pixels of a 24 pixel icon.
-    CHECK_EQ(rig.icons.lastKey.dataHash, std::uint64_t{12});
+    // A bar at 0.5 fills 10 of the 20 track pixels of a 24 pixel icon (the track is inset 2 px on each side).
+    CHECK_EQ(rig.icons.lastKey.dataHash, std::uint64_t{10});
 }
 
 TEST(tray_model_slot_at_point_finds_the_icon_under_the_anchor)
@@ -681,4 +683,193 @@ TEST(tray_modify_flags_show_the_tooltip_and_change_only_what_is_passed)
     CHECK((vitalis::TrayModifyFlags(true, false) & NIF_TIP) == 0);
     CHECK((vitalis::TrayModifyFlags(false, true) & NIF_TIP) != 0);
     CHECK((vitalis::TrayModifyFlags(true, true) & NIF_SHOWTIP) != 0);
+}
+
+// The icon key of a bar follows the pixels the renderer draws, not the level. At 16 px the track is 14 px wide:
+// levels 0.534 and 0.5375 draw 7 and 8 px and must not share a key, while 0.50 and 0.52 both draw 7 px and must.
+TEST(tray_model_bar_key_hash_follows_the_drawn_pixels)
+{
+    Rig rig;
+    rig.metrics.px = 16;
+    rig.model.ApplyLayout(MakeLayout(1, {Slot(0, "cpu", "CPU", "cpu", "bar")}));
+    const auto hashAt = [&rig](float level) {
+        VtReading reading = Reading(0, 0, 1, "53", "53%");
+        reading.level = level;
+        const std::vector<VtReading> frame = {reading};
+        rig.model.ApplyFrame(frame);
+        return rig.icons.lastKey.dataHash;
+    };
+    CHECK(hashAt(0.534f) != hashAt(0.5375f));
+    CHECK_EQ(hashAt(0.50f), hashAt(0.52f));
+}
+
+// The columns of an icon hash their drawn heights. At 16 px the columns area is 7 px high: 0.47 draws 3 px and
+// 0.50 draws 4 px (a half pixel rounds up), and 0.52 also draws 4 px.
+TEST(tray_model_columns_key_hash_follows_the_drawn_pixels)
+{
+    Rig rig;
+    rig.metrics.px = 16;
+    rig.model.ApplyLayout(MakeLayout(1, {Slot(0, "cpu", "CPU", "cpu", "columns")}));
+    const auto hashAt = [&rig](float value) {
+        VtReading reading = Reading(0, 0, 1, "53", "53%");
+        for (float& column : reading.columns) {
+            column = value;
+        }
+        const std::vector<VtReading> frame = {reading};
+        rig.model.ApplyFrame(frame);
+        return rig.icons.lastKey.dataHash;
+    };
+    CHECK(hashAt(0.47f) != hashAt(0.50f));
+    CHECK_EQ(hashAt(0.50f), hashAt(0.52f));
+}
+
+// The tooltip format is read from the string table only. With the key missing the tooltip is empty, and the icon is still shown.
+TEST(tray_model_tooltip_is_empty_when_the_format_key_is_missing)
+{
+    Rig rig;
+    rig.text.values.erase("tooltip.format");
+    rig.model.ApplyLayout(MakeLayout(1, {Slot(0, "cpu", "CPU", "cpu")}));
+    const std::vector<VtReading> frame = {Reading(0, 0, 1, "53", "53%")};
+    rig.model.ApplyFrame(frame);
+    CHECK(rig.api.tips["cpu"].empty());
+    CHECK_EQ(rig.icons.renders, 1);
+}
+
+// Every indicator's GUID is pinned as it is written in TrayModel.cpp. Windows keeps the placement and the pins of an icon
+// by its GUID, so a changed entry fails this test. The literals are copied from the source; keep them in step only on purpose.
+TEST(tray_guid_table_pins_every_key_to_its_guid)
+{
+    const vitalis::TrayGuidEntry pinned[] = {
+        {"cpu", {0xd975f777, 0xa59e, 0x4658, {0x9f, 0xa4, 0xe6, 0x22, 0xc3, 0xdb, 0x25, 0x9b}}},
+        {"gpu", {0x6076545c, 0x7f21, 0x4a8a, {0xb6, 0xd8, 0x8d, 0x66, 0xf9, 0x58, 0xe1, 0x5b}}},
+        {"gtp", {0xf8396129, 0x8f69, 0x4370, {0xba, 0x0c, 0xe8, 0x79, 0xe8, 0x2a, 0x55, 0x92}}},
+        {"vram", {0x966c42e5, 0x7d66, 0x4762, {0x83, 0x92, 0xe7, 0x49, 0x63, 0xf6, 0x18, 0xda}}},
+        {"mem", {0x397b0366, 0x44af, 0x4b82, {0xa1, 0xe7, 0x3b, 0x76, 0x2e, 0x7b, 0x5e, 0xa6}}},
+        {"disk:0", {0x1eff1a43, 0x44b1, 0x4703, {0x96, 0x99, 0xee, 0x65, 0xbd, 0x19, 0xc1, 0xa4}}},
+        {"disk:1", {0xb41ab66d, 0x6a98, 0x4f49, {0x93, 0xf6, 0x1c, 0x96, 0xdf, 0xbb, 0x55, 0x20}}},
+        {"disk:2", {0x0cccb234, 0xcbcd, 0x418e, {0xb9, 0x97, 0x5c, 0xed, 0xd1, 0xe3, 0x8e, 0xec}}},
+        {"disk:3", {0x91b3e929, 0x7e6d, 0x4847, {0xb6, 0xe0, 0x6f, 0x5a, 0x82, 0xfc, 0x07, 0x5b}}},
+        {"disk:4", {0x7b66f11c, 0x402f, 0x45fc, {0xac, 0x75, 0x2b, 0xd8, 0x4a, 0xd5, 0x21, 0x9a}}},
+        {"disk:5", {0x644cb31c, 0x26dc, 0x4049, {0xad, 0x4f, 0xe5, 0x31, 0x1c, 0xd7, 0x76, 0x15}}},
+        {"disk:6", {0x167081ad, 0x6995, 0x47a6, {0x9a, 0xf2, 0xb3, 0x5d, 0xd1, 0x2b, 0x4b, 0x5c}}},
+        {"disk:7", {0xf6517807, 0x430f, 0x4ed9, {0xa1, 0x9a, 0x37, 0x5e, 0x6d, 0x6c, 0xd6, 0x03}}},
+        {"net.down", {0xfe9de27f, 0x7a8d, 0x4422, {0xb1, 0xea, 0x2b, 0x36, 0x7d, 0x46, 0x8d, 0x43}}},
+        {"net.up", {0xe66f866d, 0xfe30, 0x4c87, {0x8f, 0x48, 0x3c, 0xd9, 0x04, 0xa3, 0x9b, 0x96}}},
+        {"tmp", {0x1ee4066e, 0x51b6, 0x4dd6, {0xb4, 0xa1, 0xb9, 0xf5, 0xa7, 0x5b, 0xa4, 0x1a}}},
+        {"GPU0", {0x9e57c6ac, 0xfd8c, 0x4bd7, {0xb9, 0x7a, 0xa8, 0x75, 0xc8, 0x12, 0xac, 0x96}}},
+        {"GPU1", {0x39796e84, 0x8d4e, 0x44a6, {0xb0, 0x62, 0xec, 0x0e, 0xe6, 0x49, 0x31, 0x28}}},
+        {"GPU2", {0xd39f7ed1, 0x6021, 0x4a14, {0xa8, 0xc8, 0x1c, 0x6a, 0x58, 0x27, 0x6f, 0xb0}}},
+        {"GPU3", {0x6f7a836a, 0x8727, 0x4430, {0x80, 0x5f, 0x30, 0x76, 0x70, 0x8d, 0x2d, 0x31}}},
+    };
+    const auto table = vitalis::TrayGuidTable();
+    CHECK_EQ(table.size(), std::size(pinned));
+    for (const vitalis::TrayGuidEntry& entry : table) {
+        const vitalis::TrayGuidEntry* expected = nullptr;
+        for (const vitalis::TrayGuidEntry& candidate : pinned) {
+            if (candidate.key == entry.key) {
+                expected = &candidate;
+            }
+        }
+        CHECK(expected != nullptr);
+        if (expected != nullptr) {
+            CHECK_EQ(vitalis::FormatGuid(entry.guid), vitalis::FormatGuid(expected->guid));
+        }
+    }
+}
+
+// The right and bottom edges of a rectangle are outside it (PtInRect), so the next icon's left and top edges own the point.
+TEST(tray_model_hit_test_edges_are_right_and_bottom_exclusive)
+{
+    Rig rig;
+    rig.model.ApplyLayout(MakeLayout(1, {Slot(0, "cpu", "CPU", "cpu"), Slot(1, "mem", "MEM", "mem"), Slot(2, "disk:0", "SSD", "disk")}));
+    rig.api.rects["cpu"] = RECT{0, 0, 20, 20};
+    rig.api.rects["mem"] = RECT{20, 0, 40, 20};
+    rig.api.rects["disk:0"] = RECT{0, 20, 20, 40};
+
+    CHECK(rig.model.PointInIndicator(POINT{19, 19}));
+    CHECK(rig.model.PointInIndicator(POINT{20, 10}));   // left edge of mem
+    CHECK(rig.model.PointInIndicator(POINT{10, 20}));   // top edge of disk:0
+    CHECK(!rig.model.PointInIndicator(POINT{40, 10}));  // right edge of mem
+    CHECK(!rig.model.PointInIndicator(POINT{10, 40}));  // bottom edge of disk:0
+
+    const std::optional<vitalis::TrayHit> inside = rig.model.FindSlot(POINT{19, 19});
+    CHECK(inside.has_value());
+    if (inside) {
+        CHECK_EQ(inside->slot, std::uint16_t{0});
+    }
+    const std::optional<vitalis::TrayHit> onRightEdge = rig.model.FindSlot(POINT{20, 10});
+    CHECK(onRightEdge.has_value());
+    if (onRightEdge) {
+        CHECK_EQ(onRightEdge->slot, std::uint16_t{1});
+    }
+    const std::optional<vitalis::TrayHit> onBottomEdge = rig.model.FindSlot(POINT{10, 20});
+    CHECK(onBottomEdge.has_value());
+    if (onBottomEdge) {
+        CHECK_EQ(onBottomEdge->slot, std::uint16_t{2});
+    }
+}
+
+// Two indicators with one identity: the first is kept and the second is skipped, so one icon is added and only its reading shows.
+TEST(tray_model_repeated_identity_is_added_once)
+{
+    Rig rig;
+    rig.model.ApplyLayout(MakeLayout(1, {Slot(0, "cpu", "CPU", "cpu"), Slot(1, "cpu", "CPU", "cpu")}));
+    CHECK(Take(rig.api) == std::vector<std::string>({"add:cpu:noicon", "version:cpu"}));
+
+    const std::vector<VtReading> frame = {Reading(0, 0, 1, "53", "53%"), Reading(1, 0, 1, "70", "70%")};
+    rig.model.ApplyFrame(frame);
+    CHECK(Take(rig.api) == std::vector<std::string>({"modify:cpu"}));
+    CHECK(rig.api.tips["cpu"].rfind(L"Processor: 53%", 0) == 0);
+}
+
+// A kept identity whose label changes keeps its shell icon: it is redrawn once, with no delete and no add.
+TEST(tray_model_attribute_change_on_a_kept_identity_redraws_it)
+{
+    Rig rig;
+    rig.model.ApplyLayout(MakeLayout(1, {Slot(0, "cpu", "CPU", "cpu")}));
+    const std::vector<VtReading> frame = {Reading(0, 0, 1, "53", "53%")};
+    rig.model.ApplyFrame(frame);
+    Take(rig.api);
+
+    rig.model.ApplyLayout(MakeLayout(2, {Slot(0, "cpu", "CPU2", "cpu")}));
+    CHECK(Take(rig.api) == std::vector<std::string>({"modify:cpu"}));
+    CHECK(rig.icons.lastSpec.label == L"CPU2");
+}
+
+// The icon size comes from the metrics and is clamped to the 16 to 256 px range the renderer draws.
+TEST(tray_model_icon_size_is_clamped_to_the_renderer_range)
+{
+    Rig tiny;
+    tiny.metrics.px = 8;
+    tiny.model.ApplyLayout(MakeLayout(1, {Slot(0, "cpu", "CPU", "cpu")}));
+    const std::vector<VtReading> tinyFrame = {Reading(0, 0, 1, "53", "53%")};
+    tiny.model.ApplyFrame(tinyFrame);
+    CHECK_EQ(tiny.icons.lastSpec.sizePx, std::uint32_t{16});
+
+    Rig huge;
+    huge.metrics.px = 512;
+    huge.model.ApplyLayout(MakeLayout(1, {Slot(0, "cpu", "CPU", "cpu")}));
+    const std::vector<VtReading> hugeFrame = {Reading(0, 0, 1, "53", "53%")};
+    huge.model.ApplyFrame(hugeFrame);
+    CHECK_EQ(huge.icons.lastSpec.sizePx, std::uint32_t{256});
+}
+
+// A level that is not a number, or is infinite, reads as 0; a level above 1 reads as 1.
+TEST(tray_model_non_finite_levels_read_as_zero)
+{
+    Rig rig;
+    rig.model.ApplyLayout(MakeLayout(1, {Slot(0, "cpu", "CPU", "cpu", "bar")}));
+    VtReading reading = Reading(0, 0, 1, "53", "53%");
+
+    reading.level = std::numeric_limits<float>::quiet_NaN();
+    rig.model.ApplyFrame(std::vector<VtReading>{reading});
+    CHECK_EQ(rig.icons.lastSpec.level, 0.0f);
+
+    reading.level = std::numeric_limits<float>::infinity();
+    rig.model.ApplyFrame(std::vector<VtReading>{reading});
+    CHECK_EQ(rig.icons.lastSpec.level, 0.0f);
+
+    reading.level = 1.5f;
+    rig.model.ApplyFrame(std::vector<VtReading>{reading});
+    CHECK_EQ(rig.icons.lastSpec.level, 1.0f);
 }

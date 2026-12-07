@@ -61,6 +61,9 @@
   <data name="app.name" xml:space="preserve">
     <value>Vitalis</value>
   </data>
+  <data name="elevated.task.description" xml:space="preserve">
+    <value>Starts Vitalis with administrator rights when you sign in.</value>
+  </data>
   <data name="module.cpu.name" xml:space="preserve">
     <value>Processor</value>
   </data>

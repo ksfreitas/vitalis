@@ -184,43 +184,47 @@ bool PlaceText(IDWriteFactory* dwrite, const std::wstring& family, const std::ws
     return false;
 }
 
-void DrawPlaced(ID2D1RenderTarget* target, const PlacedText& text, const D2D1_COLOR_F& color)
+// The icon's one solid brush is passed to every draw. Each draw sets the brush color first; a null brush (the target
+// refused it when the icon began) draws nothing, as a refused brush did before.
+void DrawPlaced(ID2D1RenderTarget* target, ID2D1SolidColorBrush* brush, const PlacedText& text, const D2D1_COLOR_F& color)
 {
-    ComPtr<ID2D1SolidColorBrush> brush;
-    if (SUCCEEDED(target->CreateSolidColorBrush(color, D2D1::BrushProperties(), brush.ReleaseAndGetAddressOf()))) {
-        target->DrawTextLayout(D2D1::Point2F(text.x, text.y), text.layout.Get(), brush.Get(),
-                               D2D1_DRAW_TEXT_OPTIONS_NONE);
+    if (brush == nullptr) {
+        return;
     }
+    brush->SetColor(&color);
+    target->DrawTextLayout(D2D1::Point2F(text.x, text.y), text.layout.Get(), brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
 }
 
 // Fills a rectangle with whole-pixel edges, so bars, columns and the arrow have crisp ends.
-void FillRect(ID2D1RenderTarget* target, int left, int top, int right, int bottom, const D2D1_COLOR_F& color)
+void FillRect(ID2D1RenderTarget* target, ID2D1SolidColorBrush* brush, int left, int top, int right, int bottom,
+              const D2D1_COLOR_F& color)
 {
-    ComPtr<ID2D1SolidColorBrush> brush;
-    if (SUCCEEDED(target->CreateSolidColorBrush(color, D2D1::BrushProperties(), brush.ReleaseAndGetAddressOf()))) {
-        target->FillRectangle(D2D1::RectF(static_cast<float>(left), static_cast<float>(top),
-                                          static_cast<float>(right), static_cast<float>(bottom)),
-                              brush.Get());
+    if (brush == nullptr) {
+        return;
     }
+    brush->SetColor(&color);
+    target->FillRectangle(D2D1::RectF(static_cast<float>(left), static_cast<float>(top), static_cast<float>(right),
+                                      static_cast<float>(bottom)),
+                          brush);
 }
 
-void DrawBar(ID2D1RenderTarget* target, const TrayIconSpec& spec, const TrayLayout& layout, const Palette& palette,
-             std::uint32_t size)
+void DrawBar(ID2D1RenderTarget* target, ID2D1SolidColorBrush* brush, const TrayIconSpec& spec, const TrayLayout& layout,
+             const Palette& palette, std::uint32_t size)
 {
     const int left = layout.inset;
     const int right = static_cast<int>(size) - layout.inset;
     const int bottom = layout.valueBaseline;
     const int top = bottom - layout.barThickness;
-    FillRect(target, left, top, right, bottom, ToD2D(palette.track));
-    const int fill = RoundToInt(Clamp01(spec.level) * static_cast<float>(right - left));
+    FillRect(target, brush, left, top, right, bottom, ToD2D(palette.track));
+    const int fill = BarFillPixels(spec.level, size);
     if (fill > 0) {
-        FillRect(target, left, top, left + fill, bottom, ToD2D(palette.value));
+        FillRect(target, brush, left, top, left + fill, bottom, ToD2D(palette.value));
     }
 }
 
 // Five columns, centered, with whole-pixel edges. Each column is a track of full height with
 // the value column on top, normalized to the height the columns area allows.
-void DrawColumns(ID2D1RenderTarget* target, const TrayIconSpec& spec, const TrayLayout& layout,
+void DrawColumns(ID2D1RenderTarget* target, ID2D1SolidColorBrush* brush, const TrayIconSpec& spec, const TrayLayout& layout,
                  const Palette& palette, std::uint32_t size)
 {
     const int iconSize = static_cast<int>(size);
@@ -230,14 +234,13 @@ void DrawColumns(ID2D1RenderTarget* target, const TrayIconSpec& spec, const Tray
     const int left = (iconSize - total) / 2;
     const int top = RoundToInt(kColumnsTopScale * static_cast<float>(size));
     const int bottom = layout.valueBaseline;
-    const int maxHeight = bottom - top;
     for (int i = 0; i < 5; ++i) {
         const int x0 = left + i * (width + gap);
         const int x1 = x0 + width;
-        FillRect(target, x0, top, x1, bottom, ToD2D(palette.track));
-        const int height = RoundToInt(Clamp01(spec.columns[i]) * static_cast<float>(maxHeight));
+        FillRect(target, brush, x0, top, x1, bottom, ToD2D(palette.track));
+        const int height = ColumnHeightPixels(spec.columns[i], size);
         if (height > 0) {
-            FillRect(target, x0, bottom - height, x1, bottom, ToD2D(palette.value));
+            FillRect(target, brush, x0, bottom - height, x1, bottom, ToD2D(palette.value));
         }
     }
 }
@@ -246,8 +249,8 @@ void DrawColumns(ID2D1RenderTarget* target, const TrayIconSpec& spec, const Tray
 // the layout. Whole pixels only: the stem is one rectangle, and the head is one rectangle per row, stepping
 // from the tip to the base. The arrow occupies the rows [baseline - shape.height, baseline) and its columns
 // start at left. A down arrow has its tip on the bottom row and its stem on top; an up arrow the reverse.
-void DrawNetArrow(ID2D1RenderTarget* target, const NetArrowShape& shape, int left, int baseline, bool down,
-                  const D2D1_COLOR_F& ink)
+void DrawNetArrow(ID2D1RenderTarget* target, ID2D1SolidColorBrush* brush, const NetArrowShape& shape, int left,
+                  int baseline, bool down, const D2D1_COLOR_F& ink)
 {
     const int top = baseline - shape.height;
     const int extra = (shape.width - shape.stemWidth) / 2;  // columns added on each side at the base; exact by parity
@@ -256,20 +259,21 @@ void DrawNetArrow(ID2D1RenderTarget* target, const NetArrowShape& shape, int lef
     for (int i = 0; i < shape.headHeight; ++i) {  // i counts from the tip
         const int k = (2 * i * extra + steps) / (2 * steps);  // round half up, in integers
         const int row = down ? baseline - 1 - i : top + i;
-        FillRect(target, stemLeft - k, row, stemLeft + shape.stemWidth + k, row + 1, ink);
+        FillRect(target, brush, stemLeft - k, row, stemLeft + shape.stemWidth + k, row + 1, ink);
     }
     const int stemRows = shape.height - shape.headHeight;
     if (down) {
-        FillRect(target, stemLeft, top, stemLeft + shape.stemWidth, top + stemRows, ink);
+        FillRect(target, brush, stemLeft, top, stemLeft + shape.stemWidth, top + stemRows, ink);
     } else {
-        FillRect(target, stemLeft, top + shape.headHeight, stemLeft + shape.stemWidth, baseline, ink);
+        FillRect(target, brush, stemLeft, top + shape.headHeight, stemLeft + shape.stemWidth, baseline, ink);
     }
 }
 
 // The network label row: the arrow, then the direction text (DN or UP). The arrow stands on the label baseline,
 // and the group of arrow, gap and text is centered on the icon.
-void DrawNetLabelRow(ID2D1RenderTarget* target, IDWriteFactory* dwrite, const std::wstring& family,
-                     const TrayIconSpec& spec, const TrayLayout& layout, const D2D1_COLOR_F& ink, std::uint32_t size)
+void DrawNetLabelRow(ID2D1RenderTarget* target, ID2D1SolidColorBrush* brush, IDWriteFactory* dwrite,
+                     const std::wstring& family, const TrayIconSpec& spec, const TrayLayout& layout, const D2D1_COLOR_F& ink,
+                     std::uint32_t size)
 {
     const float sizeF = static_cast<float>(size);
     const int iconSize = static_cast<int>(size);
@@ -281,17 +285,17 @@ void DrawNetLabelRow(ID2D1RenderTarget* target, IDWriteFactory* dwrite, const st
     const int textWidth = hasText ? RoundToInt(text.width) : 0;
     const int group = shape.width + gap + textWidth;
     const int left = std::max(0, (iconSize - group + 1) / 2);
-    DrawNetArrow(target, shape, left, layout.labelBaseline, spec.arrow == NetArrow::Down, ink);
+    DrawNetArrow(target, brush, shape, left, layout.labelBaseline, spec.arrow == NetArrow::Down, ink);
     if (hasText) {
         text.x = static_cast<float>(left + shape.width + gap);
-        DrawPlaced(target, text, ink);
+        DrawPlaced(target, brush, text, ink);
     }
 }
 
 // Draws everything except crisp digits, which the caller composes with the pixel master.
-void DrawIndicator(ID2D1RenderTarget* target, IDWriteFactory* dwrite, const std::wstring& family,
-                   const TrayIconSpec& spec, const TrayLayout& layout, const Palette& palette, std::uint32_t size,
-                   const std::wstring& valueText, bool crispDigits)
+void DrawIndicator(ID2D1RenderTarget* target, ID2D1SolidColorBrush* brush, IDWriteFactory* dwrite,
+                   const std::wstring& family, const TrayIconSpec& spec, const TrayLayout& layout, const Palette& palette,
+                   std::uint32_t size, const std::wstring& valueText, bool crispDigits)
 {
     const float sizeF = static_cast<float>(size);
     const float centerX = sizeF / 2.0f;
@@ -300,7 +304,7 @@ void DrawIndicator(ID2D1RenderTarget* target, IDWriteFactory* dwrite, const std:
     // Label, always in the ink. A network label is the arrow and the direction text. In crisp mode the
     // label of the other indicators is clipped above the pixel master's number rows.
     if (network) {
-        DrawNetLabelRow(target, dwrite, family, spec, layout, ToD2D(palette.ink), size);
+        DrawNetLabelRow(target, brush, dwrite, family, spec, layout, ToD2D(palette.ink), size);
     } else {
         if (crispDigits) {
             target->PushAxisAlignedClip(
@@ -310,7 +314,7 @@ void DrawIndicator(ID2D1RenderTarget* target, IDWriteFactory* dwrite, const std:
         PlacedText label;
         if (PlaceText(dwrite, family, spec.label, layout.labelFontPx, DWRITE_FONT_WEIGHT_SEMI_BOLD, false, sizeF,
                       layout.labelBaseline, centerX, label)) {
-            DrawPlaced(target, label, ToD2D(palette.ink));
+            DrawPlaced(target, brush, label, ToD2D(palette.ink));
         }
         if (crispDigits) {
             target->PopAxisAlignedClip();
@@ -322,7 +326,7 @@ void DrawIndicator(ID2D1RenderTarget* target, IDWriteFactory* dwrite, const std:
         PlacedText dash;
         if (PlaceText(dwrite, family, std::wstring(kEmDash), layout.numberFontPx, DWRITE_FONT_WEIGHT_REGULAR, true,
                       sizeF, layout.valueBaseline, centerX, dash)) {
-            DrawPlaced(target, dash, ToD2D(palette.ink, kUnavailableInkScale));
+            DrawPlaced(target, brush, dash, ToD2D(palette.ink, kUnavailableInkScale));
         }
         return;
     }
@@ -336,15 +340,15 @@ void DrawIndicator(ID2D1RenderTarget* target, IDWriteFactory* dwrite, const std:
         PlacedText value;
         if (PlaceText(dwrite, family, valueText, layout.numberFontPx, DWRITE_FONT_WEIGHT_REGULAR, true, maxWidth,
                       layout.valueBaseline, centerX, value)) {
-            DrawPlaced(target, value, ToD2D(palette.value));
+            DrawPlaced(target, brush, value, ToD2D(palette.value));
         }
         break;
     }
     case TrayIconSpec::Style::Bar:
-        DrawBar(target, spec, layout, palette, size);
+        DrawBar(target, brush, spec, layout, palette, size);
         break;
     case TrayIconSpec::Style::Columns:
-        DrawColumns(target, spec, layout, palette, size);
+        DrawColumns(target, brush, spec, layout, palette, size);
         break;
     }
 }
@@ -399,6 +403,20 @@ TrayLayout ComputeTrayLayout(std::uint32_t sizePx, std::size_t digitCount, bool 
     return layout;
 }
 
+int BarFillPixels(float level, std::uint32_t sizePx)
+{
+    const TrayLayout layout = ComputeTrayLayout(sizePx, 0, false);
+    const int trackWidth = static_cast<int>(sizePx) - 2 * layout.inset;  // the track spans the inset on both sides
+    return RoundToInt(Clamp01(level) * static_cast<float>(trackWidth));
+}
+
+int ColumnHeightPixels(float value, std::uint32_t sizePx)
+{
+    const TrayLayout layout = ComputeTrayLayout(sizePx, 0, false);
+    const int top = RoundToInt(kColumnsTopScale * static_cast<float>(sizePx));  // the columns area starts at mid-height
+    return RoundToInt(Clamp01(value) * static_cast<float>(layout.valueBaseline - top));
+}
+
 TrayRenderer::TrayRenderer()
 {
     // WIC needs COM on this thread. The renderer lives as long as the process, so the matching
@@ -451,8 +469,13 @@ bool TrayRenderer::Render(const TrayIconSpec& spec, std::vector<std::uint8_t>& o
     target->BeginDraw();
     const D2D1_COLOR_F clear = D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f);
     target->Clear(&clear);
+    // One solid brush serves every shape of this icon; each draw sets its color first. If the target refuses the
+    // brush, the shapes are skipped, as each refused brush skipped its shape before.
+    ComPtr<ID2D1SolidColorBrush> brush;
+    (void)target->CreateSolidColorBrush(clear, D2D1::BrushProperties(), brush.ReleaseAndGetAddressOf());
     if (!crispNet) {
-        DrawIndicator(target.Get(), dwrite_.Get(), fontFamily_, spec, layout, palette, size, valueText, crispDigits);
+        DrawIndicator(target.Get(), brush.Get(), dwrite_.Get(), fontFamily_, spec, layout, palette, size, valueText,
+                      crispDigits);
     }
     if (FAILED(target->EndDraw())) {
         return false;

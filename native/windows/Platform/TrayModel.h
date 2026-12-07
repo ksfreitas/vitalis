@@ -202,6 +202,7 @@ private:
         GUID guid{};
         bool shown = false;             // the shell accepted NIM_ADD
         bool pendingDraw = false;       // modify on the next frame, whatever changed says
+        bool changed = false;           // the frame being applied carried a changed reading for this slot
         std::optional<VtReading> last;  // latest reading, for a redraw without a new frame
     };
 

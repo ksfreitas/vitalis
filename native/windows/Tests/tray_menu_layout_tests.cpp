@@ -408,6 +408,56 @@ TEST(tray_menu_placement_beside_left_taskbar)
     CHECK(SameRect(placed, TrayMenuRect{64, 884, 284, 1000}));
 }
 
+// A right taskbar opens the menu beside the icon: its right edge is 4 DIP left of the work area and its bottom is the anchor.
+TEST(tray_menu_placement_beside_right_taskbar)
+{
+    const TrayMenuLayout layout = LayoutAt(96);
+    const TrayMenuRect monitor{0, 0, 1920, 1080};
+    const TrayMenuRect work{0, 0, 1860, 1080};
+    const TrayMenuRect placed = vitalis::PlaceTrayMenu(TrayMenuSize{layout.width, layout.height}, 1900, 500, monitor, work, 96);
+    CHECK(SameRect(placed, TrayMenuRect{1636, 384, 1856, 500}));
+}
+
+// With no taskbar (the work area is the whole monitor) the menu opens above the anchor, as on a bottom taskbar.
+TEST(tray_menu_placement_without_a_taskbar_opens_above_the_anchor)
+{
+    const TrayMenuLayout layout = LayoutAt(96);
+    const TrayMenuRect monitor{0, 0, 1920, 1080};
+    const TrayMenuRect placed = vitalis::PlaceTrayMenu(TrayMenuSize{layout.width, layout.height}, 1900, 1060, monitor, monitor, 96);
+    CHECK(SameRect(placed, TrayMenuRect{1680, 940, 1900, 1056}));
+}
+
+// A menu with no entries is the padding only: 220 DIP wide at 96 DPI and 2 x 4 DIP high, with no items to hit.
+TEST(tray_menu_empty_list_is_the_padding_only)
+{
+    const std::vector<TrayMenuEntry> none;
+    const std::vector<int> noWidths;
+    const TrayMenuLayout layout = vitalis::LayoutTrayMenu(none, noWidths, 96);
+    CHECK(layout.items.empty());
+    CHECK_EQ(layout.width, 220);
+    CHECK_EQ(layout.height, 8);
+    CHECK(!vitalis::TrayMenuHitTest(layout, 110, 4).has_value());
+}
+
+// A focus index past the last item, and every key of a menu with no items, change nothing.
+TEST(tray_menu_out_of_range_focus_and_empty_model_change_nothing)
+{
+    TrayMenuModel model({10, 20, 30});
+    CHECK(model.Focus(3).kind == TrayMenuOutcome::Kind::None);
+    CHECK_EQ(IndexOf(model.Focused()), -1L);
+    CHECK(model.PointerMove(std::optional<std::size_t>(7)).kind == TrayMenuOutcome::Kind::None);
+    CHECK_EQ(IndexOf(model.Focused()), -1L);
+
+    const std::vector<std::uint32_t> none;
+    TrayMenuModel empty(none);
+    CHECK(empty.Key(TrayMenuKey::Down).kind == TrayMenuOutcome::Kind::None);
+    CHECK(empty.Key(TrayMenuKey::Up).kind == TrayMenuOutcome::Kind::None);
+    CHECK(empty.Key(TrayMenuKey::Home).kind == TrayMenuOutcome::Kind::None);
+    CHECK(empty.Key(TrayMenuKey::End).kind == TrayMenuOutcome::Kind::None);
+    CHECK(empty.Key(TrayMenuKey::Enter).kind == TrayMenuOutcome::Kind::None);
+    CHECK_EQ(IndexOf(empty.Focused()), -1L);
+}
+
 // The palette is the design tokens of the apps theme. Light: surface-raised card, surface-sunken pill. Dark: surface card,
 // surface-raised pill, so the hovered pill is lighter than the card. Frame is border and text is ink in both themes.
 TEST(tray_menu_palette_uses_the_design_tokens)

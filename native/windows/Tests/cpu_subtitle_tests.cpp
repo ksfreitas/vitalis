@@ -66,9 +66,29 @@ TEST(cpu_subtitle_leaves_out_the_model_when_no_part_of_it_fits)
 
 TEST(cpu_subtitle_the_clock_is_never_cut_even_in_a_narrow_line)
 {
+    // The fixed part "5,15 GHz \u00B7 79\u00B0" takes 119 DIP of the 150, so the model gets 31 DIP: "AMD" and the ellipsis (28 DIP).
     const std::wstring text = vitalis::ComposeCpuSubtitle(L"AMD Ryzen 7 9800X3D", L"5,15 GHz", L"79\u00B0", 150.0f,
                                                           SevenPerChar);
-    CHECK(text.find(L"5,15 GHz") != std::wstring::npos);
-    CHECK(text.find(L"79\u00B0") != std::wstring::npos);
-    CHECK(text.find(kEllipsis) != std::wstring::npos);
+    CHECK_EQ(text, std::wstring(L"AMD") + kEllipsis + L" " + kMiddleDot + L" 5,15 GHz " + kMiddleDot + L" 79\u00B0");
+}
+
+TEST(cpu_subtitle_without_a_clock_joins_the_model_and_the_temperature)
+{
+    // The clock is absent, so the temperature is the fixed part and follows the model after the separator.
+    CHECK_EQ(vitalis::ComposeCpuSubtitle(L"AMD", L"", L"79\u00B0", 292.0f, SevenPerChar),
+             std::wstring(L"AMD \u00B7 79\u00B0"));
+}
+
+TEST(cpu_subtitle_with_only_a_temperature_is_the_temperature)
+{
+    // No model and no clock: the temperature alone is the line.
+    CHECK_EQ(vitalis::ComposeCpuSubtitle(L"", L"", L"79\u00B0", 292.0f, SevenPerChar), std::wstring(L"79\u00B0"));
+}
+
+TEST(cpu_subtitle_model_only_is_cut_to_the_width)
+{
+    // Without a fixed part the model has the whole width: 40 DIP takes "AMD" and the ellipsis, and no more.
+    CHECK_EQ(vitalis::ComposeCpuSubtitle(L"AMD", L"", L"", 292.0f, SevenPerChar), std::wstring(L"AMD"));
+    CHECK_EQ(vitalis::ComposeCpuSubtitle(L"AMD Ryzen 7", L"", L"", 40.0f, SevenPerChar),
+             std::wstring(L"AMD") + kEllipsis);
 }

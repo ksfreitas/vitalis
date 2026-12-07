@@ -37,6 +37,14 @@ inline constexpr unsigned kMaxTimeoutMs = 60000;
 // Largest piece of body requested from the transport at a time.
 inline constexpr std::size_t kChunkBytes = 16384;
 
+// The per-request settings that the WinHTTP transport applies to every request, as WinHTTP flag values (the
+// WINHTTP_DISABLE_COOKIES feature and the WINHTTP_OPTION_REDIRECT_POLICY option). Exposed so the tests can pin them.
+struct RequestPolicy {
+    unsigned long disableFeatures = 0;  // no cookie store
+    unsigned long redirectPolicy = 0;   // redirects are never followed from https to http
+};
+RequestPolicy DefaultRequestPolicy();
+
 // A parsed https URL: what a transport needs to connect and send the request.
 struct HttpsTarget {
     std::wstring host;

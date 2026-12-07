@@ -1,6 +1,7 @@
 // Clock gate tests: the raw Windows values that pause or resume the clock, and the decision table
-// they produce in ActivityTracker. Each test feeds raw values through the same helpers that PowerEvents uses,
-// so a change of mapping shows up here, not only on a machine.
+// they produce in ActivityTracker. The mapping of each raw value is covered here, through the helpers in
+// ClockGate.h. The glue that PowerEvents (Vitalis/Host/PowerEvents.cpp) keeps for display, lock and suspend
+// is not run by these tests: a wrong setter or reason there is only caught on a machine.
 #include "TestHarness.h"
 
 #include "Platform/ActivityTracker.h"

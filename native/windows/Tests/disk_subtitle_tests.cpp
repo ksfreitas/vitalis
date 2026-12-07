@@ -8,6 +8,7 @@
 #include "Platform/NumberFormat.h"
 
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <string>
 
@@ -56,7 +57,17 @@ TEST(disk_bytes_move_up_a_unit_after_rounding)
     CHECK_EQ(vitalis::FormatBinaryBytes(kMiB - 1, vitalis::PortugueseBrazilStyle()), std::wstring(L"1 MiB"));
 }
 
-// The free space of the owner's disks: 94,3 GiB and 1,1 TiB, the sum read as TiB.
+// PiB is the top unit: the units stop there, so a value above it stays in PiB with more than 1024 of them.
+TEST(disk_bytes_top_unit_is_pib)
+{
+    CHECK_EQ(vitalis::FormatBinaryBytes(1024ull * kTiB, vitalis::PortugueseBrazilStyle()), std::wstring(L"1 PiB"));
+    // The largest 64-bit size is 16384 PiB (the double of it is exactly 2^64, so the division is exact).
+    const std::uint64_t largest = std::numeric_limits<std::uint64_t>::max();
+    CHECK_EQ(vitalis::FormatBinaryBytes(largest, vitalis::PortugueseBrazilStyle()), std::wstring(L"16.384 PiB"));
+    CHECK_EQ(vitalis::FormatBinaryBytes(largest, vitalis::EnglishUnitedStatesStyle()), std::wstring(L"16,384 PiB"));
+}
+
+// The free space of the owner's disks: 94,3 GiB and 1,1 TiB, each shown in its own unit.
 TEST(disk_bytes_group_thousands_and_keep_the_unit)
 {
     CHECK_EQ(vitalis::FormatBinaryBytes(static_cast<std::uint64_t>(94.3 * static_cast<double>(kGiB)),

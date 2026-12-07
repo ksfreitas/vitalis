@@ -166,6 +166,40 @@ TEST(ipc_post_open_settings_targets_the_given_window)
     CHECK(transport.lookups.empty());
 }
 
+// Each function reports a failed post as false, not only NotifySettingsChanged.
+TEST(ipc_broadcast_reports_a_failed_post)
+{
+    FakeTransport transport;
+    transport.postSucceeds = false;
+    CHECK(!vitalis::ipc::BroadcastCapabilitiesChanged(transport));
+    CHECK_EQ(transport.posts.size(), std::size_t{1});
+}
+
+TEST(ipc_request_open_settings_reports_a_failed_post)
+{
+    FakeTransport transport;
+    transport.resident = kResidentWindow;
+    transport.postSucceeds = false;
+    CHECK(!vitalis::ipc::RequestOpenSettings(SettingsPage::About, transport));
+    CHECK_EQ(transport.posts.size(), std::size_t{1});
+}
+
+TEST(ipc_post_open_settings_reports_a_failed_post)
+{
+    FakeTransport transport;
+    transport.postSucceeds = false;
+    CHECK(!vitalis::ipc::PostOpenSettings(kSettingsWindow, SettingsPage::Indicators, transport));
+    CHECK_EQ(transport.posts.size(), std::size_t{1});
+}
+
+// No window, no post: a null target is refused before the transport is used.
+TEST(ipc_post_open_settings_to_null_window_posts_nothing)
+{
+    FakeTransport transport;
+    CHECK(!vitalis::ipc::PostOpenSettings(nullptr, SettingsPage::General, transport));
+    CHECK(transport.posts.empty());
+}
+
 TEST(ipc_page_indexes_match_the_contract)
 {
     CHECK_EQ(indexOf(SettingsPage::General), 0u);

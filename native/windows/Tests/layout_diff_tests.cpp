@@ -10,9 +10,12 @@
 
 namespace {
 
+// The identity of an indicator. Every key the tests use has one, so a missing GUID fails the check instead of
+// becoming the zero GUID.
 GUID Id(const char* indicator, std::optional<std::uint8_t> gpu = std::nullopt)
 {
     const std::optional<GUID> guid = vitalis::TrayGuidFor(indicator, gpu);
+    CHECK(guid.has_value());
     return guid.value_or(GUID{});
 }
 
@@ -31,6 +34,28 @@ TEST(layout_diff_removal_keeps_the_other_icons)
     const vitalis::TrayIdentityDiff diff =
         vitalis::DiffTrayIdentities({Id("cpu"), Id("mem"), Id("disk:0")}, {Id("cpu"), Id("disk:0")});
     CHECK(!diff.readdAll);
+    CHECK(diff.removed == std::vector<std::size_t>({1}));
+}
+
+TEST(layout_diff_gpu_slots_are_separate_icons)
+{
+    // Each GPU slot has its own identity, so removing GPU1 removes only its icon and keeps the others in place.
+    const std::vector<GUID> four = {Id("gpu", 0), Id("gpu", 1), Id("gpu", 2), Id("gpu", 3)};
+    for (std::size_t i = 0; i < four.size(); ++i) {
+        for (std::size_t j = i + 1; j < four.size(); ++j) {
+            CHECK(!IsEqualGUID(four[i], four[j]));
+        }
+    }
+    const vitalis::TrayIdentityDiff diff = vitalis::DiffTrayIdentities(four, {Id("gpu", 0), Id("gpu", 2), Id("gpu", 3)});
+    CHECK(!diff.readdAll);
+    CHECK(diff.removed == std::vector<std::size_t>({1}));
+}
+
+TEST(layout_diff_removal_with_addition_readds_every_icon)
+{
+    // mem leaves and disk:0 arrives: the new icon is an insertion, so every icon is added again.
+    const vitalis::TrayIdentityDiff diff = vitalis::DiffTrayIdentities({Id("cpu"), Id("mem")}, {Id("cpu"), Id("disk:0")});
+    CHECK(diff.readdAll);
     CHECK(diff.removed == std::vector<std::size_t>({1}));
 }
 

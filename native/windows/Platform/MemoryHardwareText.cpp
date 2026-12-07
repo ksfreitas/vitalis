@@ -22,8 +22,9 @@ struct MemoryParts {
 MemoryParts PartsOf(const std::optional<PanelMemoryHardware>& hardware, std::optional<std::uint64_t> totalBytes,
                     const NumberStyle& style, const MemoryUnits& units)
 {
+    // A zero size is no size, as a zero total is none: the total stands in, or the size is left out.
     std::optional<std::uint64_t> installed;
-    if (hardware && hardware->installedBytes) {
+    if (hardware && hardware->installedBytes && *hardware->installedBytes > 0) {
         installed = hardware->installedBytes;
     } else if (totalBytes && *totalBytes > 0) {
         installed = totalBytes;

@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -191,7 +192,86 @@ std::string placeholders(const std::string& value)
     return joined;
 }
 
+// The tone problem of one value, as text, or empty when the value is clean. AGENTS.md: no exclamation mark and no emoji. The
+// forbidden code points are the exclamation mark, the surrogate range, the emoji and pictograph blocks, the symbol blocks
+// from the arrows (U+2190) to the miscellaneous symbols and arrows (U+2BFF), the variation selectors and the zero-width
+// joiner. The em dash, the middle dot, the ellipsis and the degree sign are not among them. A value that is not valid UTF-8
+// is a problem too. Values are UTF-8 text.
+std::string ToneProblem(const std::string& value)
+{
+    std::size_t at = 0;
+    while (at < value.size()) {
+        const auto lead = static_cast<unsigned char>(value[at]);
+        std::size_t length = 1;
+        std::uint32_t code = lead;
+        if (lead >= 0xF0 && lead <= 0xF7) {
+            length = 4;
+            code = lead & 0x07u;
+        } else if (lead >= 0xE0 && lead <= 0xEF) {
+            length = 3;
+            code = lead & 0x0Fu;
+        } else if (lead >= 0xC2 && lead <= 0xDF) {
+            length = 2;
+            code = lead & 0x1Fu;
+        } else if (lead >= 0x80) {
+            return "invalid UTF-8";
+        }
+        if (at + length > value.size()) {
+            return "invalid UTF-8";
+        }
+        for (std::size_t k = 1; k < length; ++k) {
+            const auto next = static_cast<unsigned char>(value[at + k]);
+            if ((next & 0xC0u) != 0x80u) {
+                return "invalid UTF-8";
+            }
+            code = (code << 6) | (next & 0x3Fu);
+        }
+        const bool forbidden = code == 0x21 || (code >= 0xD800 && code <= 0xDFFF) || (code >= 0x2190 && code <= 0x2BFF) ||
+                               (code >= 0xFE00 && code <= 0xFE0F) || code == 0x200D ||
+                               (code >= 0x1F000 && code <= 0x1FAFF);
+        if (forbidden) {
+            char text[16] = {};
+            std::snprintf(text, sizeof text, "U+%04X", static_cast<unsigned>(code));
+            return text;
+        }
+        at += length;
+    }
+    return {};
+}
+
 }  // namespace
+
+TEST(strings_tone_check_flags_what_the_tone_rule_forbids)
+{
+    CHECK(ToneProblem("Pronto").empty());
+    CHECK_EQ(ToneProblem("Pronto!"), std::string("U+0021"));
+    CHECK_EQ(ToneProblem("ok \xE2\x9C\x93"), std::string("U+2713"));        // a check mark (dingbats)
+    CHECK_EQ(ToneProblem("\xF0\x9F\x98\x80"), std::string("U+1F600"));      // an emoji
+    CHECK_EQ(ToneProblem("\xED\xA0\x80"), std::string("U+D800"));           // a surrogate encoded in UTF-8
+    CHECK_EQ(ToneProblem("\xC0\xAF"), std::string("invalid UTF-8"));        // an overlong sequence
+    CHECK(ToneProblem("\xE2\x80\x94").empty());                              // the em dash is allowed
+    CHECK(ToneProblem("\xC2\xB7 \xE2\x80\xA6 45\xC2\xB0").empty());          // middle dot, ellipsis and degree sign
+}
+
+TEST(strings_resw_tone_has_no_exclamation_mark_or_emoji_in_any_value)
+{
+    // Every value of both languages, not a hand-picked list of keys.
+    std::string offenders;
+    for (const char* locale : {"pt-BR", "en-US"}) {
+        const Language language = loadLanguage(locale);
+        CHECK(!language.entries.empty());
+        for (const auto& entry : language.entries) {
+            const std::string problem = ToneProblem(entry.second);
+            if (!problem.empty()) {
+                if (!offenders.empty()) {
+                    offenders += ", ";
+                }
+                offenders += std::string(locale) + ":" + entry.first + " " + problem;
+            }
+        }
+    }
+    CHECK_EQ(offenders, std::string());
+}
 
 TEST(strings_resw_files_exist_and_have_entries)
 {

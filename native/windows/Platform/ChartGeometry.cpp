@@ -1,4 +1,5 @@
 #include "ChartGeometry.h"
+#include "ChartReadout.h"
 
 #include <algorithm>
 #include <cmath>
@@ -51,15 +52,6 @@ float SlotLeft(const ChartGeometry& geometry, std::size_t sample)
 float BarInset(const ChartGeometry& geometry)
 {
     return (geometry.slotWidth - geometry.barWidth) / 2.0f;
-}
-
-// One value of the readout: decimals digits in the style of the readout, grouped. Non-finite values read as an em dash.
-std::wstring ReadoutNumber(float value, int decimals, const NumberStyle& style)
-{
-    if (!std::isfinite(value)) {
-        return L"\u2014";
-    }
-    return FormatNumber(static_cast<double>(value), std::clamp(decimals, 0, 6), style);
 }
 
 // Stacked bars: each bucket is a column from the plot bottom. Series stack in index order and the
@@ -202,8 +194,9 @@ float AutoAxisMax(ChartKind kind, AxisUnit unit, const std::vector<ChartSeries>&
         for (std::size_t i = 0; i < count; ++i) {
             float total = 0.0f;
             for (const ChartSeries& item : series) {
+                // A negative value is drawn as zero in the stack (AddStackedBars), so it adds nothing to the total.
                 if (i < item.samples.size() && !IsGap(item.samples[i])) {
-                    total += item.samples[i].avg;
+                    total += std::max(0.0f, item.samples[i].avg);
                 }
             }
             peak = std::max(peak, total);
@@ -285,8 +278,9 @@ ChartHit HitTest(const ChartGeometry& geometry, float x)
         if (hit.index >= series.samples.size() || IsGap(series.samples[hit.index])) {
             continue;
         }
+        // The same formatter as the peak label, so a value reads alike in both (and a non-finite one has no unit).
         const std::wstring value =
-            ReadoutNumber(series.samples[hit.index].avg, input.decimals, input.numbers) + input.unit;
+            FormatChartValue(series.samples[hit.index].avg, input.decimals, input.numbers, input.unit);
         hit.valueTexts.push_back(series.name.empty() ? value : series.name + L" " + value);
     }
     hit.gap = hit.valueTexts.empty();

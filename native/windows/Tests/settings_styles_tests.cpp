@@ -14,6 +14,8 @@
 #include <regex>
 #include <sstream>
 #include <string>
+#include <system_error>
+#include <vector>
 
 namespace fs = std::filesystem;
 
@@ -36,24 +38,37 @@ fs::path WindowsFolder()
     return {};
 }
 
-// The text of a file under native\windows, or empty when it cannot be read. The checks on an empty text fail.
-std::string ReadText(const char* relative)
+// The text of a file under native\windows, or empty when it cannot be read or the folder is not found (the checks on an
+// empty text fail, and no relative path is opened).
+std::string ReadText(const std::string& relative)
 {
-    std::ifstream in(WindowsFolder() / relative, std::ios::binary);
+    const fs::path folder = WindowsFolder();
+    if (folder.empty()) {
+        return {};
+    }
+    std::ifstream in(folder / relative, std::ios::binary);
     std::ostringstream text;
     text << in.rdbuf();
     return text.str();
 }
 
-// The settings code that sets the styles, the icons and the chips of the settings window. None of it reads a theme brush
-// or a resource geometry itself.
-constexpr const char* kSettingsSources[] = {
-    "VitalisSettings/SettingsControls.cpp",
-    "VitalisSettings/AboutPage.xaml.cpp",
-    "VitalisSettings/OptionalPage.xaml.cpp",
-    "VitalisSettings/DisksPage.xaml.cpp",
-    "VitalisSettings/GalleryWindow.cpp",
-};
+// The C++ sources of the settings window: every .cpp in VitalisSettings, so a new file is scanned too. None of them reads a
+// theme brush or a resource geometry itself. Empty when the folder is not found.
+std::vector<std::string> SettingsSources()
+{
+    std::vector<std::string> files;
+    const fs::path folder = WindowsFolder();
+    if (folder.empty()) {
+        return files;
+    }
+    std::error_code error;
+    for (const fs::directory_entry& entry : fs::directory_iterator(folder / "VitalisSettings", error)) {
+        if (entry.path().extension() == ".cpp") {
+            files.push_back("VitalisSettings/" + entry.path().filename().string());
+        }
+    }
+    return files;
+}
 
 }  // namespace
 
@@ -83,22 +98,25 @@ TEST(settings_style_colours_are_theme_resources)
         CHECK(value.rfind("{ThemeResource ", 0) == 0);
     }
     // Caption, error text, card, hover card, divider, chip fill and icon fill: nine brush setters.
-    CHECK(setters >= 9);
+    CHECK_EQ(setters, 9);
 }
 
 TEST(settings_code_reads_no_theme_brush_or_resource_geometry)
 {
-    for (const char* file : kSettingsSources) {
+    const std::vector<std::string> files = SettingsSources();
+    CHECK(!files.empty());
+    // A cast to a brush or a geometry, in any namespace, as a call: as<...Media::Brush>() or as<...Media::Geometry>().
+    static const std::regex brushOrGeometry(R"re(as\s*<[^>]*::Media::(Brush|Geometry)\s*>\s*\()re");
+    for (const std::string& file : files) {
         const std::string text = ReadText(file);
         CHECK(!text.empty());
-        CHECK(text.find("as<xaml::Media::Brush>()") == std::string::npos);
-        CHECK(text.find("as<xaml::Media::Geometry>()") == std::string::npos);
+        CHECK(!std::regex_search(text, brushOrGeometry));
     }
 }
 
 TEST(settings_code_sets_path_data_only_from_icon_geometry_copies)
 {
-    for (const char* file : kSettingsSources) {
+    for (const std::string& file : SettingsSources()) {
         const std::string text = ReadText(file);
         std::istringstream lines(text);
         std::string line;

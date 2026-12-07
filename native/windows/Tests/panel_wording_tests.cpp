@@ -33,7 +33,7 @@ TEST(panel_wording_reason_codes_map_to_reason_strings)
     CHECK_EQ(panels::ReasonWordId(6), static_cast<unsigned>(str::IDS_REASON_OFFLINE));
     CHECK_EQ(panels::ReasonWordId(7), static_cast<unsigned>(str::IDS_REASON_NOT_CONFIGURED));
     CHECK_EQ(panels::ReasonWordId(8), static_cast<unsigned>(str::IDS_REASON_DRIVER_MISSING_FIELD));
-    // No reason, or a code this shell does not know: the generic unavailable word.
+    // No reason (0), and code 9 (needs_elevation), which has no word of its own: the generic unavailable word.
     CHECK_EQ(panels::ReasonWordId(0), static_cast<unsigned>(str::IDS_STATE_UNAVAILABLE));
     CHECK_EQ(panels::ReasonWordId(9), static_cast<unsigned>(str::IDS_STATE_UNAVAILABLE));
 }

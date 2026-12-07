@@ -65,14 +65,15 @@ TEST(panel_details_parses_the_disk_list)
         R"json({"module": "disk", "hero": {"value": 40, "text": "40%", "state": 0},
  "disks": [
    {"id": "", "label": "SSD", "used_pct": 40, "state": 0, "free_text": "60 GiB", "read_text": "30 MiB/s", "write_text": "2 MiB/s"},
-   {"id": "vol-d", "label": "D", "used_pct": null, "state": 3, "reason": "disk_disconnected"}
+   {"id": "vol-d", "label": "D", "used_pct": null, "state": 3, "reason": 5},
+   {"id": "vol-e", "label": "E", "used_pct": null, "state": 3, "reason": 8}
  ]})json");
     CHECK(data.has_value());
     if (!data) {
         return;
     }
-    CHECK_EQ(data->disks.size(), std::size_t{2});
-    if (data->disks.size() != 2) {
+    CHECK_EQ(data->disks.size(), std::size_t{3});
+    if (data->disks.size() != 3) {
         return;
     }
     const PanelDisk& first = data->disks[0];
@@ -83,16 +84,21 @@ TEST(panel_details_parses_the_disk_list)
     CHECK(first.freeText == "60 GiB");
     CHECK(first.readText == "30 MiB/s");
     CHECK(first.writeText == "2 MiB/s");
-    CHECK(first.reason.empty());
+    CHECK_EQ(static_cast<int>(first.reason), 0);
     CHECK(first.volumeId.empty());
 
     const PanelDisk& second = data->disks[1];
     CHECK(second.id == "vol-d");
     CHECK(!second.usedPct.has_value());
     CHECK_EQ(static_cast<int>(second.state), 3);
-    CHECK(second.reason == "disk_disconnected");
+    CHECK_EQ(static_cast<int>(second.reason), 5);
     CHECK(second.freeText.empty());
     CHECK(second.readText.empty());
+
+    // A third disk with driver_missing_field (8), the other reason code the core sends for a disk.
+    const PanelDisk& third = data->disks[2];
+    CHECK(third.id == "vol-e");
+    CHECK_EQ(static_cast<int>(third.reason), 8);
 }
 
 TEST(panel_details_disk_volume_id_is_optional_and_kept)
@@ -101,9 +107,14 @@ TEST(panel_details_disk_volume_id_is_optional_and_kept)
         R"json({"module": "disk", "hero": {"text": "40%"},
  "disks": [{"id": "", "volume_id": "\\\\?\\Volume{1}\\", "label": "SSD", "used_pct": 40, "state": 0}]})json");
     CHECK(data.has_value());
-    if (data && data->disks.size() == 1) {
-        CHECK(data->disks[0].volumeId == "\\\\?\\Volume{1}\\");
+    if (!data) {
+        return;
     }
+    CHECK_EQ(data->disks.size(), std::size_t{1});
+    if (data->disks.size() != 1) {
+        return;
+    }
+    CHECK(data->disks[0].volumeId == "\\\\?\\Volume{1}\\");
 }
 
 TEST(panel_details_disk_list_is_optional_and_checked)

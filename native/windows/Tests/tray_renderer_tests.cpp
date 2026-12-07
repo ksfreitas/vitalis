@@ -6,6 +6,8 @@
 // which absorbs the 8-bit rounding of premultiplication and of the PNG round trip.
 // A missing golden fails its test. tools\windows\update-golden.ps1 writes the goldens: it runs
 // tests.exe --update-golden, which writes the PNGs instead of comparing them.
+// The goldens assume the text family Segoe UI Variable Text, which Windows 11 installs. Without it the text falls back to
+// Segoe UI and the golden tests report pixel differences; a mismatch prints the family the renderer chose.
 
 #include "TestHarness.h"
 
@@ -364,6 +366,7 @@ void CheckGolden(const GoldenCase& golden)
             std::printf("%s: %d channel values differ by more than %d, first at x=%d y=%d\n",
                         file.string().c_str(), mismatches, kGoldenTolerance,
                         pixel % static_cast<int>(size), pixel / static_cast<int>(size));
+            std::printf("  text font family used by the renderer: %ls\n", Renderer().FontFamily().c_str());
         }
         CHECK_EQ(mismatches, 0);
     }
@@ -375,14 +378,18 @@ void CheckGolden(const GoldenCase& golden)
 // Golden tests (tests.exe --update-golden runs only these)
 // ---------------------------------------------------------------------------
 
+// Each TRAY_GOLDEN line must match exactly one case of GoldenCases; a misspelt id fails here instead of passing silently.
 #define TRAY_GOLDEN(id)                                       \
     TEST(tray_renderer_golden_##id)                           \
     {                                                         \
+        int matched = 0;                                      \
         for (const GoldenCase& golden : GoldenCases()) {      \
             if (std::string(golden.name) == #id) {            \
+                ++matched;                                    \
                 CheckGolden(golden);                          \
             }                                                 \
         }                                                     \
+        CHECK_EQ(matched, 1);                                 \
     }
 
 TRAY_GOLDEN(number_light_53)
@@ -407,6 +414,22 @@ TRAY_GOLDEN(net_up_446_dark)
 TRAY_GOLDEN(net_down_crisp_16)
 TRAY_GOLDEN(net_up_crisp_16)
 TRAY_GOLDEN(net_down_181_crisp_16)
+
+// Every case of GoldenCases has its TRAY_GOLDEN test (the macro names the test tray_renderer_golden_<id>), so no golden
+// case can be left out of the comparison by a missing line.
+TEST(tray_renderer_every_golden_case_has_a_golden_test)
+{
+    for (const GoldenCase& golden : GoldenCases()) {
+        const std::string name = std::string("tray_renderer_golden_") + golden.name;
+        bool found = false;
+        for (const ::vitalis_test::TestCase& test : ::vitalis_test::registry()) {
+            if (name == test.name) {
+                found = true;
+            }
+        }
+        CHECK(found);
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Structural tests (independent of the golden files)
@@ -544,6 +567,8 @@ TEST(tray_renderer_normal_and_no_threshold_states_use_ink)
             CHECK(RenderCase(NumberSpec(L"CPU", L"53", light, state), 24, out));
             CHECK_EQ(Solid(out, 24, 0, 24, theme.kStatusWarn).matching, 0);
             CHECK_EQ(Solid(out, 24, 0, 24, theme.kStatusCrit).matching, 0);
+            // The label is drawn in the ink, so the color check above is not vacuous.
+            CHECK(Solid(out, 24, 0, 24, theme.kTrayInk).matching > 0);
         }
     }
 }
@@ -560,6 +585,24 @@ TEST(tray_renderer_bar_fill_takes_the_state_color)
         const SolidStats fill = Solid(out, size, fillTop, static_cast<std::uint32_t>(layout.valueBaseline), warn);
         CHECK(fill.matching > 0);
         CHECK_EQ(Solid(out, size, 0, fillTop, warn).matching, 0);
+        // Past the end of the fill the track is drawn: no warn color there, and the track shows some ink.
+        const int trackWidth = static_cast<int>(size) - 2 * layout.inset;
+        const int afterFill = layout.inset + static_cast<int>(0.82f * static_cast<float>(trackWidth) + 0.5f);
+        int warnPastFill = 0;
+        int trackPixels = 0;
+        for (int y = layout.valueBaseline - layout.barThickness; y < layout.valueBaseline; ++y) {
+            for (int x = afterFill; x < static_cast<int>(size) - layout.inset; ++x) {
+                const Pixel p = PixelAt(out, size, static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(y));
+                if (p.a >= kSolidAlpha && NearColor(p, warn, kColorTolerance)) {
+                    ++warnPastFill;
+                }
+                if (p.a > 0) {
+                    ++trackPixels;
+                }
+            }
+        }
+        CHECK_EQ(warnPastFill, 0);
+        CHECK(trackPixels > 0);
     }
 }
 
@@ -677,26 +720,36 @@ TEST(tray_renderer_render_is_deterministic)
     }
 }
 
-// Nothing is drawn in the bottom margin (6% of the height): only antialiasing overshoot of round
-// digits may reach its last row, at low alpha.
+// Nothing is drawn in the bottom margin: the rows from the value baseline to the last row (max(1, 6% of the height)
+// rows). The last row stays nearly empty. The margin rows above it may hold the antialiasing overshoot of round digits,
+// so they are held to a looser alpha of 128.
 TEST(tray_renderer_keeps_the_bottom_margin_empty)
 {
-    int violations = 0;
+    int lastRowViolations = 0;
+    int marginViolations = 0;
     for (const std::uint32_t size : kSizes) {
+        const TrayLayout layout = vitalis::ComputeTrayLayout(size, 2, false);
         for (const GoldenCase& golden : GoldenCases()) {
             if (!AppliesAt(golden, size)) {
                 continue;
             }
             std::vector<std::uint8_t> out;
             CHECK(RenderCase(golden.spec, size, out));
-            for (std::uint32_t x = 0; x < size; ++x) {
-                if (PixelAt(out, size, x, size - 1).a > 64) {
-                    ++violations;
+            for (int y = layout.valueBaseline; y < static_cast<int>(size); ++y) {
+                for (std::uint32_t x = 0; x < size; ++x) {
+                    const Pixel p = PixelAt(out, size, x, static_cast<std::uint32_t>(y));
+                    if (y == static_cast<int>(size) - 1 && p.a > 64) {
+                        ++lastRowViolations;
+                    }
+                    if (p.a > 128) {
+                        ++marginViolations;
+                    }
                 }
             }
         }
     }
-    CHECK_EQ(violations, 0);
+    CHECK_EQ(lastRowViolations, 0);
+    CHECK_EQ(marginViolations, 0);
 }
 
 // The bar fill is the track width times the level, in whole pixels.
@@ -719,9 +772,76 @@ TEST(tray_renderer_bar_fill_width_follows_level)
             }
         }
         const int rows = static_cast<int>(bottom - top);
-        CHECK(std::abs(fullCoverage - fillWidth * rows) <= rows);
+        // The track (alpha 64 or 77) never reaches full alpha, so only the fill counts as full coverage.
+        CHECK_EQ(fullCoverage, fillWidth * rows);
         CHECK(fullCoverage > 0);
     }
+}
+
+// Render takes sizes from 16 to 256 px only; the sizes just outside that range are refused.
+TEST(tray_renderer_render_rejects_sizes_outside_16_to_256)
+{
+    std::vector<std::uint8_t> out;
+    TrayIconSpec spec = NumberSpec(L"CPU", L"53", true);
+    spec.sizePx = 15;
+    CHECK(!Renderer().Render(spec, out));
+    spec.sizePx = 257;
+    CHECK(!Renderer().Render(spec, out));
+    spec.sizePx = 16;
+    CHECK(Renderer().Render(spec, out));
+    spec.sizePx = 256;
+    CHECK(Renderer().Render(spec, out));
+}
+
+// CreateIcon stores the render buffer top-down, so each opaque pixel of its color bitmap has the color that Render gives
+// the same pixel. Only opaque pixels are compared: for them the straight and the premultiplied colors are equal.
+TEST(tray_renderer_create_icon_color_matches_the_render_buffer)
+{
+    constexpr int kIconPx = 48;
+    TrayIconSpec spec = NumberSpec(L"CPU", L"53", true);
+    spec.sizePx = kIconPx;
+    std::vector<std::uint8_t> rendered;
+    CHECK(RenderCase(spec, static_cast<std::uint32_t>(kIconPx), rendered));
+
+    HICON icon = Renderer().CreateIcon(spec);
+    CHECK(icon != nullptr);
+    if (icon == nullptr) {
+        return;
+    }
+    ICONINFO info{};
+    CHECK(GetIconInfo(icon, &info) != FALSE);
+    BITMAPINFO bmi{};
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = kIconPx;
+    bmi.bmiHeader.biHeight = -kIconPx;  // top-down, as the render buffer
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+    std::vector<std::uint8_t> bits(static_cast<std::size_t>(kIconPx) * kIconPx * 4);
+    HDC screen = GetDC(nullptr);
+    const int lines = GetDIBits(screen, info.hbmColor, 0, kIconPx, bits.data(), &bmi, DIB_RGB_COLORS);
+    ReleaseDC(nullptr, screen);
+    CHECK_EQ(lines, kIconPx);
+
+    int opaque = 0;
+    int mismatches = 0;
+    for (std::size_t i = 0; i < rendered.size(); i += 4) {
+        if (rendered[i + 3] != 255) {
+            continue;
+        }
+        ++opaque;
+        for (std::size_t c = 0; c < 3; ++c) {
+            if (bits[i + c] != rendered[i + c]) {
+                ++mismatches;
+            }
+        }
+    }
+    CHECK(opaque > 0);
+    CHECK_EQ(mismatches, 0);
+
+    DeleteObject(info.hbmColor);
+    DeleteObject(info.hbmMask);
+    DestroyIcon(icon);
 }
 
 // CreateIcon returns an icon of the requested size and the caller destroys it.
@@ -935,6 +1055,17 @@ TEST(tray_renderer_network_arrows_have_ink_in_the_arrow_area)
             const Box box = ArrowBox(out, px, layout, shape);
             CHECK(box.x1 > box.x0);
             CHECK(CountInk(out, px, box, kInkAlpha) >= RequiredArrowInk(shape));
+            // The stem column (the middle of the head, at the renderer's offset from the arrow's left edge) is inked on
+            // every arrow row. ArrowBox starts at the arrow's left edge, so with no arrow the letter's stroke is found
+            // there, and the middle of a letter is empty on most rows.
+            const int stemLeft = box.x0 + (shape.width - shape.stemWidth) / 2;
+            int rowsWithoutStem = 0;
+            for (int y = layout.labelBaseline - shape.height; y < layout.labelBaseline; ++y) {
+                if (At(out, px, stemLeft, y).a < kInkAlpha) {
+                    ++rowsWithoutStem;
+                }
+            }
+            CHECK_EQ(rowsWithoutStem, 0);
         }
     }
 }

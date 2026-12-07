@@ -25,6 +25,9 @@ public:
     bool failWrite = false;
     bool failRemove = false;
     bool corruptNextWrite = false;
+    bool failWritesAfterFirst = false;  // the first write works, every later write is denied
+    bool ignoreRemove = false;          // remove reports success and keeps the value
+    bool silentRemoveFailure = false;   // remove reports failure without an error text
     int writes = 0;
     int removes = 0;
 
@@ -33,7 +36,7 @@ public:
     bool Write(const std::wstring& value, std::wstring& error) override
     {
         ++writes;
-        if (failWrite) {
+        if (failWrite || (failWritesAfterFirst && writes > 1)) {
             error = L"write denied";
             return false;
         }
@@ -45,11 +48,16 @@ public:
     bool Remove(std::wstring& error) override
     {
         ++removes;
+        if (silentRemoveFailure) {
+            return false;
+        }
         if (failRemove) {
             error = L"remove denied";
             return false;
         }
-        stored.reset();
+        if (!ignoreRemove) {
+            stored.reset();
+        }
         return true;
     }
 };
@@ -153,6 +161,51 @@ TEST(login_item_enable_readback_mismatch_without_previous_removes_value)
     CHECK(!result.error.empty());
     CHECK(!store.stored.has_value());
     CHECK_EQ(store.removes, 1);
+}
+
+// The read-back differs and the restore write fails too: the value left behind is named, and the error says both.
+TEST(login_item_enable_readback_mismatch_and_failed_restore_reports_both)
+{
+    FakeStore store;
+    store.stored = kOldValue;
+    store.corruptNextWrite = true;
+    store.failWritesAfterFirst = true;
+    LoginItem item(store, kExePath);
+
+    const LoginItemResult result = item.SetEnabled(true);
+    CHECK(!result.ok);
+    CHECK(!result.enabled);
+    CHECK(result.error.find(L"restoring the previous value failed") != std::wstring::npos);
+    CHECK(storedIs(store, kOtherValue));
+    CHECK_EQ(store.writes, 2);
+}
+
+// Remove reports success but the value stays: the result is a failure and the verified state is still enabled.
+TEST(login_item_disable_remove_success_with_value_still_present_is_failure)
+{
+    FakeStore store;
+    store.stored = kExpected;
+    store.ignoreRemove = true;
+    LoginItem item(store, kExePath);
+
+    const LoginItemResult result = item.SetEnabled(false);
+    CHECK(!result.ok);
+    CHECK(result.enabled);
+    CHECK(result.error == L"The Run value is still present after removal");
+    CHECK(storedIs(store, kExpected));
+}
+
+// A failed removal with no text gets the fallback text, so the error is never empty.
+TEST(login_item_disable_silent_remove_failure_gets_fallback_text)
+{
+    FakeStore store;
+    store.stored = kExpected;
+    store.silentRemoveFailure = true;
+    LoginItem item(store, kExePath);
+
+    const LoginItemResult result = item.SetEnabled(false);
+    CHECK(!result.ok);
+    CHECK(result.error == L"The Run value could not be removed");
 }
 
 TEST(login_item_disable_when_absent_is_ok)

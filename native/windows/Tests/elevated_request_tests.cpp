@@ -33,17 +33,22 @@ public:
     }
 };
 
-// Task store fake: answers TaskExists from a flag and records the folder and name it was asked for.
+// Task store fake: answers TaskOwner from a flag and the principal user it is set to, and records the folder and name
+// it was asked for.
 class FakeTasks : public ITaskStore {
 public:
     bool exists = false;
+    std::wstring owner;
     std::wstring askedFolder;
     std::wstring askedName;
 
-    bool TaskExists(const std::wstring& folder, const std::wstring& name) override
+    bool TaskOwner(const std::wstring& folder, const std::wstring& name, std::wstring& userId) override
     {
         askedFolder = folder;
         askedName = name;
+        if (exists) {
+            userId = owner;
+        }
         return exists;
     }
     bool RegisterTask(const std::wstring&, const std::wstring&, const std::wstring&, std::wstring&) override { return false; }
@@ -191,7 +196,8 @@ TEST(elevated_query_state_reports_installed_task_and_process_token)
 {
     FakeTasks tasks;
     tasks.exists = true;
-    const ElevationState state = QueryElevationState(tasks, true);
+    tasks.owner = L"DESK\\cassio";
+    const ElevationState state = QueryElevationState(tasks, true, L"DESK\\cassio");
     CHECK(state.taskInstalled);
     CHECK(state.processElevated);
     CHECK(tasks.askedFolder == L"\\Vitalis");
@@ -202,7 +208,44 @@ TEST(elevated_query_state_absent_task_is_not_installed)
 {
     FakeTasks tasks;
     tasks.exists = false;
-    const ElevationState state = QueryElevationState(tasks, false);
+    const ElevationState state = QueryElevationState(tasks, false, L"DESK\\cassio");
     CHECK(!state.taskInstalled);
     CHECK(!state.processElevated);
+}
+
+// Task Scheduler names are machine-wide: the task of another account is not this user's elevated mode.
+TEST(elevated_query_state_task_of_another_account_is_not_installed)
+{
+    FakeTasks tasks;
+    tasks.exists = true;
+    tasks.owner = L"DESK\\other";
+    CHECK(!QueryElevationState(tasks, true, L"DESK\\cassio").taskInstalled);
+}
+
+// Account names are compared without case, as Windows compares them.
+TEST(elevated_query_state_owner_is_compared_ignoring_case)
+{
+    FakeTasks tasks;
+    tasks.exists = true;
+    tasks.owner = L"DESK\\Cassio";
+    CHECK(QueryElevationState(tasks, true, L"desk\\cassio").taskInstalled);
+}
+
+// Without a readable user name the task cannot be matched to this user, so it is not reported as installed.
+TEST(elevated_query_state_unknown_user_name_is_not_installed)
+{
+    FakeTasks tasks;
+    tasks.exists = true;
+    tasks.owner = L"DESK\\cassio";
+    CHECK(!QueryElevationState(tasks, true, L"").taskInstalled);
+}
+
+// An empty helper path fails before anything is launched, as a missing file does.
+TEST(elevated_request_empty_path_launches_nothing)
+{
+    FakeLauncher launcher;
+    const ElevatedResult result = RequestElevatedTask(launcher, L"", ElevatedTaskVerb::Disable);
+    CHECK(result.status == ElevatedResult::Status::Failed);
+    CHECK_EQ(result.exitCode, kExitNotStarted);
+    CHECK_EQ(launcher.launches, 0);
 }
