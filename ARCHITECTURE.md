@@ -4,7 +4,7 @@
 
 Vitalis is a lightweight system monitor for Windows 10 22H2, Windows 11 (x64) and macOS 14 or later on Apple Silicon. The shared core and the Windows app are built; the macOS shell is planned (phases M1 to M3). A Rust core owns the platform-free logic: settings, the metric catalog, thresholds and states, number formatting, history, daily totals and the logic of the optional network features. It also exports the C ABI. A sibling Rust crate owns the platform samplers. Each platform has a thin native shell that owns the clock, the operating-system surfaces, power and session events, and HTTP.
 
-On Windows the always-running process is plain Win32 with Direct2D and no XAML. The WinUI 3 settings window runs in its own process, which exists only while the window is open. On macOS one Swift and AppKit process hosts the menu bar items, the popovers and a SwiftUI settings window.
+On Windows the always-running process is plain Win32 with Direct2D and no XAML. The WinUI 3 settings window runs in its own process, which exists only while the window is open. On macOS, which is planned (phases M1 to M3), one Swift and AppKit process is meant to host the menu bar items, the popovers and a SwiftUI settings window.
 
 This document summarizes the design. The full text, with alternatives and trade-offs, is in the feature folder:
 
@@ -32,7 +32,7 @@ Implementation follows the plan. Nothing is verified on hardware until its valid
 13. **Sources are public APIs, plus two private macOS APIs.** Windows uses public APIs only. macOS adds IOReport and the HID temperature services, which are recorded in an ADR.
 14. **Conventions come from telaviva-oled.** A Cargo workspace, `adr/`, en-US documentation and commits, and the MIT license. The phasing rule of this feature replaces its platform-parity rule.
 
-ADRs 0001 to 0007 (plan tasks T009 to T013) record decisions 1, 3, 4, 5, 6, 12 and 13. ADR 0008 records the Windows context menu (FR-025), which no numbered decision covers. All eight are Accepted; see the ADR index under Implementation notes.
+ADRs 0001 to 0007 (plan tasks T009 to T013) record decisions 1, 3, 4, 5, 6, 12 and 13. ADR 0008 records the Windows context menu (FR-025), which no numbered decision covers. ADR 0009 records the per-process network list (FR-018) and ADR 0010 the optional elevated mode (FR-032), which no numbered decision above covers. Of the ten ADRs, nine are Accepted. ADR 0007 is Proposed since 2026-12-07, until the owner confirms its trade-off. See the ADR index under Implementation notes.
 
 ## Component Structure
 
@@ -43,7 +43,7 @@ ADRs 0001 to 0007 (plan tasks T009 to T013) record decisions 1, 3, 4, 5, 6, 12 a
 - **`native/windows/Platform/`**: the UI-free static library (tray renderer, icon cache, efficiency controller, HTTP, paths, log, settings IPC and login item).
 - **`native/windows/Vitalis/`**: the resident app, with `Host/` for the tray and message window and `Panels/` for the charts, layouts and accessibility.
 - **`native/windows/VitalisSettings/`**: the WinUI 3 settings process, with General, Indicators, Disks, Optional and About pages.
-- **`native/windows/Strings/`** and **`native/macos/`**: shell strings in pt-BR and en-US, and the macOS app (core bridge, status items, menu bar renderer, popovers and settings).
+- **`native/windows/Strings/`** and **`native/macos/`**: shell strings in pt-BR and en-US. The macOS app (core bridge, status items, menu bar renderer, popovers and settings) is planned (phases M1 to M3); only `Vitalis/Tokens.swift` exists so far.
 - **`tools/gen-tokens`** and **`tools/gen-assets`**: build-time generators from the design package. They are not shipped.
 - **Other folders**: `adr/`, `licenses/`, `packaging/`, `scripts/`, `docs/`, `.github/workflows/` and `specs/`.
 
@@ -53,7 +53,7 @@ ADRs 0001 to 0007 (plan tasks T009 to T013) record decisions 1, 3, 4, 5, 6, 12 a
 2. **Panel.** A click on an indicator, or Enter or Space on a focused one, opens its panel at the icon, with the keyboard. `vt_set_panel` enables the panel-only sources and turns EcoQoS off. Each tick refreshes the panel, and a range change queries the history. A click outside the panel, Esc, or a second click on the same indicator closes it. Hovering shows only the system tooltip.
 3. **Settings.** The settings process writes through `vt_settings_update`, which validates and writes atomically. It then posts `Vitalis.SettingsChanged`. The resident process reloads the settings, lays out the indicators again and adds, removes or reorders icons.
 4. **History.** Completed buckets stay in memory and are written in place every 5 minutes, on pause and on exit. A bucket counts only when its slot stamp matches, so a torn write reads as a gap and never as wrong data.
-5. **Optional network.** The core decides when a request is due and builds its URL. The shell performs HTTPS off the UI thread and passes back the status and body. The core parses, validates and caches the result.
+5. **Optional network.** The core decides when a request is due and builds its URL. The shell performs HTTPS off the UI thread and passes back the status and body. The core parses and validates the result. It keeps no cache window: each user-initiated check is sent (owner decision, recorded 2026-12-07).
 
 ## Constraints
 
@@ -61,7 +61,7 @@ ADRs 0001 to 0007 (plan tasks T009 to T013) record decisions 1, 3, 4, 5, 6, 12 a
 - Network use only for the update check and latency (ICMP). Each use has an ADR; latency is off by default.
 - Open-source dependencies only, with license and provenance recorded in `licenses/`.
 - The core is called from one thread per handle.
-- History is bounded by construction: about 34 KiB per series on disk and a few KiB resident.
+- History is bounded by construction: about 33 KiB per series on disk; the resident size is not measured.
 - No fixed resource budget is set. Lightness is the minimum possible, and each result is measured against a recorded baseline.
 - On Windows each indicator is one square tray icon, and the system decides the icon size.
 - Hardware and resource results are recorded only after a run, per platform.
@@ -91,7 +91,7 @@ Status 2026-12-06. Built: the shared core and the C ABI (`crates/`, `include/`),
 
 ### Panel geometry (Windows)
 
-`Platform/PanelSizing` holds the pure functions of a hover panel: the width in DIP (340, from the design), the conversion of DIP to pixels at a DPI, the rounding of the height, the taskbar edge from the monitor and work-area rectangles, and `PlacePanel`, which places the panel beside the icon on the side away from the taskbar. `tests.exe` checks them without a display.
+`Platform/PanelSizing` holds the pure functions of a panel: the width in DIP (340, from the design), the conversion of DIP to pixels at a DPI, the rounding of the height, the taskbar edge from the monitor and work-area rectangles, and `PlacePanel`, which places the panel beside the icon on the side away from the taskbar. `tests.exe` checks them without a display.
 
 ### Tray icons and settings (Windows)
 
@@ -142,8 +142,10 @@ The optional elevated mode (ADR 0010) makes Vitalis run elevated only when the u
 - 0004: Binary hot path and JSON cold path in the C ABI (Accepted; amended 2026-12-05).
 - 0005: Persistent history in a fixed-size tiered round-robin file (Accepted; amended 2026-12-06).
 - 0006: Network use limited to the update check and the ICMP latency probe (Accepted; amended 2026-12-06).
-- 0007: Private IOReport and IOHIDEventSystemClient APIs for macOS readings (Accepted; macOS not built).
+- 0007: Private IOReport and IOHIDEventSystemClient APIs for macOS readings (Proposed since 2026-12-07; macOS not built).
 - 0008: Tray context menu, first a native menu with the undocumented dark-mode opt-in, then a custom drawn Direct2D window (Accepted; amended 2026-12-06).
+- 0009: Per-process network usage from ETW, only while the Network panel is open and only elevated (Accepted).
+- 0010: Optional elevated mode, a logon task with highest privileges (Accepted).
 
 ## CodeAdvisor Conventions
 

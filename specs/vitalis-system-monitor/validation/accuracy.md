@@ -56,7 +56,7 @@ Limits of the automated check:
 
 | Item | Value |
 |---|---|
-| Date and time | 2026-12-06, 00:29 local time |
+| Date and time | 2026-12-06, 00:29 local time. The two GPU video memory rows come from a second run at 00:38 (see the explanation below); no run file records that run. |
 | Machine | KSDESK, Windows 11 Pro (build 26300), AMD Ryzen 7 9800X3D, 16 logical processors, 61.6 GiB RAM |
 | GPUs | AMD Radeon(TM) Graphics (integrated, LUID 00000000_0001AC93); NVIDIA GeForce RTX 4080 SUPER (LUID 00000000_0420B5EC) |
 | Physical interfaces counted by the sampler | Realtek Gaming 2.5GbE Family Controller (Ethernet, LUID 00060080_01000000, counter instance `realtek gaming 2.5gbe family controller`); Intel(R) Wi-Fi 6E AX210 160MHz (LUID 00470080_00000000, disconnected, counter instance `intel[r] wi-fi 6e ax210 160mhz`) |
@@ -77,13 +77,13 @@ Limits of the automated check:
 | Disk write, all physical disks | PhysicalDisk(_Total), Disk Write Bytes/sec | 4,705,985 B/s | 4,711,765 B/s | 1.54 % | 45.19 % | 29/30 | Pass | Not run (needs a Mac) |
 | System volume occupied | LogicalDisk(C:), % Free Space, 100 minus | 34.1 % | 34.1 % | 0.01 pp | 0.01 pp | 30/30 | Pass | Not run (needs a Mac) |
 | GPU usage, AMD Radeon(TM) Graphics | GPU Engine, Utilization Percentage, busiest engine type | 6.1 % | 6.1 % | 0.08 pp | 0.21 pp | 30/30 | Pass | Not run (needs a Mac) |
-| GPU video memory, AMD Radeon(TM) Graphics | GPU Adapter Memory, Dedicated Usage, share of capacity | 64.6 % | 64.6 % | 0.00 pp | 0.01 pp | 30/30 | **Pass** | Not run (needs a Mac) |
+| GPU video memory, AMD Radeon(TM) Graphics | GPU Adapter Memory, Dedicated Usage, share of capacity | 64.6 % | 64.6 % | 0.00 pp | 0.01 pp | 30/30 | **Pass** (run at 00:38, no run file) | Not run (needs a Mac) |
 | GPU usage, NVIDIA GeForce RTX 4080 SUPER | GPU Engine, Utilization Percentage, busiest engine type | 5.1 % | 5.0 % | 0.15 pp | 0.60 pp | 30/30 | Pass | Not run (needs a Mac) |
-| GPU video memory, NVIDIA GeForce RTX 4080 SUPER | GPU Adapter Memory, Dedicated Usage, share of capacity | 15.5 % | 15.5 % | 0.00 pp | 0.00 pp | 30/30 | **Pass** | Not run (needs a Mac) |
+| GPU video memory, NVIDIA GeForce RTX 4080 SUPER | GPU Adapter Memory, Dedicated Usage, share of capacity | 15.5 % | 15.5 % | 0.00 pp | 0.00 pp | 30/30 | **Pass** (run at 00:38, no run file) | Not run (needs a Mac) |
 | Thermal (hottest zone) | not compared | - | - | - | - | - | Not applicable: no_sensor | Not run (needs a Mac) |
 | Battery | not compared | - | - | - | - | - | Not applicable: no_hardware | Not run (needs a Mac) |
 
-Summary on Windows: 9 pass (one of them information only), 3 fail, 1 information. The three Fails are the CPU reading against `% Processor Utility` and the video memory of both GPUs.
+Summary on Windows (recounted 2026-12-07 from the table above): of the 11 SC-007 readings, 10 pass and 1 fails, the CPU reading against `% Processor Utility`. Two rows are information only: CPU against `% Processor Time` (pass, information) and committed memory (no tolerance). Thermal and battery are not applicable (no sensor, no battery). The two video memory rows pass in the 00:38 run, which has no run file (see the explanation below). SC-007 is recorded as Partial, not Pass, because the CPU reference is an open owner decision.
 
 Per-second values (sampler against reference; disk and network in bytes per second):
 
@@ -122,9 +122,9 @@ Per-second values (sampler against reference; disk and network in bytes per seco
 
 ## Explanation of the Fails
 
-**CPU against `% Processor Utility`: Fail.** The sampler follows `% Processor Time` closely (mean difference 0.36 pp, 30 of 30 seconds within tolerance). `% Processor Utility` reads higher: by about 1.5 pp on average over the run, by about 2.5 pp at idle in a spot check (3.4 against 0.9), and by up to 4.8 pp under the burn. Under the two-core burn the sampler rose from about 3 to about 15% (the 2 of 16 logical processors), while Utility rose from about 4.5 to about 19%. The processor was at its 4,700 MHz maximum with performance of 86 to 94% during the spot check. This points to how the Utility counter is defined (it is scaled by processor performance), not to a timing error. The cause is likely, not measured in detail. SC-007 does not say which counter is the reference; the owner has to decide. The sampler was not changed.
+**CPU against `% Processor Utility`: Fail.** The sampler follows `% Processor Time` closely (mean difference 0.36 pp, 30 of 30 seconds within tolerance). `% Processor Utility` reads higher: by about 1.5 pp on average over the run (mean reference 9.9% against mean sampler 8.4%), and by up to 4.8 pp under the burn. Under the two-core burn the sampler rose from about 3 to about 15% (the 2 of 16 logical processors), while Utility rose from about 4.5 to about 19%. This points to how the Utility counter is defined (it is scaled by processor performance), not to a timing error. The cause is likely, not measured in detail. SC-007 does not say which counter is the reference; the owner has to decide. The sampler was not changed.
 
-**Video memory on both GPUs: Pass with resident bytes.** The first run (00:29) summed the committed bytes of the local segments, and `\GPU Adapter Memory(*)\Dedicated Usage` was higher by a fixed amount (31.39 pp on the AMD GPU, about 635 MiB; 9.35 pp on the RTX 4080 SUPER, about 1.5 GiB). The sampler now sums the resident bytes of the local segments (D3DKMT segment query, `gpu.rs`), which is the figure Dedicated Usage follows. The two VRAM rows come from the run at 00:38 on 2026-12-06 with that definition; both differ by 0.01 pp or less in every second. The other rows of the table are still from the 00:29 run, which the 00:38 run did not repeat in full.
+**Video memory on both GPUs: Pass with resident bytes.** The first run (00:29) summed the committed bytes of the local segments, and `\GPU Adapter Memory(*)\Dedicated Usage` was higher by a fixed amount (31.39 pp on the AMD GPU, about 635 MiB; 9.35 pp on the RTX 4080 SUPER, about 1.5 GiB). The sampler now sums the resident bytes of the local segments (D3DKMT segment query, `gpu.rs`), which is the figure Dedicated Usage follows. The two VRAM rows come from a run at 00:38 on 2026-12-06 with that definition; both differ by 0.01 pp or less in every second. No run file records the 00:38 run, so these two rows are not yet backed by a record. The other rows of the table are from the 00:29 run, which the 00:38 run did not repeat in full. A new run with `tools\windows\accuracy-check.ps1` and a run record is needed to back the whole table.
 
 **Disk**: both rates pass, but one second of each is outside 5% (29 of 30). The disk copy was absorbed by the write cache, so most of the disk traffic is background writes. Both sides read the same physical disk counters.
 
@@ -134,13 +134,13 @@ Per-second values (sampler against reference; disk and network in bytes per seco
 
 - **Process memory**: Task Manager's Memory column (details view) and the sampler's `WorkingSetPrivateSize` choice may use different definitions. Compare one process (Vitalis itself) to confirm which one matches.
 - **Cached memory**: Task Manager "Cached" (standby and modified pages) and the sampler's `cached_bytes` (system cache) are different definitions. Check that the label in Vitalis says which one it shows.
-- **GPU dedicated memory**: compare Task Manager "Dedicated GPU memory" with the Vitalis VRAM for each GPU. This is the Fail above, so it needs a visual check.
+- **GPU dedicated memory**: compare Task Manager "Dedicated GPU memory" with the Vitalis VRAM for each GPU. The two rows pass in the table (run at 00:38, no run file), so a visual check and a recorded run are still needed.
 - **CPU under load**: expect Task Manager to read a few points above Vitalis under load. Decide with the owner which value SC-007 uses.
 - **Network units**: Task Manager shows bits per second. Compare with Vitalis bytes per second times 8.
 
 ## Open decisions for the owner
 
-1. Which CPU counter is the SC-007 reference: `% Processor Utility` (what Task Manager shows, currently Fail) or `% Processor Time` (currently Pass)?
-2. Whether the VRAM reading should follow `Dedicated Usage` (currently Fail) or keep its committed-bytes definition with a label that says so.
+1. Which CPU counter is the SC-007 reference: `% Processor Utility` (what Task Manager shows; the table row fails) or `% Processor Time` (the row passes)?
+2. Whether the VRAM reading should follow `Dedicated Usage` (the resident-bytes definition now used by the sampler, rows pass in the 00:38 run) or keep the committed-bytes definition with a label that says so.
 
 Re-run after any change with `tools\windows\accuracy-check.ps1`; the run takes about 45 seconds.

@@ -2,7 +2,7 @@
 
 Companion to [resource-baseline.md](resource-baseline.md), which holds the procedures and the measured tables. This file gives one section per success criterion (SC-001 to SC-014) with the criterion text, the procedure, the status and the evidence.
 
-Status values: `Not run`, `Pass`, `Fail`, `Not run - needs owner`. `Recorded` is used only for SC-001, where the owner set no fixed budget: the numbers are the baseline, and the result is not a Pass.
+Status values: `Not run`, `Pass`, `Fail`, `Partial`, `Not run - needs owner`. `Recorded` is used only for SC-001, where the owner set no fixed budget: the numbers are the baseline, and the result is not a Pass. `Partial` means that part of the criterion is recorded and the rest is not run or not decided; a Partial is never a Pass.
 
 ## Run environment (T084, 2026-12-06)
 
@@ -41,7 +41,7 @@ Machine and build for this part: KSDESK, the same Windows build and CPU as above
 
 6. **`--exit-after` does not fire while the clock is paused.** The exit timer is checked in the tick handler (`native\windows\Vitalis\Host\App.cpp`, `OnTick`, `exitAtMs_`). A paused clock keeps the process running past its timer, so the diagnostic runs of 2026-12-06 that were paused did not exit and had to be stopped by the helper. The product behavior when the user runs the app is not changed by this, but automated runs must not assume the timer. Fixed in e7b0bf2 (the deadline has its own timer).
 7. **Superseded 2026-12-06: the provider exists since 99424e8; the run used an older build. Re-run with `tools\windows\validate\walk-uia.ps1` on a current build.** Original observation (older build): ~~The panel exposes no UI Automation children. The GPU panel window (`Vitalis.Panel`) has one unnamed pane and no child elements, so neither the GPU columns nor the range selector can be checked through UI Automation. The UIA provider (T094) is not started.~~
-8. **Panel open time in the debug path: 153.6 ms** for the GPU panel, in one sample (log line `panel: opened gpu in 153.6 ms`, 2026-12-06 19:42, paused session). This is above the 150 ms budget, but it is one sample, measured from the debug open call and not from a hover, in a paused session. It is not an SC-009 result.
+8. **Panel open time in the debug path: 153.6 ms** for the GPU panel, in one sample (log line `panel: opened gpu in 153.6 ms`, 2026-12-06 19:42, paused session). This is above the 150 ms budget, but it is one sample, measured from the debug open call and not from a click, in a paused session. It is not an SC-009 result.
 9. **Closed 2026-12-06: plan.md was corrected; latency and frame rate are wired in daf02ac.** Original note: ~~plan.md, T112 note is out of date. It says latency and frame rate are not wired into `crates\vitalis-sensors\src\windows\mod.rs`. The code wires them now (`windows\mod.rs` lines 242 to 253, `crates\vitalis-core\src\engine.rs` lines 303 to 304, `planner.rs` lines 72 to 78). Not changed here.~~
 
 ## SC-001: idle CPU and private memory
@@ -83,11 +83,11 @@ Machine and build for this part: KSDESK, the same Windows build and CPU as above
 
 **Procedure.** resource-baseline.md, Procedure SC-004.
 
-**Status.** `Not run - needs owner` for the optional readings (frame rate, latency). Indicator costs from T084 are recorded (Pass for the "never raises" part, see the evidence). The T112 runs of 2026-12-06 are invalid: the tick was paused (see "Session state of 2026-12-06"). Frame rate and latency have no measured cost yet.
+**Status.** `Partial`. The indicator costs from T084 are recorded and show no subset above the default (see the evidence), but the disabled-from-full-set check was not run, and the optional readings (frame rate, latency) are `Not run - needs owner`. The T112 runs of 2026-12-06 are invalid: the tick was paused (see "Session state of 2026-12-06"). Frame rate and latency have no measured cost yet. The criterion is not a Pass.
 
 **T112 run of 2026-12-06 (control only, invalid).** `validation\runs\SC-004-T112-control-2026-12-06.md`: 2 min, default settings, EcoQoS checked, `clock paused` in the log, CPU 0.00 %. The latency and frame-rate runs (`validation\runs\settings\T112-latency-gateway.json`, `T112-fps-on.json`) were not made, because a paused tick does not request either reading. Run them with the unlocked desktop using `tools\windows\validate\run-optional-cost.ps1`.
 
-**Evidence.** Per-indicator costs (2-minute runs, 1 s interval, CPU % of one logical CPU, average): all hidden 0.00 (B1); CPU only 0.05 (B2); net down and up 0.10 (B3); GPU only 1.39 (B4); mem and disk:0 0.08 (B5); six defaults at 5 s 0.30 (B6). The six-indicator default at 1 s was 1.42 (run A). All subsets are at or below the default, so none raised CPU. The disabled-from-full-set check (default minus one indicator) was not run. Details: resource-baseline.md, Table 2.
+**Evidence.** Per-indicator costs (2-minute runs, 1 s interval, CPU % of one logical CPU, average): all hidden 0.00 (B1); CPU only 0.05 (B2); net down and up 0.10 (B3); GPU only 1.39 (B4); mem and disk:0 0.08 (B5); six defaults at 5 s 0.30 (B6). The six-indicator default at 1 s was 1.42 (run A). All subsets are at or below the default, so none raised CPU in these runs. The disabled-from-full-set check (default minus one indicator) was not run, so SC-004 stays Partial. Details: resource-baseline.md, Table 2.
 
 ## SC-005: EcoQoS on with no panel open, off with a panel open
 
@@ -122,9 +122,9 @@ Machine and build for this part: KSDESK, the same Windows build and CPU as above
 
 **Procedure.** Not part of T084. The accuracy record is `validation\accuracy.md`.
 
-**Status.** `Not run`.
+**Status.** `Partial` (2026-12-07). The accuracy run (`validation\accuracy.md`, 30 seconds, `Get-Counter` against the performance counters of Task Manager) has 10 of 11 SC-007 readings within tolerance; the CPU reading against `% Processor Utility` fails (mean difference 2.09 pp, 23 of 30 seconds within 3 pp). Which CPU counter is the reference is an open owner decision. The two GPU video memory rows come from a run with no run file. This is not a Pass.
 
-**Evidence.** None in this run. No simultaneous Task Manager reading was taken.
+**Evidence.** `validation\accuracy.md`: the results table, the per-second values and the explanation of the Fail.
 
 ## SC-008: tray icons pixel-exact at 100, 125, 150, 200 and 250 percent
 
@@ -139,17 +139,17 @@ Machine and build for this part: KSDESK, the same Windows build and CPU as above
 - Full `tests.exe`: 226 tests, 0 failed.
 - Current scale 125% corresponds to the 20 px tray size. The golden tests check the renderer output, not the on-screen result, so the taskbar check is still owner work.
 
-## SC-009: panel opens within 150 ms of hover, with the selected history range
+## SC-009: panel opens within 150 ms of a click, with the selected history range
 
-**Criterion.** A panel opens within 150 ms of hover and shows the selected history range, including the 7-day range, immediately.
+**Criterion.** A panel opens within 150 ms of a click (or Enter or Space) on its indicator, and shows the selected history range, including the 7-day range, immediately. Hovering shows only the system tooltip (owner decision, 2026-12-06).
 
-**Procedure.** T096 (2026-12-06): debug open of the GPU panel with `--debug-open-panel gpu`, the open time from the log (`panel: opened gpu ... ms`, measured in the app from the open call to the first paint), and a real hover over a tray icon by the owner.
+**Procedure.** T096 (2026-12-06): debug open of the GPU panel with `--debug-open-panel gpu`, the open time from the log (`panel: opened gpu ... ms`, measured in the app from the open call to the first paint), and a real click on a tray icon by the owner.
 
-**Status.** `Not run - needs owner` (real hover, Narrator and Accessibility Insights, 7-day range check, unlocked timing). The timing row below is an observation, not a result.
+**Status.** `Not run - needs owner` (real click and Enter or Space on a tray icon, Narrator and Accessibility Insights, 7-day range check, unlocked timing). The timing row below is an observation, not a result.
 
 **Evidence.**
 - 2026-12-06 19:42, `validation\runs\T096-gpu-panel-2026-12-06.md`: `panel: opened gpu in 153.6 ms` (one sample, paused session; above 150 ms; see problem 8). The UI Automation tree of that run had no panel content (problem 7, superseded for the disk panel: its tree was read on a current build on 2026-12-06, see the run file; the GPU panel has not been walked yet), so the range selector and the 7-day range could not be read or selected in that run.
-- Not run: the real hover over a tray icon (needs the owner at the desktop), Narrator, Accessibility Insights.
+- Not run: the real click on a tray icon (needs the owner at the desktop), Narrator, Accessibility Insights.
 - Not run: the GPU columns visually. The screenshot step of `tools\windows\validate\run-panel-check.ps1` was added after this run and needs the unlocked desktop.
 
 ## SC-010: history survives app and system restarts
@@ -178,7 +178,7 @@ Machine and build for this part: KSDESK, the same Windows build and CPU as above
 
 **Procedure.** Strings parity test (`native\windows\Tests\strings_parity_tests.cpp`) and a visual check of every string (owner). T108 (2026-12-06) ran the automated part: `tests.exe strings` and a key comparison of the .resw files, in `validation\runs\SC-012-strings-2026-12-06.md`.
 
-**Status.** `Not run - needs owner` for the visual check of every string. The automated part passed on 2026-12-06: `tests.exe strings` 14 tests run, 0 failed, and the pt-BR and en-US .resw files have the same 240 keys with no empty value (`validation\runs\SC-012-strings-2026-12-06.md`).
+**Status.** `Not run - needs owner` for the visual check of every string. The automated part passed on 2026-12-06: `tests.exe strings` 14 tests run, 0 failed, and the pt-BR and en-US .resw files had the same 240 keys with no empty value, at that time 11 files per language (`validation\runs\SC-012-strings-2026-12-06.md`). The 2026-12-07 recount of the tree has 14 .resw files per language and 289 data entries per language, with the same keys in both languages and no empty value; it ran no tests (`validation\runs\SC-012-strings-2026-12-07.md`). The 2026-12-06 counts are superseded by that record.
 
 **Evidence.** The 10 strings tests (`strings_resw_*`, from `strings_parity_tests.cpp`) are in the 226-test run, which had 0 failures. The visual check of every string was not done.
 

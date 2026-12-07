@@ -33,7 +33,7 @@ Task IDs are sequential. `[P]` marks tasks that touch different files with no or
 - [x] T014 [P] Create `tools/gen-tokens` (Rust bin) that reads `design/vitalis-design-system/tokens.json` and writes `native/windows/Platform/Tokens.h` and `native/macos/Vitalis/Tokens.swift` (light and dark colors, type sizes, spacing, radii, icon sizes), with a test that the output is deterministic.
 - [x] T015 [P] Create `tools/gen-assets` (Rust bin with `resvg`) that writes `native/windows/Vitalis/Resources/Vitalis.ico` (16 to 256 px, small sizes from `vitalis-app-small.svg`), glyph alpha masks under `native/windows/Vitalis/Resources/glyphs/` and `native/windows/Platform/PixelMasterData.h` from `assets/Tray/digits-3x5.json`.
 - [x] T016 [P] Create `.github/workflows/windows.yml` (windows-2022, Rust job: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --all-targets --locked`) and `.github/workflows/macos.yml` (macos-14, same Rust job).
-- [x] T017 [P] Create `licenses/README.md` listing every dependency and the design package assets with license and provenance.
+- [x] T017 [P] Create `licenses/README.md` listing every dependency and the design package assets with license and provenance. (Note 2026-12-07: the Windows App SDK entry in `licenses/README.md` is still "to be filled when added"; the task is ticked for the file's creation and stays open for that entry.)
 
 **Checkpoint**: ✋ `cargo build` and `cargo test` pass on the empty workspace; both CI Rust jobs are green.
 
@@ -120,7 +120,7 @@ Task IDs are sequential. `[P]` marks tasks that touch different files with no or
 
 **Checkpoint**: ✋ All Windows sources work or report a reason on this machine.
 
-**Notes**: Done. Started before S4 finished to work in parallel (the sensors crate is independent of the core). Spike results are in `validation/windows-sources-spike.md`. Decisions: `IOCTL_DISK_PERFORMANCE` works unelevated with access 0; thermal zones are accepted only between 20 and 125 degrees Celsius (this desktop's only zone reads 16.9 C, so Temperature is `no_sensor` here); GPU VRAM used is the dedicated segment RESIDENT bytes (matches Task Manager's `GPU Adapter Memory Dedicated Usage` within 0.01 pp; committed bytes did not); GPU power in watts is not reported by the drivers, so `power_w` stays empty; CPU frequency uses PDH `% Processor Performance` times the max MHz; per-process GPU needs PROCESS_QUERY_INFORMATION plus PROCESS_VM_READ and fails for protected processes; the machine has no battery (`no_hardware`). Accuracy (SC-007) in `validation/accuracy.md`: usage, memory, rates and VRAM Pass; CPU vs `% Processor Utility` (Task Manager's measure) is within 3 pp on average (2 to 4 pp) but not every second: recorded honestly, owner decision pending whether the reference is Utility or Processor Time; the sampler uses `GetSystemTimes` (Processor Time). The first MVP run measured the GPU source at about 14 ms per tick (1.39% of one core): a GPU sampler optimization task was started.
+**Notes**: Done. (Correction 2026-12-07: the CPU accuracy statement below is not a Pass. `validation/accuracy.md` records the CPU row against `% Processor Utility` as Fail, because the difference is not within 3 pp every second.) Started before S4 finished to work in parallel (the sensors crate is independent of the core). Spike results are in `validation/windows-sources-spike.md`. Decisions: `IOCTL_DISK_PERFORMANCE` works unelevated with access 0; thermal zones are accepted only between 20 and 125 degrees Celsius (this desktop's only zone reads 16.9 C, so Temperature is `no_sensor` here); GPU VRAM used is the dedicated segment RESIDENT bytes (matches Task Manager's `GPU Adapter Memory Dedicated Usage` within 0.01 pp; committed bytes did not); GPU power in watts is not reported by the drivers, so `power_w` stays empty; CPU frequency uses PDH `% Processor Performance` times the max MHz; per-process GPU needs PROCESS_QUERY_INFORMATION plus PROCESS_VM_READ and fails for protected processes; the machine has no battery (`no_hardware`). Accuracy (SC-007) in `validation/accuracy.md`: usage, memory, rates and VRAM Pass; CPU vs `% Processor Utility` (Task Manager's measure) is within 3 pp on average (2 to 4 pp) but not every second: recorded honestly, owner decision pending whether the reference is Utility or Processor Time; the sampler uses `GetSystemTimes` (Processor Time). The first MVP run measured the GPU source at about 14 ms per tick (1.39% of one core): a GPU sampler optimization task was started.
 
 ## Phase W2: Resident process and tray icons (US-001, US-002, US-007, US-008, US-011) ⏰ 🎯 MVP (~20h)
 
@@ -145,13 +145,13 @@ Task IDs are sequential. `[P]` marks tasks that touch different files with no or
 - [x] T081 [P] [US7] Port `LaunchAtLogin` to `native/windows/Platform/LoginItem.{h,cpp}` (Run value `Vitalis`) and apply `start_at_login` on start.
 - [x] T082 [US11] Show the first-run pin hint (FR-015) as a tray balloon when `vt_take_first_run_hint` returns 1.
 - [x] T083 [P] [US8] Write `tools/windows/measure-idle.ps1` (CPU time, private bytes and Explorer CPU over N minutes; timer wakeups while locked) and `specs/vitalis-system-monitor/validation/resource-baseline.md`.
-- [x] T084 [US8] Run the MVP on this machine and record SC-001, SC-005, SC-006 and SC-008 (at the current scale) in the validation files.
+- [x] T084 [US8] Run the MVP on this machine and record SC-001, SC-005, SC-006 and SC-008 (at the current scale) in the validation files. (Note 2026-12-07: SC-006 is `Not run - needs owner` in `validation/windows-checklist.md`, and SC-008 at real scales is owner-only there; the tick covers only what the validation files record.)
 - [x] T147 [US2] Network tray icon layout of 2026-12-06 (DN/UP label, vector arrow, unit letter in the number row, 4x7/3x5 pixel glyphs): catalog, TrayModel, TrayRenderer, PixelMaster, gen-assets, IndicatorsModel, tests, goldens
-- [ ] T148 [US2] CPU panel ring per core (sensors CPU_CORES, panel details cores and core_groups done in this change; shell card: CpuPanelContent ring card, strings pt-BR and en-US, UIA names)
+- [x] T148 [US2] CPU panel ring per core (sensors CPU_CORES, panel details cores and core_groups done in this change; shell card: CpuPanelContent ring card, strings pt-BR and en-US, UIA names). Implemented 2026-12-07; owner verification pending.
 - [ ] T149 [US2] Network panel per-process list (sensors NET_PROCESSES, planner, panel details done; shell card NetworkPanelContent shown only when elevated, strings, UIA; owner verification of the ETW layout in an elevated run)
-- [ ] T150 [US2] Elevated mode: Platform/ElevatedMode, --elevated-task helper, Vitalis.Quit message, UIPI filter, mutex ACL, settings launched unelevated, start-at-login semantics, installer; settings UI by the settings layout work; owner verification of the UAC flow
-- [ ] T151 Remove the battery from the Windows shell (tray model, panel content, settings pages, strings, tests)
-- [ ] T152 [US5] Settings window: net unit option, restore defaults per section (null patch), disk usage read by the settings process (GetDiskFreeSpaceExW), shell pages (core side done in this change)
+- [x] T150 [US2] Elevated mode: Platform/ElevatedMode, --elevated-task helper, Vitalis.Quit message, UIPI filter, mutex ACL, settings launched unelevated, start-at-login semantics, installer; settings UI by the settings layout work; owner verification of the UAC flow. Implemented 2026-12-07; owner verification pending (the UAC flow).
+- [x] T151 Remove the battery from the Windows shell (tray model, panel content, settings pages, strings, tests). Implemented 2026-12-07; owner verification pending. The only other battery references are comments in the generated icon files (`Platform/ModuleIconData.h`, `VitalisSettings/ModuleIcons.xaml`, which state that battery is not emitted) and in tests.
+- [x] T152 [US5] Settings window: net unit option, restore defaults per section (null patch), disk usage read by the settings process (GetDiskFreeSpaceExW), shell pages (core side done in this change). Implemented 2026-12-07; owner verification pending.
 
 **Checkpoint**: ✋ MVP: live tray icons with states, efficiency mode and pausing, measured.
 
@@ -159,20 +159,20 @@ Task IDs are sequential. `[P]` marks tasks that touch different files with no or
 
 ## Phase W3: Panels (US-003, US-004, US-013) ⏰ (~20h)
 
-**Goal**: hover panels with history, numbers and processes, accessible. **Independent Test**: hover each indicator, change ranges, compare with Task Manager, use Narrator.
+**Goal**: click panels with history, numbers and processes, accessible (a click or Enter or Space opens a panel; a click outside, Esc or a second click closes it; hovering shows only the system tooltip, decision 2026-12-06). **Independent Test**: click each indicator, change ranges, compare with Task Manager, use Narrator.
 
 - [x] T085 [US3] Write tests and implement `vt_panel_details` per module in `crates/vitalis-core/src/panel.rs` (CPU, GPU, Memory, Disk, Network with day totals instead of processes, Temperature, Weather; envelope of contracts.md). (weather and battery parts removed)
 - [x] T086 [P] [US3] Write `native/windows/Tests/chart_tests.cpp`: stacked bars, mirrored bars, overlapping lines, gaps, hover hit testing.
 - [x] T087 [US3] Implement `native/windows/Vitalis/Panels/ChartRenderer.{h,cpp}` to pass T086.
 - [x] T088 [US3] Implement `native/windows/Vitalis/Panels/PanelWindow.{h,cpp}`: `WS_POPUP` tool window anchored with `Shell_NotifyIconGetRect` and the monitor work area, 340 DIP wide, 8 px edge margin, DWM rounded corners and transient backdrop on Windows 11 22H2+, solid surface on Windows 10, `ID2D1HwndRenderTarget`, created on open and destroyed on close.
-- [x] T089 [US3] Implement the hover lifecycle in `PanelWindow` and `TrayHost`: open on `NIN_POPUPOPEN` or `NIN_KEYSELECT`, close 200 ms after leaving both icon and panel (`TrackMouseEvent`), switch module on another hover, Esc closes; call `vt_set_panel` and the EcoQoS hook.
+- [x] T089 [US3] Implement the click lifecycle in `PanelController`, `TrayHost` and the panel window (re-scoped 2026-12-07: the hover lifecycle this task first built was removed by owner decision on 2026-12-06): open on `NIN_SELECT` or `NIN_KEYSELECT`, close on a click outside, on Esc, or on a second click on the same indicator, switch module on another click; `NIN_POPUPOPEN` only logs (`TrayHost.cpp`). Call `vt_set_panel` and the EcoQoS hook.
 - [x] T090 [US3] Implement `native/windows/Vitalis/Panels/PanelLayouts.{h,cpp}` for CPU, Memory, Disk (all monitored disks) and Network (day totals, latency line when enabled).
 - [x] T091 [US4] Add the GPU panel layout: 1 to 4 GPUs with fixed series colors, per-GPU numbers, overlapping-line chart, processes with a GPU badge, frame rate line when enabled.
 - [x] T092 [P] [US3] Add Temperature and Weather layouts (CPU pattern; weather condition and attribution text). (weather and battery parts removed)
 - [x] T093 [US3] Implement the range selector (app-drawn buttons, arrow keys, 2 px focus ring), chart hover readout, period peak, history queries on range change. Reduced motion (FR-036): the panels and charts have no animation at all (`ChartRenderer.h` and `ChartGeometry.h` say so), so the rule holds because there is nothing to reduce; the helper that would read `SPI_GETCLIENTAREAANIMATION` is not called anywhere.
 - [x] T094 [US13] Implement `native/windows/Vitalis/Panels/PanelAccessibility.{h,cpp}` (UI Automation fragment provider: texts, range buttons, chart summary with time window, process rows).
 - [x] T095 [P] [US12] Add panel strings to both `Resources.resw` files and extend the parity test.
-- [ ] T096 [US3] Validate on this machine: SC-009 hover timing (logged with `QueryPerformanceCounter`), both GPUs in the GPU panel, Narrator and Accessibility Insights pass; record in `validation/windows-checklist.md`.
+- [ ] T096 [US3] Validate on this machine: SC-009 click timing (logged with `QueryPerformanceCounter`), both GPUs in the GPU panel, Narrator and Accessibility Insights pass; record in `validation/windows-checklist.md`.
 
 **Checkpoint**: ✋ Panels complete and accessible.
 
@@ -251,14 +251,14 @@ Task IDs are sequential. `[P]` marks tasks that touch different files with no or
 
 ## Phase M2: macOS menu bar and popovers (US-001, US-002, US-003, US-008, US-012, US-013) ⏳ (~22h) — run on a Mac (status: Not run, deferred to a Mac by owner decision)
 
-**Goal**: one menu bar item per indicator in every allowed format, hover popovers with history.
+**Goal**: one menu bar item per indicator in every allowed format, click popovers with history.
 
 - [ ] T127 Create `native/macos/Vitalis.xcodeproj` and `native/macos/Vitalis/Info.plist` (`LSUIElement`, `LSMinimumSystemVersion` 14.0, bundle id `com.vitalis.monitor`, `CFBundleDevelopmentRegion` pt-BR), the bridging header, a build phase linking `libvitalis_core.a` for `aarch64-apple-darwin`, and `scripts/build-macos.sh`.
 - [ ] T128 [US1] Implement `native/macos/Vitalis/CoreBridge.swift` (options with locale separators, tick, layout, panel details, history queries, buffer release).
 - [ ] T129 [US1] Write golden-image tests in `tools/tests/test-menubar-renderer.sh` and implement `native/macos/Vitalis/MenuBarRenderer.swift` (chart, read/write, columns, bars, ring, glyph, text; template images; 18 pt height; 1x and 2x).
 - [ ] T130 [US1] Implement `native/macos/Vitalis/StatusItems.swift` (one `NSStatusItem` per indicator in order, update only changed items, accessibility labels with name, value and state).
 - [ ] T131 [US8] Implement the clock and activity in `AppDelegate.swift`: `DispatchSourceTimer` with leeway, `NSWorkspace` sleep, wake, screen and session notifications to `vt_set_activity`, `.utility` QoS, App Nap allowed while no popover is open.
-- [ ] T132 [US3] Implement hover popovers: tracking areas on status buttons, transient `NSPopover`, 200 ms close, keyboard activation, `vt_set_panel`.
+- [ ] T132 [US3] Implement click popovers (rule of 2026-12-06, as FR-017): a click on a status item, or Enter or Space on a focused one, opens a transient `NSPopover`; a click outside, Esc, or a second click on the same item closes it; the status item's tooltip is the only hover feedback; `vt_set_panel`.
 - [ ] T133 [US3] Implement `native/macos/Vitalis/PopoverPanels/*.swift` for all modules with SwiftUI `Canvas` charts (stacked, mirrored, lines), range selector, hover readout, reduce motion.
 - [ ] T134 [P] [US12] Create `native/macos/Vitalis/{pt-BR,en-US}.lproj/Localizable.strings` and a parity test script in `tools/tests/`.
 - [ ] T135 [US7] Add the item menu with Settings, About and Quit.
@@ -266,7 +266,7 @@ Task IDs are sequential. `[P]` marks tasks that touch different files with no or
 ### macOS checklist M2 (execute on a Mac; status Not run)
 
 - [ ] Every indicator appears in every allowed format, in light and dark menu bars, at 1x and 2x (golden tests pass).
-- [ ] Popovers open within 150 ms of hover (SC-009) and close 200 ms after leaving.
+- [ ] Popovers open within 150 ms of a click (SC-009) and close on a click outside, Esc, or a second click on the same item.
 - [ ] Lock, display sleep and system sleep stop the timer; wake resumes without catch-up (SC-006).
 - [ ] VoiceOver reads name, value and state of each item and chart (FR-036).
 - [ ] Idle CPU and memory measured and recorded in `resource-baseline.md` (macOS column, SC-001 to SC-003).
@@ -277,7 +277,7 @@ Task IDs are sequential. `[P]` marks tasks that touch different files with no or
 
 - [ ] T136 [US5] Implement `native/macos/Vitalis/Settings/` (SwiftUI window like TelaViva OLED, fixed size, tabs General, Indicators, Disks, Optional, About) calling the same core handle (no IPC on macOS).
 - [ ] T137 [US5] Implement the Indicators tab with the live preview from `MenuBarRenderer`, and the Disks tab.
-- [ ] T138 [US10] Implement the Optional tab (frame rate shown unavailable, latency, weather with geocoding through `URLSession`) and weather transport on `VT_FRAME_WEATHER_DUE`. (weather part removed)
+- [ ] T138 [US10] Implement the Optional tab (frame rate shown unavailable, latency). (Weather removed 2026-12-06 by owner decision: no geocoding, no `URLSession` weather request and no `VT_FRAME_WEATHER_DUE` transport.)
 - [ ] T139 [US7] Implement the About tab (update check through `URLSession`, attribution, licenses) and start at login with `SMAppService.mainApp`.
 - [ ] T140 Write `packaging/macos/build-app.sh` (ad-hoc codesign, `ditto` zip) and add `Info.plist` to the version consistency test.
 - [ ] T141 Extend `.github/workflows/macos.yml` with the native arm64 job (build, `tools/tests`, package smoke test).
@@ -352,7 +352,7 @@ Status at commit 9ececaa. A task counts as implemented when its code is committe
 
 - S1 to S4 ✅; W1 ✅.
 - W2 ⏰: implemented. Open in `validation/windows-checklist.md`: SC-005 (panel-open half), SC-006 and SC-008 at real scales (the last two are owner-only).
-- W3 ⏰: implemented. Open: T096 (SC-009 timing, both GPUs, Narrator and Accessibility Insights; owner-only for the screen readers).
+- W3 ⏰: implemented. Open: T096 (SC-009 click timing, both GPUs, Narrator and Accessibility Insights; owner-only for the screen readers).
 - W4 ⏰: implemented. Open: T108 (SC-011, SC-012).
 - W5 ⏰: T109 and T110 implemented and wired. Open: T112 (SC-004 cost, SC-014 capture).
 - W6 ⏰: T113 to T116 implemented. Open: T117 (full Windows validation). The CI native job has not run on GitHub Actions yet.

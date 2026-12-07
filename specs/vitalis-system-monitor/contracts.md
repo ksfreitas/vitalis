@@ -289,13 +289,16 @@ Command line: `VitalisSettings.exe [--page general|indicators|disks|optional|abo
 ### GitHub releases (update check)
 
 - Request: `GET https://api.github.com/repos/<owner>/<repo>/releases/latest` with a generic `User-Agent: Vitalis/<version>`, only when About opens or on "Check now". `<owner>/<repo>` is a build constant; until it is set, About shows "not configured" and no request is made.
-- Success: `tag_name` `vX.Y.Z` or `vX.Y.Z.W` compared with the running version; cached 6 h on success, 30 s on failure (telaviva-oled behavior).
+- Success: `tag_name` `vX.Y.Z` or `vX.Y.Z.W` compared with the running version.
+- Cache (dated note 2026-12-07, owner decision): the update check is user-initiated and the core keeps no cache window; every check the user starts is sent (`crates/vitalis-core/src/net/update.rs`). The outcome is stored as `update_cache` in `state.json` for display only. The earlier rule of a 6 h cache on success and a 30 s cache on failure (telaviva-oled behavior) no longer applies.
 
 ### ICMP latency
 
 - Windows `IcmpSendEcho2` (no administrator rights), macOS `socket(AF_INET, SOCK_DGRAM, IPPROTO_ICMP)`; 32-byte payload, 1 s timeout, one probe every 10 s while enabled (the backoff below applies while probes fail). Target `gateway` resolves to the next hop of the default route on each change of network.
 - Result: milliseconds, or "—" with reason `offline` after 3 consecutive timeouts.
 - Backoff: after one or two failed probes in a row, the next probe follows 10 s later. From the third failed probe on, that wait doubles with each further failure: 20 s after the third, 40 s after the fourth, and 60 s (the cap) from the fifth on. One successful probe returns the wait to 10 s. A failed host-name lookup counts as a failed probe.
+- Host names (ADR 0006, amendment of 2026-12-06): a host name is resolved with `GetAddrInfoW` using an IPv4-only hint. The address is kept for 5 minutes (`DNS_TTL`), and a failed lookup is not kept. The gateway and an IPv4 literal are not looked up.
+- IPv6 (outcome as built, 2026-12-07): the settings check accepts a latency target with colons (`crates/vitalis-core/src/settings.rs`, `is_valid_target`), and the Platform settings page accepts an IPv6 literal (`native/windows/Platform/OptionalPageModel.cpp`). The probe is IPv4 only: it rejects an IPv6 literal and reads `not_configured` (`crates/vitalis-sensors/src/windows/latency.rs`). Whether settings should reject IPv6 literals is an open owner decision.
 
 ## State Transitions
 

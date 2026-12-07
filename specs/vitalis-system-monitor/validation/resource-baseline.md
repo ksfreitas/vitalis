@@ -1,6 +1,6 @@
 # Resource baseline
 
-Status: Windows measurements of T084 are recorded (2026-12-06, last section). SC-001 and SC-004 are measured; the closed-panel half of SC-005 is measured; SC-008 is run at the current scale (125 %); SC-006 and the real-scale part of SC-008 need the owner; W3 code is committed; SC-002 and the open-panel half of SC-005 are not measured yet: the 2026-12-06 runs were taken with the desktop locked (the clock was paused) and are invalid. The owner repeats them unlocked (see windows-checklist.md, Session state of 2026-12-06). T117 still covers the full Windows validation (24-hour run, locked-session checks). Per-criterion status: [windows-checklist.md](windows-checklist.md).
+Status: Windows measurements of T084 are recorded (2026-12-06, last section). SC-001 is recorded; SC-004 is Partial (indicator costs recorded, the disabled-from-full-set check and the optional readings are not run); the closed-panel half of SC-005 is measured; SC-008 is run at the current scale (125 %); SC-006 and the real-scale part of SC-008 need the owner; W3 code is committed; SC-002 and the open-panel half of SC-005 are not measured yet: the 2026-12-06 runs were taken with the desktop locked (the clock was paused) and are invalid. The owner repeats them unlocked (see windows-checklist.md, Session state of 2026-12-06). T117 still covers the full Windows validation (24-hour run, locked-session checks). Per-criterion status: [windows-checklist.md](windows-checklist.md).
 
 ## Purpose
 
@@ -84,7 +84,7 @@ Criterion: each disabled indicator or optional reading keeps or lowers idle CPU,
 Criterion: while no panel is open, the process reports EcoQoS execution-speed throttling on (checked with `GetProcessInformation(ProcessPowerThrottling)`), and it is off while a panel is open.
 
 1. No panel open: run `-Minutes 1 -IntervalSeconds 5 -CheckEcoQoS -OutputPath specs\vitalis-system-monitor\validation\runs\SC-005-closed.md`. Pass when the start and end rows read `On (EcoQoS execution-speed throttling ...)`.
-2. Panel open: open a panel and keep it open for the whole run. The panel closes when the pointer leaves it, so either keep the pointer on the panel or open it from the keyboard on the tray icon. Then run `-Minutes 1 -IntervalSeconds 5 -CheckEcoQoS -OutputPath specs\vitalis-system-monitor\validation\runs\SC-005-open.md`. Pass when the rows read `Off (explicitly disabled ...)`.
+2. Panel open: open a panel and keep it open for the whole run. A panel opens by a click on its indicator, or by Enter or Space on the focused indicator, and closes only by a click outside it, by Esc, or by a second click on the same indicator (contracts.md, "Panel"; owner decision, 2026-12-06). Do not click outside the panel or press Esc during the run. Then run `-Minutes 1 -IntervalSeconds 5 -CheckEcoQoS -OutputPath specs\vitalis-system-monitor\validation\runs\SC-005-open.md`. Pass when the rows read `Off (explicitly disabled ...)`.
 
 ### Procedure SC-006: no timer wakeups beyond one per minute while locked or the screens are off
 
@@ -105,7 +105,7 @@ This procedure is owner-only. The script cannot lock the session by itself. The 
 | SC-001: idle CPU and private memory over 10 minutes; no sampling with every indicator disabled | Procedure SC-001 | Recorded (5-minute run; the no-sampling clause has no instrumentation, see the last section) | Not run (needs a Mac) |
 | SC-002: private memory returns within 2 MiB after a panel or settings closes | Procedure SC-002 | Not run (W3 is committed; the 2026-12-06 runs were taken with the desktop locked and are invalid; owner repeats unlocked) | Not run (needs a Mac) |
 | SC-003: memory and history storage within 2 MiB after 7 days | Procedure SC-003 | Not run - needs owner (7 days) | Not run (needs a Mac) |
-| SC-004: optional readings never raise idle CPU | Procedure SC-004 | Not run (indicator costs recorded; optional readings not run) | Not run (needs a Mac) |
+| SC-004: optional readings never raise idle CPU | Procedure SC-004 | Partial (indicator costs recorded; the disabled-from-full-set check and the optional readings are not run) | Not run (needs a Mac) |
 | SC-005: EcoQoS on with no panel open, off with a panel open | Procedure SC-005 | Not run (closed-panel half Pass; panel-open half not measured yet (2026-12-06 reading was taken in a locked session; see windows-checklist.md)) | Not run (needs a Mac) |
 | SC-006: no timer wakeups beyond one per minute while locked or the screens are off | Procedure SC-006 | Not run - needs owner (pause logic verified by unit tests only) | Not run (needs a Mac) |
 
@@ -124,7 +124,7 @@ Method. Each Vitalis run used a new `VITALIS_DATA_DIR` folder, `VITALIS_NO_LOGIN
 | `SC-001-explorer-baseline` | no Vitalis; the target is explorer | 5 min; none; 1 s | - | - | - | - | - | - | 0.49 (1.58) |
 | `SC-001-default` | six defaults (cpu, gpu, mem, disk:0, net.down, net.up) | 5 min; 1 s; 1 s | 1.42 / 1.56 / 1.58 / 6.34 | 0.089 | 10.7 / 11.6 | 28.9 | 267 | 5 | 0.59 (3.12) |
 | `SC-005-closed` | six defaults, EcoQoS checked | 1 min; 1 s; 5 s | 1.46 / 1.56 / 1.87 / 1.87 | 0.091 | 10.6 / 10.5 | 28.9 | 266 | 6 | 0.42 (1.25) |
-| `SC-004-B1-all-hidden` | all eleven catalog indicators hidden | 2 min; 1 s; 1 s | 0.00 / 0.00 / 0.00 / 0.00 | 0.000 | 8.5 / 8.5 | 21.1 | 195 | 3 | 0.25 (1.57) |
+| `SC-004-B1-all-hidden` | all eleven indicators of the catalog before the battery and weather removal hidden (`bat` and `weather` are in the file; the B runs used that catalog and need re-measuring) | 2 min; 1 s; 1 s | 0.00 / 0.00 / 0.00 / 0.00 | 0.000 | 8.5 / 8.5 | 21.1 | 195 | 3 | 0.25 (1.57) |
 | `SC-004-B2-cpu-only` | cpu | 2 min; 1 s; 1 s | 0.05 / 0.00 / 0.00 / 1.58 | 0.003 | 10.5 / 11.0 | 28.5 | 265 | 5 | 0.33 (1.57) |
 | `SC-004-B3-net-only` | net.down, net.up | 2 min; 1 s; 1 s | 0.10 / 0.00 / 1.56 / 1.57 | 0.007 | 10.5 / 10.5 | 28.6 | 267 | 5 | 0.31 (1.57) |
 | `SC-004-B4-gpu-only` | gpu | 2 min; 1 s; 1 s | 1.39 / 1.56 / 1.58 / 3.19 | 0.087 | 10.5 / 10.5 | 28.4 | 267 | 5 | 0.39 (1.57) |
