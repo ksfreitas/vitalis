@@ -6,6 +6,7 @@
 #include "IconGeometry.h"
 #include "IndicatorsPreview.h"
 #include "SettingsControls.h"
+#include "Platform/IndicatorDragLayout.h"
 #include "Platform/NumberFormat.h"
 #include "Platform/SettingsLayout.h"
 #include "Platform/Tokens.h"
@@ -63,7 +64,12 @@ namespace winrt::VitalisSettings::implementation
         // Opacity of a hidden indicator's chip, and of an unavailable indicator's card.
         constexpr double kHiddenChipOpacity = 0.4;
         constexpr double kUnavailableOpacity = 0.5;
-        constexpr double kDraggedOpacity = 0.4;
+        // A dragged card is almost opaque: the cards under it show a little through it.
+        constexpr double kDraggedOpacity = 0.95;
+        // While a row is dragged, the page scrolls by kAutoScrollStepDip per pointer move when the pointer is within
+        // kAutoScrollEdgeDip of the top or the bottom of the page.
+        constexpr double kAutoScrollEdgeDip = 48.0;
+        constexpr double kAutoScrollStepDip = 12.0;
         // The drag handle: a 16 DIP glyph, then the gap before the chip.
         constexpr int kHandleDip = 16;
         constexpr int kHandleHeightDip = 40;
@@ -402,6 +408,16 @@ namespace winrt::VitalisSettings::implementation
             LayoutWidth(args.NewSize().Width);
         });
 
+        // Esc cancels a drag: the rows return to their places and nothing is written. The keys go to the focused element,
+        // so the page sees them when the focus is inside it.
+        KeyDown([this](auto const&, xaml::Input::KeyRoutedEventArgs const& args) {
+            if (dragId_.empty() || args.Key() != winrt::Windows::System::VirtualKey::Escape) {
+                return;
+            }
+            EndDrag();
+            args.Handled(true);
+        });
+
         preview_ = std::make_unique<settings::IndicatorsPreview>(LightIcons(), DarkIcons()); Reload();
     }
 
@@ -443,6 +459,8 @@ namespace winrt::VitalisSettings::implementation
     void IndicatorsPage::Apply(json::JsonObject const& stored, std::optional<vitalis::Capabilities> capabilities)
     {
         QuietScope quiet{ quiet_ };
+        // The rows are rebuilt below, so a drag that runs now ends first (no order is changed).
+        EndDrag();
         capabilities_ = std::move(capabilities);
         taskbarLight_ = settings::IndicatorsPreview::SystemUsesLightTaskbar();
         const json::JsonArray indicators = ArrayOf(stored, L"indicators");
@@ -602,16 +620,24 @@ namespace winrt::VitalisSettings::implementation
                 return;
             }
             sender.as<xaml::UIElement>().CapturePointer(args.Pointer());
-            BeginDrag(id);
+            BeginDrag(id, args.GetCurrentPoint(RowsPanel()).Position().Y);
+            args.Handled(true);
+        });
+        row.handle.PointerMoved([this, id](auto const&, xaml::Input::PointerRoutedEventArgs const& args) {
+            if (dragId_ != id) {
+                return;
+            }
+            // The handle has the captured pointer, so the moves of the drag arrive here and no other row sees them.
+            MoveDrag(args.GetCurrentPoint(RowsPanel()).Position().Y, args.GetCurrentPoint(PageScroll()).Position().Y);
             args.Handled(true);
         });
         row.handle.PointerReleased([this, id](auto const& sender, xaml::Input::PointerRoutedEventArgs const& args) {
             if (dragId_ != id) {
                 return;
             }
-            const double y = args.GetCurrentPoint(RowsPanel()).Position().Y;
             sender.as<xaml::UIElement>().ReleasePointerCapture(args.Pointer());
-            const std::size_t target = DropPosition(id, y);
+            // The drop goes where the gap was shown: the target of the last move, not a new measure of the rows.
+            const std::size_t target = drag_.target;
             EndDrag();
             DropAt(id, target);
             args.Handled(true);
@@ -927,30 +953,37 @@ namespace winrt::VitalisSettings::implementation
         });
     }
 
-    std::size_t IndicatorsPage::DropPosition(std::string const& id, double y)
+    void IndicatorsPage::BeginDrag(std::string const& id, double pointerY)
     {
-        // A drop goes before the first row whose center lies below the pointer; the dragged row does not count.
-        std::size_t above = 0;
-        for (IndicatorRow const& row : rows_) {
-            if (row.id == id) {
-                continue;
-            }
-            const winrt::Windows::Foundation::Point top =
-                row.root.TransformToVisual(RowsPanel()).TransformPoint(winrt::Windows::Foundation::Point{ 0.0f, 0.0f });
-            const double center = static_cast<double>(top.Y) + row.root.ActualHeight() / 2.0;
-            if (center < y) {
-                ++above;
-            }
+        EndDrag();
+        const auto found = std::find_if(rows_.begin(), rows_.end(), [&id](IndicatorRow const& row) { return row.id == id; });
+        if (found == rows_.end()) {
+            return;
         }
-        return above;
-    }
-
-    void IndicatorsPage::BeginDrag(std::string const& id)
-    {
         dragId_ = id;
-        if (const IndicatorRow* row = FindRow(id)) {
-            row->root.Opacity(kDraggedOpacity);
+        drag_ = DragGeometry{};
+        drag_.index = static_cast<std::size_t>(found - rows_.begin());
+        drag_.startY = pointerY;
+
+        // The centers are measured before any card has an offset: they are the layout places of the rows.
+        for (IndicatorRow const& row : rows_) {
+            const winrt::Windows::Foundation::Point origin =
+                row.root.TransformToVisual(RowsPanel()).TransformPoint(winrt::Windows::Foundation::Point{ 0.0f, 0.0f });
+            drag_.centers.push_back(static_cast<double>(origin.Y) + row.root.ActualHeight() / 2.0);
         }
+        for (IndicatorRow& row : rows_) {
+            row.translate = xaml::Media::TranslateTransform{};
+            row.root.RenderTransform(row.translate);
+        }
+
+        IndicatorRow const& dragged = rows_[drag_.index];
+        drag_.height = dragged.root.ActualHeight();
+        drag_.top = drag_.centers[drag_.index] - drag_.height / 2.0;
+        // A row moved into the gap of the dragged row takes its height and the gap of the list (the list's Spacing).
+        drag_.pitch = drag_.height + RowsPanel().Spacing();
+        drag_.target = drag_.index;
+        dragged.root.Opacity(kDraggedOpacity);
+        xc::Canvas::SetZIndex(dragged.root, 1);
     }
 
     void IndicatorsPage::EndDrag()
@@ -960,9 +993,54 @@ namespace winrt::VitalisSettings::implementation
         }
         const std::string id = std::move(dragId_);
         dragId_.clear();
+        drag_ = DragGeometry{};
+        for (IndicatorRow& row : rows_) {
+            row.root.RenderTransform(xaml::Media::Transform{ nullptr });
+            row.translate = xaml::Media::TranslateTransform{ nullptr };
+            xc::Canvas::SetZIndex(row.root, 0);
+        }
         if (const IndicatorRow* row = FindRow(id)) {
             RestoreOpacity(*row);
         }
+    }
+
+    void IndicatorsPage::MoveDrag(double pointerY, double viewportY)
+    {
+        if (dragId_.empty() || drag_.centers.size() != rows_.size()) {
+            return;
+        }
+        // pointerY was read before this step scrolls the page: the scroll of the step moves the content under the pointer
+        // by the same amount, so it is added to the drag.
+        const double scrolled = AutoScroll(viewportY);
+        const double offset = settings::ClampDragOffset(pointerY - drag_.startY + scrolled, drag_.top, drag_.height,
+                                                        RowsPanel().ActualHeight());
+        drag_.target = settings::DragTargetIndex(drag_.centers, drag_.index, drag_.centers[drag_.index] + offset);
+        for (std::size_t i = 0; i < rows_.size(); ++i) {
+            const double y = i == drag_.index ? offset : settings::DragRowOffset(i, drag_.index, drag_.target, drag_.pitch);
+            rows_[i].translate.Y(y);
+        }
+    }
+
+    double IndicatorsPage::AutoScroll(double viewportY)
+    {
+        const xc::ScrollViewer scroll = PageScroll();
+        double step = 0.0;
+        if (viewportY < kAutoScrollEdgeDip) {
+            step = -kAutoScrollStepDip;
+        } else if (viewportY > scroll.ActualHeight() - kAutoScrollEdgeDip) {
+            step = kAutoScrollStepDip;
+        }
+        if (step == 0.0) {
+            return 0.0;
+        }
+        const double before = scroll.VerticalOffset();
+        const double after = std::clamp(before + step, 0.0, scroll.ScrollableHeight());
+        if (after == before) {
+            return 0.0;
+        }
+        // No animation: the step is applied now, so the card keeps its place under the pointer.
+        scroll.ChangeView(nullptr, after, nullptr, true);
+        return after - before;
     }
 
     void IndicatorsPage::RestoreOpacity(IndicatorRow const& row)

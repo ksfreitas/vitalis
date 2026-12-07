@@ -55,6 +55,21 @@ namespace winrt::VitalisSettings::implementation
             winrt::Microsoft::UI::Xaml::Controls::MenuFlyoutItem menuDown{ nullptr };
             winrt::Microsoft::UI::Xaml::Controls::MenuFlyoutItem menuStart{ nullptr };
             winrt::Microsoft::UI::Xaml::Controls::MenuFlyoutItem menuEnd{ nullptr };
+            // The offset of the card while a drag runs: set as its RenderTransform by BeginDrag, null otherwise.
+            winrt::Microsoft::UI::Xaml::Media::TranslateTransform translate{ nullptr };
+        };
+
+        // The geometry of the running drag, measured once when it starts (BeginDrag). The layout does not change while the
+        // cards move, so the centers stay valid until the drag ends.
+        struct DragGeometry
+        {
+            std::size_t index = 0;        // position of the dragged row in rows_ (the list order)
+            std::vector<double> centers;  // center of every row in RowsPanel coordinates, at its layout place
+            double top = 0.0;             // top of the dragged row
+            double height = 0.0;          // height of the dragged row
+            double pitch = 0.0;           // height of the dragged row plus the gap between two rows
+            double startY = 0.0;          // pointer Y at the start of the drag
+            std::size_t target = 0;       // position the row is dropped at: the gap that is shown
         };
 
         // Reads settings and capabilities from a fresh core handle and shows them.
@@ -82,10 +97,15 @@ namespace winrt::VitalisSettings::implementation
         void Reorder(std::string const& id, vitalis::settings::MoveTo move);
         // Puts the row at position target, as a drop of the drag handle does.
         void DropAt(std::string const& id, std::size_t target);
-        // The position of a drop: the number of other rows whose center lies above y (relative to the rows panel).
-        std::size_t DropPosition(std::string const& id, double y);
-        // Starts or ends the drag of a row: the card is dimmed while it is dragged.
-        void BeginDrag(std::string const& id);
+        // Starts the drag of a row whose handle was pressed at pointerY (relative to the rows panel): the rows are measured,
+        // and the card is raised and almost opaque while it is dragged.
+        void BeginDrag(std::string const& id, double pointerY);
+        // Moves the dragged card to the pointer and opens the gap of the drop position. pointerY is relative to the rows
+        // panel and viewportY to the page's scroll viewer; the page scrolls when the pointer is at its top or bottom edge.
+        void MoveDrag(double pointerY, double viewportY);
+        // Scrolls the page by one step while viewportY is in its top or bottom edge. Returns the scroll applied, in DIP.
+        double AutoScroll(double viewportY);
+        // Ends the drag, if one runs: every row returns to its place and no order is changed.
         void EndDrag();
         // Restores the opacity of a row: dimmed when its indicator is unavailable.
         void RestoreOpacity(IndicatorRow const& row);
@@ -113,6 +133,8 @@ namespace winrt::VitalisSettings::implementation
         bool taskbarLight_ = false;
         // The row whose handle is dragged, empty when no drag is running.
         std::string dragId_;
+        // The geometry of that drag (valid while dragId_ is not empty).
+        DragGeometry drag_;
         // Above zero while the page sets its own controls: their change events must not write settings.
         int quiet_ = 0;
     };
