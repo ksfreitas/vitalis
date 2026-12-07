@@ -72,8 +72,8 @@ xc::TextBlock MakePageTitle(winrt::hstring const& text);
 // card, with the 4 DIP gap of the page.
 xc::TextBlock MakeSectionTitle(winrt::hstring const& text);
 
-// A page: a ScrollViewer (vertical scrolling only) around a StackPanel of children. The stack is as wide as the page, at
-// most 1000 DIP, and sits at the left edge. The page has 24 DIP of padding and the children are 4 DIP apart.
+// A page: a ScrollViewer (vertical scrolling only) around a StackPanel of children. The stack is as wide as the page, which
+// follows the window width, and sits at the left edge. The page has 24 DIP of padding and the children are 4 DIP apart.
 xc::ScrollViewer MakeSettingsPage(std::vector<xaml::UIElement> const& children);
 
 // A 40 x 40 square with 6 DIP corners, filled with the background brush the caller passes (the taskbar colour for a tray

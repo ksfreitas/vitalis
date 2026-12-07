@@ -30,10 +30,9 @@ TEST(settings_header_icon_and_chip_sizes)
     CHECK_EQ(vitalis::kChipRadiusDip, 6);
 }
 
-TEST(settings_page_is_padded_24_and_at_most_1000_wide)
+TEST(settings_page_is_padded_24_dip)
 {
     CHECK_EQ(vitalis::kPagePaddingDip, 24);
-    CHECK_EQ(vitalis::kPageMaxWidthDip, 1000);
     CHECK_EQ(vitalis::kPageTitleBottomMarginDip, 16);
 }
 

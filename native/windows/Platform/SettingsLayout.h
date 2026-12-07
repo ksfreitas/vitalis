@@ -32,8 +32,7 @@ inline constexpr int kSectionGapDip = 24;                // above a section titl
 inline constexpr int kSectionTitleTopMarginDip = kSectionGapDip - kCardGapDip;
 inline constexpr int kSectionTitleBottomMarginDip = 4;   // with the stack gap, 8 DIP above the first card (preview.html:23)
 inline constexpr int kPageTitleBottomMarginDip = 16;     // with the stack gap, 20 DIP above the first item (preview.html:22)
-inline constexpr int kPagePaddingDip = 24;
-inline constexpr int kPageMaxWidthDip = 1000;
+inline constexpr int kPagePaddingDip = 24;               // on each side of the page; the page content has no maximum width
 
 // Below this card width the control of a card moves under its text, aligned right (README.md: the 476 DIP rule).
 inline constexpr int kWrapBelowDip = 476;

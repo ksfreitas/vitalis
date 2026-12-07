@@ -29,3 +29,7 @@ All notable changes to this project are documented in this file. The format foll
 - Numbers and rates follow the decimal mark and digit grouping of the Windows region.
 - Restore defaults on the General and Indicators pages.
 - Keep history while hidden is on for every indicator by default.
+
+### Fixed
+
+- Settings window: the page content follows the window width instead of stopping at 1000 DIP.

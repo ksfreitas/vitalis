@@ -428,8 +428,7 @@ namespace winrt::VitalisSettings::implementation
 
     void IndicatorsPage::LayoutWidth(double scrollWidth)
     {
-        const double content = std::clamp(scrollWidth - 2.0 * vitalis::kPagePaddingDip, 0.0,
-                                          static_cast<double>(vitalis::kPageMaxWidthDip));
+        const double content = std::max(scrollWidth - 2.0 * vitalis::kPagePaddingDip, 0.0);
         PageStack().Width(content);
         // Side by side when the content is wide enough for two bars; otherwise the dark bar goes below the light one.
         const bool sideBySide = content >= kSideBySideDip;

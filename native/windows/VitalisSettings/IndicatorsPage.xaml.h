@@ -85,7 +85,8 @@ namespace winrt::VitalisSettings::implementation
                         winrt::Windows::Data::Json::JsonArray const& disks);
         IndicatorRow CreateRow(std::string const& id);
         IndicatorRow* FindRow(std::string_view id);
-        // Lays the page out for its width: the preview bars side by side from 668 DIP, the content at most 1000 DIP.
+        // Lays the page out for its width: the content follows the window width, and the preview bars sit side by side from
+        // 668 DIP.
         void LayoutWidth(double scrollWidth);
 
         // Builds the complete "indicators" array from a copy of the stored one and lets edit change it. Nothing is

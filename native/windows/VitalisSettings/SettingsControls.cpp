@@ -265,10 +265,9 @@ xc::ScrollViewer MakeSettingsPage(std::vector<xaml::UIElement> const& children)
 {
     xc::StackPanel stack;
     stack.Spacing(kCardGapDip);
-    // Left aligned at the page width, at most kPageMaxWidthDip. A Stretch stack with a MaxWidth would be centered in a wide
-    // window (measured), so its width is set from the page instead.
+    // Left aligned and as wide as the page: the window width less the padding, set on each size change (below). The stack
+    // has no maximum width, so the content follows the window when it is made wider.
     stack.HorizontalAlignment(xaml::HorizontalAlignment::Left);
-    stack.MaxWidth(kPageMaxWidthDip);
     for (xaml::UIElement const& child : children) {
         stack.Children().Append(child);
     }
@@ -280,7 +279,7 @@ xc::ScrollViewer MakeSettingsPage(std::vector<xaml::UIElement> const& children)
     // SizeChanged fires on each resize of the page; the stack holds no reference back to the page, so no cycle is made.
     page.SizeChanged([stack](auto const&, xaml::SizeChangedEventArgs const& args) {
         const double available = args.NewSize().Width - 2.0 * kPagePaddingDip;
-        stack.Width(std::clamp(available, 0.0, static_cast<double>(kPageMaxWidthDip)));
+        stack.Width(std::max(available, 0.0));
     });
     xaml::Automation::AutomationProperties::SetLandmarkType(page, xaml::Automation::Peers::AutomationLandmarkType::Main);
     page.Content(stack);
