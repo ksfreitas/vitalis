@@ -1,0 +1,135 @@
+{
+  "provenance": "Copied from the owner's design package: design/vitalis-design-system/components/WindowsSettings/preview.html, the SVG symbol sprite on line 75 (symbols i-gear, i-bars, i-disk, i-sliders, i-info, i-drag, i-chev, i-plus, i-pin, i-refresh, i-license, i-ping, i-frames, i-pixel). Values are copied as written. The one construction the generator adds is the knockout of the sliders knobs, which the sprite draws with a background fill; tools/gen-assets/src/ui_icons.rs turns it into a cut of the strokes. The stroke parameters default to the SVG defaults (width 1, butt caps, miter joins, miter limit 4) only where the sprite leaves them out; here every stroke width is written out.",
+  "icons": [
+    {
+      "name": "nav.general",
+      "source": "design package components/WindowsSettings/preview.html line 75, symbol i-gear (owner's design)",
+      "view_box": 16,
+      "shapes": [
+        { "kind": "circle", "cx": 8, "cy": 8, "r": 4, "fill": "none", "stroke": "ink", "stroke_width": 1 },
+        { "kind": "circle", "cx": 8, "cy": 8, "r": 1.5, "fill": "none", "stroke": "ink", "stroke_width": 1 },
+        { "kind": "path", "d": "M8 1v2.5M8 12.5V15M1 8h2.5M12.5 8H15M3 3l1.8 1.8M11.2 11.2L13 13M13 3l-1.8 1.8M4.8 11.2L3 13", "fill": "none", "stroke": "ink", "stroke_width": 1.6 }
+      ]
+    },
+    {
+      "name": "nav.indicators",
+      "source": "design package components/WindowsSettings/preview.html line 75, symbol i-bars (owner's design)",
+      "view_box": 16,
+      "shapes": [
+        { "kind": "path", "d": "M3.5 13.5v-5M8 13.5v-11M12.5 13.5v-8", "fill": "none", "stroke": "ink", "stroke_width": 2 }
+      ]
+    },
+    {
+      "name": "nav.disks",
+      "source": "design package components/WindowsSettings/preview.html line 75, symbol i-disk (owner's design); also assets/Icons/disk.svg",
+      "view_box": 16,
+      "shapes": [
+        { "kind": "rect", "x": 1.5, "y": 4.5, "width": 13, "height": 7, "fill": "none", "stroke": "ink", "stroke_width": 1 },
+        { "kind": "path", "d": "M3.5 8.5h5", "fill": "none", "stroke": "ink", "stroke_width": 1 },
+        { "kind": "rect", "x": 11, "y": 8, "width": 2, "height": 1, "fill": "ink", "fill_rule": "nonzero", "stroke": "none" }
+      ]
+    },
+    {
+      "name": "nav.optional",
+      "source": "design package components/WindowsSettings/preview.html line 75, symbol i-sliders (owner's design); the knobs use the background fill, a knockout",
+      "view_box": 16,
+      "shapes": [
+        { "kind": "path", "d": "M1.5 4.5h13M1.5 11.5h13", "fill": "none", "stroke": "ink", "stroke_width": 1 },
+        { "kind": "rect", "x": 4, "y": 2.5, "width": 3, "height": 4, "fill": "background", "fill_rule": "nonzero", "stroke": "ink", "stroke_width": 1 },
+        { "kind": "rect", "x": 9, "y": 9.5, "width": 3, "height": 4, "fill": "background", "fill_rule": "nonzero", "stroke": "ink", "stroke_width": 1 }
+      ]
+    },
+    {
+      "name": "nav.about",
+      "source": "design package components/WindowsSettings/preview.html line 75, symbol i-info (owner's design)",
+      "view_box": 16,
+      "shapes": [
+        { "kind": "circle", "cx": 8, "cy": 8, "r": 6.5, "fill": "none", "stroke": "ink", "stroke_width": 1 },
+        { "kind": "path", "d": "M8 7v4.5", "fill": "none", "stroke": "ink", "stroke_width": 1.4 },
+        { "kind": "rect", "x": 7.3, "y": 4.2, "width": 1.4, "height": 1.4, "fill": "ink", "fill_rule": "nonzero", "stroke": "none" }
+      ]
+    },
+    {
+      "name": "ui.drag",
+      "source": "design package components/WindowsSettings/preview.html line 75, symbol i-drag (owner's design)",
+      "view_box": 16,
+      "shapes": [
+        { "kind": "rect", "x": 5, "y": 3, "width": 2, "height": 2, "fill": "ink", "fill_rule": "nonzero", "stroke": "none" },
+        { "kind": "rect", "x": 5, "y": 7, "width": 2, "height": 2, "fill": "ink", "fill_rule": "nonzero", "stroke": "none" },
+        { "kind": "rect", "x": 5, "y": 11, "width": 2, "height": 2, "fill": "ink", "fill_rule": "nonzero", "stroke": "none" },
+        { "kind": "rect", "x": 9, "y": 3, "width": 2, "height": 2, "fill": "ink", "fill_rule": "nonzero", "stroke": "none" },
+        { "kind": "rect", "x": 9, "y": 7, "width": 2, "height": 2, "fill": "ink", "fill_rule": "nonzero", "stroke": "none" },
+        { "kind": "rect", "x": 9, "y": 11, "width": 2, "height": 2, "fill": "ink", "fill_rule": "nonzero", "stroke": "none" }
+      ]
+    },
+    {
+      "name": "ui.chevron",
+      "source": "design package components/WindowsSettings/preview.html line 75, symbol i-chev (owner's design)",
+      "view_box": 16,
+      "shapes": [
+        { "kind": "path", "d": "M4.5 6.5L8 10l3.5-3.5", "fill": "none", "stroke": "ink", "stroke_width": 1.2, "linecap": "round", "linejoin": "round" }
+      ]
+    },
+    {
+      "name": "ui.plus",
+      "source": "design package components/WindowsSettings/preview.html line 75, symbol i-plus (owner's design)",
+      "view_box": 16,
+      "shapes": [
+        { "kind": "path", "d": "M8 3v10M3 8h10", "fill": "none", "stroke": "ink", "stroke_width": 1.2 }
+      ]
+    },
+    {
+      "name": "ui.pin",
+      "source": "design package components/WindowsSettings/preview.html line 75, symbol i-pin (owner's design)",
+      "view_box": 16,
+      "shapes": [
+        { "kind": "path", "d": "M9.5 1.5l5 5-2 1-2.5 2.5.5 3-1 1-3-3-4 4M6.5 9.5l-3-3 1-1 3 .5L10 3.5z", "fill": "none", "stroke": "ink", "stroke_width": 1, "linejoin": "round" }
+      ]
+    },
+    {
+      "name": "ui.refresh",
+      "source": "design package components/WindowsSettings/preview.html line 75, symbol i-refresh (owner's design)",
+      "view_box": 16,
+      "shapes": [
+        { "kind": "path", "d": "M13 8a5 5 0 1 1-1.5-3.6M13 2.5v3h-3", "fill": "none", "stroke": "ink", "stroke_width": 1.2, "linecap": "round", "linejoin": "round" }
+      ]
+    },
+    {
+      "name": "ui.license",
+      "source": "design package components/WindowsSettings/preview.html line 75, symbol i-license (owner's design)",
+      "view_box": 16,
+      "shapes": [
+        { "kind": "path", "d": "M3.5 1.5h6l3 3v10h-9z M9.5 1.5v3h3M5.5 8.5h5M5.5 11h5", "fill": "none", "stroke": "ink", "stroke_width": 1 }
+      ]
+    },
+    {
+      "name": "ui.ping",
+      "source": "design package components/WindowsSettings/preview.html line 75, symbol i-ping (owner's design)",
+      "view_box": 16,
+      "shapes": [
+        { "kind": "circle", "cx": 4, "cy": 12, "r": 1.5, "fill": "ink", "fill_rule": "nonzero", "stroke": "none" },
+        { "kind": "path", "d": "M4 7.5a4.5 4.5 0 0 1 4.5 4.5M4 3a9 9 0 0 1 9 9", "fill": "none", "stroke": "ink", "stroke_width": 1.3 }
+      ]
+    },
+    {
+      "name": "ui.frames",
+      "source": "design package components/WindowsSettings/preview.html line 75, symbol i-frames (owner's design)",
+      "view_box": 16,
+      "shapes": [
+        { "kind": "rect", "x": 1.5, "y": 3.5, "width": 13, "height": 9, "fill": "none", "stroke": "ink", "stroke_width": 1 },
+        { "kind": "path", "d": "M5.5 3.5v9M10.5 3.5v9", "fill": "none", "stroke": "ink", "stroke_width": 1 }
+      ]
+    },
+    {
+      "name": "ui.pixel",
+      "source": "design package components/WindowsSettings/preview.html line 75, symbol i-pixel (owner's design)",
+      "view_box": 16,
+      "shapes": [
+        { "kind": "rect", "x": 2, "y": 2, "width": 5, "height": 5, "fill": "ink", "fill_rule": "nonzero", "stroke": "none" },
+        { "kind": "rect", "x": 9, "y": 9, "width": 5, "height": 5, "fill": "ink", "fill_rule": "nonzero", "stroke": "none" },
+        { "kind": "rect", "x": 9.5, "y": 2.5, "width": 4, "height": 4, "fill": "none", "stroke": "ink", "stroke_width": 1 },
+        { "kind": "rect", "x": 2.5, "y": 9.5, "width": 4, "height": 4, "fill": "none", "stroke": "ink", "stroke_width": 1 }
+      ]
+    }
+  ]
+}

@@ -1,5 +1,6 @@
 //! Rasterizes the design assets (app icon, glyph masks), embeds the pixel master data at build time and
-//! writes the vector geometry of the module icons as a C++ header and a XAML resource dictionary.
+//! writes the vector geometry of the module icons and of the settings window UI icons as C++ headers and XAML
+//! resource dictionaries.
 //!
 //! Usage: `gen-assets [--root <repo-root>] [--check]`
 //!
@@ -12,6 +13,7 @@ mod icon_paths;
 mod net_glyphs;
 mod pixel_master;
 mod raster;
+mod ui_icons;
 
 use std::env;
 use std::fs;
@@ -29,6 +31,8 @@ const ICON_DIR: &str = "design/vitalis-design-system/assets/Icons";
 const DIGITS_JSON: &str = "design/vitalis-design-system/assets/Tray/digits-3x5.json";
 /// Net glyph sets (letters, 4 x 7 digits, arrows) owned by this tool; see `data/net-glyphs.json`.
 const NET_GLYPHS_JSON: &str = "tools/gen-assets/data/net-glyphs.json";
+/// UI icons of the settings window (fills only, strokes outlined); see `data/ui-icons.json`.
+const UI_ICONS_JSON: &str = "tools/gen-assets/data/ui-icons.json";
 
 /// Generated outputs, relative to the repository root.
 const ICO_OUT: &str = "native/windows/Vitalis/Resources/Vitalis.ico";
@@ -36,6 +40,8 @@ const GLYPH_DIR: &str = "native/windows/Vitalis/Resources/glyphs";
 const PIXEL_MASTER_OUT: &str = "native/windows/Platform/PixelMasterData.h";
 const MODULE_ICON_HEADER_OUT: &str = "native/windows/Platform/ModuleIconData.h";
 const MODULE_ICON_XAML_OUT: &str = "native/windows/VitalisSettings/ModuleIcons.xaml";
+const UI_ICON_HEADER_OUT: &str = "native/windows/Platform/UiIconData.h";
+const UI_ICON_XAML_OUT: &str = "native/windows/VitalisSettings/UiIcons.xaml";
 
 /// Image sizes stored in the .ico, in header order.
 const ICO_SIZES: [u32; 9] = [16, 20, 24, 32, 40, 48, 64, 128, 256];
@@ -160,6 +166,16 @@ fn generate(root: &Path) -> Result<Vec<Output>> {
     outputs.push(Output {
         path: PathBuf::from(MODULE_ICON_XAML_OUT),
         bytes: icon_paths::render_xaml(&module_icons)?.into_bytes(),
+    });
+
+    let ui_icons = ui_icons::load_icons(&fs::read_to_string(root.join(UI_ICONS_JSON))?)?;
+    outputs.push(Output {
+        path: PathBuf::from(UI_ICON_HEADER_OUT),
+        bytes: ui_icons::render_header(&ui_icons).into_bytes(),
+    });
+    outputs.push(Output {
+        path: PathBuf::from(UI_ICON_XAML_OUT),
+        bytes: ui_icons::render_xaml(&ui_icons).into_bytes(),
     });
 
     Ok(outputs)
@@ -313,6 +329,36 @@ mod tests {
         assert!(
             on_disk == generated.bytes,
             "{MODULE_ICON_XAML_OUT} is out of date: run gen-assets from the repo root"
+        );
+    }
+
+    #[test]
+    fn committed_ui_icon_header_is_current() {
+        let outputs = generate(&repo_root()).unwrap();
+        let generated = outputs
+            .iter()
+            .find(|output| output.path == Path::new(UI_ICON_HEADER_OUT))
+            .expect("the UI icon header is generated");
+        let on_disk = fs::read(repo_root().join(UI_ICON_HEADER_OUT)).unwrap_or_default();
+
+        assert!(
+            on_disk == generated.bytes,
+            "{UI_ICON_HEADER_OUT} is out of date: run gen-assets from the repo root"
+        );
+    }
+
+    #[test]
+    fn committed_ui_icon_xaml_is_current() {
+        let outputs = generate(&repo_root()).unwrap();
+        let generated = outputs
+            .iter()
+            .find(|output| output.path == Path::new(UI_ICON_XAML_OUT))
+            .expect("the UI icon XAML is generated");
+        let on_disk = fs::read(repo_root().join(UI_ICON_XAML_OUT)).unwrap_or_default();
+
+        assert!(
+            on_disk == generated.bytes,
+            "{UI_ICON_XAML_OUT} is out of date: run gen-assets from the repo root"
         );
     }
 

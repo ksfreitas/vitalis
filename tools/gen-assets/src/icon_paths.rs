@@ -429,7 +429,7 @@ fn uniform_scale(file: &str, transform: Transform) -> Result<f32> {
 
 /// Converts path data to absolute commands in view box units. The transform is applied first, then each
 /// value is rounded; quadratic segments become cubic ones, which is exact for any affine transform.
-fn commands_of(data: &tiny_skia_path::Path, transform: Transform) -> Vec<Command> {
+pub(crate) fn commands_of(data: &tiny_skia_path::Path, transform: Transform) -> Vec<Command> {
     let map = |point: SkPoint| {
         let mut mapped = [point];
         transform.map_points(&mut mapped);
