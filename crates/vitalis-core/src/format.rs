@@ -7,6 +7,7 @@
 //! dash, `—`.
 
 use crate::catalog::Unit;
+use crate::settings::NetUnit;
 
 /// Text of an unavailable value.
 const UNAVAILABLE: &str = "\u{2014}";
@@ -19,6 +20,9 @@ const BINARY_UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
 
 /// Network tray letters, in ascending order: KiB/s, MiB/s and GiB/s.
 const NET_LETTERS: &[u8; 3] = b"KMG";
+
+/// Largest tray number of a network rate: three digits, as the tray holds them.
+const TRAY_NUMBER_MAX: f64 = 999.0;
 
 /// Decimal places beyond this are not meaningful for `f64` and would overflow the scaling.
 const MAX_DECIMALS: u32 = 15;
@@ -89,6 +93,29 @@ pub fn net_tray(bytes_per_s: f64) -> (String, u8) {
     }
     let number = scaled.round().min(999.0) as u32;
     (number.to_string(), NET_LETTERS[index])
+}
+
+/// Tray number and unit letter of a byte rate in the unit chosen for a network indicator.
+///
+/// [`NetUnit::Auto`] is [`net_tray`]. A fixed unit gives the whole number of KiB/s (`K`) or MiB/s
+/// (`M`), rounded to the nearest integer like the automatic tray, so a rate below half a unit shows
+/// `0`; the owner chose that. A number above 999 has more digits than the tray holds, so that reading
+/// uses the automatic unit instead and no digit is cut. NaN and infinite rates give `—` with the
+/// chosen letter.
+pub fn net_tray_in(bytes_per_s: f64, unit: NetUnit) -> (String, u8) {
+    let (divisor, letter) = match unit {
+        NetUnit::Auto => return net_tray(bytes_per_s),
+        NetUnit::Kib => (1024.0, NET_LETTERS[0]),
+        NetUnit::Mib => (1024.0 * 1024.0, NET_LETTERS[1]),
+    };
+    if !bytes_per_s.is_finite() {
+        return (UNAVAILABLE.to_string(), letter);
+    }
+    let number = (bytes_per_s.max(0.0) / divisor).round();
+    if number > TRAY_NUMBER_MAX {
+        return net_tray(bytes_per_s);
+    }
+    ((number as u32).to_string(), letter)
 }
 
 /// Long text of a reading, at most 19 characters, for example `14,4 GiB`, `25 KiB/s`, `53%`,
@@ -531,6 +558,104 @@ mod tests {
             let number: u32 = text.parse().expect("tray number");
             assert!(number <= 999, "{bytes} gave {text}");
             assert!(matches!(letter, b'K' | b'M' | b'G'));
+        }
+    }
+
+    #[test]
+    fn fixed_kib_unit_shows_the_whole_number_of_kib() {
+        assert_eq!(
+            net_tray_in(25.0 * 1024.0, NetUnit::Kib),
+            ("25".to_string(), b'K')
+        );
+        assert_eq!(net_tray_in(0.0, NetUnit::Kib), ("0".to_string(), b'K'));
+        assert_eq!(net_tray_in(-5.0, NetUnit::Kib), ("0".to_string(), b'K'));
+        assert_eq!(
+            net_tray_in(999.4 * 1024.0, NetUnit::Kib),
+            ("999".to_string(), b'K')
+        );
+    }
+
+    #[test]
+    fn fixed_mib_unit_shows_small_rates_as_zero() {
+        // Integer rounding, as in the automatic tray: below 0.5 MiB/s the number is 0. The owner
+        // chose to show small values as 0 under a fixed unit.
+        assert_eq!(
+            net_tray_in(500.0 * 1024.0, NetUnit::Mib),
+            ("0".to_string(), b'M')
+        );
+        assert_eq!(
+            net_tray_in(53.0 * MIB as f64, NetUnit::Mib),
+            ("53".to_string(), b'M')
+        );
+    }
+
+    #[test]
+    fn fixed_unit_above_three_digits_falls_back_to_the_automatic_unit_for_that_reading() {
+        // 999 is the most a tray number holds (design README: two digits, three when needed).
+        // 1000 KiB/s would need four digits, so that reading shows in the automatic unit: 1 M.
+        assert_eq!(
+            net_tray_in(999.6 * 1024.0, NetUnit::Kib),
+            net_tray(999.6 * 1024.0)
+        );
+        assert_eq!(
+            net_tray_in(5000.0 * 1024.0, NetUnit::Kib),
+            ("5".to_string(), b'M')
+        );
+        assert_eq!(
+            net_tray_in(1000.0 * MIB as f64, NetUnit::Mib),
+            ("1".to_string(), b'G')
+        );
+        assert_eq!(
+            net_tray_in(2000.0 * MIB as f64, NetUnit::Mib),
+            ("2".to_string(), b'G')
+        );
+    }
+
+    #[test]
+    fn automatic_unit_is_the_automatic_tray() {
+        for bytes in [
+            0.0,
+            25.0 * 1024.0,
+            53.0 * MIB as f64,
+            1.4 * GIB as f64,
+            f64::NAN,
+        ] {
+            assert_eq!(
+                net_tray_in(bytes, NetUnit::Auto),
+                net_tray(bytes),
+                "{bytes}"
+            );
+        }
+    }
+
+    #[test]
+    fn unavailable_rate_keeps_the_dash_and_the_chosen_letter() {
+        let dash = "\u{2014}";
+        assert_eq!(
+            net_tray_in(f64::NAN, NetUnit::Auto),
+            (dash.to_string(), b'K')
+        );
+        assert_eq!(
+            net_tray_in(f64::NAN, NetUnit::Mib),
+            (dash.to_string(), b'M')
+        );
+        assert_eq!(
+            net_tray_in(f64::INFINITY, NetUnit::Kib),
+            (dash.to_string(), b'K')
+        );
+    }
+
+    #[test]
+    fn fixed_unit_tray_text_is_at_most_three_characters_and_never_truncated() {
+        for unit in [NetUnit::Kib, NetUnit::Mib] {
+            let mut bytes = 0.0_f64;
+            while bytes < 1e13 {
+                let (text, letter) = net_tray_in(bytes, unit);
+                assert!(text.len() <= 3, "{bytes} gave {text} in {unit:?}");
+                assert!(text.bytes().all(|b| b.is_ascii_digit()), "{text}");
+                assert!(matches!(letter, b'K' | b'M' | b'G'));
+                bytes = bytes * 1.37 + 1.0;
+            }
         }
     }
 

@@ -1112,3 +1112,118 @@ fn wrong_shapes_and_repeated_keys_are_treated_as_corrupt() {
         assert!(outcome.corrupt_backup, "file {text}");
     }
 }
+
+// Network tray unit (`unit` of `net.down` and `net.up`, contracts.md "settings.json").
+
+/// Position of the indicator `id` in the settings list.
+fn position_of(settings: &Settings, id: &str) -> usize {
+    settings
+        .indicators
+        .iter()
+        .position(|item| item.id == id)
+        .expect("the indicator is present")
+}
+
+/// A patch of the whole `indicators` list in which the `unit` of `id` is `unit`.
+fn unit_patch(current: &Settings, id: &str, unit: Value) -> Value {
+    let mut value = serde_json::to_value(current).expect("the settings serialize");
+    indicator_mut(&mut value, id)["unit"] = unit;
+    json!({ "indicators": value["indicators"] })
+}
+
+#[test]
+fn net_unit_is_absent_by_default_and_automatic_is_never_written() {
+    let defaults = Settings::default();
+    for item in &defaults.indicators {
+        assert_eq!(item.unit, None, "unit of {}", item.id);
+    }
+    let scratch = Scratch::new("net-unit-absent");
+    settings::store(scratch.path(), &defaults).expect("store");
+    let text = fs::read_to_string(scratch.file()).expect("read the file");
+    assert!(!text.contains("\"unit\""), "no unit member by default");
+
+    let patched = accepted(&defaults, &unit_patch(&defaults, "net.down", json!("auto")));
+    assert_eq!(patched, defaults, "auto is the absent member");
+}
+
+#[test]
+fn net_unit_kib_and_mib_round_trip_on_both_network_indicators() {
+    let scratch = Scratch::new("net-unit-round-trip");
+    let defaults = Settings::default();
+    let stage = accepted(&defaults, &unit_patch(&defaults, "net.down", json!("kib")));
+    let settings = accepted(&stage, &unit_patch(&stage, "net.up", json!("mib")));
+    assert_eq!(find(&settings, "net.down").unit.as_deref(), Some("kib"));
+    assert_eq!(find(&settings, "net.up").unit.as_deref(), Some("mib"));
+
+    settings::store(scratch.path(), &settings).expect("store");
+    let text = fs::read_to_string(scratch.file()).expect("read the file");
+    assert!(text.contains("\"unit\": \"kib\""), "{text}");
+    assert!(text.contains("\"unit\": \"mib\""), "{text}");
+    let outcome = settings::load(scratch.path());
+    assert!(!outcome.corrupt_backup);
+    assert_eq!(outcome.settings, settings);
+}
+
+#[test]
+fn net_unit_other_than_auto_kib_or_mib_is_invalid_and_names_the_field() {
+    let defaults = Settings::default();
+    let index = position_of(&defaults, "net.down");
+    assert_eq!(
+        rejected(&defaults, &unit_patch(&defaults, "net.down", json!("gib"))),
+        error(
+            &format!("indicators[{index}].unit"),
+            "invalid_value",
+            None,
+            None
+        )
+    );
+    let error = rejected(&defaults, &unit_patch(&defaults, "net.up", json!(3)));
+    assert_eq!(error.code, "invalid_value", "a number is not a unit");
+    assert!(error.field.starts_with("indicators["), "{}", error.field);
+}
+
+#[test]
+fn net_unit_on_another_indicator_is_not_supported_even_when_automatic() {
+    let defaults = Settings::default();
+    for (id, value) in [("cpu", json!("kib")), ("disk:0", json!("auto"))] {
+        let index = position_of(&defaults, id);
+        assert_eq!(
+            rejected(&defaults, &unit_patch(&defaults, id, value)),
+            error(
+                &format!("indicators[{index}].unit"),
+                "not_supported",
+                None,
+                None
+            ),
+            "unit of {id}"
+        );
+    }
+}
+
+#[test]
+fn net_unit_on_load_drops_unknown_and_misplaced_values() {
+    let scratch = Scratch::new("net-unit-load");
+    let mut value = default_value();
+    indicator_mut(&mut value, "net.down")["unit"] = json!("gib");
+    indicator_mut(&mut value, "cpu")["unit"] = json!("kib");
+    indicator_mut(&mut value, "net.up")["unit"] = json!("mib");
+    let loaded = load_value(&scratch, &value);
+    assert_eq!(
+        find(&loaded, "net.down").unit,
+        None,
+        "unknown unit is automatic"
+    );
+    assert_eq!(
+        find(&loaded, "cpu").unit,
+        None,
+        "a misplaced unit is dropped"
+    );
+    assert_eq!(find(&loaded, "net.up").unit.as_deref(), Some("mib"));
+}
+
+#[test]
+fn a_file_without_the_unit_member_loads_unchanged() {
+    let scratch = Scratch::new("net-unit-missing");
+    let loaded = load_value(&scratch, &default_value());
+    assert_eq!(loaded, Settings::default());
+}

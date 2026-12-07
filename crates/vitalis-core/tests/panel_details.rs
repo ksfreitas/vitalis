@@ -1533,6 +1533,200 @@ fn temperature_panel_hero_is_the_hottest_zone_and_lists_each_zone() {
     assert_eq!(details["processes"], json!([]));
 }
 
+/// Sets the warning and critical thresholds of indicator `id`. The whole list is sent, as the shells do.
+fn set_thresholds(core: &mut Core, id: &str, warn: f64, crit: f64) {
+    let mut settings: Value = serde_json::from_str(&core.settings_json()).expect("settings JSON");
+    for item in settings["indicators"]
+        .as_array_mut()
+        .expect("indicators array")
+    {
+        if item["id"] == id {
+            item["warn"] = json!(warn);
+            item["crit"] = json!(crit);
+        }
+    }
+    patch(core, json!({ "indicators": settings["indicators"] }));
+}
+
+/// A volume of `id` with `free` bytes free, which is `None` while the value is unknown.
+fn volume_free(id: &str, system: bool, connected: bool, free: Option<u64>) -> VolumeInfo {
+    VolumeInfo {
+        id: id.to_owned(),
+        mount: "D:\\".to_owned(),
+        name: id.to_owned(),
+        system,
+        connected,
+        total_bytes: 500 * GIB,
+        free_bytes: free,
+        physical_disk: Some(0),
+    }
+}
+
+/// The disk panel of a core whose sampler lists `volumes`, with the monitored disks `disks`.
+fn disk_details_with(volumes: Vec<VolumeInfo>, disks: Value) -> Value {
+    let dir = TempDir::new("panel-disk-free");
+    let fake = SharedFake::new();
+    fake.with(|f| {
+        f.script_disk(vec![Ok(DiskReading {
+            volumes,
+            io: Vec::new(),
+        })]);
+    });
+    let mut core = core_in(&dir, &fake, ",", ".");
+    patch(&mut core, json!({ "disks": disks }));
+    details_after(&mut core, Module::Disk, 1)
+}
+
+#[test]
+fn disk_panel_free_total_sums_the_listed_disks_and_flags_a_disk_without_free_space() {
+    let two_disks = json!([
+        {"slot": 0, "id": "", "label": "SSD"},
+        {"slot": 1, "id": "vol-d", "label": "HD"}
+    ]);
+    // The second disk is disconnected, so its free space is unknown and the sum covers the first.
+    let details = disk_details_with(
+        vec![
+            volume_free("vol-sys", true, true, Some(60 * GIB)),
+            volume_free("vol-d", false, false, None),
+        ],
+        two_disks.clone(),
+    );
+    assert_eq!(details["free_total_bytes"], json!(60 * GIB));
+    assert_eq!(details["free_total_partial"], json!(true));
+    assert_eq!(
+        details["hero"]["warn"].as_f64(),
+        Some(70.0),
+        "the disk hero thresholds"
+    );
+
+    // Both disks report free space: the sum covers both and no partial flag is sent.
+    let details = disk_details_with(
+        vec![
+            volume_free("vol-sys", true, true, Some(60 * GIB)),
+            volume_free("vol-d", false, true, Some(100 * GIB)),
+        ],
+        two_disks,
+    );
+    assert_eq!(details["free_total_bytes"], json!(160 * GIB));
+    assert!(details.get("free_total_partial").is_none());
+}
+
+#[test]
+fn disk_panel_free_total_is_left_out_when_no_listed_disk_has_free_space() {
+    let details = disk_details_with(
+        vec![volume_free("vol-sys", true, true, None)],
+        json!([{"slot": 0, "id": "", "label": "SSD"}]),
+    );
+    assert!(details.get("free_total_bytes").is_none());
+    assert!(details.get("free_total_partial").is_none());
+}
+
+#[test]
+fn memory_panel_total_bytes_is_the_installed_total_and_left_out_when_unavailable() {
+    let dir = TempDir::new("panel-mem-total");
+    let fake = SharedFake::new();
+    script_memory_reading(&fake);
+    let mut core = core_in(&dir, &fake, ",", ".");
+    let details = details_after(&mut core, Module::Mem, 1);
+    assert_eq!(details["total_bytes"], json!(20 * GIB));
+    assert_eq!(
+        details["hero"]["warn"].as_f64(),
+        Some(70.0),
+        "the memory hero thresholds"
+    );
+
+    let dir = TempDir::new("panel-mem-total-none");
+    let fake = SharedFake::new();
+    fake.with(|f| {
+        f.script_memory(vec![Err(Reason::NoSensor)]);
+    });
+    let mut core = core_in(&dir, &fake, ",", ".");
+    let details = details_after(&mut core, Module::Mem, 1);
+    assert!(details.get("total_bytes").is_none());
+    assert!(
+        details["hero"].get("warn").is_none(),
+        "an unavailable hero has no thresholds"
+    );
+}
+
+#[test]
+fn cpu_hero_carries_the_thresholds_and_its_state_uses_the_same_ones() {
+    let dir = TempDir::new("panel-cpu-thresholds");
+    let fake = SharedFake::new();
+    script_cpu(&fake);
+    let mut core = core_in(&dir, &fake, ",", ".");
+    // The catalog defaults apply while the settings hold no other values.
+    let before = details_after(&mut core, Module::Cpu, 2);
+    assert_eq!(before["hero"]["warn"].as_f64(), Some(70.0));
+    assert_eq!(before["hero"]["crit"].as_f64(), Some(90.0));
+    assert_eq!(before["hero"]["state"], json!(0));
+
+    // The usage is 53 percent: a warning at 50 makes the state a warning, and the hero shows that threshold.
+    set_thresholds(&mut core, "cpu", 50.0, 60.0);
+    let after = details(&core);
+    assert_eq!(after["hero"]["value"].as_f64(), Some(53.0));
+    assert_eq!(after["hero"]["warn"].as_f64(), Some(50.0));
+    assert_eq!(after["hero"]["crit"].as_f64(), Some(60.0));
+    assert_eq!(after["hero"]["state"], json!(1));
+}
+
+#[test]
+fn gpu_and_temperature_heroes_carry_their_indicator_thresholds() {
+    let dir = TempDir::new("panel-gpu-thresholds");
+    let fake = SharedFake::new();
+    fake.with(|f| {
+        f.script_gpu(vec![Ok(GpuReading {
+            gpus: vec![gpu_info_for_test(0)],
+        })]);
+    });
+    let mut core = core_in(&dir, &fake, ",", ".");
+    let gpu = details_after(&mut core, Module::Gpu, 1);
+    assert_eq!(gpu["hero"]["warn"].as_f64(), Some(70.0));
+    assert_eq!(gpu["hero"]["crit"].as_f64(), Some(90.0));
+
+    let dir = TempDir::new("panel-tmp-thresholds");
+    let fake = SharedFake::new();
+    fake.with(|f| {
+        f.script_thermal(vec![Ok(ThermalReading {
+            hottest_c: 61.0,
+            zones: vec![61.0],
+        })]);
+    });
+    let mut core = core_in(&dir, &fake, ",", ".");
+    let tmp = details_after(&mut core, Module::Tmp, 1);
+    assert_eq!(tmp["hero"]["value"].as_f64(), Some(61.0));
+    assert_eq!(tmp["hero"]["warn"].as_f64(), Some(80.0));
+    assert_eq!(tmp["hero"]["crit"].as_f64(), Some(95.0));
+
+    let dir = TempDir::new("panel-tmp-unavailable");
+    let fake = SharedFake::new();
+    fake.with(|f| {
+        f.script_thermal(vec![Err(Reason::NoSensor)]);
+    });
+    let mut core = core_in(&dir, &fake, ",", ".");
+    let unavailable = details_after(&mut core, Module::Tmp, 1);
+    assert!(unavailable["hero"].get("warn").is_none());
+    assert!(unavailable["hero"].get("crit").is_none());
+}
+
+#[test]
+fn network_hero_has_no_thresholds_because_the_rates_have_none() {
+    let dir = TempDir::new("panel-net-thresholds");
+    let fake = SharedFake::new();
+    fake.with(|f| {
+        f.script_network_counters(7, &[(0, 0), (1_048_576, 0)]);
+    });
+    let mut core = core_in(&dir, &fake, ",", ".");
+    let details = details_after(&mut core, Module::Net, 2);
+    assert_eq!(
+        details["hero"]["state"],
+        json!(4),
+        "rates have no thresholds"
+    );
+    assert!(details["hero"].get("warn").is_none());
+    assert!(details["hero"].get("crit").is_none());
+}
+
 #[test]
 fn largest_panels_stay_under_8_kib() {
     // Four GPUs with every field and sixteen processes.

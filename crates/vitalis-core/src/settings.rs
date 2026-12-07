@@ -111,9 +111,52 @@ pub struct IndicatorSetting {
     /// sampling and no history write. On by default for every indicator, and a stored value is kept.
     #[serde(default = "keep_history_by_default")]
     pub keep_history_hidden: bool,
+    /// Unit of the tray number of `net.down` and `net.up`: `"auto"`, `"kib"` or `"mib"`. Absent means
+    /// automatic and is never written. Every other indicator must leave it absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
     /// Members this version does not know, kept for the next writer.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+/// Fixed unit of a network tray number (`unit` of `net.down` and `net.up`). `Auto` is the absent
+/// member: the unit follows the rate, as in contracts.md ("Network labels").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum NetUnit {
+    /// The unit follows the rate: KiB/s, MiB/s or GiB/s (the default).
+    #[default]
+    Auto,
+    /// KiB/s, shown with the letter `K`.
+    Kib,
+    /// MiB/s, shown with the letter `M`.
+    Mib,
+}
+
+impl NetUnit {
+    /// Parses a member value: `auto`, `kib` or `mib`. Any other text gives `None`.
+    pub fn from_member(text: &str) -> Option<NetUnit> {
+        match text {
+            "auto" => Some(NetUnit::Auto),
+            "kib" => Some(NetUnit::Kib),
+            "mib" => Some(NetUnit::Mib),
+            _ => None,
+        }
+    }
+}
+
+impl IndicatorSetting {
+    /// The tray unit of this indicator: the `unit` member for `net.down` and `net.up`, `Auto` for any
+    /// other indicator, for an absent member and for an unknown value.
+    pub fn net_unit(&self) -> NetUnit {
+        if !indicator(&self.id).is_some_and(|def| def.module == Module::Net) {
+            return NetUnit::Auto;
+        }
+        self.unit
+            .as_deref()
+            .and_then(NetUnit::from_member)
+            .unwrap_or_default()
+    }
 }
 
 /// One entry of `disks`: a monitored volume and the label of its indicator.
@@ -162,8 +205,8 @@ pub struct FpsSettings {
 pub struct ValidationError {
     /// Path of the field, for example `indicators[2].warn`.
     pub field: String,
-    /// Code: `out_of_range`, `invalid_value`, `duplicate`, `unknown_indicator`, `invalid_json` or
-    /// `too_long`.
+    /// Code: `out_of_range`, `invalid_value`, `duplicate`, `unknown_indicator`, `invalid_json`,
+    /// `too_long` or `not_supported` (a `unit` on an indicator that has none).
     pub code: String,
     /// Lowest allowed value or length, when the rule has one.
     pub min: Option<f64>,
@@ -239,6 +282,7 @@ impl Default for IndicatorSetting {
             crit: None,
             alert_color: true,
             keep_history_hidden: keep_history_by_default(),
+            unit: None,
             extra: Map::new(),
         }
     }
@@ -273,7 +317,8 @@ impl Default for LatencySettings {
 /// matching disk are dropped; styles outside the allowed set take the default; thresholds are
 /// clamped (0 to 100, or 0 to 120 for temperatures), a missing one takes the default, and a pair in
 /// the wrong order is swapped; latency targets that are empty or contain disallowed characters
-/// become `gateway`.
+/// become `gateway`; a `unit` other than `kib` or `mib`, or any `unit` on an indicator without one,
+/// is dropped (the rate is automatic).
 pub fn clamp(settings: &mut Settings) {
     settings.schema = SCHEMA_VERSION;
     settings.update_interval_s = settings.update_interval_s.clamp(1, 10);
@@ -349,18 +394,55 @@ pub fn store(dir: &Path, settings: &Settings) -> Result<(), io::Error> {
 /// Applies a JSON merge patch (RFC 7386) to `current` and validates the result.
 ///
 /// Objects merge member by member, arrays such as `indicators` and `disks` are replaced whole, and
-/// `null` removes a member, so an optional field becomes `None`. Out-of-range values are not
-/// clamped: they return the [`ValidationError`] that names the field. Nothing is written.
+/// `null` removes a member, so the member takes its default: a reset of a section is a patch that
+/// sets the member to `null` (contracts.md, "Reset a section"). A reset of `indicators` or `disks`
+/// also drops the `disk:<slot>` indicators whose disk is no longer listed; no other patch drops
+/// anything. A network `unit` of `auto` is stored as absent. Out-of-range values are not clamped:
+/// they return the [`ValidationError`] that names the field. Nothing is written.
 pub fn apply_patch(current: &Settings, patch_json: &str) -> Result<Settings, ValidationError> {
     let patch = parse_patch(patch_json.as_bytes())?;
     let mut merged = serde_json::to_value(current).map_err(|_| invalid_value("settings"))?;
     merge_patch(&mut merged, &patch);
-    let settings: Settings = match serde_json::from_value(merged.clone()) {
+    let mut settings: Settings = match serde_json::from_value(merged.clone()) {
         Ok(settings) => settings,
         Err(_) => return Err(invalid_value(type_error_field(&merged))),
     };
+    if is_reset(&patch, "indicators") || is_reset(&patch, "disks") {
+        drop_disk_indicators_without_disk(&mut settings);
+    }
+    store_auto_units_as_absent(&mut settings);
     validate(&settings)?;
     Ok(settings)
+}
+
+/// `true` when the patch sets `member` to `null`, which resets that member to its default.
+fn is_reset(patch: &Value, member: &str) -> bool {
+    patch.get(member).is_some_and(Value::is_null)
+}
+
+/// Drops the `disk:<slot>` indicators whose slot is not in `settings.disks`. The defaults of a reset
+/// include `disk:0`, and a reset of `disks` leaves the indicators of the removed disks behind; both
+/// would fail validation, because an indicator needs its disk.
+fn drop_disk_indicators_without_disk(settings: &mut Settings) {
+    let slots: Vec<u8> = settings.disks.iter().map(|disk| disk.slot).collect();
+    settings
+        .indicators
+        .retain(|item| match indicator(&item.id) {
+            Some(def) if def.module == Module::Disk => {
+                disk_slot_of(&item.id).is_some_and(|slot| slots.contains(&slot))
+            }
+            _ => true,
+        });
+}
+
+/// Stores the automatic network unit as absent, so that a file never carries `"unit": "auto"`.
+fn store_auto_units_as_absent(settings: &mut Settings) {
+    for item in &mut settings.indicators {
+        let is_net = indicator(&item.id).is_some_and(|def| def.module == Module::Net);
+        if is_net && item.unit.as_deref() == Some("auto") {
+            item.unit = None;
+        }
+    }
 }
 
 /// Applies `patch` to `target` as RFC 7386 describes.
@@ -519,6 +601,7 @@ fn default_indicator(id: &str) -> IndicatorSetting {
         crit: def.default_crit,
         alert_color: true,
         keep_history_hidden: keep_history_by_default(),
+        unit: None,
         extra: Map::new(),
     }
 }
@@ -609,9 +692,19 @@ fn clamp_indicators(settings: &mut Settings) {
             item.style_macos = default_style_macos(def.module).to_string();
         }
         clamp_thresholds(&def, &mut item);
+        item.unit = clamp_unit(&def, item.unit.take());
         kept.push(item);
     }
     settings.indicators = kept;
+}
+
+/// The `unit` member as it is kept on load: `kib` or `mib` on a network indicator. Anything else
+/// (`auto`, an unknown value, or any value on another indicator) is dropped, so the rate is automatic.
+fn clamp_unit(def: &IndicatorDef, unit: Option<String>) -> Option<String> {
+    match unit.as_deref().and_then(NetUnit::from_member) {
+        Some(NetUnit::Kib | NetUnit::Mib) if def.module == Module::Net => unit,
+        _ => None,
+    }
 }
 
 fn clamp_thresholds(def: &IndicatorDef, item: &mut IndicatorSetting) {
@@ -713,7 +806,26 @@ fn validate_indicators(
         if !is_style_allowed_macos(&item.id, &item.style_macos) {
             return Err(invalid_value(format!("{prefix}.style_macos")));
         }
+        validate_unit(item, def.module, &prefix)?;
         validate_thresholds(&def, item, &prefix)?;
+    }
+    Ok(())
+}
+
+/// The `unit` member: only network indicators have one, and it is `auto`, `kib` or `mib`.
+fn validate_unit(
+    item: &IndicatorSetting,
+    module: Module,
+    prefix: &str,
+) -> Result<(), ValidationError> {
+    let Some(unit) = &item.unit else {
+        return Ok(());
+    };
+    if module != Module::Net {
+        return Err(coded(format!("{prefix}.unit"), "not_supported", None, None));
+    }
+    if NetUnit::from_member(unit).is_none() {
+        return Err(invalid_value(format!("{prefix}.unit")));
     }
     Ok(())
 }

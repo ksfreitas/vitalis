@@ -11,8 +11,8 @@ use crate::catalog::{
     SERIES_CPU_USER, SERIES_GPU_FPS, SERIES_MEM_CACHED, SERIES_MEM_COMMIT, SERIES_MEM_USED,
     SERIES_NET_LATENCY, SERIES_NET_RX, SERIES_NET_TX, SERIES_TMP_MAX,
 };
-use crate::format::{copy_to_fixed, long_text, net_tray, tray_text, Locale};
-use crate::settings::{DiskSetting, GpuTrayMode, Settings};
+use crate::format::{copy_to_fixed, long_text, net_tray_in, tray_text, Locale};
+use crate::settings::{DiskSetting, GpuTrayMode, NetUnit, Settings};
 use crate::state::Thresholds;
 use serde::Serialize;
 use std::collections::VecDeque;
@@ -466,6 +466,8 @@ struct Shown {
     unit: Unit,
     thresholds: Thresholds,
     outcome: Sampled<f32>,
+    /// The fixed unit of a network tray number; `Auto` for every other slot.
+    net_unit: NetUnit,
 }
 
 impl FrameEngine {
@@ -723,10 +725,12 @@ impl FrameEngine {
                     alert_color: false,
                 },
                 outcome: Err(Reason::NoSensor),
+                net_unit: NetUnit::Auto,
             };
             return self.publish(index, shown, input.locale, true);
         };
         let thresholds = thresholds_of(input.settings, &slot.indicator, &def);
+        let net_unit = net_unit_of(input.settings, &slot.indicator);
         let Some(outcome) = slot_source(slot, stage, input) else {
             let previous = self.slots[index].reading;
             return match previous {
@@ -739,6 +743,7 @@ impl FrameEngine {
                         unit: def.value_unit,
                         thresholds,
                         outcome: Err(Reason::NoSensor),
+                        net_unit,
                     };
                     self.publish(index, shown, input.locale, false)
                 }
@@ -748,6 +753,7 @@ impl FrameEngine {
             unit: def.value_unit,
             thresholds,
             outcome,
+            net_unit,
         };
         self.publish(index, shown, input.locale, true)
     }
@@ -773,7 +779,7 @@ impl FrameEngine {
         }
         let columns = columns_of(unit, &slot.history);
         let (tray, unit_letter) = if unit == Unit::BytesPerS {
-            net_tray(f64::from(value))
+            net_tray_in(f64::from(value), shown.net_unit)
         } else {
             (tray_text(unit, value), 0)
         };
@@ -1019,6 +1025,16 @@ pub(crate) fn thresholds_of(
         },
         None => Thresholds::from_indicator(def),
     }
+}
+
+/// The fixed unit of the tray number of `indicator`: the `unit` member of the user's settings for a
+/// network indicator, `Auto` for every other indicator and for an indicator without a setting.
+fn net_unit_of(settings: &Settings, indicator: &str) -> NetUnit {
+    settings
+        .indicators
+        .iter()
+        .find(|item| item.id == indicator)
+        .map_or(NetUnit::Auto, |item| item.net_unit())
 }
 
 /// Maps a raw value to 0 to 1 for the given unit: percentages by 100, temperatures from 20 to 100
@@ -1536,6 +1552,88 @@ mod tests {
         assert_eq!(readings[0].unit, Unit::BytesPerS.code());
         assert_eq!(readings[0].state, State::NoThresholds.code());
         assert_close(series_value(&engine, "net.rx").unwrap(), 1_048_576.0);
+    }
+
+    /// The reading of `net.down` after one second in which `rate` bytes arrived, with `unit` set as
+    /// the `unit` member of that indicator (`None` leaves the member absent).
+    fn net_down_reading(unit: Option<&str>, rate: u64) -> VtReading {
+        let mut fake = FakeSampler::new();
+        fake.script_network_counters(7, &[(0, 0), (rate, 0)]);
+        let mut settings = Settings::default();
+        let item = settings
+            .indicators
+            .iter_mut()
+            .find(|item| item.id == "net.down")
+            .expect("net.down");
+        item.unit = unit.map(str::to_owned);
+        let layout = layout_of(vec![slot("net.down", Module::Net, "DN")]);
+        let probe = ProbeResult::default();
+        let mut engine = FrameEngine::new();
+        run_in(
+            &mut engine,
+            &settings,
+            &probe,
+            &layout,
+            &fake.sample(SourceSet::NETWORK, 0),
+            0,
+        );
+        let readings = run_in(
+            &mut engine,
+            &settings,
+            &probe,
+            &layout,
+            &fake.sample(SourceSet::NETWORK, 1000),
+            1000,
+        );
+        readings[0]
+    }
+
+    #[test]
+    fn a_fixed_kib_unit_shows_the_number_of_kib_and_the_k_letter() {
+        let reading = net_down_reading(Some("kib"), 25 * 1024);
+        assert_eq!(text(&reading.tray_text), "25");
+        assert_eq!(reading.unit_letter, b'K');
+        assert_eq!(
+            text(&reading.long_text),
+            "25 KiB/s",
+            "the long text keeps its unit"
+        );
+    }
+
+    #[test]
+    fn a_fixed_kib_unit_above_999_kib_falls_back_to_the_automatic_unit_for_that_tick() {
+        // 1 MiB/s is 1024 KiB/s, four digits: the tray shows the automatic 1 M.
+        let reading = net_down_reading(Some("kib"), 1_048_576);
+        assert_eq!(text(&reading.tray_text), "1");
+        assert_eq!(reading.unit_letter, b'M');
+        assert_eq!(text(&reading.long_text), "1 MiB/s");
+        // 999 KiB/s still fits and stays in KiB.
+        let reading = net_down_reading(Some("kib"), 999 * 1024);
+        assert_eq!(text(&reading.tray_text), "999");
+        assert_eq!(reading.unit_letter, b'K');
+    }
+
+    #[test]
+    fn a_fixed_mib_unit_shows_a_small_rate_as_zero_with_the_m_letter() {
+        // 500 KiB/s is 0.49 MiB/s, which rounds to 0 like every small value of the automatic tray.
+        let reading = net_down_reading(Some("mib"), 500 * 1024);
+        assert_eq!(text(&reading.tray_text), "0");
+        assert_eq!(reading.unit_letter, b'M');
+        assert_eq!(
+            text(&reading.long_text),
+            "500 KiB/s",
+            "the long text keeps its unit"
+        );
+    }
+
+    #[test]
+    fn the_automatic_unit_is_the_same_whether_absent_or_auto() {
+        for rate in [25 * 1024, 1_048_576, 3 * 1_073_741_824u64] {
+            let absent = net_down_reading(None, rate);
+            let auto = net_down_reading(Some("auto"), rate);
+            assert_eq!(absent.tray_text, auto.tray_text, "tray of {rate}");
+            assert_eq!(absent.unit_letter, auto.unit_letter, "letter of {rate}");
+        }
     }
 
     #[test]

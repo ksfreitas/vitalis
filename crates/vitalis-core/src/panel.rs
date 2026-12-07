@@ -205,6 +205,33 @@ fn state_of(settings: &Settings, indicator: &str, value: f32) -> State {
     }
 }
 
+/// The hero of an indicator's value. Its state and its `warn` and `crit` come from one set of
+/// thresholds: the settings' entry of the indicator, or the catalog defaults without one. An indicator
+/// without thresholds (the network rates) gives the state `no_thresholds` and no `warn` or `crit`.
+fn indicator_hero(
+    settings: &Settings,
+    indicator: &str,
+    unit: Unit,
+    value: f32,
+    text: String,
+) -> Value {
+    let thresholds =
+        catalog::indicator(indicator).map(|def| frame::thresholds_of(settings, indicator, &def));
+    let state = thresholds.map_or(State::NoThresholds, |thresholds| {
+        thresholds.state(Some(value))
+    });
+    let mut hero = hero_value(unit, value, text, state);
+    if let Some(thresholds) = thresholds {
+        if let Some(warn) = thresholds.warn {
+            hero["warn"] = json!(round1(f64::from(warn)));
+        }
+        if let Some(crit) = thresholds.crit {
+            hero["crit"] = json!(round1(f64::from(crit)));
+        }
+    }
+    hero
+}
+
 /// The processes with the highest `rank`, at most [`PROCESS_LIMIT`], highest first. A process that
 /// has no rank, or a rank that is not a number, is left out.
 fn top_processes(
@@ -247,11 +274,12 @@ fn cpu_panel(core: &Core) -> Value {
         // The usage is zero until the first delta exists, as the tray shows it.
         Some(Ok(_)) => {
             let usage = core.last_series_value(KEY_CPU_USAGE).unwrap_or(0.0);
-            hero_value(
+            indicator_hero(
+                settings,
+                "cpu",
                 Unit::Percent,
                 usage,
                 format::format_percent(usage, 0, locale),
-                state_of(settings, "cpu", usage),
             )
         }
         Some(Err(reason)) => hero_unavailable(Unit::Percent, *reason),
@@ -395,11 +423,12 @@ fn gpu_panel(core: &Core) -> Value {
             let hero = match busiest {
                 Some((usage, slot)) => {
                     busiest_slot = Some(slot);
-                    hero_value(
+                    indicator_hero(
+                        settings,
+                        "gpu",
                         Unit::Percent,
                         usage,
                         format::format_percent(usage, 0, locale),
-                        state_of(settings, "gpu", usage),
                     )
                 }
                 None if reading.gpus.is_empty() => {
@@ -512,11 +541,12 @@ fn memory_panel(core: &Core) -> Value {
         Some(Err(reason)) => (hero_unavailable(Unit::Percent, *reason), Vec::new()),
         Some(Ok(memory)) => {
             let hero = match core.last_series_value(SERIES_MEM_USED) {
-                Some(used) => hero_value(
+                Some(used) => indicator_hero(
+                    settings,
+                    "mem",
                     Unit::Percent,
                     used,
                     format::format_percent(used, 0, locale),
-                    state_of(settings, "mem", used),
                 ),
                 None => hero_unavailable(Unit::Percent, Reason::DriverMissingField),
             };
@@ -555,6 +585,12 @@ fn memory_panel(core: &Core) -> Value {
         })
         .collect();
     let mut panel = envelope(Module::Mem, hero, Vec::new(), numbers, processes);
+    // The physical total of the memory reading of this tick, as a number; left out while unavailable.
+    if let Some(Ok(memory)) = sample.and_then(|sample| sample.memory.as_ref()) {
+        if memory.total_bytes > 0 {
+            panel["total_bytes"] = json!(memory.total_bytes);
+        }
+    }
     memory_hardware_fields(
         &mut panel,
         sample.and_then(|sample| sample.memory_info.as_ref()),
@@ -636,13 +672,23 @@ fn disk_panel(core: &Core) -> Value {
         ),
     };
 
-    let disks: Vec<Value> = match sample.and_then(|sample| sample.disk.as_ref()) {
-        Some(Ok(_)) => settings
+    // The listed disks and their free space come from the same reading, so they are sent together.
+    let listed = sample
+        .and_then(|sample| sample.disk.as_ref())
+        .is_some_and(|disk| disk.is_ok());
+    let disks: Vec<Value> = if listed {
+        settings
             .disks
             .iter()
             .map(|setting| disk_entry(core, setting, volumes))
-            .collect(),
-        _ => Vec::new(),
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let free_space = if listed {
+        listed_free_space(settings, volumes)
+    } else {
+        None
     };
     let processes = top_processes(sample, |process| Some(process.io_bytes_per_s))
         .into_iter()
@@ -656,7 +702,31 @@ fn disk_panel(core: &Core) -> Value {
         .collect();
     let mut panel = envelope(Module::Disk, hero, subtitle, numbers, processes);
     panel["disks"] = json!(disks);
+    if let Some((total, partial)) = free_space {
+        panel["free_total_bytes"] = json!(total);
+        if partial {
+            panel["free_total_partial"] = json!(true);
+        }
+    }
     panel
+}
+
+/// The free space of the listed disks: the sum over the disks whose volume is connected and reports
+/// its free space, and whether a listed disk is left out of that sum. `None` when no listed disk has
+/// a known free space.
+fn listed_free_space(settings: &Settings, volumes: &[VolumeInfo]) -> Option<(u64, bool)> {
+    let mut total: Option<u64> = None;
+    let mut partial = false;
+    for setting in &settings.disks {
+        let free = volume_of(volumes, &setting.id)
+            .filter(|volume| volume.connected)
+            .and_then(|volume| volume.free_bytes);
+        match free {
+            Some(free) => total = Some(total.unwrap_or(0).saturating_add(free)),
+            None => partial = true,
+        }
+    }
+    total.map(|total| (total, partial))
 }
 
 /// The hero, subtitle and numbers of one connected volume.
@@ -665,11 +735,12 @@ fn disk_figures(core: &Core, slot: u8, volume: &VolumeInfo) -> (Value, Vec<Value
     let locale = core.current_locale();
     let indicator = format!("disk:{slot}");
     let hero = match core.last_series_value(&catalog::series_disk(&volume.id, "used")) {
-        Some(used) => hero_value(
+        Some(used) => indicator_hero(
+            settings,
+            &indicator,
             Unit::Percent,
             used,
             format::format_percent(used, 0, locale),
-            state_of(settings, &indicator, used),
         ),
         None => hero_unavailable(Unit::Percent, Reason::DriverMissingField),
     };
@@ -773,11 +844,12 @@ fn network_panel(core: &Core) -> Value {
         Some(Ok(network)) => {
             let down = core.last_series_value(SERIES_NET_RX).unwrap_or(0.0);
             let up = core.last_series_value(SERIES_NET_TX).unwrap_or(0.0);
-            let hero = hero_value(
+            let hero = indicator_hero(
+                settings,
+                "net.down",
                 Unit::BytesPerS,
                 down,
                 format::format_rate(f64::from(down), locale),
-                state_of(settings, "net.down", down),
             );
             let subtitle = vec![
                 code_entry("connection", connection_code(network.connection)),
@@ -878,11 +950,12 @@ fn temperature_panel(core: &Core) -> Value {
         Some(Ok(thermal)) => {
             let hottest = thermal.hottest_c;
             let hero = if hottest.is_finite() {
-                hero_value(
+                indicator_hero(
+                    settings,
+                    "tmp",
                     Unit::Celsius,
                     hottest,
                     format::format_celsius(hottest, locale),
-                    state_of(settings, "tmp", hottest),
                 )
             } else {
                 hero_unavailable(Unit::Celsius, Reason::DriverMissingField)
