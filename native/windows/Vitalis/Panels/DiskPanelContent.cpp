@@ -103,7 +103,8 @@ std::vector<panel::ChartSeriesSpec> ChartSeriesOf(const std::string& volumeId)
     return out;
 }
 
-// The top of the disk rows of a card whose top is cardTop: the card padding, the section title and the gap below it.
+// The top of the content of the first disk row in a card whose top is cardTop: the card padding, the section title, the
+// gap to the first pill and the pill's outset above the content (Platform/DiskRowsLayout.h).
 float RowsTopOf(float cardTop)
 {
     return disk_rows::RowsTop(cardTop, panel::kPad, panel::kTitleHeight, panel::kGap);
@@ -230,7 +231,8 @@ float DiskPanelContent::ExtraCardHeight() const
     if (raw_.disks.empty()) {
         return 0.0f;
     }
-    // Top padding, the section title, a gap, one pitch per disk (each pill and its gap) and the bottom padding.
+    // Top padding, the section title, the gap to the first pill, the pill's outset above its content, one pitch per
+    // disk (each pill and its gap) and the bottom padding.
     return disk_rows::CardHeight(raw_.disks.size(), panel::kPad, panel::kTitleHeight, panel::kGap);
 }
 
