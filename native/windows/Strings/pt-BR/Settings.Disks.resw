@@ -34,6 +34,9 @@
   <data name="settings.disks.add_no_volume" xml:space="preserve">
     <value>Todos os volumes já estão monitorados</value>
   </data>
+  <data name="settings.disks.add_no_volumes" xml:space="preserve">
+    <value>Volumes indisponíveis</value>
+  </data>
   <data name="settings.disks.remove" xml:space="preserve">
     <value>Remover</value>
   </data>

@@ -430,6 +430,13 @@ namespace winrt::VitalisSettings::implementation
             }
             return ArrayText(objects);
         }
+
+        // The state of the Add button for a snapshot. The volume list must be read and list a volume, and a listed volume
+        // must be free (DisksRowModel.h). AddDisk uses the same rule, so a stale button cannot add a disk.
+        vitalis::AddState AddStateOf(DiskSnapshot const& snap)
+        {
+            return vitalis::AddAvailabilityOf(snap.disks.size(), !snap.volumeIds.empty(), snap.Candidate() != nullptr);
+        }
     }
 
     DiskEntry* DiskSnapshot::Find(int slot)
@@ -619,17 +626,20 @@ namespace winrt::VitalisSettings::implementation
         const int slot = disk.slot;
         const bool system = slot == vitalis::kSystemDiskSlot;
         const VolumeChoice* choice = snap.ChoiceOf(disk.id);
-        const bool disconnected = !disk.id.empty() && !snap.HasVolume(disk.id);
+        const bool disconnected = vitalis::DiskVolumeDisconnected(snap.volumesKnown, snap.HasVolume(disk.id), disk.id.empty());
 
-        // The header names the volume. The system disk says so, and a volume that is not in capabilities.json is disconnected.
+        // The header names the volume. The system disk says so. A volume that is not in capabilities.json is disconnected, but
+        // only when that file was read. When it was not, the volume cannot be named, so the header is the generic volume name.
         std::wstring header;
         if (choice != nullptr && !disconnected) {
             header = HeaderText(*choice);
             if (system && !(choice->mount.empty() && choice->name.empty())) {
                 header = Format(ids::IDS_SETTINGS_DISKS_VOLUME_SYSTEM, { header });
             }
-        } else {
+        } else if (disconnected) {
             header = Wstr(ids::IDS_REASON_DISK_DISCONNECTED);
+        } else {
+            header = Wstr(ids::IDS_SETTINGS_DISKS_VOLUME_FIELD);
         }
 
         // The used space, read when the page opened. Before the first read the description stays empty.
@@ -803,8 +813,10 @@ namespace winrt::VitalisSettings::implementation
             }
             row.volume.SelectedIndex(selected);
 
-            // A volume that is not in capabilities.json is disconnected. The entry keeps its settings.
-            const bool disconnected = !disk->id.empty() && !snap.HasVolume(disk->id);
+            // A volume that is not in capabilities.json is disconnected, but only when that file was read. The entry keeps
+            // its settings.
+            const bool disconnected =
+                vitalis::DiskVolumeDisconnected(snap.volumesKnown, snap.HasVolume(disk->id), disk->id.empty());
             row.volume.PlaceholderText(disconnected ? reason : winrt::hstring{});
 
             if (row.label.Text() != disk->label) {
@@ -815,12 +827,13 @@ namespace winrt::VitalisSettings::implementation
             PaintChip(row, vitalis::LivePreviewLabel(row.stored, row.stored));
         }
 
-        const bool candidate = snap.Candidate() != nullptr;
-        const vitalis::AddState state = vitalis::AddAvailability(snap.disks.size(), candidate);
+        const vitalis::AddState state = AddStateOf(snap);
         addButton_.IsEnabled(state == vitalis::AddState::Enabled && snap.FreeSlot() != kNoSlot);
         std::wstring reasonText;
         if (state == vitalis::AddState::LimitReached) {
             reasonText = Wstr(ids::IDS_SETTINGS_DISKS_ADD_LIMIT);
+        } else if (state == vitalis::AddState::NoVolumes) {
+            reasonText = Wstr(ids::IDS_SETTINGS_DISKS_ADD_NO_VOLUMES);
         } else if (state == vitalis::AddState::NoFreeVolume) {
             reasonText = Wstr(ids::IDS_SETTINGS_DISKS_ADD_NO_VOLUME);
         }
@@ -1033,7 +1046,7 @@ namespace winrt::VitalisSettings::implementation
         }
 
         const int slot = snap->FreeSlot();
-        const VolumeChoice* choice = snap->disks.size() < vitalis::kMaxMonitoredDisks ? snap->Candidate() : nullptr;
+        const VolumeChoice* choice = AddStateOf(*snap) == vitalis::AddState::Enabled ? snap->Candidate() : nullptr;
         if (slot == kNoSlot || choice == nullptr) {
             ApplyState(*snap);
             return;

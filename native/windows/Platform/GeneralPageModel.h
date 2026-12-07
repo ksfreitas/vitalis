@@ -4,6 +4,8 @@
 // elevated mode (ADR 0010) mapped to what the page shows. tests.exe checks them without a display or a UAC prompt.
 #include "ElevatedMode.h"
 
+#include <cstddef>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -32,6 +34,12 @@ inline constexpr int kGpuModePerGpuIndex = 1;
 int GpuModeIndex(bool perGpu);
 // True for the per-GPU option. Any other index is the busiest GPU, the default.
 bool GpuModeIsPerGpu(int index);
+
+// The per-GPU option needs at least this many GPUs in capabilities.json.
+inline constexpr std::size_t kMinGpusForPerGpu = 2;
+// True when the per-GPU option can be chosen. gpuCount is the GPU count of capabilities.json, or nothing when that file is
+// missing or cannot be read: an unknown count is not a count of one, so the option stays enabled.
+bool PerGpuSupported(std::optional<std::size_t> gpuCount);
 
 // JSON merge patches the page sends (contracts.md, settings.json). Field names and value tokens are plain ASCII.
 std::string BoolPatch(std::string_view field, bool value);

@@ -48,7 +48,7 @@ namespace winrt::VitalisSettings::implementation
         void PopulateIntervalChoices(int storedSeconds);
         // Enables or disables the settings controls. The per-GPU option also stays disabled with fewer than two GPUs.
         void SetAvailable(bool available);
-        // Reads the GPU count from capabilities.json and enables the per-GPU option only with two or more GPUs.
+        // Reads the GPU count from capabilities.json. The per-GPU option needs two or more GPUs; an unknown count keeps it enabled.
         void UpdateGpuAvailability();
         // Saves one patch. True when the core accepted it. Otherwise the error bar shows why and the controls revert.
         bool SavePatch(std::string const& patchJson);
@@ -81,7 +81,7 @@ namespace winrt::VitalisSettings::implementation
         bool populating_ = false;
         // False while settings.json cannot be read.
         bool available_ = false;
-        // False when capabilities.json lists fewer GPUs than the per-GPU mode needs.
+        // False only when capabilities.json lists fewer GPUs than the per-GPU mode needs. Unknown GPU count leaves it true.
         bool perGpuSupported_ = true;
         // True while the helper runs for the elevated mode, and while the confirmation dialog is open.
         bool elevatedBusy_ = false;

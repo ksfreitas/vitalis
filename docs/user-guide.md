@@ -115,12 +115,12 @@ Click an indicator to open its panel, or press Enter or Space on a focused indic
 
 Every panel has:
 
-- the current value and its state word;
+- the current value and its state line: the state word and, when the indicator has thresholds, the limit that sets it (for example **Normal · alert from 70%** or **Critical · since 90%**);
 - secondary numbers;
 - a history chart with the range buttons **1 hour** (the default), **6 hours**, **12 hours**, **24 hours** and **7 days**. Each start of Vitalis selects 1 hour; a range you choose stays selected while Vitalis runs. Hovering over the chart shows the time and the value of each series at that point;
 - **Period peak**, the highest value in the selected range.
 
-The CPU, graphics, memory and disk panels also list the four processes that use the resource most. A process list is collected only while its panel is open.
+The CPU, graphics, memory and disk panels also list the four processes that use the resource most. A process list is collected only while its panel is open. When a list has no process to show, its card keeps its height and shows one line that says so, for example **No process using the GPU**.
 
 | Panel | What it shows | Chart |
 |---|---|---|
@@ -128,12 +128,18 @@ The CPU, graphics, memory and disk panels also list the four processes that use 
 | Graphics | Up to four GPUs in one panel. Each has its name, its kind (Integrated or Discrete), usage, memory used and total, and temperature, clock, power and fan when the driver reports them. The frame rate row appears when that reading is on. Process list. | one line per GPU |
 | Memory | The used percentage, and the numbers **In use**, **Cached**, **Free**, **Committed** and **Page file**. The header shows the installed memory, its type and its configured speed, and the CAS latency is not shown because Windows exposes it only through a driver. Process list. | stacked bars |
 | Disk | Occupied space, free space (**available**), **Read** and **Write** rates. Process list. | mirrored bars: read above the axis, write below |
-| Network | Download and upload rates, the connection type (Wi-Fi, Ethernet, Cellular or Other connection), the connected state, **Today** received and sent totals, and **Latency** when that reading is on. | mirrored bars: received above, sent below |
+| Network | Download and upload rates, the connection type (Wi-Fi, Ethernet, Cellular or Other connection), the connected state, **Today** received and sent totals, and **Latency** when that reading is on. The processes that use the network are listed when the elevated mode is on. | mirrored bars: received above, sent below |
 | Temperature | The hottest reading, **Zone 1** to **Zone 8** when they are reported, and the maximum. | stacked bars |
 
 The totals on the network panel start at zero at local midnight. They are kept across restarts.
 
-The network panel does not list processes. Per-process network traffic is not built yet, so that space shows the day totals.
+The network panel lists the processes that use the network, most first, with the rate each one receives and the rate it sends; that card needs the elevated mode, and without it the panel shows the day totals only.
+
+The disk header shows the free space of all the listed disks, and it reads **at least** before the total when a disk has no known free space.
+
+When Windows does not report the installed memory size, the memory header shows the total memory instead.
+
+Process rates are shown in full, such as 1.023,9 MiB/s, and the labels and values of the numbers and the cores legend share one baseline.
 
 ### Keyboard
 
@@ -150,25 +156,34 @@ Open Settings from the tray menu: right-click the Vitalis icon and choose **Sett
 
 ### General
 
+The page has three sections: **Startup**, **Tray** and **Administrator mode**. **Restore defaults** (next to the Startup section title) resets the update interval, start with Windows, the GPU tray mode and the crisp icon. It does not change administrator mode.
+
 - **Start with Windows**: start at sign-in. See [Install](#install).
-- **Update interval**: 1 to 10 seconds, 1 by default. The note in the app says that a higher interval makes the app lighter, and that the tray values refresh at this rate.
+- **Update interval**: 1 s, 2 s, 5 s or 10 s, 1 s by default. The app never samples more often than once per second. A higher interval makes the app lighter, and the tray values refresh at this rate. A value stored by hand outside this list (for example 3 s) stays in the list as an extra choice.
+- **GPU tray mode** (in **Tray**): **One icon, the busiest** (the default), or **One icon per GPU**. The second option needs two or more GPUs.
 - **Crisp icon (100% scale)**: draws the icon numbers with a hand-set pixel font at 100% scale, which is sharper at that size. It applies only at 100% scale. Values with three digits use the vector drawing.
-- **GPU tray mode**: **Busiest GPU in one icon** (the default), or **One icon per GPU**. The second option needs two or more GPUs.
+- **Run as administrator** (in **Administrator mode**): turns the optional elevated mode on or off. Windows asks for confirmation once, and the Vitalis icons restart. The switch shows the state of the Task Scheduler task. While the mode is off, the network process list does not appear. See [Elevated mode](#elevated-mode-optional).
+
+The window is at least 640 by 560 pixels at 100% scale. Below 780 pixels wide the navigation shows only its icons; each icon's name appears as a tooltip.
 
 ### Indicators
 
-- **Preview**: the tray as it looks on a **Light taskbar** and on a **Dark taskbar**.
-- **Order and appearance**: one row per indicator, with **Show in the tray**, **Style**, the **Warning** and **Critical** thresholds, **Color the value on alert**, **Keep history while hidden**, and buttons to move the indicator up or down.
+- **Preview**: the tray as it looks on a **Light taskbar** and on a **Dark taskbar**, in the order of the list. Side by side when the page is wide enough, one below the other when it is narrow.
+- **Order and appearance**: one row per indicator. Each row shows its tray icon, its name and a summary such as `Number · warning at 70% · critical at 90%`. The switch in the header is **Show in the tray**. Open the row to change its **Style**, its **Thresholds** (**Warning** and **Critical**), **Color the value on alert** and **Keep history while hidden**. A rate (**DN** and **UP**) has a **Unit** instead of thresholds: Automatic, KiB/s or MiB/s.
+- **Move an indicator**: drag the handle at the left of its row to a new place, open the row's menu with the right mouse button or the Menu key to choose **Move up**, **Move down**, **Move to the start** or **Move to the end**, or select the row and press Alt+Up or Alt+Down.
+- **Restore defaults** (beside the list heading): after a confirmation, the order, visibility, styles and thresholds of all indicators go back to the defaults.
+- An indicator that this computer cannot provide, such as the GPU temperature on a computer without a sensor, stays in the list dimmed, with **Not available on this computer**, and its controls are disabled.
 - **Keep history while hidden**: a hidden indicator is not shown, but its history is still recorded. It is on by default for every indicator, so a hidden indicator is sampled although it is not shown. Turn it off and a hidden indicator costs nothing: Vitalis reads nothing for it and writes no history.
 
 If a value is not accepted, Settings shows the reason and keeps the previous value.
 
 ### Disks
 
-- The list shows each monitored disk with its **Indicator** (`disk:0` to `disk:7`), its **Label** and its **Volume**. Each disk indicator shows the disk in the same slot on the tray.
-- A label has 1 to 4 characters.
-- Disk 0 is the system volume, with the label `SSD`. It can point to another volume, but it cannot be removed.
-- **Add disk** adds a volume, up to eight disks in total. **Remove** takes a disk out of monitoring.
+- Each monitored disk is one row. The row shows its tray icon with the label, the volume name, the used share of the volume with a thin bar, and **Remove**. Open the row to change its **Tray label** and its **Volume**. Each disk indicator (`disk:0` to `disk:7`) shows that disk on the tray.
+- A tray label has 1 to 4 characters. The icon changes while you type. The label is saved when you press Enter or leave the field. An empty label, or one longer than 4 characters, is refused and the previous label comes back.
+- Disk 0 is the system volume, with the label `SSD`. It cannot be removed, and its volume cannot be changed on this page.
+- **Add disk** adds a volume, up to eight disks in total. It is unavailable when eight disks are listed, when every volume is already monitored, or when no volume can be listed; the tooltip gives the reason. **Remove** takes a disk out of monitoring.
+- The used share is read when the page opens and when the list of volumes changes. It is not updated while the page stays open.
 - A disk that is disconnected shows as unavailable. It returns with its settings when it is connected again.
 
 ### Optional
@@ -178,31 +193,31 @@ The optional readings are described in [Optional readings](#optional-readings).
 ### About
 
 - The version and the MIT license of Vitalis.
-- **Updates**: opening About checks for a newer release. **Check for updates** runs the check again. Vitalis reports a newer version and offers the release page. It never downloads or installs anything. See [Privacy and network use](#privacy-and-network-use).
+- **Keep the indicators visible**: Windows 11 can hide new icons. The card has the steps to pin Vitalis and an **Open taskbar settings** button, which opens the taskbar page of Settings. See [Show the icons on Windows 11](#show-the-icons-on-windows-11). Vitalis reports a newer version and offers the release page. It never downloads or installs anything. See [Privacy and network use](#privacy-and-network-use).
 - In a build with no release repository set, About shows **Updates are not configured** and sends no request. This is the state of the repository today.
-- **Licenses**: **Show licenses folder** opens the folder with the licenses of the third-party components.
+- **Third-party licenses**: the MIT license line of Vitalis. When the folder exists, **Show licenses folder** opens the folder with the licenses of the third-party components.
 
 ## Optional readings
 
 Two readings are optional. Both are off by default. Each one costs something, so turn one on only when you need it.
 
-### Frame rate (GPU)
+### Frame rate
 
-- **Settings > Optional > Measure frame rate**.
+- **Settings > Optional > Frame rate**: turn on the switch of the card.
 - Windows only. It shows the frames per second of the app in the foreground, in the graphics panel.
-- It needs your account in the **Performance Log Users** group. Settings shows the one-time command for this. Run it in an administrator Command Prompt, then sign out of Windows and sign in again. Vitalis itself never asks for administrator rights.
+- It needs your account in the **Performance Log Users** group. Settings shows the one-time command in a row under the card, with a **Copy** button. Run it in an administrator Command Prompt, then sign out of Windows and sign in again. Vitalis itself never asks for administrator rights.
 - While it is on, Vitalis runs an event trace session and a worker thread to count the frames. When it is off, neither exists.
 - Settings shows the reason when the reading is not available: the group is missing, or the operating system is not supported.
 
 ### Latency
 
-- **Settings > Optional > Measure latency**.
-- The target is the **Default gateway**, the router of your local network, or a **Host** that you type: a host name or an IP address.
+- **Settings > Optional > Latency**: open the expander and turn on the switch in its header.
+- The **Destination** is the **Default gateway**, the router of your local network, or a **Host**. For a host, type its host name or IP address in **Address**.
 - While it is on, Vitalis sends one echo every 10 seconds, with the ICMP protocol. It needs no administrator rights.
 - For a host name, Vitalis first asks the DNS servers of your PC for its address. Those servers see the name. See [Privacy and network use](#privacy-and-network-use).
 - If the target does not answer, the reading shows a dash. Vitalis then waits longer between probes, up to one minute, until one probe succeeds.
 
-Settings says the optional readings **cost a little more CPU and, for latency, use the network**. The cost of each reading is not measured yet (SC-004 in the validation checklist).
+Each reading says in Settings what it costs: the frame rate costs a little CPU, and the latency uses the network and a little CPU. The cost of each reading is not measured yet (SC-004 in the validation checklist).
 
 ## Resource use
 
@@ -224,7 +239,7 @@ Vitalis runs without administrator rights. One list needs them: the per-process 
 - **The task.** Open Task Scheduler and look in the Task Scheduler Library, folder **Vitalis**: the task **Vitalis** is there while the mode is on. The task is the only change: no service, no driver and no other program is installed.
 - **Start at sign-in.** While the task exists, the task starts Vitalis at sign-in and Vitalis does not add its own sign-in entry. **Start with Windows** in Settings still decides whether that sign-in start runs.
 - **The risk.** While the mode is on, Vitalis runs with administrator rights. A program that runs as you could use that to act with the same rights. Turn the mode on only if you accept that.
-- **Turn it off.** Open **Settings > General** and turn the elevated mode off. The page text comes with the new settings layout and may differ. Turning it off asks for the administrator approval once more, deletes the task and starts Vitalis again without administrator rights. The uninstaller deletes the task too and asks for the approval only when it needs it.
+- **Turn it off.** Open **Settings > General** and turn the elevated mode off. Turning it off asks for the administrator approval once more, deletes the task and starts Vitalis again without administrator rights. The uninstaller deletes the task too and asks for the approval only when it needs it.
 
 This mode is built and covered by tests with fake Windows services. Its flow on a real machine is not verified yet. [ADR 0010](../adr/0010-optional-elevated-mode.md) lists the decision, its alternatives and its consequences.
 

@@ -43,8 +43,6 @@ namespace general = vitalis::general;
 constexpr int kIntervalMin = general::kIntervalMinS;
 constexpr int kIntervalMax = general::kIntervalMaxS;
 constexpr int kIntervalDefault = 1;
-// The per-GPU tray mode needs at least this many GPUs in capabilities.json.
-constexpr std::size_t kMinGpusForPerGpu = 2;
 
 // Sets a flag for the length of one scope and restores its previous value afterwards.
 class ScopedFlag {
@@ -401,13 +399,16 @@ namespace winrt::VitalisSettings::implementation
 
     void GeneralPage::UpdateGpuAvailability()
     {
-        if (!core_) {
-            return;
+        // The GPU count is read again on every call. A missing or unreadable capabilities.json is unknown: the option stays
+        // enabled and no note is shown. A file that was read before and cannot be read now is unknown too, so it does not keep
+        // the last answer.
+        std::optional<std::size_t> gpuCount;
+        if (core_) {
+            if (const std::optional<vitalis::Capabilities> capabilities = core_->Capabilities()) {
+                gpuCount = capabilities->gpus.size();
+            }
         }
-        // When capabilities.json cannot be read, the last known answer stands, so a read error never disables the option.
-        if (const std::optional<vitalis::Capabilities> capabilities = core_->Capabilities()) {
-            perGpuSupported_ = capabilities->gpus.size() >= kMinGpusForPerGpu;
-        }
+        perGpuSupported_ = general::PerGpuSupported(gpuCount);
         gpuModeUnavailable_.Visibility(perGpuSupported_ ? xaml::Visibility::Collapsed : xaml::Visibility::Visible);
         perGpuItem_.IsEnabled(available_ && perGpuSupported_);
     }

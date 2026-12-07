@@ -44,6 +44,11 @@ bool GpuModeIsPerGpu(int index)
     return index == kGpuModePerGpuIndex;
 }
 
+bool PerGpuSupported(std::optional<std::size_t> gpuCount)
+{
+    return !gpuCount || *gpuCount >= kMinGpusForPerGpu;
+}
+
 std::string BoolPatch(std::string_view field, bool value)
 {
     std::string patch = "{\"";

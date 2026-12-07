@@ -5,6 +5,8 @@
 
 #include "Platform/GeneralPageModel.h"
 
+#include <cstddef>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -84,6 +86,21 @@ TEST(general_gpu_mode_index_maps_both_ways)
     CHECK(!vitalis::general::GpuModeIsPerGpu(vitalis::general::kGpuModeBusiestIndex));
     CHECK(vitalis::general::GpuModeIsPerGpu(vitalis::general::kGpuModePerGpuIndex));
     CHECK(!vitalis::general::GpuModeIsPerGpu(-1));
+}
+
+TEST(general_per_gpu_needs_at_least_two_gpus)
+{
+    CHECK_EQ(vitalis::general::kMinGpusForPerGpu, std::size_t{2});
+    CHECK(!vitalis::general::PerGpuSupported(std::size_t{0}));
+    CHECK(!vitalis::general::PerGpuSupported(std::size_t{1}));
+    CHECK(vitalis::general::PerGpuSupported(std::size_t{2}));
+    CHECK(vitalis::general::PerGpuSupported(std::size_t{4}));
+}
+
+TEST(general_per_gpu_stays_enabled_when_the_gpu_count_is_unknown)
+{
+    // A missing or unreadable capabilities.json is unknown, not unavailable: the option is not disabled.
+    CHECK(vitalis::general::PerGpuSupported(std::nullopt));
 }
 
 TEST(general_interval_patch_text)
