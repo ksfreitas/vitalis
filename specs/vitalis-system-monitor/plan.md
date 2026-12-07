@@ -45,13 +45,13 @@ Task IDs are sequential. `[P]` marks tasks that touch different files with no or
 
 - [x] T018 [P] Write unit tests in `crates/vitalis-core/src/catalog.rs` asserting the indicator table of contracts.md (ids, labels, modules, default visibility, default thresholds, allowed macOS styles per module) and the series keys.
 - [x] T019 Implement `crates/vitalis-core/src/catalog.rs` to pass T018.
-- [x] T020 [P] Write `crates/vitalis-core/tests/settings_migration.rs`: defaults, clamp on load (interval 1 to 10, thresholds, disk labels 1 to 4 characters), `crit >= warn` and the inverted battery rule, disk slots 0 to 7, unknown fields preserved on write, invalid JSON moved to `settings.json.corrupt`, rejected patch leaves the file unchanged, atomic write.
+- [x] T020 [P] Write `crates/vitalis-core/tests/settings_migration.rs`: defaults, clamp on load (interval 1 to 10, thresholds, disk labels 1 to 4 characters), `crit >= warn`, disk slots 0 to 7 (battery part removed 2026-12-06), unknown fields preserved on write, invalid JSON moved to `settings.json.corrupt`, rejected patch leaves the file unchanged, atomic write.
 - [x] T021 Implement `crates/vitalis-core/src/settings.rs` (serde models, `load`, `validate`, `clamp`, `store` via temp file and rename, `apply_patch` returning the typed error JSON of contracts.md) to pass T020; port the load and `.corrupt` pattern from `../telaviva-oled/crates/telaviva-core/src/settings.rs`.
 - [x] T022 [P] Write unit tests in `crates/vitalis-core/src/format.rs`: binary units and scaling, decimal and group separators (`,`/`.` and `.`/`,`), `%` without space, `79°`, two- and three-digit tray text, network unit letter `K`/`M`/`G` with the 999 rollover, `long_text` examples from the design README.
 - [x] T023 Implement `crates/vitalis-core/src/format.rs` to pass T022.
-- [x] T024 [P] Write unit tests in `crates/vitalis-core/src/state.rs`: normal, warning, critical at the thresholds, inverted battery (20/10), alert color off keeps the state code, unavailable and no-threshold modules.
+- [x] T024 [P] Write unit tests in `crates/vitalis-core/src/state.rs`: normal, warning, critical at the thresholds, alert color off keeps the state code, unavailable and no-threshold modules (battery part removed 2026-12-06).
 - [x] T025 Implement `crates/vitalis-core/src/state.rs` to pass T024.
-- [x] T026 Define the `Sampler` trait, the per-source reading structs (CPU, memory, disk, network, GPU, thermal, battery, processes, latency, frame rate) with optional fields and reason codes, and the `SourceSet` flags in `crates/vitalis-sensors/src/lib.rs`.
+- [x] T026 Define the `Sampler` trait, the per-source reading structs (CPU, memory, disk, network, GPU, thermal, processes, latency, frame rate) with optional fields and reason codes, and the `SourceSet` flags in `crates/vitalis-sensors/src/lib.rs` (battery part removed 2026-12-06).
 - [x] T027 Implement `crates/vitalis-sensors/src/fake.rs`: a scripted sampler with deterministic sequences, device add and remove, counter wrap and reset, unavailable sources.
 - [x] T028 [P] Write `crates/vitalis-core/tests/planner_matrix.rs`: visible indicators select their sources; hidden ones select none; `keep_history_hidden` keeps value sources only; an open panel adds panel-only sources and processes; disabled optional readings select nothing; disk space at most once per minute.
 - [x] T029 Implement `crates/vitalis-core/src/planner.rs` to pass T028.
@@ -106,13 +106,13 @@ Task IDs are sequential. `[P]` marks tasks that touch different files with no or
 
 **Goal**: every Windows source of architecture Decision 13 behind the `Sampler` trait. **Independent Test**: `cargo run --example probe` prints plausible values or reasons for every source on this machine.
 
-- [x] T054 [US1] Spike: write `crates/vitalis-sensors/examples/probe.rs` that reads each Windows source once (D3DKMT perf data per GPU, `IOCTL_DISK_PERFORMANCE` without elevation, PDH thermal zones, battery) and record results and the chosen fallbacks in `specs/vitalis-system-monitor/validation/windows-sources-spike.md`.
+- [x] T054 [US1] Spike: write `crates/vitalis-sensors/examples/probe.rs` that reads each Windows source once (D3DKMT perf data per GPU, `IOCTL_DISK_PERFORMANCE` without elevation, PDH thermal zones) and record results and the chosen fallbacks in `specs/vitalis-system-monitor/validation/windows-sources-spike.md` (battery part removed 2026-12-06).
 - [x] T055 [P] [US1] Implement `crates/vitalis-sensors/src/windows/cpu.rs`: `GetSystemTimes` total, user and system; panel-only per-core and efficiency-class usage; frequency through a PDH query that exists only while the CPU panel is open.
 - [x] T056 [P] [US1] Implement `crates/vitalis-sensors/src/windows/memory.rs`: `GlobalMemoryStatusEx` and `GetPerformanceInfo` (used, cached, commit, page file).
 - [x] T057 [P] [US6] Implement `crates/vitalis-sensors/src/windows/disk.rs`: volume enumeration with stable GUID paths and the system volume, free space at most once per minute, volume-to-disk extents, read and write counters (`IOCTL_DISK_PERFORMANCE` or the fallback chosen in T054), arrival and removal.
 - [x] T058 [P] [US1] Implement `crates/vitalis-sensors/src/windows/network.rs`: `GetIfTable2` filtered to hardware interfaces, primary connection type, `NotifyIpInterfaceChange` change flag.
 - [x] T059 [P] [US4] Implement `crates/vitalis-sensors/src/windows/gpu.rs`: `D3DKMTEnumAdapters2`, node running time to usage, segment usage to VRAM, `KMTQAITYPE_ADAPTERPERFDATA` to temperature, clocks, power and fan, integrated or discrete kind, re-enumeration on adapter change.
-- [x] T060 [P] [US1] Implement `crates/vitalis-sensors/src/windows/thermal.rs` (PDH thermal zones, hottest, `no_sensor` when none) and `battery.rs` (`GetSystemPowerStatus`, `no_hardware` when absent).
+- [x] T060 [P] [US1] Implement `crates/vitalis-sensors/src/windows/thermal.rs` (PDH thermal zones, hottest, `no_sensor` when none). Battery part removed 2026-12-06: no `battery.rs`.
 - [x] T061 [P] [US3] Implement `crates/vitalis-sensors/src/windows/processes.rs`: `NtQuerySystemInformation(SystemProcessInformation)` deltas for top CPU, memory and I/O; per-process GPU through `D3DKMTQueryStatistics` for the top candidates only.
 - [x] T062 [US1] Implement `crates/vitalis-sensors/src/windows/mod.rs` (`WindowsSampler` implementing the trait and the capability probe).
 - [x] T063 [US1] Write `crates/vitalis-sensors/tests/windows_smoke.rs` (cfg windows): each source returns values or a reason, never panics, and a second sample completes within 50 ms.
@@ -149,6 +149,9 @@ Task IDs are sequential. `[P]` marks tasks that touch different files with no or
 - [x] T147 [US2] Network tray icon layout of 2026-12-06 (DN/UP label, vector arrow, unit letter in the number row, 4x7/3x5 pixel glyphs): catalog, TrayModel, TrayRenderer, PixelMaster, gen-assets, IndicatorsModel, tests, goldens
 - [ ] T148 [US2] CPU panel ring per core (sensors CPU_CORES, panel details cores and core_groups done in this change; shell card: CpuPanelContent ring card, strings pt-BR and en-US, UIA names)
 - [ ] T149 [US2] Network panel per-process list (sensors NET_PROCESSES, planner, panel details done; shell card NetworkPanelContent shown only when elevated, strings, UIA; owner verification of the ETW layout in an elevated run)
+- [ ] T150 [US2] Elevated mode: Platform/ElevatedMode, --elevated-task helper, Vitalis.Quit message, UIPI filter, mutex ACL, settings launched unelevated, start-at-login semantics, installer; settings UI by the settings layout work; owner verification of the UAC flow
+- [ ] T151 Remove the battery from the Windows shell (tray model, panel content, settings pages, strings, tests)
+- [ ] T152 [US5] Settings window: net unit option, restore defaults per section (null patch), disk usage read by the settings process (GetDiskFreeSpaceExW), shell pages (core side done in this change)
 
 **Checkpoint**: ✋ MVP: live tray icons with states, efficiency mode and pausing, measured.
 
@@ -158,14 +161,14 @@ Task IDs are sequential. `[P]` marks tasks that touch different files with no or
 
 **Goal**: hover panels with history, numbers and processes, accessible. **Independent Test**: hover each indicator, change ranges, compare with Task Manager, use Narrator.
 
-- [x] T085 [US3] Write tests and implement `vt_panel_details` per module in `crates/vitalis-core/src/panel.rs` (CPU, GPU, Memory, Disk, Network with day totals instead of processes, Temperature, Battery, Weather; envelope of contracts.md). (weather part removed)
+- [x] T085 [US3] Write tests and implement `vt_panel_details` per module in `crates/vitalis-core/src/panel.rs` (CPU, GPU, Memory, Disk, Network with day totals instead of processes, Temperature, Weather; envelope of contracts.md). (weather and battery parts removed)
 - [x] T086 [P] [US3] Write `native/windows/Tests/chart_tests.cpp`: stacked bars, mirrored bars, overlapping lines, gaps, hover hit testing.
 - [x] T087 [US3] Implement `native/windows/Vitalis/Panels/ChartRenderer.{h,cpp}` to pass T086.
 - [x] T088 [US3] Implement `native/windows/Vitalis/Panels/PanelWindow.{h,cpp}`: `WS_POPUP` tool window anchored with `Shell_NotifyIconGetRect` and the monitor work area, 340 DIP wide, 8 px edge margin, DWM rounded corners and transient backdrop on Windows 11 22H2+, solid surface on Windows 10, `ID2D1HwndRenderTarget`, created on open and destroyed on close.
 - [x] T089 [US3] Implement the hover lifecycle in `PanelWindow` and `TrayHost`: open on `NIN_POPUPOPEN` or `NIN_KEYSELECT`, close 200 ms after leaving both icon and panel (`TrackMouseEvent`), switch module on another hover, Esc closes; call `vt_set_panel` and the EcoQoS hook.
 - [x] T090 [US3] Implement `native/windows/Vitalis/Panels/PanelLayouts.{h,cpp}` for CPU, Memory, Disk (all monitored disks) and Network (day totals, latency line when enabled).
 - [x] T091 [US4] Add the GPU panel layout: 1 to 4 GPUs with fixed series colors, per-GPU numbers, overlapping-line chart, processes with a GPU badge, frame rate line when enabled.
-- [x] T092 [P] [US3] Add Temperature, Battery and Weather layouts (CPU pattern; weather condition and attribution text). (weather part removed)
+- [x] T092 [P] [US3] Add Temperature and Weather layouts (CPU pattern; weather condition and attribution text). (weather and battery parts removed)
 - [x] T093 [US3] Implement the range selector (app-drawn buttons, arrow keys, 2 px focus ring), chart hover readout, period peak, history queries on range change. Reduced motion (FR-036): the panels and charts have no animation at all (`ChartRenderer.h` and `ChartGeometry.h` say so), so the rule holds because there is nothing to reduce; the helper that would read `SPI_GETCLIENTAREAANIMATION` is not called anywhere.
 - [x] T094 [US13] Implement `native/windows/Vitalis/Panels/PanelAccessibility.{h,cpp}` (UI Automation fragment provider: texts, range buttons, chart summary with time window, process rows).
 - [x] T095 [P] [US12] Add panel strings to both `Resources.resw` files and extend the parity test.
@@ -232,7 +235,7 @@ Task IDs are sequential. `[P]` marks tasks that touch different files with no or
 - [ ] T120 [P] [US6] Implement `crates/vitalis-sensors/src/macos/disk.rs` (volumes with UUIDs, `statfs`, `IOBlockStorageDriver` statistics, mount and unmount).
 - [ ] T121 [P] [US1] Implement `crates/vitalis-sensors/src/macos/network.rs` (`getifaddrs` `if_data`, primary interface type).
 - [ ] T122 [P] [US4] Implement `crates/vitalis-sensors/src/macos/ioreport.rs` and `gpu.rs` (Apple Silicon GPU usage, frequency, power; memory in use from the accelerator statistics).
-- [ ] T123 [P] [US1] Implement `crates/vitalis-sensors/src/macos/hid_temps.rs` (processor and GPU temperatures for `tmp` and `gtp`) and `battery.rs` (`IOPSCopyPowerSourcesInfo`).
+- [ ] T123 [P] [US1] Implement `crates/vitalis-sensors/src/macos/hid_temps.rs` (processor and GPU temperatures for `tmp` and `gtp`). Battery part removed 2026-12-06: no `battery.rs` (`IOPSCopyPowerSourcesInfo`).
 - [ ] T124 [P] [US3] Implement `crates/vitalis-sensors/src/macos/processes.rs` (`proc_listpids`, `proc_pid_rusage`; per-process GPU unavailable with a reason).
 - [ ] T125 [P] [US10] Implement `crates/vitalis-sensors/src/macos/latency.rs` (unprivileged ICMP datagram socket, same rules as Windows).
 - [ ] T126 [US1] Implement `crates/vitalis-sensors/src/macos/mod.rs`, extend `examples/probe.rs` and `tests/macos_smoke.rs`, and record `validation/macos-sources-spike.md`.
@@ -299,7 +302,7 @@ Run after W6 for the Windows release; refresh after M3.
 - [ ] T145 Reconcile `ARCHITECTURE.md`, `AGENTS.md` and the ADRs with what was built; add `## Amendment` sections where a decision changed.
 - [ ] T146 Run `/codeadvisor-dev:finalize` when the platform phases in scope are validated (Windows now; macOS checklists noted as pending until run).
 
-**Notes**: Weather was removed from the product on 2026-12-06 by owner decision; the Polish documents (user guide, API, README, CHANGELOG) must not describe it.
+**Notes**: Weather was removed from the product on 2026-12-06 by owner decision; the Polish documents (user guide, API, README, CHANGELOG) must not describe it. The battery indicator was removed on 2026-12-06 too (owner decision: Windows and macOS have a native one); its Windows shell removal is T151, and the core, sensors, generator and documents are done without it.
 
 ## Dependencies & Execution Order
 

@@ -101,10 +101,14 @@ Contents, kept as delivered:
 
 ## Module icon geometry derived from the design package (`native/windows/Platform/ModuleIconData.h`, `native/windows/VitalisSettings/ModuleIcons.xaml`)
 
-- **Provenance**: the path geometry of the ten module icons (cpu, gpu, memory, disk, network, battery, sensors, fan, power and clock) from the design package `assets/Icons/*.svg`. `tools/gen-assets/src/icon_paths.rs` reads the SVGs through the usvg tree that the tool already uses (no new dependency) and writes them as absolute path commands. The weather icon is not used: weather was removed from the product, and it is left out of both files.
+- **Provenance**: the path geometry of the nine module icons (cpu, gpu, memory, disk, network, sensors, fan, power and clock) from the design package `assets/Icons/*.svg`. The battery icon is not used: the battery indicator was removed on 2026-12-06, and it is left out of both files, as the weather icon is. `tools/gen-assets/src/icon_paths.rs` reads the SVGs through the usvg tree that the tool already uses (no new dependency) and writes them as absolute path commands. The weather icon is not used: weather was removed from the product, and it is left out of both files.
 - **Ownership and license**: the same design package as above, owned by the project owner and used under the project's MIT license. It is not a third-party asset.
 - **Changes made**: the shapes are the owner's. The generator applies the group and path transforms, writes rectangles and circles as paths, converts quadratic and arc segments to cubic curves, and rounds numbers to three decimals. The ink colour is not carried over: the shell paints each icon with its own colour. The owner's design package itself is not edited.
 - **Use**: input of `tools/gen-assets`. The C++ header is for the native shells, as code that draws the icons includes it; the XAML dictionary is for `VitalisSettings` only. Until a shell includes them, neither file is part of a shipped binary.
+
+## UI icon geometry derived from the design package (`tools/gen-assets/data/ui-icons.json`, `native/windows/Platform/UiIconData.h`, `native/windows/VitalisSettings/UiIcons.xaml`)
+
+The fourteen icons of the settings window (gear, bars, disk, sliders, info, drag handle, chevron, plus, pin, refresh, license, ping, frames and pixel) are copied from the SVG symbol sprite on line 75 of the owner's design package, `design/vitalis-design-system/components/WindowsSettings/preview.html`. They are the owner's design, used under the project's MIT license, and not a third-party asset; no icon from another application is used. The generator, `cargo run -p gen-assets`, turns them into fill-only geometry: the strokes are outlined with the tiny-skia stroker, and the knob fills of the sliders icon, which the sprite paints in the background colour, are applied as knockouts that cut the bars. The coordinates are rounded to three decimals. The owner's design package itself is not edited. The C++ header and the XAML dictionary are regenerated with the other gen-assets outputs and are not part of a shipped binary until a shell includes them.
 
 ## Pending entries (to be filled when added)
 

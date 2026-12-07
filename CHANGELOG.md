@@ -7,7 +7,7 @@ All notable changes to this project are documented in this file. The format foll
 ### Added
 
 - Project scaffolding: Rust workspace, documentation and architecture decision records.
-- Windows tray indicators: one icon per indicator for processor, graphics, memory, disk, network download and upload, temperature, battery, GPU temperature and video memory. Each icon shows a label and a number, a bar or the last five samples, drawn at the pixel size of the display scale and the taskbar theme.
+- Windows tray indicators: one icon per indicator for processor, graphics, memory, disk, network download and upload, temperature, GPU temperature and video memory. Each icon shows a label and a number, a bar or the last five samples, drawn at the pixel size of the display scale and the taskbar theme.
 - Network tray icons with the `DN` and `UP` labels, a vector arrow, and the binary unit letter (`K`, `M`, `G`) shown with the number.
 - Warning and critical states, with the state words in the tooltip and the panel, and a per-indicator switch for the alert color.
 - Hover panels for each module, with the current value, secondary numbers, a history chart with a range selector from 1 hour to 7 days, and the processes that use the resource most. One panel covers all GPUs.

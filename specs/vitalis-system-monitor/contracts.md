@@ -4,13 +4,15 @@ Companion to [architecture.md](architecture.md). Everything here is version 1. A
 
 > **Removed on 2026-12-06 by owner decision, nothing renumbered:** functions `vt_weather_request`, `vt_weather_response`, `vt_geocode_request` and `vt_geocode_response`; frame flag bit 1 (`VT_FRAME_WEATHER_DUE`) is reserved; the `vt_create` option `language` was removed. Old `settings.json` and `state.json` files that contain weather keys still load (unknown keys are preserved and ignored).
 
+> **Removed on 2026-12-06 by owner decision, nothing renumbered (battery; Windows and macOS have a native battery indicator):** module `bat`, indicator `bat` (label `BAT`, its inverted thresholds 20 / 10), series `bat.charge`, the `bat` member of `capabilities.json` and of the default capabilities document, the `time_remaining` and `on_battery` panel values, and the battery `SourceSet` flag (bit 9 of the source set, reserved and never reused: the other source flags keep their bits). The reason `no_hardware` stays in use for other modules. Old `settings.json` files with a `bat` entry load and the entry is dropped; old `capabilities.json` files with a `bat` member load and the member is an unknown name; a `history.vtr` that lists `bat.charge` opens unchanged and the key is never written again.
+
 ## Data Models
 
 ### Metric catalog
 
 Purpose: one stable vocabulary for indicators, series, units and states, shared by the core, both shells, the settings file and the history file.
 
-**Modules** (`module` code): `cpu`, `gpu`, `mem`, `disk`, `net`, `tmp`, `bat`.
+**Modules** (`module` code): `cpu`, `gpu`, `mem`, `disk`, `net`, `tmp`. The battery module (`bat`) was removed by owner decision on 2026-12-06 (Windows and macOS have a native battery indicator).
 
 **Indicators** (`indicator` id → tray label on Windows):
 
@@ -25,11 +27,14 @@ Purpose: one stable vocabulary for indicators, series, units and states, shared 
 | `net.down` | net | `DN` (the arrow is drawn by the shell) | received rate | yes | none |
 | `net.up` | net | `UP` (the arrow is drawn by the shell) | sent rate | yes | none |
 | `tmp` | tmp | `TMP` | hottest sensor °C | no | 80 / 95 |
-| `bat` | bat | `BAT` | charge % (inverted) | yes when a battery exists | 20 / 10 (at or below) |
+
+The indicator `bat` was removed on 2026-12-06. A settings file that still lists it loads, and the entry is dropped like any unknown indicator id; the next write has no `bat` entry.
 
 Network labels (Windows, from 2026-12-06): the label is `DN` or `UP` and the direction comes from the indicator id. The shell draws the arrow as a solid vector shape; the core never sends an arrow character. The reading's `unit_letter` (`K`, `M` or `G`, binary: KiB/s, MiB/s, GiB/s) is shown by the shell in the number row, glued to `tray_text` (for example `25K`, `181K`, `2M`). The label never carries the unit letter.
 
-**Series** (history keys; one history ring per key): `cpu.user`, `cpu.system`, `gpu.<n>.usage`, `gpu.<n>.vram`, `gpu.<n>.temp`, `gpu.fps`, `mem.used`, `mem.app`, `mem.compressed` (macOS) or `mem.cached` (Windows), `mem.wired` (macOS) or `mem.commit` (Windows), `disk.<id>.used`, `disk.<id>.read`, `disk.<id>.write`, `net.rx`, `net.tx`, `net.latency`, `tmp.max`, `bat.charge`. `<n>` is the GPU slot 0 to 3; `<id>` is the stable volume id, the `volume_id` of the panel details.
+Fixed unit (`unit` of `net.down` and `net.up`, see the `settings.json` table): `auto`, the default, picks the unit from the rate as above. `kib` forces the letter `K` and the number of whole KiB/s; `mib` forces `M` and the number of whole MiB/s. The number is rounded to the nearest integer as in the automatic tray, so a fixed `M` shows `0` below half a MiB/s. When the rounded number is above 999, the tray would need a fourth digit, so that reading uses the automatic unit (its own letter and number) and no digit is cut. `tray_text` never holds more than three digits. The `long_text` and the panel details keep their own units.
+
+**Series** (history keys; one history ring per key): `cpu.user`, `cpu.system`, `gpu.<n>.usage`, `gpu.<n>.vram`, `gpu.<n>.temp`, `gpu.fps`, `mem.used`, `mem.app`, `mem.compressed` (macOS) or `mem.cached` (Windows), `mem.wired` (macOS) or `mem.commit` (Windows), `disk.<id>.used`, `disk.<id>.read`, `disk.<id>.write`, `net.rx`, `net.tx`, `net.latency`, `tmp.max`. The series `bat.charge` of the removed battery is no longer written; a `history.vtr` that still lists it keeps that key unused. `<n>` is the GPU slot 0 to 3; `<id>` is the stable volume id, the `volume_id` of the panel details.
 
 **Units** (`VtUnit`): `0 none`, `1 percent`, `2 bytes`, `3 bytes_per_s`, `4 celsius`, `5 hertz`, `6 watts`, `7 rpm`, `8 fps`, `9 milliseconds`, `10 seconds`.
 
@@ -62,9 +67,10 @@ Indicator:
 | `style_windows` | string | `number`, `bar`, `columns` |
 | `style_macos` | string | `chart`, `read_write`, `columns`, `bars`, `ring`, `glyph`, `text` (subset allowed per module, validated) |
 | `warn` | number or null | 0 to 100 (or °C for temperatures, 0 to 120); null for modules without thresholds |
-| `crit` | number or null | same; `crit >= warn` (or `crit <= warn` for battery) |
+| `crit` | number or null | same; `crit >= warn` |
 | `alert_color` | bool | default true |
 | `keep_history_hidden` | bool | default true for every indicator (owner decision, 2026-12-06): a hidden indicator keeps its history and is sampled for it; false makes a hidden indicator free |
+| `unit` | string, optional | `auto` (the same as absent), `kib` or `mib`; only `net.down` and `net.up`. Absent means `auto`, and `auto` is never written. Any value on another indicator is refused with `not_supported`. Rules in "Network labels" |
 
 Disk:
 
@@ -74,7 +80,19 @@ Disk:
 | `id` | string | Windows: volume GUID path (`\\?\Volume{…}\`), empty for the system volume (resolved at runtime); macOS: volume UUID |
 | `label` | string | 1 to 4 characters shown on the tray; default `SSD` for the system volume, drive letter with colon otherwise |
 
-Validation rules: unknown fields are ignored on read and preserved on write (forward compatibility, unlike telaviva-oled which treats them as corruption); out-of-range values are clamped on load; invalid JSON moves the file to `settings.json.corrupt` and loads defaults; a write is rejected with a typed error and leaves the file unchanged.
+Validation rules: unknown fields are ignored on read and preserved on write (forward compatibility, unlike telaviva-oled which treats them as corruption); out-of-range values are clamped on load; invalid JSON moves the file to `settings.json.corrupt` and loads defaults; a write is rejected with a typed error and leaves the file unchanged. A `unit` other than `auto`, `kib` or `mib` on a network indicator is refused with `invalid_value`; on load, an unknown or misplaced `unit` is dropped and the rate is automatic.
+
+Reset a section: patch the member with `null`. A merge patch that sets a member to `null` removes it, so the member takes its default; the other members do not change. The settings window restores a section with one `vt_settings_update` call:
+
+| Section | Patch | Result |
+|---|---|---|
+| Indicators | `{"indicators": null}` | the catalog list: default order, visibility, styles, thresholds, `keep_history_hidden` true |
+| General | `{"update_interval_s": null, "start_at_login": null, "crisp_icon": null, "gpu_tray_mode": null}` | the four general members at their defaults |
+| Disks | `{"disks": null}` | the system volume in slot 0 |
+| Optional | `{"latency": null, "fps": null}` | both readings disabled, latency target `gateway` |
+| About | none | About has no settings |
+
+A reset of `indicators` or `disks` also drops the `disk:<slot>` indicators whose disk is no longer listed (the default list has `disk:0`, which needs slot 0). No other patch drops anything. Unknown top-level members stay, and a `null` on an unknown member removes that member. Entries of the indicators list are replaced whole, so unknown members inside an indicator entry go with the list.
 
 Example:
 
@@ -108,7 +126,7 @@ Purpose: small machine state that is not a user choice. Written only by the resi
 
 ### capabilities.json (Windows)
 
-Purpose: what the hardware offers, for the settings process. Written by the resident process at start and on GPU, disk, battery or permission change.
+Purpose: what the hardware offers, for the settings process. Written by the resident process at start and on GPU, disk or permission change.
 
 ```json
 {
@@ -116,8 +134,7 @@ Purpose: what the hardware offers, for the settings process. Written by the resi
   "written_at_ms": 1796475900000,
   "modules": {
     "cpu": {"available": true},
-    "tmp": {"available": false, "reason": "no_sensor"},
-    "bat": {"available": false, "reason": "no_hardware"}
+    "tmp": {"available": false, "reason": "no_sensor"}
   },
   "gpus": [
     {"slot": 0, "name": "AMD Radeon(TM) Graphics", "kind": "integrated", "fields": ["usage", "vram", "temp"]},
@@ -239,12 +256,15 @@ void      vt_buffer_free(VtBuffer* buffer);
 
 Additive fields of version 1 (no other key changes):
 
+- Every module panel, `hero`: `warn` and `crit` are the warning and critical thresholds of the hero's indicator, in the unit of `hero.value` (percent for the usage modules, degrees Celsius for the temperature). They are the thresholds that give `hero.state`: the entry of the indicator in settings, or the catalog defaults when the settings hold none. They are present only while `hero.value` is a number and the indicator has thresholds, so the network rate heroes and unavailable heroes have neither key. Example: `{"value": 53, "unit": 1, "text": "53%", "state": 1, "warn": 50, "crit": 60}`.
+- Disk panel, top level: `free_total_bytes` is the sum of the free bytes of the listed disks whose volume is connected and reports its free space. It is left out when no listed disk has a known free space, and when the disk list is not sent. `free_total_partial` is `true` when a listed disk has no known free space and so is not in the sum; it is absent otherwise. Example: `"free_total_bytes": 64424509440, "free_total_partial": true`.
 - Disk panel, each entry of `disks`: `volume_id` is the id of the history series of that disk (`disk.<volume_id>.used`, `.read` and `.write`). For the system disk, whose `id` in settings is the empty string, it is the real volume id. The key is omitted when no volume matches the setting.
 - GPU panel, top level: `fps_reason` is the reason code as an integer from 1 to 8 (1 `no_hardware`, 2 `no_sensor`, 3 `needs_perf_log_users`, 4 `unsupported_os`, 5 `disk_disconnected`, 6 `offline`, 7 `not_configured`, 8 `driver_missing_field`). It is present only while the frame-rate option is on and the latest frame-rate reading is unavailable; then `numbers` has no `fps` entry.
 - CPU panel, top level: `cores` lists one ring per logical processor in processor-number order, each as `{"usage": <percent from 0 to 100, one decimal>, "class": "performance" | "efficiency"}`. `core_groups` holds the mean usage of each class that has cores, as `{"performance": <percent>, "efficiency": <percent>}`; a class without cores has no key, so a symmetric processor has `performance` only. Both come from the `CPU_CORES` source, which the planner requests only while the CPU panel is open. Until the first tick with the panel open has run, both keys are absent. The first reading after the panel opens is a gap: `cores` is an empty list and `core_groups` is `{}`. When the per-processor reading is unavailable, `cores` and `core_groups` are absent and `cores_reason` is the reason code as an integer from 1 to 8, as in `fps_reason`. The class of a processor comes from the efficiency class of its core: the highest class value of the machine is `performance` and every lower value is `efficiency`; a machine with one class has only `performance`.
 - CPU panel, top level: `model` is the processor name, for example `AMD Ryzen 7 9800X3D`. It is hardware data, not localized text, and the core does not truncate it. The sensor removes the trademark marks (`(R)`, `(TM)`), the trailing core count and words (`8-Core`, `Processor`, `CPU`) and an Intel-style ` @ 3.60GHz` suffix, then trims the name. It is read once, the first time the CPU panel asks, and kept for the life of the sampler. It is absent while the CPU panel is closed, and absent when the name is unreadable or empty (no placeholder text).
 - macOS (not implemented, not verified, for the macOS phase): the equivalent of `CPU_CORES` is `host_processor_info` per CPU plus the `hw.perflevelN` sysctls (performance level 0 is `performance`, higher levels are `efficiency`).
 - Memory panel, top level: `hardware` describes the installed memory from the SMBIOS table (`GetSystemFirmwareTable('RSMB')`, which needs no elevation and no driver). The source `MEMORY_INFO` is requested only while the Memory panel is open, and the table is read once, the first time it is requested, and kept for the life of the sampler. `hardware` holds `modules`, the number of installed modules. It also holds, when known: `installed_bytes`, the sum of the module sizes in bytes (omitted when no module reports its size; the shell then shows the total memory it already has); `type`, the memory type as `DDR2`, `DDR3`, `DDR4`, `DDR5`, `LPDDR2`, `LPDDR3`, `LPDDR4` or `LPDDR5` (omitted for any other SMBIOS type); and `speed_mts`, an integer in mega-transfers per second. `speed_mts` is the configured speed (SMBIOS Configured Memory Speed) when a module reports one, the most common value among the modules with ties going to the lower speed; without any configured speed it is the nominal speed. When the table cannot be read or lists no installed module, `hardware` is absent and `hardware_reason` holds the reason code as an integer from 1 to 8, as in `fps_reason`. CAS latency (CL) is not reported: it is stored in the module's SPD, and reading the SPD needs a kernel driver, which Vitalis never installs (FR-032). A value the platform does not give is left out, never guessed.
+- Memory panel, top level: `total_bytes` is the physical memory total of the memory reading of this tick, the same reading as the hero, as a number of bytes (for example `17179869184`). It is left out while the memory reading is unavailable or reports zero.
 - Network panel, top level: `processes` is the list of the processes that use the network, at most four, most first. Each entry has the row shape of the other panels (`name`, `value` = download plus upload bytes per second, `text` = that total) and `down_text` and `up_text` for the two directions. The list comes from the `NET_PROCESSES` source, which the planner requests only while the Network panel is open, and which reads only in an elevated process (ADR 0009 and ADR 0010). The first reading after the panel opens is a gap: `processes` is `[]`. Ties are ordered by total, then by name without case, then by process ID. Without elevation the source reports `needs_elevation` (reason code 9): the `processes` key is then absent, `processes_reason` holds the code as an integer, and the shell hides the list. Any other unavailable reason is sent in the same way. Example row: `{"name": "Navegador", "value": 3145728.0, "text": "3 MiB/s", "down_text": "2 MiB/s", "up_text": "1 MiB/s"}`.
 
 `vt_history_query` binary response, little-endian. Fixed header: `u32 bars`, `u32 series`, `i64 start_wall_ms`, `u32 step_ms`, `u32 reserved`. Then all series blocks, one after another, in series order: each series block is `bars` pairs of `f32 avg`, `f32 max` (NaN = gap). Then one `f32 period_peak` per series, in series order, after the last series block.
@@ -301,7 +321,7 @@ Hover (NIN_POPUPOPEN, NIN_POPUPCLOSE) changes no state: the system tooltip shows
 ```
 UNKNOWN --first probe ok--> AVAILABLE
 UNKNOWN --probe fails--> UNAVAILABLE(reason)
-AVAILABLE --device removed (GPU, disk, battery)--> UNAVAILABLE(no_hardware | disk_disconnected)
+AVAILABLE --device removed (GPU, disk)--> UNAVAILABLE(no_hardware | disk_disconnected)
 UNAVAILABLE --device arrives | permission granted--> AVAILABLE   (capabilities.json rewritten)
 ```
 
@@ -321,6 +341,6 @@ Release on OFF. Latency: the worker is released shortly after the probe is disab
 **Indicator state**
 
 ```
-NORMAL --value >= warn--> WARNING --value >= crit--> CRITICAL   (battery: value <= warn, value <= crit)
+NORMAL --value >= warn--> WARNING --value >= crit--> CRITICAL
 any --source unavailable--> UNAVAILABLE
 ```

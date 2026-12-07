@@ -6,7 +6,7 @@ This guide describes the Windows app as it is in this repository. The macOS app 
 
 ## What Vitalis is
 
-Vitalis is a small system monitor for the Windows notification area, next to the clock. Each enabled indicator is one square icon. It shows one live reading: processor, graphics, memory, disk, network download, network upload, temperature or battery.
+Vitalis is a small system monitor for the Windows notification area, next to the clock. Each enabled indicator is one square icon. It shows one live reading: processor, graphics, memory, disk, network download, network upload or temperature.
 
 Clicking an icon opens a panel. Pressing Enter or Space on a focused icon does the same. Hovering over an icon shows its tooltip. The panel shows the current value and a history chart. For the processor, graphics, memory and disk, it also lists the processes that use the resource most.
 
@@ -80,9 +80,8 @@ Each indicator has its own icon. The label is at the top and the reading is belo
 | Network download | `DN` | received rate | yes | none |
 | Network upload | `UP` | sent rate | yes | none |
 | Temperature | `TMP` | hottest sensor | no | 80 °C / 95 °C |
-| Battery | `BAT` | charge | yes, when the PC has a battery | 20% / 10%, at or below |
 
-The battery thresholds are inverted: the warning applies at 20% or less, and the critical state at 10% or less. You can change the thresholds of each indicator in **Settings > Indicators**.
+Vitalis has no battery indicator: the system already has a native one. You can change the thresholds of each indicator in **Settings > Indicators**.
 
 Up to eight disks can be monitored. Disk 0 is the system volume. See [Disks](#disks).
 
@@ -94,13 +93,13 @@ Each indicator can use one of three styles, chosen in **Settings > Indicators > 
 - **Bar**: the label and a horizontal bar that shows the level.
 - **Columns**: the label and the last five samples as columns.
 
-The network icons show the value with a unit letter glued to the number, in the same size: `K` is KiB/s, `M` is MiB/s and `G` is GiB/s. For example, `25K` is 25 KiB/s. The arrow in front of `DN` or `UP` is drawn by the app.
+The network icons show the value with a unit letter glued to the number, in the same size: `K` is KiB/s, `M` is MiB/s and `G` is GiB/s. For example, `25K` is 25 KiB/s. The arrow in front of `DN` or `UP` is drawn by the app. In **Settings > Indicators** the unit of **DN** and **UP** can be fixed to KiB/s or MiB/s instead of **Automatic**, which picks the unit from the rate, and a rate whose number would need four digits in the fixed unit is shown in the automatic unit.
 
 Units are binary (KiB, MiB, GiB). Numbers follow the Windows regional format: the decimal mark and the thousands separator of your region (for example `14.776 KiB/s` in Brazilian Portuguese). The digits inside the tray icon have no thousands separator.
 
 ### Colors and state words
 
-- A value at or above the warning threshold takes the warning color. A value at or above the critical threshold takes the critical color. For the battery, the comparison is at or below.
+- A value at or above the warning threshold takes the warning color. A value at or above the critical threshold takes the critical color.
 - Only the number changes color. The label does not.
 - The state is also written in words, in the tooltip and in the panel:
   - **Normal**: below the warning threshold.
@@ -125,13 +124,12 @@ The CPU, graphics, memory and disk panels also list the four processes that use 
 
 | Panel | What it shows | Chart |
 |---|---|---|
-| Processor | Total usage, user and system. Efficiency and performance core usage on processors that have both kinds. Frequency and temperature when available. Process list. | stacked bars |
+| Processor | Total usage, user and system. Efficiency and performance core usage on processors that have both kinds. Frequency and temperature when available. The header shows the processor name and the clock, and a ring card shows one ring per logical processor, with efficiency cores in one color and performance cores in another. Process list. | stacked bars |
 | Graphics | Up to four GPUs in one panel. Each has its name, its kind (Integrated or Discrete), usage, memory used and total, and temperature, clock, power and fan when the driver reports them. The frame rate row appears when that reading is on. Process list. | one line per GPU |
-| Memory | The used percentage, and the numbers **In use**, **Cached**, **Free**, **Committed** and **Page file**. Process list. | stacked bars |
+| Memory | The used percentage, and the numbers **In use**, **Cached**, **Free**, **Committed** and **Page file**. The header shows the installed memory, its type and its configured speed, and the CAS latency is not shown because Windows exposes it only through a driver. Process list. | stacked bars |
 | Disk | Occupied space, free space (**available**), **Read** and **Write** rates. Process list. | mirrored bars: read above the axis, write below |
 | Network | Download and upload rates, the connection type (Wi-Fi, Ethernet, Cellular or Other connection), the connected state, **Today** received and sent totals, and **Latency** when that reading is on. | mirrored bars: received above, sent below |
 | Temperature | The hottest reading, **Zone 1** to **Zone 8** when they are reported, and the maximum. | stacked bars |
-| Battery | Charge, **On AC power** or **On battery**, **Charging**, **Time remaining**, and the alert rule. | stacked bars |
 
 The totals on the network panel start at zero at local midnight. They are kept across restarts.
 
@@ -217,6 +215,18 @@ Vitalis follows one rule: a disabled indicator or optional reading costs nothing
 - While the session is locked, the screens are off or the PC sleeps, Vitalis pauses sampling and drawing, and it resumes without catching up. The pause logic is built and covered by unit tests. The screens-off trigger, and the wakeup count during a lock, are not verified yet.
 
 The numbers are in the validation records, not in this guide.
+
+## Elevated mode (optional)
+
+Vitalis runs without administrator rights. One list needs them: the per-process network list of the Network panel, because Windows lets only an elevated program read the network events of other programs. The elevated mode is off by default. Turn it on only if you want that list.
+
+- **What it does.** When you turn it on, Windows asks for administrator approval once (the UAC prompt). Vitalis then registers a scheduled task named **Vitalis**. The task starts Vitalis at each sign-in with administrator rights, and Vitalis restarts that way right away. The Network panel then shows the list of the processes that use the most network. Without the mode, that list is not shown.
+- **The task.** Open Task Scheduler and look in the Task Scheduler Library, folder **Vitalis**: the task **Vitalis** is there while the mode is on. The task is the only change: no service, no driver and no other program is installed.
+- **Start at sign-in.** While the task exists, the task starts Vitalis at sign-in and Vitalis does not add its own sign-in entry. **Start with Windows** in Settings still decides whether that sign-in start runs.
+- **The risk.** While the mode is on, Vitalis runs with administrator rights. A program that runs as you could use that to act with the same rights. Turn the mode on only if you accept that.
+- **Turn it off.** Open **Settings > General** and turn the elevated mode off. The page text comes with the new settings layout and may differ. Turning it off asks for the administrator approval once more, deletes the task and starts Vitalis again without administrator rights. The uninstaller deletes the task too and asks for the approval only when it needs it.
+
+This mode is built and covered by tests with fake Windows services. Its flow on a real machine is not verified yet. [ADR 0010](../adr/0010-optional-elevated-mode.md) lists the decision, its alternatives and its consequences.
 
 ## Privacy and network use
 

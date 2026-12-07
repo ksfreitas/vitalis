@@ -35,7 +35,7 @@ The feature is specified in `specs/vitalis-system-monitor/` and built in this re
 - **The ABI is a contract.** `include/vitalis_core.h` and the Rust structs change together, and the header contract test must pass. Struct sizes and field offsets are part of the ABI. The per-tick path passes binary data only; JSON is for cold calls.
 - **Network only with an ADR.** The network uses are the update check and the ICMP latency probe (ADR 0006). Write the ADR before any code that makes a request. No other network call is allowed.
 - **Open-source dependencies only.** Every dependency and redistributed asset gets its license and provenance recorded in `licenses/` in the same change. Native operating-system APIs are platform facilities, not dependencies.
-- **No elevation, drivers or services.** Vitalis never needs administrator rights, never installs a kernel driver and never keeps a service running (FR-032).
+- **No elevation by default, no drivers, no services.** Vitalis runs without administrator rights. The only elevation is the optional elevated mode (ADR 0010) that the user turns on in Settings: a logon scheduled task with highest privileges that starts Vitalis elevated, needed only for the per-process network list (ADR 0009). Never a kernel driver and never a service.
 - **Private macOS APIs are optional.** IOReport and the HID temperature services are private APIs. Each needs an ADR, and each must report an unavailable state when it fails.
 - **Decision changes are amendments.** When a decision changes, add an `## Amendment` section to its ADR. Do not rewrite the original decision.
 

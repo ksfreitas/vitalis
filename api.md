@@ -67,8 +67,8 @@ A text longer than its limit is `VT_ERR_INVALID_ARGUMENT`. The scan of a text ne
 | Name | Value | Meaning |
 |---|---|---|
 | `VT_STATE_NORMAL` | 0 | Below the warning threshold. |
-| `VT_STATE_WARNING` | 1 | At or above the warning threshold (at or below, for battery). |
-| `VT_STATE_CRITICAL` | 2 | At or above the critical threshold (at or below, for battery). |
+| `VT_STATE_WARNING` | 1 | At or above the warning threshold. |
+| `VT_STATE_CRITICAL` | 2 | At or above the critical threshold. |
 | `VT_STATE_UNAVAILABLE` | 3 | The reading is not available; `reason` says why. |
 | `VT_STATE_NO_THRESHOLDS` | 4 | The indicator has no thresholds. Used for the network rates. |
 
@@ -294,7 +294,7 @@ Sets `VT_ACTIVE` or `VT_PAUSED`. Any other value is `VT_ERR_INVALID_ARGUMENT`. `
 VtStatus vt_set_panel(VtCore* core, const char* module_or_null);
 ```
 
-Sets the open panel to a module code: `cpu`, `gpu`, `mem`, `disk`, `net`, `tmp` or `bat`. NULL closes the panel. An unknown code is `VT_ERR_INVALID_ARGUMENT`, and the open panel does not change. While a panel is open, its own sources and its process list are sampled.
+Sets the open panel to a module code: `cpu`, `gpu`, `mem`, `disk`, `net` or `tmp`. NULL closes the panel. An unknown code is `VT_ERR_INVALID_ARGUMENT`, and the open panel does not change. While a panel is open, its own sources and its process list are sampled.
 
 ### `vt_set_locale`
 
@@ -320,7 +320,7 @@ VtStatus vt_panel_details(VtCore* core, VtBuffer* out);
 
 Writes the JSON of the open panel to `*out`. Free it with `vt_buffer_free`. With no panel open the JSON is `{"module": null}`.
 
-The envelope has the keys `module`, `hero`, `subtitle`, `numbers` and `processes`. `hero` has `value`, `unit`, `text` and `state`. `numbers` is a list of `{key, text}` entries. Each module uses its own keys, for example `user`, `system`, `efficiency_cores` and `performance_cores` for the processor, `app`, `cached`, `free`, `commit` and `swap` for memory, and `down`, `up`, `today_down`, `today_up` and `latency` for the network. `processes` holds at most four entries, for the processor, graphics, memory and disk panels. The full shape and an example are in `contracts.md`.
+The envelope has the keys `module`, `hero`, `subtitle`, `numbers` and `processes`. `hero` has `value`, `unit`, `text` and `state`, and `warn` and `crit` when its indicator has thresholds and the value is a number. The disk panel has `free_total_bytes` and the memory panel has `total_bytes`. `numbers` is a list of `{key, text}` entries. Each module uses its own keys, for example `user`, `system`, `efficiency_cores` and `performance_cores` for the processor, `app`, `cached`, `free`, `commit` and `swap` for memory, and `down`, `up`, `today_down`, `today_up` and `latency` for the network. `processes` holds at most four entries, for the processor, graphics, memory and disk panels. The full shape and an example are in `contracts.md`.
 
 ### `vt_history_query`
 
@@ -371,6 +371,7 @@ VtStatus vt_settings_update(VtCore* core, const char* patch_json, VtBuffer* out_
 Applies a JSON patch to the settings.
 
 - The patch is an RFC 7386 JSON merge patch. An object merges key by key. Any other value, including an array, replaces the value it targets. So a patch of `indicators` replaces the whole list. Send the whole array.
+- A `null` removes the member, so it takes its default. A section is reset this way, for example `{"indicators": null}`; the reset patches are in `contracts.md` ("Reset a section").
 - The result is validated. On success the core writes `settings.json` atomically (a temporary file and a rename) and takes the new settings.
 - On `VT_ERR_VALIDATION`, a non-NULL `out_error_or_null` receives the error object. Free it with `vt_buffer_free`.
 - `out_error_or_null` is cleared on every call.
@@ -392,6 +393,7 @@ The error object:
 | `unknown_indicator` | An indicator id is not in the catalog. |
 | `invalid_json` | The patch is not one JSON object, or it has repeated keys or trailing data. |
 | `too_long` | The patch or the disk list is longer than its limit. |
+| `not_supported` | A member is set on an indicator that has no such member, for example `unit` on any indicator other than `net.down` and `net.up`. |
 
 The ranges and the defaults are in `contracts.md` ("settings.json").
 

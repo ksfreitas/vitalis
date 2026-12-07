@@ -57,7 +57,7 @@ ADRs 0001 to 0007 (plan tasks T009 to T013) record decisions 1, 3, 4, 5, 6, 12 a
 
 ## Constraints
 
-- No administrator rights, no kernel driver and no service (FR-032).
+- No administrator rights by default, no kernel driver and no service (FR-032). The optional elevated mode (ADR 0010) is the one exception, and the user turns it on.
 - Network use only for the update check and latency (ICMP). Each use has an ADR; latency is off by default.
 - Open-source dependencies only, with license and provenance recorded in `licenses/`.
 - The core is called from one thread per handle.
@@ -103,6 +103,10 @@ Status 2026-12-06. Built: the shared core and the C ABI (`crates/`, `include/`),
 
 The right-click menu of an indicator is a topmost popup window drawn with Direct2D (`Host/TrayMenuWindow`), created when it opens and destroyed when it closes. Its geometry and keyboard model are pure (`Platform/TrayMenuLayout`); its drawing is in `Platform/TrayMenuDraw`. It has its own UI Automation provider (`Host/TrayMenuAccessibility`). The native HMENU of the first version is gone (ADR 0008, amendment of 2026-12-06).
 
+### Elevated mode (Windows, optional)
+
+The optional elevated mode (ADR 0010) makes Vitalis run elevated only when the user turns it on, for the per-process network list (ADR 0009). The state is the Task Scheduler task `\Vitalis\Vitalis`, read through `Platform/ElevatedMode` when the settings page opens and once at start. Turning the mode on or off runs `Vitalis.exe --elevated-task enable|disable` elevated once; that helper registers or deletes the task, quits the running resident through the `Vitalis.Quit` message, and starts the copy that the mode needs. The decisions that keep the elevated copy safe are in `Platform/ElevatedTask` (the start decision, the single-instance rule and the helper flows, all tested with fakes): the resident's message window allows the settings messages through UIPI, the single-instance mutex can be seen by the user's unelevated processes, and the settings window is started through explorer.exe so that it never runs elevated.
+
 ### Latency and frame rate (Windows, optional)
 
 - The latency worker (`crates/vitalis-sensors/src/windows/latency.rs`) sends one echo every 10 s, with a 32-byte payload and a 1 s timeout. From the third failed probe on, each further failure doubles the interval, up to 60 s, and one reply resets it. Disabling sets a stop flag and returns at once. Dropping the probe waits for the worker for at most 2 s and then detaches it. Latency does not use the HTTPS flow of Data Flows item 5. The host name lookup and its rules are in the ADR 0006 amendments.
@@ -124,7 +128,7 @@ The right-click menu of an indicator is a topmost popup window drawn with Direct
 
 ### Source layout differences from the plan
 
-- There is no `Panels/PanelLayouts`. Each module has its own panel content class (`Panels/CpuPanelContent`, `GpuPanelContent`, `MemoryPanelContent`, `DiskPanelContent`, `NetworkPanelContent`, `TemperaturePanelContent`, `BatteryPanelContent`), built by `PanelContentFactory` on the shared base `ModulePanelContent`.
+- There is no `Panels/PanelLayouts`. Each module has its own panel content class (`Panels/CpuPanelContent`, `GpuPanelContent`, `MemoryPanelContent`, `DiskPanelContent`, `NetworkPanelContent`, `TemperaturePanelContent`), built by `PanelContentFactory` on the shared base `ModulePanelContent`.
 - The strings are one `.resw` file per area and language (for example `Settings.Indicators.resw` and `Panels.Gpu.resw`), plus `Resources.resw`, not one file per language.
 - `Host/` holds `App`, `CoreBridge`, `MessageWindow`, `TrayHost`, `PowerEvents`, `TrayMenuWindow` and `TrayMenuAccessibility`, the context menu of ADR 0008 (a Direct2D window since its amendment of 2026-12-06).
 - `Platform/` also holds units the plan does not list, among them `PanelSizing`, `PanelA11yModel`, `GpuPanelModel`, `ChartGeometry`, `ChartReadout`, `RangeSelection`, `ProcessRows`, `WindowSizing`, `Win32Efficiency` and `UpdateChecker`.

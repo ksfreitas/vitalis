@@ -5,7 +5,7 @@
 
 ## Context and Understanding
 
-The owner wants a system monitor that lives in the Windows notification area and in the macOS menu bar, shows live readings of the machine (processor, graphics, memory, disk, network, temperature, battery), and opens a detail panel with history and the processes that use each resource. The existing tools in this category either cost noticeable CPU and memory themselves, depend on web runtimes, or look the same as each other. Vitalis must be the opposite: so light that running it is not a measurable cost, drawn with the native controls of each system, and with its own visual identity. Every indicator is optional, and turning one off removes its cost: the user decides how light the app is.
+The owner wants a system monitor that lives in the Windows notification area and in the macOS menu bar, shows live readings of the machine (processor, graphics, memory, disk, network, temperature), and opens a detail panel with history and the processes that use each resource. The existing tools in this category either cost noticeable CPU and memory themselves, depend on web runtimes, or look the same as each other. Vitalis must be the opposite: so light that running it is not a measurable cost, drawn with the native controls of each system, and with its own visual identity. Every indicator is optional, and turning one off removes its cost: the user decides how light the app is.
 
 Three sources shape the product:
 
@@ -38,12 +38,14 @@ Owner decisions, recorded so they are not lost.
 7. **Decision change: numbers use the thousands separator and decimal mark of the Windows regional format (owner, 2026-12-06); tray icon digits are exempt.** The digits follow the user's regional format, for example `14.776 KiB/s` in pt-BR, and the tray icon digits stay without a separator because an icon has room for four characters at most (FR-009).
 8. **Decision change: the CPU panel shows a ring per logical CPU, colored by core class (efficiency / performance), with the group averages (owner, 2026-12-06).** A symmetric CPU has one class: every ring takes the performance color and one legend line is shown. The per-processor usage is the panel-only source `CPU_CORES`.
 9. **Decision change: panels open only by click (owner, 2026-12-06).** Panels open only by click (or Enter or Space on a focused indicator) and close only by a click outside, Esc, or a second click on the same indicator. Hovering shows the system tooltip only. The 200 ms close delay no longer exists (FR-017, SC-009).
+10. **Decision change: the battery indicator is removed; Windows and macOS already have a native one (owner, 2026-12-06).** The battery module, its indicator, its panel, its thresholds and its history series are removed from the product. FR-008 is marked removed, and the battery parts of FR-001, FR-010, FR-013, FR-020 and the edge cases are dropped (Decision 10).
+11. **Decision change: download and upload tray text can use a fixed unit (KiB/s or MiB/s), automatic by default; panel state words are shown with their thresholds; sections of the settings window restore defaults with a null merge patch (owner, 2026-12-06).**
 
 Answers to the first round of clarification (2026-12-05):
 
 | # | Topic | Decision |
 |---|---|---|
-| Q1 | Modules | CPU, GPU, Memory, Disk, Network down and up, Temperature and Battery. GPU temperature and GPU memory are also offered as their own indicators. Fan, power and clock are out of scope. Temperature and Battery panels follow the CPU panel layout. |
+| Q1 | Modules | CPU, GPU, Memory, Disk, Network down and up, Temperature. GPU temperature and GPU memory are also offered as their own indicators. Fan, power and clock are out of scope. The Temperature panel follows the CPU panel layout. |
 | Q2 | Temperature on Windows | Public sources only (ACPI thermal zone, GPU temperature from the graphics driver); no driver, no third-party helper. Where none exists the module shows as unavailable. It has to be very light. |
 | Q3 | Update interval | 1 s by default, configurable. |
 | Q4 | History | Persisted across restarts. It must be fast and light. An embedded database (SQLite or similar, preferably Rust-native and extremely light) is allowed; the choice goes to design. |
@@ -54,7 +56,7 @@ Answers to the first round of clarification (2026-12-05):
 | Q9 | GPU frame rate, network latency | Keep both, each configurable. Disabling them makes the app lighter; that is the intent. |
 | Q10 | App menu and general options | Right-click (Windows) or item menu (macOS) with Settings, About and Quit. Settings is a separate, dedicated window like the TelaViva OLED one, with a General tab and an About tab among the others. |
 | Q11 | Conflicts inside the design package | `README.md` wins over component files; component files win over token comments. GPU history uses overlapping lines; up to 4 GPUs; Temperature off by default; "Disco" in Settings and panel, `SSD` on the tray; three-digit values use the narrower vector digits, and "crisp icon" mode falls back to vector for them, except network readings, which use the pixel glyphs of decision 5 (changed 2026-12-06). |
-| Q12 | Metric definitions | Disk space from the system volume by default and read/write summed over physical disks; the user can add more disks to monitoring in Settings and choose which disk each indicator represents. Network summed over physical interfaces, loopback and virtual adapters excluded. Memory on Windows shows "Em uso" and "Confirmada" instead of "Pressão". Battery warning at 20% or less, critical at 10% or less. |
+| Q12 | Metric definitions | Disk space from the system volume by default and read/write summed over physical disks; the user can add more disks to monitoring in Settings and choose which disk each indicator represents. Network summed over physical interfaces, loopback and virtual adapters excluded. Memory on Windows shows "Em uso" and "Confirmada" instead of "Pressão". |
 | Q13 | Design package location | Copied into the repository as `design/vitalis-design-system/`. |
 | Q14 | Distribution | As telaviva-oled: Windows zip with SHA-256 and per-user PowerShell install and uninstall, unsigned for now; macOS ad-hoc signed zip, no notarization for now. |
 
@@ -72,14 +74,14 @@ Second round (2026-12-05). The owner asked to proceed with design and plan and t
 
 ### Proposed solution
 
-- **US-001**: As a user, I want to see the current processor, graphics, memory, disk, network, temperature and battery readings next to the clock (Windows) or in the menu bar (macOS), so I know how the machine is doing at a glance.
+- **US-001**: As a user, I want to see the current processor, graphics, memory, disk, network and temperature readings next to the clock (Windows) or in the menu bar (macOS), so I know how the machine is doing at a glance.
 - **US-002**: As a user, I want each reading to tell me when it reaches a warning or critical level, in color and in words, so I notice problems without reading numbers.
 - **US-003**: As a user, I want to hover or focus an indicator and see a panel with the current value, secondary numbers, a history chart over a range I choose, and the processes using that resource most.
 - **US-004**: As a user with more than one GPU, I want one panel that compares all of them, to choose between one tray icon with the busiest GPU or one icon per GPU, and to show GPU temperature and GPU memory as their own indicators.
 - **US-005**: As a user, I want to choose in Settings which indicators appear, in which order, in which display style, with which alert thresholds, and whether the alert color is used.
 - **US-006**: As a user with more than one disk, I want to add the disks I care about to monitoring and choose which disk each indicator represents.
 - **US-007**: As a user, I want the app to start with the system and stay out of my way, with a way to open Settings, see About and quit.
-- **US-008**: As a user who keeps the monitor running all day, I want it to cost so little CPU, memory and battery that it does not show up as a load in Task Manager or Activity Monitor, and I want each feature I turn off to make it lighter.
+- **US-008**: As a user who keeps the monitor running all day, I want it to cost so little CPU and memory that it does not show up as a load in Task Manager or Activity Monitor, and I want each feature I turn off to make it lighter.
 - **US-009**: As a user, I want the history I chose to see (up to 7 days) to still be there after I restart the app or the computer.
 - **US-010**: As a user who wants more detail, I want to turn on optional readings (GPU frame rate, network latency), knowing they cost a little more.
 - **US-011**: As a user on a high-resolution screen, I want sharp tray icons at every display scale and in both light and dark taskbars.
@@ -90,7 +92,7 @@ Second round (2026-12-05). The owner asked to proceed with design and plan and t
 
 #### Modules and readings
 
-- **FR-001**: System MUST provide these modules: Processor (CPU), Graphics (GPU), Memory, Disk, Network download, Network upload, Temperature and Battery. Fan, power and clock modules are out of scope.
+- **FR-001**: System MUST provide these modules: Processor (CPU), Graphics (GPU), Memory, Disk, Network download, Network upload and Temperature. Fan, power and clock modules are out of scope.
 - **FR-002**: Processor MUST show total usage split into user and system, frequency and, where the platform exposes it, package temperature. Efficiency and performance core usage MUST be shown where the processor has both kinds of core.
 - **FR-003**: Graphics MUST show, per GPU, usage, video memory used and total, and, where available, temperature, frequency, power and fan speed. A value the platform does not expose MUST show "—", never an invented number.
 - **FR-003a**: GPU temperature and GPU memory MUST be available as their own indicators, in addition to GPU usage, each with its own visibility, style, order and thresholds. Tray labels are `GTP` and `VRAM` (F4).
@@ -101,16 +103,16 @@ Second round (2026-12-05). The owner asked to proceed with design and plan and t
 - **FR-006**: Network MUST show current received and sent rates, summed over physical interfaces with loopback and virtual adapters excluded, the connection type of the primary interface (for example "Wi-Fi · conectado"), and received and sent totals for the current day, reset at local midnight and kept across restarts.
 - **FR-006a**: Network latency MUST be an optional reading, off by default, shown in the Network panel when enabled: ICMP echo to the default gateway or a host the user types, once every 10 seconds (F2).
 - **FR-007**: Temperature MUST show the hottest available processor or system sensor reading from public platform sources only. On a machine where no reading is available, the module MUST be shown as unavailable in Settings with a reason, not silently empty. It is off by default.
-- **FR-008**: Battery MUST appear only on machines with a battery and MUST show charge, charging state and time remaining where the platform reports it. Its thresholds are inverted: warning at 20% or less, critical at 10% or less.
+- **FR-008 (removed)**: Removed by owner decision on 2026-12-06 (Decision 10); the battery indicator is no longer part of the product, because Windows and macOS have a native one.
 - **FR-008a (removed)**: Removed by owner decision on 2026-12-06 (Decision 4); the weather module is no longer part of the product.
 - **FR-009**: Readings MUST use binary units with a space (`KiB`, `MiB`, `GiB`, `KiB/s`), the decimal separator of the system locale, tabular figures, and `%` without a space, as defined by the design package.
 
 #### Indicators
 
-- **FR-010** `[Windows]`: Each enabled indicator MUST have its own square notification-area icon showing a short uppercase label on top (`CPU`, `GPU`/`GPU0`…, `MEM`, `SSD`, `TMP`, `BAT`, and `DN`/`UP` for the network icons, with a solid arrow drawn by the shell in front of the text and never an arrow character from a font) and the value below, in one of three styles: label + number, label + bar, label + columns (last five samples). On a network icon the number row shows the value with its binary unit letter glued to it in the same size (`25K`, `181K`, `2M`; `K`, `M` and `G` are KiB/s, MiB/s and GiB/s). One icon never shows two values.
+- **FR-010** `[Windows]`: Each enabled indicator MUST have its own square notification-area icon showing a short uppercase label on top (`CPU`, `GPU`/`GPU0`…, `MEM`, `SSD`, `TMP`, and `DN`/`UP` for the network icons, with a solid arrow drawn by the shell in front of the text and never an arrow character from a font) and the value below, in one of three styles: label + number, label + bar, label + columns (last five samples). On a network icon the number row shows the value with its binary unit letter glued to it in the same size (`25K`, `181K`, `2M`; `K`, `M` and `G` are KiB/s, MiB/s and GiB/s). One icon never shows two values.
 - **FR-011** `[Windows]`: Icons MUST be drawn at the exact pixel size the system asks for at the current display scale (16, 20, 24, 32, 40, 48 px and up), redrawn on value, scale and taskbar theme change, never stretched, and follow the taskbar theme, not the app theme. A "crisp icon" setting MUST use the pixel master at 100% scale; three-digit values of other indicators fall back to the vector drawing. For network readings at 16 px in crisp mode, the number row (value and unit letter, for example `181K`) is drawn with pixel glyphs: 4x7 digits for 2 or 3 characters and 3x5 digits for 4 characters (changed 2026-12-06, decision 5).
 - **FR-012** `[macOS]`: Each enabled indicator MUST have its own menu bar item in one of the formats the design package allows for that module (label + chart, label + read/write, label + columns, label + bars, ring + value, glyph + value, text only), drawn as a template image tinted by the system.
-- **FR-013**: Only the value changes color, to warning at or above the warning threshold and to critical at or above the critical threshold (defaults 70% and 90%; inverted for battery). The tooltip and panel MUST state the state as a word ("Normal", "Atenção", "Crítico"). The user MUST be able to turn the alert color off per indicator.
+- **FR-013**: Only the value changes color, to warning at or above the warning threshold and to critical at or above the critical threshold (defaults 70% and 90%). The tooltip and panel MUST state the state as a word ("Normal", "Atenção", "Crítico"). The user MUST be able to turn the alert color off per indicator.
 - **FR-014**: Indicators MUST update without animation, at the configured update interval (1 s by default) and never faster than once per second. An indicator whose displayed value did not change MUST NOT be redrawn.
 - **FR-015** `[Windows]`: Vitalis MUST tell the user, on first run, that Windows 11 may hide new tray icons and how to pin them.
 - **FR-016**: GPU usage indicators MUST support "one icon with the highest usage" (default) and "one icon per GPU"; every GPU indicator opens the same GPU panel.
@@ -120,7 +122,7 @@ Second round (2026-12-05). The owner asked to proceed with design and plan and t
 - **FR-017**: Hovering an indicator or giving it keyboard focus MUST open its module panel anchored to it (native flyout on Windows, native popover on macOS); the panel MUST close 200 ms after the pointer leaves both the indicator and the panel. A panel MUST NOT open on a timer without user interaction. Decision change 2026-12-06 (owner): panels open only by click (or Enter/Space on a focused indicator) and close only by a click outside, Esc, or a second click on the same indicator; hovering shows the system tooltip only. The 200 ms close delay no longer exists.
 - **FR-018**: Processor, Memory, Disk and Network panels MUST show the current value, secondary numbers, a history chart with a range selector (1 h default, 6 h, 12 h, 24 h, 7 days), the period peak, and the four processes using the resource most (for Network only where the platform reports per-process traffic without administrator rights; otherwise the panel shows the day totals in that space). Processor and memory charts use stacked bars; disk and network use mirrored bars (read or received above the axis, write or sent below). Hovering the chart shows the time and each series value. Status 2026-12-06: per-process list implemented from ETW Kernel-Network while the Network panel is open, only in the optional elevated mode (ADR 0009 and 0010); without elevation the list is not shown and the panel keeps rates, latency and day totals.
 - **FR-019**: The GPU panel MUST show 1 to 4 GPUs together, each with a fixed series color, its name and type, its per-GPU numbers, an overlapping-line history chart and the processes using any GPU, with a badge of which GPU.
-- **FR-020**: Temperature and Battery panels MUST follow the Processor panel layout: current value, state word, secondary numbers and a history chart with the same range selector.
+- **FR-020**: The Temperature panel MUST follow the Processor panel layout: current value, state word, secondary numbers and a history chart with the same range selector.
 - **FR-021**: The process list MUST be collected only while a panel that shows it is open.
 
 #### History
@@ -146,7 +148,7 @@ Second round (2026-12-05). The owner asked to proceed with design and plan and t
 - **FR-029**: A disabled indicator or optional reading MUST cost nothing: no sampling, no timer, no history writes and no network use for it.
 - **FR-030**: While the session is locked, the screens are off or the system is asleep, Vitalis MUST stop sampling and drawing; after wake it MUST resume without a burst of catch-up work. The history gap MUST be shown as a gap, not interpolated.
 - **FR-031**: Panels and the settings window MUST release their resources when closed, as far as the UI framework allows.
-- **FR-032**: Vitalis MUST NOT install a kernel driver, require administrator rights, or keep a service running.
+- **FR-032**: Vitalis MUST NOT install a kernel driver, require administrator rights, or keep a service running. Decision change 2026-12-06 (owner): optional elevated mode, off by default (ADR 0010).
 - **FR-033** `[Windows]`: The always-running Vitalis process MUST run in Windows efficiency mode (EcoQoS) while no panel is visible, and leave it only while a panel is visible. The settings window, which exists only while open (architecture Decision 1), is exempt.
 - **FR-034** `[macOS]`: Vitalis MUST use the macOS equivalent where available (background quality of service and allowing App Nap while nothing is visible).
 
@@ -164,7 +166,7 @@ Second round (2026-12-05). The owner asked to proceed with design and plan and t
 - The system clock changes or a daylight saving change happens: "today" totals and history positions stay consistent.
 - The app is killed or the computer loses power: at most the last unwritten batch of history is lost, and the store stays readable.
 - Network rates above 999 of a unit move to the next unit (`K` to `M` to `G`).
-- No battery, no discrete GPU, no temperature source or no network: the module is unavailable or shows "—", not broken.
+- No discrete GPU, no temperature source or no network: the module is unavailable or shows "—", not broken.
 - Latency enabled while offline: the reading shows "—" and retries on a bounded schedule, not in a tight loop.
 
 ## Success Criteria *(mandatory)*
