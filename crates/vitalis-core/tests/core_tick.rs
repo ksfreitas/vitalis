@@ -319,7 +319,10 @@ fn capabilities_are_written_on_start_and_rewritten_with_a_flag_when_a_gpu_appear
     assert!(fs::read_to_string(&path)
         .expect("file")
         .contains("Test GPU"));
-    assert!(core.capabilities_json().contains("Test GPU"));
+    assert!(core
+        .capabilities_json()
+        .expect("the resident document")
+        .contains("Test GPU"));
 
     let (flags, _) = tick(&mut core, 61);
     assert_eq!(
@@ -390,7 +393,9 @@ fn the_settings_role_refuses_ticks_writes_settings_and_reads_the_capabilities_fi
         .expect("the update is valid");
     assert_eq!(settings::load(dir.path()).settings.update_interval_s, 3);
 
-    let capabilities_json = settings_core.capabilities_json();
+    let capabilities_json = settings_core
+        .capabilities_json()
+        .expect("the resident wrote the document");
     assert!(
         capabilities::parse(&capabilities_json).is_ok(),
         "{capabilities_json}"

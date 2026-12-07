@@ -92,7 +92,7 @@ pub enum CoreError {
     InvalidArgument(String),
     /// A settings patch breaks a rule. The error names the field.
     Validation(ValidationError),
-    /// A file could not be read or written.
+    /// A file could not be read, written or parsed.
     Io(String),
     /// The call does not exist for this role or this state.
     Unsupported,
@@ -612,12 +612,26 @@ impl Core {
         }
     }
 
-    /// The capabilities JSON: `capabilities.json` as the resident process wrote it. A missing or
-    /// unreadable file gives a document in which every module is unknown and no device is listed.
-    pub fn capabilities_json(&self) -> String {
-        match fs::read_to_string(self.data_dir.join(capabilities::CAPABILITIES_FILE)) {
-            Ok(text) if capabilities::parse(&text).is_ok() => text,
-            _ => default_capabilities_json(),
+    /// The capabilities JSON: `capabilities.json` as the resident process wrote it, when it can be
+    /// read and parsed.
+    ///
+    /// A resident handle has probed the hardware, so when the file is missing, unreadable or invalid
+    /// it answers from that probe, which the file only copies. A settings handle has no probe: without
+    /// a valid file it fails with [`CoreError::Io`], and the shells read that as "unknown", never as
+    /// "unavailable".
+    pub fn capabilities_json(&self) -> Result<String, CoreError> {
+        let file = fs::read_to_string(self.data_dir.join(capabilities::CAPABILITIES_FILE))
+            .map_err(|error| error.to_string())
+            .and_then(|text| {
+                capabilities::parse(&text)?;
+                Ok(text)
+            });
+        match (file, &self.runtime) {
+            (Ok(text), _) => Ok(text),
+            (Err(_), Some(runtime)) => {
+                Ok(capabilities::probe_to_json(&runtime.probe, system_now_ms()))
+            }
+            (Err(error), None) => Err(CoreError::Io(format!("capabilities.json: {error}"))),
         }
     }
 
@@ -888,16 +902,6 @@ fn persist(
     writer.write(state, data_dir, now_ms)
 }
 
-/// Capabilities of a machine nothing has been written for: every module unknown, no devices. It has
-/// the shape of `capabilities.json`, so the settings process can read it the same way.
-fn default_capabilities_json() -> String {
-    let unknown = r#"{"available":false}"#;
-    format!(
-        r#"{{"schema":{schema},"written_at_ms":0,"modules":{{"cpu":{unknown},"gpu":{unknown},"mem":{unknown},"disk":{unknown},"net":{unknown},"tmp":{unknown}}},"gpus":[],"volumes":[],"fps":{unknown}}}"#,
-        schema = capabilities::SCHEMA_VERSION
-    )
-}
-
 /// Whole seconds of a Unix time in milliseconds, never negative.
 fn unix_seconds(ms: i64) -> u64 {
     u64::try_from(ms.div_euclid(1000)).unwrap_or(0)
@@ -913,19 +917,21 @@ fn system_now_ms() -> i64 {
 }
 
 #[cfg(test)]
-mod default_document_tests {
+mod capabilities_document_tests {
     use super::*;
 
     #[test]
-    fn the_default_capabilities_document_parses_like_the_file() {
-        let parsed = capabilities::parse(&default_capabilities_json());
-        assert!(parsed.is_ok(), "{parsed:?}");
-        let parsed = parsed.expect("the default document parses");
-        assert_eq!(
-            parsed.module(Module::Cpu).map(|found| found.available),
-            Some(false)
-        );
-        assert!(parsed.gpus.is_empty() && parsed.volumes.is_empty());
+    fn a_settings_handle_without_a_document_reports_an_io_error_instead_of_a_default() {
+        // The folder does not exist: there is no capabilities.json and no probe has run.
+        let options = CoreOptions {
+            data_dir: PathBuf::from("vitalis-engine-capabilities-folder-that-does-not-exist"),
+            role: Role::Settings,
+            decimal_sep: ",".to_string(),
+            group_sep: ".".to_string(),
+            os: Os::Windows,
+        };
+        let core = Core::new(options, None).expect("the settings role needs no sampler");
+        assert!(matches!(core.capabilities_json(), Err(CoreError::Io(_))));
     }
 }
 

@@ -10,15 +10,16 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
+use vitalis_core::capabilities;
 use vitalis_core::ffi::{
     self, VtBuffer, VtCore, VtStatus, VT_ACTIVE, VT_ERR_INVALID_ARGUMENT, VT_ERR_INVALID_HANDLE,
-    VT_ERR_UNSUPPORTED, VT_ERR_VALIDATION, VT_OK, VT_PAUSED,
+    VT_ERR_IO, VT_ERR_UNSUPPORTED, VT_ERR_VALIDATION, VT_OK, VT_PAUSED,
 };
 use vitalis_core::frame::{VtFrame, VtReading};
 use vitalis_core::history::file::{HistoryFile, TIER_STEPS_S};
 use vitalis_core::history::query;
 use vitalis_sensors::fake::FakeSampler;
-use vitalis_sensors::{CpuReading, MemoryReading, Sampler};
+use vitalis_sensors::{CpuReading, GpuInfo, GpuKind, MemoryReading, ProbeResult, Reason, Sampler};
 
 /// The tests of this file share the process-wide handle registry. Running them one at a time keeps a
 /// stale pointer from meeting a handle that another test created at the same address.
@@ -91,6 +92,67 @@ fn resident(dir: &DataDir) -> *mut VtCore {
     ffi::create_with_sampler(&options(&dir.path, "resident"), fake_sampler())
         .expect("the resident handle is created")
 }
+
+/// A fake sampler whose probe reports no thermal sensor and one discrete GPU. Its document differs
+/// from the default one, so a test can tell which of them a call returned.
+fn probed_sampler() -> Box<dyn Sampler> {
+    let mut fake = FakeSampler::new();
+    fake.set_probe(ProbeResult {
+        thermal: Err(Reason::NoSensor),
+        gpus: vec![GpuInfo {
+            slot: 0,
+            name: "Probed GPU".to_string(),
+            kind: GpuKind::Discrete,
+            usage_pct: Some(5.0),
+            vram_used_bytes: None,
+            vram_total_bytes: None,
+            temperature_c: None,
+            clock_mhz: None,
+            power_w: None,
+            fan_rpm: None,
+        }],
+        ..ProbeResult::default()
+    });
+    Box::new(fake)
+}
+
+/// A resident handle on `dir` whose probe is `probed_sampler`. Its first probe writes the file.
+fn probed_resident(dir: &DataDir) -> *mut VtCore {
+    ffi::create_with_sampler(&options(&dir.path, "resident"), probed_sampler())
+        .expect("the probed resident handle is created")
+}
+
+/// Asserts that `vt_capabilities` answers with the document of the probe made by `probed_sampler`.
+fn assert_probed_document(core: *mut VtCore) {
+    let (status, bytes) = read_buffer(|out| unsafe { ffi::vt_capabilities(core, out) });
+    assert_eq!(
+        status, VT_OK,
+        "a resident handle answers from its own probe"
+    );
+    let document = json_of(&bytes);
+    assert_eq!(document["schema"], 1);
+    assert_eq!(
+        document["modules"]["tmp"],
+        json!({"available": false, "reason": "no_sensor"})
+    );
+    assert_eq!(document["gpus"][0]["name"], "Probed GPU");
+}
+
+/// An older capabilities file: it still lists the removed `bat` and `weather` modules, which the
+/// parser keeps by name, and the modules of this version are read as before.
+const OLDER_CAPABILITIES: &str = r#"{
+    "schema": 1,
+    "written_at_ms": 5,
+    "modules": {
+        "cpu": {"available": true},
+        "tmp": {"available": false, "reason": "no_sensor"},
+        "bat": {"available": false, "reason": "no_hardware"},
+        "weather": {"available": true}
+    },
+    "gpus": [],
+    "volumes": [],
+    "fps": {"available": false, "reason": "needs_perf_log_users"}
+}"#;
 
 /// The current wall-clock time in milliseconds. The history tests use it so that the stored times
 /// stay within the seven days that the restart keeps.
@@ -640,6 +702,9 @@ fn buffer_free_accepts_a_zeroed_buffer_and_frees_a_written_one_once() {
 fn settings_role_serves_settings_and_capabilities_but_not_ticks() {
     let _serial = serial();
     let dir = DataDir::new("settings-role");
+    // The resident handle writes capabilities.json when it starts; the settings handle reads that file.
+    let resident_core = resident(&dir);
+    unsafe { ffi::vt_destroy(resident_core) };
     let (status, core) = create_from_c(&options(&dir.path, "settings"));
     assert_eq!(status, VT_OK);
 
@@ -655,6 +720,91 @@ fn settings_role_serves_settings_and_capabilities_but_not_ticks() {
         VT_ERR_UNSUPPORTED
     );
     assert_eq!(unsafe { ffi::vt_settings_reload(core) }, VT_OK);
+    unsafe { ffi::vt_destroy(core) };
+}
+
+#[test]
+fn capabilities_of_a_settings_handle_without_a_document_are_an_io_error_and_an_empty_buffer() {
+    let _serial = serial();
+    let dir = DataDir::new("capabilities-missing");
+    let (status, core) = create_from_c(&options(&dir.path, "settings"));
+    assert_eq!(status, VT_OK);
+
+    let (status, bytes) = read_buffer(|out| unsafe { ffi::vt_capabilities(core, out) });
+    assert_eq!(
+        status, VT_ERR_IO,
+        "no document yet: the shells read this as unknown, not as unavailable"
+    );
+    assert!(bytes.is_empty(), "a failed call leaves the buffer empty");
+    unsafe { ffi::vt_destroy(core) };
+}
+
+#[test]
+fn capabilities_of_a_probed_resident_handle_are_the_probed_document() {
+    let _serial = serial();
+    let dir = DataDir::new("capabilities-probed");
+    let core = probed_resident(&dir);
+    assert!(dir.path.join(capabilities::CAPABILITIES_FILE).exists());
+    assert_probed_document(core);
+    unsafe { ffi::vt_destroy(core) };
+}
+
+#[test]
+fn a_probed_resident_handle_answers_from_its_probe_when_the_file_is_missing_or_corrupt() {
+    let _serial = serial();
+    let dir = DataDir::new("capabilities-fallback");
+    let core = probed_resident(&dir);
+    let file = dir.path.join(capabilities::CAPABILITIES_FILE);
+
+    std::fs::remove_file(&file).expect("the resident wrote the file at start");
+    assert_probed_document(core);
+
+    std::fs::write(&file, "{ not json").expect("damage the file");
+    assert_probed_document(core);
+    unsafe { ffi::vt_destroy(core) };
+}
+
+#[test]
+fn a_corrupt_capabilities_file_is_an_io_error_on_the_settings_role_and_does_not_crash() {
+    let _serial = serial();
+    let dir = DataDir::new("capabilities-corrupt");
+    std::fs::create_dir_all(&dir.path).expect("the folder exists");
+    let (status, core) = create_from_c(&options(&dir.path, "settings"));
+    assert_eq!(status, VT_OK);
+
+    let file = dir.path.join(capabilities::CAPABILITIES_FILE);
+    let damaged: [&[u8]; 3] = [
+        b"{ not json",
+        &[0xff, 0xfe, 0x00],
+        br#"{"schema": 2, "written_at_ms": 0, "modules": {}, "gpus": [], "volumes": [], "fps": {"available": false}}"#,
+    ];
+    for document in damaged {
+        std::fs::write(&file, document).expect("write the damaged file");
+        let (status, bytes) = read_buffer(|out| unsafe { ffi::vt_capabilities(core, out) });
+        assert_eq!(status, VT_ERR_IO, "a damaged document is not served");
+        assert!(bytes.is_empty(), "a failed call leaves the buffer empty");
+    }
+    unsafe { ffi::vt_destroy(core) };
+}
+
+#[test]
+fn an_older_capabilities_file_is_returned_unchanged_and_still_parses() {
+    let _serial = serial();
+    let dir = DataDir::new("capabilities-older");
+    std::fs::create_dir_all(&dir.path).expect("the folder exists");
+    std::fs::write(
+        dir.path.join(capabilities::CAPABILITIES_FILE),
+        OLDER_CAPABILITIES,
+    )
+    .expect("write the older file");
+    let (status, core) = create_from_c(&options(&dir.path, "settings"));
+    assert_eq!(status, VT_OK);
+
+    let (status, bytes) = read_buffer(|out| unsafe { ffi::vt_capabilities(core, out) });
+    assert_eq!(status, VT_OK);
+    assert_eq!(json_of(&bytes)["modules"]["bat"]["reason"], "no_hardware");
+    let text = std::str::from_utf8(&bytes).expect("the document is UTF-8");
+    assert!(capabilities::parse(text).is_ok(), "{text}");
     unsafe { ffi::vt_destroy(core) };
 }
 

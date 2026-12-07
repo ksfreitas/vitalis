@@ -23,7 +23,7 @@ Every function that returns `VtStatus` returns one of these values. `ffi.rs` map
 | `VT_ERR_INVALID_ARGUMENT` | 1 | A required pointer is NULL. A text is not UTF-8, is longer than its limit or is empty where it must not be. A module code or an activity value is unknown. A series list is empty. `range_s` is 0. The options object is malformed, misses a key or has an unknown key. The running version of an update answer cannot be parsed, or its body is longer than 1 MiB. |
 | `VT_ERR_INVALID_HANDLE` | 2 | The pointer is not a live handle from `vt_create`. The pointer is not read. |
 | `VT_ERR_VALIDATION` | 3 | `vt_settings_update` rejected the patch. The error object is in `out_error_or_null` when that pointer is not NULL. |
-| `VT_ERR_IO` | 4 | A file the call needs cannot be written (`vt_settings_update`), or the history file is not open (`vt_history_query`). |
+| `VT_ERR_IO` | 4 | A file the call needs cannot be written (`vt_settings_update`), or the history file is not open (`vt_history_query`). On the settings role, `vt_capabilities` returns it when `capabilities.json` is missing, unreadable or invalid. |
 | `VT_ERR_PANIC` | 5 | A panic was caught inside the core. It did not unwind into the caller. |
 | `VT_ERR_UNSUPPORTED` | 6 | `vt_tick` and `vt_history_query` on the settings role. `vt_create` for the resident role in a build that has no sampler for its platform. This is the case for the core built for macOS in this repository, because the macOS sampler is planned. |
 
@@ -352,7 +352,7 @@ The settings role returns `VT_ERR_UNSUPPORTED`. If the history file is not open,
 VtStatus vt_capabilities(VtCore* core, VtBuffer* out);
 ```
 
-Writes the capabilities as JSON to `*out`, in the same shape as `capabilities.json`. Free it with `vt_buffer_free`. The shape is in `contracts.md`.
+Writes the capabilities as JSON to `*out`, in the same shape as `capabilities.json`. Free it with `vt_buffer_free`. The shape is in `contracts.md`. On the settings role it returns `VT_ERR_IO` with an empty buffer while no valid `capabilities.json` exists, and a resident handle answers from its own probe instead.
 
 ### `vt_settings_get`
 

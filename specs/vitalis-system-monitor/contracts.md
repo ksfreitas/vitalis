@@ -147,6 +147,8 @@ Purpose: what the hardware offers, for the settings process. Written by the resi
 }
 ```
 
+On the settings role, `vt_capabilities` returns `VT_ERR_IO` with an empty buffer when no capabilities document exists yet, or when the file cannot be read or does not parse: callers treat that as unknown, never as unavailable.
+
 ### history.vtr
 
 Purpose: persistent history, bounded size (architecture Decision 5). Little-endian.

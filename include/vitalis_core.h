@@ -163,7 +163,7 @@ VtStatus  vt_panel_details(VtCore* core, VtBuffer* out);
  */
 VtStatus  vt_history_query(VtCore* core, const char* series_csv, uint32_t range_s, uint32_t bars, VtBuffer* out);
 
-/* Writes the capabilities as JSON to *out, same shape as capabilities.json (free with vt_buffer_free). */
+/* Writes the capabilities as JSON to *out, same shape as capabilities.json (free with vt_buffer_free). VT_ERR_IO when the settings role has no readable, valid capabilities.json yet; *out stays empty. */
 VtStatus  vt_capabilities(VtCore* core, VtBuffer* out);
 
 /* Writes the current settings as JSON to *out (free with vt_buffer_free). */

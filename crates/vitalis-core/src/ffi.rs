@@ -500,7 +500,9 @@ pub unsafe extern "C" fn vt_history_query(
     })
 }
 
-/// Writes the capabilities as JSON to `*out`. Free it with `vt_buffer_free`.
+/// Writes the capabilities as JSON to `*out`. Free it with `vt_buffer_free`. A settings handle with
+/// no readable, valid `capabilities.json` gets `VT_ERR_IO` and an empty buffer: callers treat it as
+/// unknown.
 ///
 /// # Safety
 /// `core` must be a live handle and `out` a writable buffer.
@@ -508,7 +510,11 @@ pub unsafe extern "C" fn vt_history_query(
 pub unsafe extern "C" fn vt_capabilities(core: *mut VtCore, out: *mut VtBuffer) -> VtStatus {
     guarded(|| {
         write_buffer(core, out, |handle| {
-            Ok(handle.core.capabilities_json().into_bytes())
+            handle
+                .core
+                .capabilities_json()
+                .map(String::into_bytes)
+                .map_err(|error| status_of(&error))
         })
     })
 }
