@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Styles of the settings window controls (SettingsControls.cpp). Merged into App.xaml. The layout is built in code;
+     only the frame of the Expander is styled here. The card look (background, 1 DIP stroke, 8 DIP corners) is the Border
+     around the Expander, so the Expander itself has no frame. -->
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:controls="using:Microsoft.UI.Xaml.Controls">
+
+    <Style x:Key="SettingsExpanderStyle" TargetType="controls:Expander">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="HorizontalAlignment" Value="Stretch" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    </Style>
+
+</ResourceDictionary>

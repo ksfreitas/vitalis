@@ -1,6 +1,7 @@
 #include "pch.h"
 
 #include "App.xaml.h"
+#include "GalleryWindow.h"
 #include "SettingsWindow.xaml.h"
 
 namespace winrt::VitalisSettings::implementation
@@ -12,6 +13,13 @@ namespace winrt::VitalisSettings::implementation
 
     void App::OnLaunched(Microsoft::UI::Xaml::LaunchActivatedEventArgs const&)
     {
+        // --gallery opens the developer gallery of the settings controls instead of the settings window (GalleryWindow.h).
+        if (vitalis::settings::ui::GalleryRequested())
+        {
+            vitalis::settings::ui::OpenGalleryWindow();
+            return;
+        }
+
         window_ = winrt::make<winrt::VitalisSettings::implementation::SettingsWindow>();
         auto* window = winrt::get_self<winrt::VitalisSettings::implementation::SettingsWindow>(window_);
         window->SetPage(page_);
