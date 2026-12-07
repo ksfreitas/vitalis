@@ -6,6 +6,7 @@
 
 #include "CoreJson.h"
 #include "HistoryResult.h"
+#include "NumberFormat.h"
 
 #include <cstddef>
 #include <optional>
@@ -43,9 +44,9 @@ std::vector<MirroredSeries> NetworkChartSeries();
 // kNoDisk when there are no disks. The list keeps the order of the core (the order of the settings).
 std::size_t SelectedDiskIndex(const std::vector<PanelDisk>& disks, const std::string& selectedId);
 
-// The occupied percentage of a disk as UTF-8 text, e.g. "40%", with the given decimal separator. The em dash when
-// the disk has no value.
-std::string DiskUsedText(const PanelDisk& disk, wchar_t decimalSeparator);
+// The occupied percentage of a disk as UTF-8 text, e.g. "40%", in the given number style. The em dash when the disk
+// has no value.
+std::string DiskUsedText(const PanelDisk& disk, const NumberStyle& style);
 
 // Replaces the first "{0}" of format with value. A format without it is returned unchanged.
 std::wstring FillPlaceholder(const std::wstring& format, const std::wstring& value);

@@ -185,9 +185,9 @@ TEST(disk_used_text_is_the_percentage_or_the_dash)
 {
     PanelDisk disk;
     disk.usedPct = 40.0;
-    CHECK(vitalis::DiskUsedText(disk, L',') == "40%");
+    CHECK(vitalis::DiskUsedText(disk, vitalis::PortugueseBrazilStyle()) == "40%");
     PanelDisk unavailable;
-    CHECK(vitalis::DiskUsedText(unavailable, L',') == kEmDashUtf8);
+    CHECK(vitalis::DiskUsedText(unavailable, vitalis::PortugueseBrazilStyle()) == kEmDashUtf8);
 }
 
 TEST(placeholder_fills_the_first_brace_pair)

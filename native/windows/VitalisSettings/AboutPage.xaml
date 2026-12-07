@@ -31,7 +31,6 @@
                 <TextBlock x:Name="LicensesTitleText" Style="{ThemeResource SubtitleTextBlockStyle}" />
                 <TextBlock x:Name="LicenseVitalisText" TextWrapping="Wrap" />
                 <TextBlock x:Name="LicenseSdkText" TextWrapping="Wrap" />
-                <TextBlock x:Name="LicensesFolderNote" Style="{ThemeResource CaptionTextBlockStyle}" TextWrapping="Wrap" Visibility="Collapsed" />
                 <Button x:Name="LicensesFolderButton" />
             </StackPanel>
 

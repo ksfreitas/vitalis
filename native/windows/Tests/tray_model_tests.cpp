@@ -551,6 +551,21 @@ TEST(tray_model_slot_at_point_finds_the_icon_under_the_anchor)
     }
 }
 
+TEST(tray_model_point_in_indicator_is_exact_with_no_nearest_fallback)
+{
+    // The close of a hover asks whether the pointer is on an indicator. Unlike FindSlot, the answer is no outside every
+    // icon, even when an icon is the nearest one.
+    Rig rig;
+    rig.model.ApplyLayout(MakeLayout(1, {Slot(0, "cpu", "CPU", "cpu"), Slot(1, "mem", "MEM", "mem")}));
+    rig.api.rects["cpu"] = RECT{0, 0, 20, 20};
+    rig.api.rects["mem"] = RECT{24, 0, 44, 20};
+
+    CHECK(rig.model.PointInIndicator(POINT{30, 10}));
+    CHECK(rig.model.PointInIndicator(POINT{5, 5}));
+    CHECK(!rig.model.PointInIndicator(POINT{22, 10}));   // the gap between the two icons
+    CHECK(!rig.model.PointInIndicator(POINT{100, 10}));  // FindSlot returns mem here; the pointer is on no icon
+}
+
 TEST(tray_model_remove_all_deletes_every_icon)
 {
     Rig rig;

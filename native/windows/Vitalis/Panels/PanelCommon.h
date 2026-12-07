@@ -129,7 +129,6 @@ std::wstring StateWord(std::uint8_t state);
 tokens::Rgba StateColor(const tokens::ThemeColors& theme, std::uint8_t state);
 
 // Locale and system settings.
-wchar_t DecimalSeparator();            // user locale decimal separator (LOCALE_SDECIMAL, first character; '.' on failure)
 bool DayFirstDates();                  // user locale date order is day first (LOCALE_IDATE is 1 or 2)
 std::int32_t LocalUtcOffsetMinutes();  // local time minus UTC now, in minutes (FileTimeToLocalFileTime)
 

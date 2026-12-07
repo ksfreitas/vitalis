@@ -16,10 +16,6 @@ constexpr std::int64_t kMsPerDay = 86400000;
 // Most digits after the separator that the readout shows.
 constexpr int kMaxDecimals = 3;
 
-// Largest scaled magnitude that the value readout converts to an integer. Chart values stay far below it;
-// above it the readout clamps instead of overflowing.
-constexpr double kMaxScaledMagnitude = 9.0e18;
-
 struct CivilDay {
     int month = 0;  // 1 to 12
     int day = 0;    // 1 to 31
@@ -77,36 +73,12 @@ std::wstring FormatBucketClock(std::int64_t wallMs, std::int32_t utcOffsetMin, b
     return text;
 }
 
-std::wstring FormatChartValue(float value, int decimals, wchar_t decimalSeparator, const std::wstring& unit)
+std::wstring FormatChartValue(float value, int decimals, const NumberStyle& style, const std::wstring& unit)
 {
     if (!std::isfinite(value)) {
         return L"\u2014";
     }
-    const int digits = std::clamp(decimals, 0, kMaxDecimals);
-    std::int64_t scale = 1;
-    for (int i = 0; i < digits; ++i) {
-        scale *= 10;
-    }
-    // Round half away from zero: work on the magnitude and add one half before the floor.
-    const double magnitude = std::fabs(static_cast<double>(value)) * static_cast<double>(scale);
-    const double rounded = std::floor(magnitude + 0.5);
-    const std::int64_t scaled = static_cast<std::int64_t>(std::min(rounded, kMaxScaledMagnitude));
-    const std::int64_t whole = scaled / scale;
-    const std::int64_t fraction = scaled % scale;
-
-    std::wstring text;
-    if (value < 0.0f && scaled != 0) {
-        text += L'-';
-    }
-    text += std::to_wstring(whole);
-    if (digits > 0) {
-        const std::wstring fractionText = std::to_wstring(fraction);
-        text += decimalSeparator;
-        text.append(static_cast<std::size_t>(digits) - fractionText.size(), L'0');
-        text += fractionText;
-    }
-    text += unit;
-    return text;
+    return FormatNumber(static_cast<double>(value), std::clamp(decimals, 0, kMaxDecimals), style) + unit;
 }
 
 }  // namespace vitalis

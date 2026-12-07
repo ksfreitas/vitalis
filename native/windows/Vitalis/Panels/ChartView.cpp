@@ -2,6 +2,7 @@
 
 #include "ChartRenderer.h"
 #include "Platform/ChartReadout.h"
+#include "Platform/NumberFormat.h"
 #include "Platform/PanelA11yModel.h"
 #include "Platform/RangeSelection.h"
 #include "RangeSelector.h"
@@ -109,7 +110,7 @@ std::wstring ChartView::PeakText() const
     if (!found) {
         return L"\u2014";
     }
-    return FormatChartValue(peak, spec_.decimals, DecimalSeparator(), spec_.unitSuffix);
+    return FormatChartValue(peak, spec_.decimals, vitalis::CurrentNumberStyle(), spec_.unitSuffix);
 }
 
 void ChartView::Layout(float x, float plotTop, float width)
@@ -280,7 +281,7 @@ void ChartView::Rebuild()
     input.windowMinutes = static_cast<float>(rangeSeconds_) / 60.0f;
     input.unit = spec_.unitSuffix;
     input.decimals = spec_.decimals;
-    input.decimalSeparator = DecimalSeparator();
+    input.numbers = vitalis::CurrentNumberStyle();
     geometry_ = ComputeChartGeometry(input);
 }
 

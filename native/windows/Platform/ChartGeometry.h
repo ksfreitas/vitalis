@@ -13,6 +13,8 @@
 // Charts never animate, so the system reduced motion setting (SPI_GETCLIENTAREAANIMATION) has
 // nothing to switch off.
 
+#include "NumberFormat.h"
+
 #include <cstddef>
 #include <string>
 #include <vector>
@@ -64,8 +66,8 @@ struct ChartInput {
     std::vector<ChartSeries> series;   // series shorter than the longest one are padded with gaps
     float windowMinutes = 0.0f;        // time covered by the buckets, for the readout
     std::wstring unit;                 // appended to each value, with its space: L"%", L" GiB"
-    int decimals = 0;                  // digits after the decimal separator in the readout
-    wchar_t decimalSeparator = L'.';
+    int decimals = 0;                  // digits after the decimal mark in the readout
+    NumberStyle numbers;               // decimal mark and thousands separator of the readout (the user's regional format)
 };
 
 // A bar: one series in one bucket, from the value below it to the value above it.

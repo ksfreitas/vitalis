@@ -75,7 +75,7 @@ private:
     ChartSpec spec_;
     HistoryResult data_;
     bool hasData_ = false;
-    std::uint32_t rangeSeconds_ = 43200;
+    std::uint32_t rangeSeconds_ = 3600;  // 1 hour, the default range, until the first history result sets it
     float plotX_ = 0.0f;
     float plotTop_ = 0.0f;
     float plotWidth_ = 0.0f;

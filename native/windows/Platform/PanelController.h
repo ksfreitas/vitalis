@@ -46,8 +46,10 @@ public:
 
     // Shell notification NIN_POPUPOPEN: the pointer entered an indicator.
     std::vector<PanelCommand> IconPopupOpen(const std::string& module, std::uint16_t slot);
-    // Shell notification NIN_POPUPCLOSE: the pointer left the indicators.
-    std::vector<PanelCommand> IconPopupClose();
+    // Shell notification NIN_POPUPCLOSE: the pointer left an indicator. The shell gives no icon identity with the close,
+    // so the host passes pointerOnIndicator: whether the pointer is on an indicator now. Such a close belongs to an earlier
+    // icon (it may arrive after the open of the next one): it starts no timer and cancels a pending one.
+    std::vector<PanelCommand> IconPopupClose(bool pointerOnIndicator = false);
     // The pointer entered the panel window.
     std::vector<PanelCommand> PanelMouseEnter();
     // The pointer left the panel window (WM_MOUSELEAVE).

@@ -38,6 +38,8 @@ struct AppOptions {
     // --debug-open-panel <module>: diagnostic. Opens the panel of that module at start, anchored to the first
     // tray icon, and keeps it open until --exit-after (or quit). Used to check the panel window on a machine.
     std::optional<std::string> debugOpenPanel;
+    // --debug-open-menu: diagnostic. Opens the tray context menu at start, above the primary taskbar, until it closes.
+    bool debugOpenMenu = false;
 };
 
 // Exit codes of the process.
@@ -71,8 +73,9 @@ public:
     void OnOpenSettings(WPARAM pageIndex) override;
 
     // ITrayHostDelegate
-    void OnPopupOpen(std::uint16_t slot, const RECT& anchor) override;
-    void OnPopupClose() override;
+    void OnPopupOpen(std::uint16_t slot, const RECT& rect, POINT point) override;
+    void OnPopupOpenUnmatched(POINT point) override;
+    void OnPopupClose(bool pointerOnIndicator, POINT point) override;
     void OnKeySelect(std::uint16_t slot, const RECT& anchor) override;
     void OnSelect(std::uint16_t slot, const RECT& anchor) override;
     void OnSettingsMenu(vitalis::ipc::SettingsPage page) override;

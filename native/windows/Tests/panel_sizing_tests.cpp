@@ -1,5 +1,5 @@
 // Tests of the hover panel window size and placement (Vitalis.exe, Panels/PanelWindow): the width is 340 DIP at every
-// DPI, the height rounds up to the next pixel, a DIP gap or margin is scaled to pixels, and the panel sits beside its
+// DPI, the height rounds up to the next pixel, a DIP gap or margin is scaled to pixels, and the panel is centred on its
 // icon inside the work area. The functions are pure, so no window or monitor is needed.
 #include "TestHarness.h"
 
@@ -87,51 +87,69 @@ TEST(panel_taskbar_edge_is_the_side_the_work_area_leaves_out)
     CHECK(vitalis::PanelTaskbarEdge(kMonitor, kMonitor) == PanelEdge::Bottom);
 }
 
-TEST(panel_sits_above_a_bottom_taskbar_and_right_aligns_to_the_icon)
+// The rule (design HoverDetail: "Centralize no indicador", 8 px from the screen): the panel is centred on the icon
+// along the taskbar, with left = icon.left + (iconWidth - width) / 2, then kept margin inside the work area.
+// Icon 672..712 x 1025..1065 at 125% (gap 10 px): iconWidth 40, panel 425 x 655, so left = 672 - 192 = 480.
+
+TEST(panel_is_centred_on_a_bottom_taskbar_icon)
 {
-    // Icon at 3300..3320 x 2110..2130 (125%: the 8 DIP gap is 10 px). The panel is 425 x 655 px.
-    const PanelRect icon{3300, 2110, 3320, 2130};
+    const PanelRect icon{672, 1025, 712, 1065};
     const PanelRect placed = vitalis::PlacePanel(icon, PanelSize{425, 655}, kWorkBottomTaskbar, PanelEdge::Bottom, 10, 10);
-    // Right edge at the icon's right edge; bottom at the top of the icon minus the gap, then kept 10 px above the work area.
-    CheckRect(placed, 2895, 1435, 3320, 2090);
+    // Bottom: the icon top minus the gap (1025 - 10 = 1015). Horizontal: centred on the icon (centre 692).
+    CheckRect(placed, 480, 360, 905, 1015);
 }
 
-TEST(panel_is_clamped_to_the_right_margin_of_the_work_area)
+TEST(panel_centred_icon_near_right_edge_is_clamped_to_margin)
 {
-    const PanelRect icon{3820, 2110, 3840, 2130};
+    const PanelRect icon{3800, 1025, 3840, 1065};
     const PanelRect placed = vitalis::PlacePanel(icon, PanelSize{425, 655}, kWorkBottomTaskbar, PanelEdge::Bottom, 10, 10);
-    // The right edge would be 3840; the margin keeps it at 3830.
-    CheckRect(placed, 3405, 1435, 3830, 2090);
+    // Centred left would be 3608; the right edge is kept 10 px inside the work area: 3830 - 425 = 3405.
+    CheckRect(placed, 3405, 360, 3830, 1015);
 }
 
-TEST(panel_is_clamped_to_the_left_margin_of_the_work_area)
+TEST(panel_centred_icon_near_left_edge_is_clamped_to_margin)
 {
-    const PanelRect icon{0, 2110, 20, 2130};
+    const PanelRect icon{0, 1025, 40, 1065};
     const PanelRect placed = vitalis::PlacePanel(icon, PanelSize{425, 655}, kWorkBottomTaskbar, PanelEdge::Bottom, 10, 10);
-    CHECK_EQ(placed.left, 10);
-    CHECK_EQ(placed.right, 435);
+    // Centred left would be -192; the left edge is kept 10 px inside the work area.
+    CheckRect(placed, 10, 360, 435, 1015);
 }
 
-TEST(panel_below_a_top_taskbar_sits_under_the_icon)
+TEST(panel_below_a_top_taskbar_is_centred_on_the_icon)
 {
-    const PanelRect icon{3300, 68, 3320, 88};
+    const PanelRect icon{3300, 68, 3340, 108};
     const PanelRect work{0, 60, 3840, 2160};
     const PanelRect placed = vitalis::PlacePanel(icon, PanelSize{425, 655}, work, PanelEdge::Top, 10, 10);
-    CheckRect(placed, 2895, 98, 3320, 753);
+    // Top: the icon bottom plus the gap (108 + 10 = 118). Centred: 3300 - 192 = 3108.
+    CheckRect(placed, 3108, 118, 3533, 773);
 }
 
-TEST(panel_beside_a_left_taskbar_bottom_aligns_to_the_icon)
+TEST(panel_beside_a_left_taskbar_is_centred_on_the_icon)
 {
-    const PanelRect icon{20, 2110, 40, 2130};
+    const PanelRect icon{10, 1000, 50, 1040};
     const PanelRect work{60, 0, 3840, 2160};
     const PanelRect placed = vitalis::PlacePanel(icon, PanelSize{425, 655}, work, PanelEdge::Left, 10, 10);
-    CheckRect(placed, 70, 1475, 495, 2130);
+    // Left: the icon right plus the gap (60) is kept 10 px inside the work area (70).
+    // Vertical: centred on the icon (centre 1020): 1000 + (40 - 655) / 2 = 693.
+    CheckRect(placed, 70, 693, 495, 1348);
 }
 
-TEST(panel_beside_a_right_taskbar_bottom_aligns_to_the_icon)
+TEST(panel_beside_a_right_taskbar_is_centred_on_the_icon)
 {
-    const PanelRect icon{3800, 2110, 3820, 2130};
+    const PanelRect icon{3800, 1000, 3840, 1040};
     const PanelRect work{0, 0, 3780, 2160};
     const PanelRect placed = vitalis::PlacePanel(icon, PanelSize{425, 655}, work, PanelEdge::Right, 10, 10);
-    CheckRect(placed, 3345, 1475, 3770, 2130);
+    // Left: the icon left minus the gap and the width (3365) is kept 10 px inside the work area (3770 - 425 = 3345).
+    CheckRect(placed, 3345, 693, 3770, 1348);
+}
+
+TEST(panel_with_auto_hide_taskbar_sits_above_the_icon)
+{
+    // Auto-hide: the work area is the whole monitor, so no clamp applies at the bottom. The icon is inside the taskbar,
+    // so the panel bottom is the icon top minus the gap and never overlaps the icon.
+    const PanelRect icon{672, 1025, 712, 1065};
+    const PanelEdge edge = vitalis::PanelTaskbarEdge(kMonitor, kMonitor);
+    const PanelRect placed = vitalis::PlacePanel(icon, PanelSize{425, 655}, kMonitor, edge, 10, 10);
+    CheckRect(placed, 480, 360, 905, 1015);
+    CHECK(placed.bottom < icon.top);
 }

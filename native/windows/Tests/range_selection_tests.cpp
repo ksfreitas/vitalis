@@ -1,6 +1,6 @@
 // Tests for the history range selector state (Platform/RangeSelection.{h,cpp}; design ModuleDetails).
 //
-// Pure state: no window and no Direct2D. The five ranges are 1 h, 6 h, 12 h (default), 24 h and 7 days.
+// Pure state: no window and no Direct2D. The five ranges are 1 h (default), 6 h, 12 h, 24 h and 7 days.
 // Focus stops 0 to 4 are the range buttons, 5 is the chart, 6 is the row group (only while it has rows) and
 // kNoFocus means no stop has focus.
 
@@ -14,6 +14,7 @@
 namespace {
 
 using vitalis::kChartStop;
+using vitalis::kDefaultRangeIndex;
 using vitalis::kGroupStop;
 using vitalis::kNoFocus;
 using vitalis::kNoRow;
@@ -36,9 +37,16 @@ using vitalis::RememberRange;
 TEST(range_selection_defaults)
 {
     RangeSelection selection;
-    CHECK_EQ(selection.Selected(), std::size_t{2});
-    CHECK_EQ(selection.Seconds(), std::uint32_t{43200});
+    CHECK_EQ(selection.Selected(), std::size_t{0});
+    CHECK_EQ(selection.Seconds(), std::uint32_t{3600});
     CHECK_EQ(selection.Focus(), kNoFocus);
+}
+
+TEST(range_selection_default_is_one_hour)
+{
+    // The panel period starts at 1 hour on every start of the application.
+    CHECK_EQ(kDefaultRangeIndex, std::size_t{0});
+    CHECK_EQ(kRangeSeconds[kDefaultRangeIndex], std::uint32_t{3600});
 }
 
 TEST(range_selection_seconds_table)
@@ -87,7 +95,8 @@ TEST(range_selection_tab_wraps)
 
 TEST(range_selection_arrows_move_selection)
 {
-    RangeSelection selection;
+    // Starts at 12 hours explicitly; the default is now 1 hour.
+    RangeSelection selection(2);
     selection.SetFocus(2);
     CHECK_EQ(selection.Selected(), std::size_t{2});
 
@@ -121,6 +130,39 @@ TEST(range_selection_arrows_clamp)
     CHECK(right.handled);
     CHECK(!right.changed);
     CHECK_EQ(high.Selected(), std::size_t{4});
+}
+
+TEST(range_selection_keys_from_default_one_hour)
+{
+    // The default is the 1 hour button (index 0). Left clamps there, Right moves on, Home returns to it.
+    RangeSelection selection;
+    selection.SetFocus(0);
+
+    const RangeSelection::KeyOutcome left = selection.OnKey(kVkLeft);
+    CHECK(left.handled);
+    CHECK(!left.changed);
+    CHECK_EQ(selection.Selected(), std::size_t{0});
+    CHECK_EQ(selection.Focus(), std::size_t{0});
+
+    const RangeSelection::KeyOutcome right = selection.OnKey(kVkRight);
+    CHECK(right.handled);
+    CHECK(right.changed);
+    CHECK_EQ(selection.Selected(), std::size_t{1});
+    CHECK_EQ(selection.Seconds(), std::uint32_t{21600});
+
+    const RangeSelection::KeyOutcome home = selection.OnKey(kVkHome);
+    CHECK(home.handled);
+    CHECK(home.changed);
+    CHECK_EQ(selection.Selected(), std::size_t{0});
+    CHECK_EQ(selection.Seconds(), std::uint32_t{3600});
+
+    // Space on the focused default button selects it again: handled, nothing changes.
+    RangeSelection space;
+    space.SetFocus(0);
+    const RangeSelection::KeyOutcome spaceOutcome = space.OnKey(kVkSpace);
+    CHECK(spaceOutcome.handled);
+    CHECK(!spaceOutcome.changed);
+    CHECK_EQ(space.Selected(), std::size_t{0});
 }
 
 TEST(range_selection_home_end)
@@ -183,12 +225,35 @@ TEST(range_selection_keys_not_handled)
 
 TEST(range_selection_remembers_per_module)
 {
-    CHECK_EQ(RememberedRange("test.range.cpu"), std::size_t{2});
+    CHECK_EQ(RememberedRange("test.range.cpu"), std::size_t{0});
     RememberRange("test.range.cpu", 4);
     CHECK_EQ(RememberedRange("test.range.cpu"), std::size_t{4});
-    CHECK_EQ(RememberedRange("test.range.mem"), std::size_t{2});
+    CHECK_EQ(RememberedRange("test.range.mem"), std::size_t{0});
     RememberRange("test.range.cpu", 9);
     CHECK_EQ(RememberedRange("test.range.cpu"), std::size_t{4});
+}
+
+TEST(range_selection_initial_history_range_is_one_hour_for_every_panel)
+{
+    // Each panel (Vitalis/Panels/PanelContentFactory.cpp) builds its RangeSelection from RememberedRange, and the
+    // first history query asks for that selection's seconds. Nothing is remembered at the start of a run, so every
+    // module starts at the default, 1 hour. These names are used by no other test.
+    const char* const modules[] = {"cpu", "mem", "tmp", "bat", "disk", "net", "gpu"};
+    for (const char* module : modules) {
+        CHECK_EQ(RememberedRange(module), kDefaultRangeIndex);
+        const RangeSelection initial(RememberedRange(module));
+        CHECK_EQ(initial.Selected(), std::size_t{0});
+        CHECK_EQ(initial.Seconds(), std::uint32_t{3600});
+    }
+}
+
+TEST(range_selection_later_open_keeps_remembered_range)
+{
+    // A panel opened later in the same run starts with the range the person chose in that run.
+    RememberRange("test.range.later", 3);
+    const RangeSelection later(RememberedRange("test.range.later"));
+    CHECK_EQ(later.Selected(), std::size_t{3});
+    CHECK_EQ(later.Seconds(), std::uint32_t{86400});
 }
 
 // Row group: the rows of a module list share the focus order after the chart. A group stop exists only while

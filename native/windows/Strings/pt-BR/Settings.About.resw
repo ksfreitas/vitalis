@@ -64,7 +64,4 @@
   <data name="settings.about.licenses.folder" xml:space="preserve">
     <value>Mostrar pasta de licenças</value>
   </data>
-  <data name="settings.about.licenses.nofolder" xml:space="preserve">
-    <value>A pasta de licenças não está instalada com esta cópia do Vitalis.</value>
-  </data>
 </root>

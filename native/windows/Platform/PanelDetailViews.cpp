@@ -69,10 +69,10 @@ std::size_t SelectedDiskIndex(const std::vector<PanelDisk>& disks, const std::st
     return 0;
 }
 
-std::string DiskUsedText(const PanelDisk& disk, wchar_t decimalSeparator)
+std::string DiskUsedText(const PanelDisk& disk, const NumberStyle& style)
 {
     const float value = disk.usedPct ? static_cast<float>(*disk.usedPct) : std::numeric_limits<float>::quiet_NaN();
-    return ToUtf8(FormatChartValue(value, 0, decimalSeparator, L"%"));
+    return ToUtf8(FormatChartValue(value, 0, style, L"%"));
 }
 
 std::wstring FillPlaceholder(const std::wstring& format, const std::wstring& value)

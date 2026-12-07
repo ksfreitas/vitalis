@@ -1,6 +1,7 @@
 #include "GpuPanelContent.h"
 
 #include "Platform/GpuPanelModel.h"
+#include "Platform/NumberFormat.h"
 #include "StringIds.h"
 
 #ifndef NOMINMAX
@@ -153,7 +154,8 @@ std::vector<PanelText> SubtitleOf(const PanelData& data, std::size_t gpuCount)
     std::vector<PanelText> subtitle;
     if (gpuCount > 0) {
         const unsigned countId = gpuCount == 1 ? strings::IDS_PANEL_GPU_COUNT_ONE : strings::IDS_PANEL_GPU_COUNT_MANY;
-        subtitle.push_back(PanelText{"count", ToUtf8(std::to_wstring(gpuCount) + L" " + panel::Text(countId))});
+        const std::wstring count = FormatInteger(static_cast<std::int64_t>(gpuCount), CurrentNumberStyle());
+        subtitle.push_back(PanelText{"count", ToUtf8(count + L" " + panel::Text(countId))});
     }
     if (data.busiestSlot) {
         const std::wstring busiest =

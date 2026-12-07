@@ -4,6 +4,7 @@
 #include "CoreSettings.h"
 #include "IndicatorsModel.h"
 #include "IndicatorsPreview.h"
+#include "Platform/NumberFormat.h"
 #include "Platform/Strings.h"
 #include "Platform/Tokens.h"
 #include "StringIds.h"
@@ -679,8 +680,10 @@ namespace winrt::VitalisSettings::implementation
                 if (error.code == "out_of_range" && (warn || crit)) {
                     const auto low = static_cast<long long>(std::llround(error.min.value_or(0.0)));
                     const auto high = static_cast<long long>(std::llround(error.max.value_or(policy->maxThreshold)));
+                    const vitalis::NumberStyle& style = vitalis::CurrentNumberStyle();
                     return settings::FormatText(Wide(vitalis::strings::IDS_SETTINGS_INDICATORS_ERROR_RANGE),
-                                                { field, name, std::to_wstring(low), std::to_wstring(high) });
+                                                { field, name, vitalis::FormatInteger(low, style),
+                                                  vitalis::FormatInteger(high, style) });
                 }
                 if (error.code == "invalid_value" && crit && policy->thresholds) {
                     return settings::FormatText(

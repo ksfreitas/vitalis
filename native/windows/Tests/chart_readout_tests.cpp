@@ -2,11 +2,12 @@
 //
 // Pure text: no window, no Direct2D and no locale API. The expected clock values were computed with
 // DateTimeOffset.FromUnixTimeMilliseconds: 1800000000000 is 2027-01-15 08:00 UTC, and -1 is
-// 1969-12-31 23:59:59.999 UTC.
+// 1969-12-31 23:59:59.999 UTC. The number styles are fixed here, so the results do not depend on the machine.
 
 #include "TestHarness.h"
 
 #include "Platform/ChartReadout.h"
+#include "Platform/NumberFormat.h"
 
 #include <cstdint>
 #include <limits>
@@ -52,22 +53,34 @@ TEST(chart_readout_clock_before_epoch)
 
 TEST(chart_readout_value_rounding)
 {
-    CHECK(FormatChartValue(16.0f, 0, L',', L"%") == L"16%");
-    CHECK(FormatChartValue(44.25f, 1, L',', L" GiB") == L"44,3 GiB");
-    CHECK(FormatChartValue(44.2f, 1, L',', L" GiB") == L"44,2 GiB");
+    const vitalis::NumberStyle pt = vitalis::PortugueseBrazilStyle();
+    const vitalis::NumberStyle en = vitalis::EnglishUnitedStatesStyle();
+    CHECK(FormatChartValue(16.0f, 0, pt, L"%") == L"16%");
+    CHECK(FormatChartValue(44.25f, 1, pt, L" GiB") == L"44,3 GiB");
+    CHECK(FormatChartValue(44.2f, 1, pt, L" GiB") == L"44,2 GiB");
     // Halves round away from zero.
-    CHECK(FormatChartValue(0.5f, 0, L'.', L"") == L"1");
-    CHECK(FormatChartValue(100.0f, 0, L'.', L"%") == L"100%");
-    CHECK(FormatChartValue(-2.5f, 0, L'.', L"") == L"-3");
+    CHECK(FormatChartValue(0.5f, 0, en, L"") == L"1");
+    CHECK(FormatChartValue(100.0f, 0, en, L"%") == L"100%");
+    CHECK(FormatChartValue(-2.5f, 0, en, L"") == L"-3");
     // A negative value that rounds to zero has no minus sign.
-    CHECK(FormatChartValue(-0.04f, 1, L',', L"%") == L"0,0%");
+    CHECK(FormatChartValue(-0.04f, 1, pt, L"%") == L"0,0%");
     // Decimals are clamped to 3.
-    CHECK(FormatChartValue(1.5f, 9, L'.', L"") == L"1.500");
+    CHECK(FormatChartValue(1.5f, 9, en, L"") == L"1.500");
+}
+
+TEST(chart_readout_value_groups_thousands)
+{
+    // The network peak of the owner's screenshot was "14776 KiB/s"; the pt-BR style groups it.
+    CHECK(FormatChartValue(14776.0f, 0, vitalis::PortugueseBrazilStyle(), L" KiB/s") == L"14.776 KiB/s");
+    CHECK(FormatChartValue(14776.0f, 0, vitalis::EnglishUnitedStatesStyle(), L" KiB/s") == L"14,776 KiB/s");
+    CHECK(FormatChartValue(17000.01f, 2, vitalis::PortugueseBrazilStyle(), L" MiB/s") == L"17.000,01 MiB/s");
+    CHECK(FormatChartValue(999.0f, 0, vitalis::PortugueseBrazilStyle(), L" KiB/s") == L"999 KiB/s");
 }
 
 TEST(chart_readout_value_non_finite)
 {
     // A non-finite value reads as an em dash with no unit and no digits.
-    CHECK(FormatChartValue(std::numeric_limits<float>::quiet_NaN(), 1, L',', L" GiB") == L"\u2014");
-    CHECK(FormatChartValue(std::numeric_limits<float>::infinity(), 0, L'.', L"%") == L"\u2014");
+    const vitalis::NumberStyle pt = vitalis::PortugueseBrazilStyle();
+    CHECK(FormatChartValue(std::numeric_limits<float>::quiet_NaN(), 1, pt, L" GiB") == L"\u2014");
+    CHECK(FormatChartValue(std::numeric_limits<float>::infinity(), 0, pt, L"%") == L"\u2014");
 }

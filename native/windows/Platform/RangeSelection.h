@@ -1,5 +1,5 @@
 #pragma once
-// Pure state of the history range selector of a module panel (design ModuleDetails: 1 h, 6 h, 12 h default,
+// Pure state of the history range selector of a module panel (design ModuleDetails: 1 h default, 6 h, 12 h,
 // 24 h, 7 days), of the row group of a module list (for example a disk list) and the focus order of the panel:
 // the five range buttons, then the chart, then the rows of the group while the group has rows. No window and no
 // Direct2D, so tests.exe checks it. The virtual-key codes are written out so this header needs no windows.h.
@@ -11,7 +11,7 @@
 namespace vitalis {
 
 inline constexpr std::size_t kRangeCount = 5;
-inline constexpr std::size_t kDefaultRangeIndex = 2;  // 12 hours
+inline constexpr std::size_t kDefaultRangeIndex = 0;  // 1 hour, the period of every panel at each start
 inline constexpr std::uint32_t kRangeSeconds[kRangeCount] = {3600, 21600, 43200, 86400, 604800};
 inline constexpr std::size_t kChartStop = kRangeCount;             // focus stop of the chart
 inline constexpr std::size_t kGroupStop = kRangeCount + 1;         // focus stop of the row group, only while it has rows

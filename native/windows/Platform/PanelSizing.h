@@ -39,9 +39,10 @@ PanelSize PanelSizeForDpi(float heightDip, unsigned dpi);
 // The side the taskbar sits on, from the monitor rectangle and its work area. Equal rectangles (no taskbar): Bottom.
 PanelEdge PanelTaskbarEdge(const PanelRect& monitor, const PanelRect& work);
 
-// The top-left corner and the rectangle of a panel of size beside icon, on the side away from the taskbar. A bottom or top
-// taskbar right-aligns the panel to the icon; a left or right taskbar bottom-aligns it. gapPx separates the panel from the
-// icon, and the panel is then kept marginPx inside work. A panel larger than the work area keeps its top and left edges.
+// The rectangle of a panel of size beside icon, on the side away from the taskbar. The panel is centred on the icon
+// along the taskbar: horizontally for a bottom or top taskbar, vertically for a left or right one (design HoverDetail).
+// gapPx separates the panel from the icon, and the panel is then kept marginPx inside work. A panel larger than the work
+// area keeps its top and left edges.
 PanelRect PlacePanel(const PanelRect& icon, PanelSize size, const PanelRect& work, PanelEdge edge, int gapPx, int marginPx);
 
 }  // namespace vitalis

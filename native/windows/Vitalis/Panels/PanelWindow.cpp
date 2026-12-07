@@ -1,6 +1,7 @@
 #include "PanelWindow.h"
 
 #include "PanelAccessibility.h"
+#include "Platform/ForegroundWindow.h"
 #include "Platform/PanelA11yModel.h"
 #include "Platform/PanelSizing.h"
 #include "Platform/Tokens.h"
@@ -102,23 +103,6 @@ D2D1_COLOR_F ToColor(const tokens::Rgba& color)
 {
     return D2D1::ColorF(static_cast<float>(color.r) / 255.0f, static_cast<float>(color.g) / 255.0f,
                         static_cast<float>(color.b) / 255.0f, static_cast<float>(color.a) / 255.0f);
-}
-
-// Foreground for a window that SetForegroundWindow refused. The calling thread shares the input queue of the current
-// foreground thread for the duration of the call (AttachThreadInput), which lets the call succeed. True when Windows
-// granted it.
-bool ForceForeground(HWND window)
-{
-    const HWND foreground = GetForegroundWindow();
-    const DWORD foregroundThread = GetWindowThreadProcessId(foreground, nullptr);
-    const DWORD thisThread = GetCurrentThreadId();
-    const bool attached = foregroundThread != 0 && foregroundThread != thisThread &&
-                          AttachThreadInput(thisThread, foregroundThread, TRUE) != FALSE;
-    const BOOL granted = SetForegroundWindow(window);
-    if (attached) {
-        AttachThreadInput(thisThread, foregroundThread, FALSE);
-    }
-    return granted != FALSE;
 }
 
 }  // namespace

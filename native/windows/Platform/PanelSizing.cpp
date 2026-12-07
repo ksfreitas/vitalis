@@ -65,24 +65,28 @@ PanelEdge PanelTaskbarEdge(const PanelRect& monitor, const PanelRect& work)
 
 PanelRect PlacePanel(const PanelRect& icon, PanelSize size, const PanelRect& work, PanelEdge edge, int gapPx, int marginPx)
 {
+    // The panel is centred on the icon along the taskbar (design HoverDetail: "Centralize no indicador"). An odd difference
+    // of the sizes is truncated toward zero, so the centre may be half a pixel off.
+    const int centredLeft = icon.left + (icon.right - icon.left - size.width) / 2;
+    const int centredTop = icon.top + (icon.bottom - icon.top - size.height) / 2;
     int left = 0;
     int top = 0;
     switch (edge) {
     case PanelEdge::Bottom:
-        left = icon.right - size.width;
+        left = centredLeft;
         top = icon.top - gapPx - size.height;
         break;
     case PanelEdge::Top:
-        left = icon.right - size.width;
+        left = centredLeft;
         top = icon.bottom + gapPx;
         break;
     case PanelEdge::Left:
         left = icon.right + gapPx;
-        top = icon.bottom - size.height;
+        top = centredTop;
         break;
     case PanelEdge::Right:
         left = icon.left - gapPx - size.width;
-        top = icon.bottom - size.height;
+        top = centredTop;
         break;
     }
     left = ClampAxis(left, work.left + marginPx, work.right - marginPx - size.width);

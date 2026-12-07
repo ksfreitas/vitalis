@@ -174,6 +174,8 @@ TrayIconSpec SpecOf(const IndicatorView& view, const IndicatorPolicy& policy, co
     } else {
         spec.label = std::wstring(policy.trayLabel);
     }
+    // The digits inside the tray icon are not grouped: the icon has room for four characters at most (owner decision,
+    // 2026-12-06). Only text such as the tooltip and the panels follows the regional format.
     spec.text = std::to_wstring(static_cast<long long>(std::lround(sample.value)));
     if (view.id == "net.down" || view.id == "net.up") {
         spec.arrow = view.id == "net.down" ? vitalis::NetArrow::Down : vitalis::NetArrow::Up;

@@ -1,5 +1,6 @@
 #include "DiskPanelContent.h"
 
+#include "Platform/DiskRowsLayout.h"
 #include "Platform/PanelDetailViews.h"
 #include "StringIds.h"
 
@@ -12,11 +13,11 @@
 namespace vitalis {
 namespace {
 
-// Layout in DIPs of the disk list card. The card padding is panel::kPad (12) and the text inside it starts at 24.
+// Layout in DIPs of the disk list card. The card padding is panel::kPad (12) and the text inside it starts at 24. The
+// row rectangles (the selection pill around each row and the row pitch) are in Platform/DiskRowsLayout.h; the content
+// of a row keeps this text column and these line positions.
 constexpr float kTextLeft = 2.0f * panel::kPad;
 constexpr float kTextRight = panel::kWidth - 2.0f * panel::kPad;
-constexpr float kCardPadBottom = 10.0f;     // the same bottom padding as the numbers card
-constexpr float kRowPitch = 36.0f;          // one disk: the name line (16), a gap, the bar line (16) and a gap
 constexpr float kNameLineHeight = 16.0f;
 constexpr float kNameWidth = 150.0f;        // the name; the note (free space or reason) takes the rest of the line
 constexpr float kBarLineTop = 18.0f;        // the bar line, below the name line
@@ -26,8 +27,6 @@ constexpr float kBarHeight = 6.0f;
 constexpr float kValueLeft = 148.0f;        // the used percentage, right aligned in a 44 DIP box
 constexpr float kValueWidth = 44.0f;
 constexpr float kStateLeft = 200.0f;        // the state word, leading
-constexpr float kHighlightInset = 4.0f;     // the selected row is highlighted this far past the text
-constexpr float kHighlightTop = 2.0f;
 
 // The disk chart shows MiB/s and the history carries bytes per second.
 constexpr float kBytesPerMiB = 1048576.0f;
@@ -74,7 +73,7 @@ PanelData SelectedDiskView(const PanelData& raw, const PanelDisk& disk)
 {
     PanelData view = raw;
     view.hero.value = disk.usedPct;
-    view.hero.text = DiskUsedText(disk, panel::DecimalSeparator());
+    view.hero.text = DiskUsedText(disk, CurrentNumberStyle());
     view.hero.state = disk.state;
 
     view.subtitle.clear();
@@ -104,21 +103,31 @@ std::vector<panel::ChartSeriesSpec> ChartSeriesOf(const std::string& volumeId)
     return out;
 }
 
-// The rectangle of the row that starts at top: the highlight of the selected row, and the control the focus ring
-// surrounds.
-D2D1_RECT_F RowRect(float top)
+// The top of the disk rows of a card whose top is cardTop: the card padding, the section title and the gap below it.
+float RowsTopOf(float cardTop)
 {
-    return D2D1::RectF(kTextLeft - kHighlightInset, top - kHighlightTop, kTextRight + kHighlightInset,
-                       top + kRowPitch - kHighlightInset);
+    return disk_rows::RowsTop(cardTop, panel::kPad, panel::kTitleHeight, panel::kGap);
+}
+
+// The selection pill of the row that starts at top: the highlight of the selected row, and the control the focus ring
+// surrounds. It is the row's content inflated by the pill padding (Platform/DiskRowsLayout.h).
+disk_rows::Rect PillAt(float top)
+{
+    return disk_rows::RowPill(disk_rows::RowContent(top, kTextLeft, kTextRight));
+}
+
+D2D1_RECT_F ToD2D(const disk_rows::Rect& rect)
+{
+    return D2D1::RectF(rect.left, rect.top, rect.right, rect.bottom);
 }
 
 // One row of the disk list: the name and the note on the first line, the bar with the state color, the used
-// percentage and the state word on the second line. The selected row has a highlight behind it.
+// percentage and the state word on the second line. The selected row has its pill behind the content.
 void DrawDiskRow(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const panel::TextStyles& styles,
                  const tokens::ThemeColors& theme, const PanelDisk& disk, float top, bool selected)
 {
     if (selected) {
-        panel::FillRect(rt, RowRect(top), theme.kSurface, panel::kSmallRadius);
+        panel::FillRect(rt, ToD2D(PillAt(top)), theme.kSurface, panel::kSmallRadius);
     }
 
     panel::DrawLine(rt, dwrite, styles.label.Get(), DiskName(disk),
@@ -142,7 +151,7 @@ void DrawDiskRow(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const panel::Tex
     }
 
     const float lineTop = top + kBarLineTop;
-    panel::DrawLine(rt, dwrite, styles.readout.Get(), panel::Utf16(DiskUsedText(disk, panel::DecimalSeparator())),
+    panel::DrawLine(rt, dwrite, styles.readout.Get(), panel::Utf16(DiskUsedText(disk, CurrentNumberStyle())),
                     D2D1::RectF(kTextLeft + kValueLeft, lineTop, kTextLeft + kValueLeft + kValueWidth,
                                 lineTop + panel::kReadoutHeight),
                     theme.kInk, panel::Align::Right);
@@ -221,9 +230,8 @@ float DiskPanelContent::ExtraCardHeight() const
     if (raw_.disks.empty()) {
         return 0.0f;
     }
-    // Top padding, the section title, a gap, one row per disk and the bottom padding.
-    return panel::kPad + panel::kTitleHeight + panel::kGap + kRowPitch * static_cast<float>(raw_.disks.size()) +
-           kCardPadBottom;
+    // Top padding, the section title, a gap, one pitch per disk (each pill and its gap) and the bottom padding.
+    return disk_rows::CardHeight(raw_.disks.size(), panel::kPad, panel::kTitleHeight, panel::kGap);
 }
 
 void DiskPanelContent::DrawExtraCard(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const panel::TextStyles& styles,
@@ -231,18 +239,16 @@ void DiskPanelContent::DrawExtraCard(ID2D1RenderTarget* rt, IDWriteFactory* dwri
 {
     panel::DrawSectionTitle(rt, dwrite, styles, theme, panel::Text(strings::IDS_PANEL_DISK_TITLE_LIST), kTextLeft,
                             card.top + panel::kPad);
-    const float rowsTop = card.top + panel::kPad + panel::kTitleHeight + panel::kGap;
+    const float rowsTop = RowsTopOf(card.top);
     const std::size_t selected = SelectedIndex();
     for (std::size_t i = 0; i < raw_.disks.size(); ++i) {
-        DrawDiskRow(rt, dwrite, styles, theme, raw_.disks[i], rowsTop + static_cast<float>(i) * kRowPitch,
-                    i == selected);
+        DrawDiskRow(rt, dwrite, styles, theme, raw_.disks[i], disk_rows::RowTop(rowsTop, i), i == selected);
     }
 
-    // The focus ring is drawn outside the row, on the card, like the period buttons.
+    // The focus ring is drawn outside the pill of the focused row, on the card, like the period buttons.
     const std::size_t focused = FocusedRow();
     if (focused != kNoRow && focused < raw_.disks.size()) {
-        panel::DrawOutsideFocusRing(rt, RowRect(rowsTop + static_cast<float>(focused) * kRowPitch), theme,
-                                    panel::kSmallRadius);
+        panel::DrawOutsideFocusRing(rt, ToD2D(PillAt(disk_rows::RowTop(rowsTop, focused))), theme, panel::kSmallRadius);
     }
 }
 
@@ -254,7 +260,7 @@ void DiskPanelContent::AppendAccessibleCards(PanelA11yBuilder& builder, const A1
     if (raw_.disks.empty()) {
         return;
     }
-    const float rowsTop = extraCard.top + panel::kPad + panel::kTitleHeight + panel::kGap;
+    const float rowsTop = RowsTopOf(extraCard.top);
     const std::size_t selected = SelectedIndex();
     for (std::size_t i = 0; i < raw_.disks.size(); ++i) {
         const PanelDisk& disk = raw_.disks[i];
@@ -263,26 +269,22 @@ void DiskPanelContent::AppendAccessibleCards(PanelA11yBuilder& builder, const A1
         if (!note.empty()) {
             state += L", " + note;
         }
-        const float top = rowsTop + static_cast<float>(i) * kRowPitch;
-        builder.AddRow(DiskName(disk), panel::Utf16(DiskUsedText(disk, panel::DecimalSeparator())), state,
-                       i == selected, i, A11yRect{kTextLeft, top, kTextRight, top + kRowPitch - kHighlightInset});
+        // The accessible rectangle of a row is its selection pill, the same rectangle that is drawn and hit tested.
+        const disk_rows::Rect pill = PillAt(disk_rows::RowTop(rowsTop, i));
+        builder.AddRow(DiskName(disk), panel::Utf16(DiskUsedText(disk, CurrentNumberStyle())), state,
+                       i == selected, i, A11yRect{pill.left, pill.top, pill.right, pill.bottom});
     }
 }
 
 bool DiskPanelContent::OnExtraClick(const D2D1_RECT_F& card, float x, float y)
 {
-    const float rowsTop = card.top + panel::kPad + panel::kTitleHeight + panel::kGap;
-    if (x < kTextLeft - kHighlightInset || x > kTextRight + kHighlightInset) {
+    // The click selects the row whose pill contains the point; the gap between two pills selects nothing.
+    const std::size_t index = disk_rows::RowAt(RowsTopOf(card.top), raw_.disks.size(), kTextLeft, kTextRight, x, y);
+    if (index == disk_rows::kNoRow) {
         return false;
     }
-    for (std::size_t i = 0; i < raw_.disks.size(); ++i) {
-        const float top = rowsTop + static_cast<float>(i) * kRowPitch;
-        if (y >= top - kHighlightTop && y < top + kRowPitch - kHighlightInset) {
-            Select(i);
-            return true;
-        }
-    }
-    return false;
+    Select(index);
+    return true;
 }
 
 bool DiskPanelContent::SelectRow(std::size_t index)

@@ -367,10 +367,10 @@ namespace winrt::VitalisSettings::implementation
     {
         std::error_code error;
         const bool present = std::filesystem::is_directory(licensesFolder(), error) && !error;
+        // Without the folder the button is collapsed: no space is left, and it is out of the UI Automation tree and the tab order.
+        LicensesFolderButton().Visibility(present ? winrt::Microsoft::UI::Xaml::Visibility::Visible
+                                                  : winrt::Microsoft::UI::Xaml::Visibility::Collapsed);
         LicensesFolderButton().IsEnabled(present);
-        LicensesFolderNote().Text(localized(vitalis::strings::IDS_SETTINGS_ABOUT_LICENSES_NOFOLDER));
-        LicensesFolderNote().Visibility(present ? winrt::Microsoft::UI::Xaml::Visibility::Collapsed
-                                                : winrt::Microsoft::UI::Xaml::Visibility::Visible);
     }
 
     void AboutPage::OpenLicensesFolder()

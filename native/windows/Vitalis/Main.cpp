@@ -6,6 +6,8 @@
 //   --debug-open-panel <module>  diagnostic: opens the panel of that module (cpu, gpu, mem, disk, net, tmp,
 //                       bat) at start, anchored to the first tray icon, and keeps it open until
 //                       --exit-after or quit. Used to check the panel window without a hover.
+//   --debug-open-menu   diagnostic: opens the tray context menu at start, above the primary taskbar, until it
+//                       closes (Escape, a click outside, an item) or --exit-after ends the run.
 //
 // Environment:
 //   VITALIS_NO_LOGIN_ITEM=1  the Run value HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Vitalis is
@@ -84,6 +86,8 @@ vitalis::host::AppOptions ParseCommandLine()
         } else if (arg == L"--debug-open-panel" && i + 1 < argc) {
             ++i;
             options.debugOpenPanel = ParseModuleCode(argv[i]);
+        } else if (arg == L"--debug-open-menu") {
+            options.debugOpenMenu = true;
         }
     }
     LocalFree(argv);

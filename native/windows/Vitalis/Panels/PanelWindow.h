@@ -75,6 +75,10 @@ public:
     // True while the window exists. False after creation failed or after Destroy.
     bool IsAlive() const { return hwnd_ != nullptr; }
 
+    // The screen rectangle of the last placement, and the DPI of the icon's monitor that the placement used (diagnostics).
+    RECT PlacedRect() const { return placed_; }
+    UINT Dpi() const { return dpi_; }
+
     // Sets the details from vt_panel_details, resizes the window when the content height changed and repaints.
     void Update(const PanelData& data);
     // Replaces the content (the module changed on a hover or keyboard switch). Measures again and repaints.

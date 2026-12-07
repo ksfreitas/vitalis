@@ -15,9 +15,6 @@ constexpr double kNiceSteps[] = {1.0, 2.0, 2.5, 5.0, 10.0};
 // Lines take the GPU colors in design order: series-d, series-a, series-c, series-f.
 constexpr int kLineSlots[] = {3, 0, 2, 5};
 
-// Largest magnitude FormatNumber scales before rounding, far above any value the readout shows.
-constexpr double kMaxScaledMagnitude = 9.0e18;
-
 bool IsGap(const ChartSample& sample)
 {
     return std::isnan(sample.avg);
@@ -56,34 +53,13 @@ float BarInset(const ChartGeometry& geometry)
     return (geometry.slotWidth - geometry.barWidth) / 2.0f;
 }
 
-// Number with a fixed count of decimals and the locale separator. Non-finite values read as an em dash.
-std::wstring FormatNumber(float value, int decimals, wchar_t separator)
+// One value of the readout: decimals digits in the style of the readout, grouped. Non-finite values read as an em dash.
+std::wstring ReadoutNumber(float value, int decimals, const NumberStyle& style)
 {
     if (!std::isfinite(value)) {
         return L"\u2014";
     }
-    const int digits = std::clamp(decimals, 0, 6);
-    long long scale = 1;
-    for (int i = 0; i < digits; ++i) {
-        scale *= 10;
-    }
-    const double magnitude = static_cast<double>(std::fabs(value)) * static_cast<double>(scale);
-    const long long scaled = std::llround(std::min(magnitude, kMaxScaledMagnitude));
-    const long long whole = scaled / scale;
-    const long long fraction = scaled % scale;
-
-    std::wstring text;
-    if (value < 0.0f && scaled != 0) {
-        text += L'-';
-    }
-    text += std::to_wstring(whole);
-    if (digits > 0) {
-        const std::wstring fractionText = std::to_wstring(fraction);
-        text += separator;
-        text.append(static_cast<std::size_t>(digits) - fractionText.size(), L'0');
-        text += fractionText;
-    }
-    return text;
+    return FormatNumber(static_cast<double>(value), std::clamp(decimals, 0, 6), style);
 }
 
 // Stacked bars: each bucket is a column from the plot bottom. Series stack in index order and the
@@ -310,7 +286,7 @@ ChartHit HitTest(const ChartGeometry& geometry, float x)
             continue;
         }
         const std::wstring value =
-            FormatNumber(series.samples[hit.index].avg, input.decimals, input.decimalSeparator) + input.unit;
+            ReadoutNumber(series.samples[hit.index].avg, input.decimals, input.numbers) + input.unit;
         hit.valueTexts.push_back(series.name.empty() ? value : series.name + L" " + value);
     }
     hit.gap = hit.valueTexts.empty();

@@ -64,7 +64,4 @@
   <data name="settings.about.licenses.folder" xml:space="preserve">
     <value>Show licenses folder</value>
   </data>
-  <data name="settings.about.licenses.nofolder" xml:space="preserve">
-    <value>The licenses folder is not installed with this copy of Vitalis.</value>
-  </data>
 </root>

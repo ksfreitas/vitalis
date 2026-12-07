@@ -4,6 +4,7 @@
 #include "pch.h"
 
 #include "GeneralPage.xaml.h"
+#include "Platform/NumberFormat.h"
 #include "Platform/Strings.h"
 #include "StringIds.h"
 #include "Strings.h"
@@ -285,9 +286,10 @@ namespace winrt::VitalisSettings::implementation
             // The bounds come from the core's error; the interval range is the fallback.
             const long low = std::lround(result.error->min.value_or(static_cast<double>(kIntervalMin)));
             const long high = std::lround(result.error->max.value_or(static_cast<double>(kIntervalMax)));
+            const vitalis::NumberStyle& style = vitalis::CurrentNumberStyle();
             std::wstring text = vitalis::settings::Str(vitalis::strings::IDS_SETTINGS_GENERAL_ERROR_OUT_OF_RANGE);
-            text = ReplaceToken(text, L"{0}", std::to_wstring(low));
-            text = ReplaceToken(text, L"{1}", std::to_wstring(high));
+            text = ReplaceToken(text, L"{0}", vitalis::FormatInteger(low, style));
+            text = ReplaceToken(text, L"{1}", vitalis::FormatInteger(high, style));
             ShowErrorMessage(winrt::hstring{ text });
             return;
         }

@@ -64,9 +64,17 @@ std::vector<PanelCommand> PanelController::IconPopupOpen(const std::string& modu
     return commands;
 }
 
-std::vector<PanelCommand> PanelController::IconPopupClose()
+std::vector<PanelCommand> PanelController::IconPopupClose(bool pointerOnIndicator)
 {
-    iconHover_ = false;
+    iconHover_ = pointerOnIndicator;
+    if (pointerOnIndicator) {
+        // A late close of an earlier icon: the pointer is on an indicator, and the open of that indicator decides the panel.
+        if (closePending_) {
+            closePending_ = false;
+            return {Simple(PanelCommandKind::CancelCloseTimer)};
+        }
+        return {};
+    }
     if (open_ && !panelHover_ && !closePending_) {
         closePending_ = true;
         return {StartCloseTimer()};

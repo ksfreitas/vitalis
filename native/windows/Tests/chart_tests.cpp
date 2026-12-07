@@ -390,10 +390,22 @@ TEST(chart_hit_test_formats_values_with_separator_and_unit)
     ChartInput input = Input(ChartKind::StackedBars, kPlot, 48.0f, {Series(L"App", {Value(14.36f)})});
     input.unit = L" GiB";
     input.decimals = 1;
-    input.decimalSeparator = L',';
+    input.numbers = vitalis::PortugueseBrazilStyle();
     const ChartGeometry g = ComputeChartGeometry(input);
     const ChartHit hit = HitTest(g, 10.0f);
     CHECK(!hit.valueTexts.empty() && hit.valueTexts[0] == L"App 14,4 GiB");
+}
+
+// Readout values group the thousands with the locale's separator, as the panel texts do.
+TEST(chart_hit_test_groups_thousands_in_values)
+{
+    ChartInput input = Input(ChartKind::MirroredBars, kPlot, 20000.0f, {Series(L"Rx", {Value(14776.0f)})});
+    input.unit = L" KiB/s";
+    input.decimals = 0;
+    input.numbers = vitalis::PortugueseBrazilStyle();
+    const ChartGeometry g = ComputeChartGeometry(input);
+    const ChartHit hit = HitTest(g, 10.0f);
+    CHECK(!hit.valueTexts.empty() && hit.valueTexts[0] == L"Rx 14.776 KiB/s");
 }
 
 // A zero-size plot draws nothing, and hit testing neither divides by zero nor misses its edge.

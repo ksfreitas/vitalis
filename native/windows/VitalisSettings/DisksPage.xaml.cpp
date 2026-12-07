@@ -10,6 +10,7 @@
 #include "pch.h"
 
 #include "DisksPage.xaml.h"
+#include "Platform/NumberFormat.h"
 #include "Platform/Strings.h"
 #include "StringIds.h"
 #include "Strings.h"
@@ -134,26 +135,20 @@ namespace winrt::VitalisSettings::implementation
             return count;
         }
 
-        // The decimal separator of the user's locale, with a point when the locale gives none.
-        std::wstring DecimalSeparator()
-        {
-            wchar_t buffer[16] = {};
-            const int count =
-                GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_SDECIMAL, buffer, static_cast<int>(std::size(buffer)));
-            return count > 1 ? std::wstring(buffer) : std::wstring(L".");
-        }
-
-        // A capacity for the list: one decimal in terabytes, whole gigabytes below that.
+        // A capacity for the list: one decimal in terabytes, whole gigabytes below that. The digits follow the user's
+        // regional format (thousands separator and decimal mark).
         std::wstring SizeText(std::uint64_t bytes)
         {
+            const vitalis::NumberStyle& style = vitalis::CurrentNumberStyle();
             if (bytes >= kTerabyte) {
                 // Tenths of a terabyte, rounded to the nearest.
                 const std::uint64_t tenths = (bytes + kTerabyte / 20) / (kTerabyte / 10);
-                const std::wstring number =
-                    std::to_wstring(tenths / 10) + DecimalSeparator() + std::to_wstring(tenths % 10);
+                const std::wstring whole = vitalis::FormatInteger(static_cast<std::int64_t>(tenths / 10), style);
+                const std::wstring number = whole + style.decimal + static_cast<wchar_t>(L'0' + tenths % 10);
                 return Format(ids::IDS_SETTINGS_DISKS_SIZE_TB, { number });
             }
-            return Format(ids::IDS_SETTINGS_DISKS_SIZE_GB, { std::to_wstring((bytes + kGigabyte / 2) / kGigabyte) });
+            const auto gigabytes = static_cast<std::int64_t>((bytes + kGigabyte / 2) / kGigabyte);
+            return Format(ids::IDS_SETTINGS_DISKS_SIZE_GB, { vitalis::FormatInteger(gigabytes, style) });
         }
 
         // "C:\ - Windows - 1.8 TB", or without the name when the volume has none.

@@ -429,16 +429,6 @@ tokens::Rgba StateColor(const tokens::ThemeColors& theme, std::uint8_t state)
     }
 }
 
-wchar_t DecimalSeparator()
-{
-    wchar_t buffer[kLocaleBufferSize] = {};
-    const int count = GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_SDECIMAL, buffer, kLocaleBufferSize);
-    if (count <= 1) {
-        return L'.';
-    }
-    return buffer[0];
-}
-
 bool DayFirstDates()
 {
     wchar_t buffer[kLocaleBufferSize] = {};

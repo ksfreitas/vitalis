@@ -364,3 +364,111 @@ TEST(panel_controller_select_switches_module)
     CHECK(controller.Activated());
     CHECK_EQ(controller.Module(), std::string("disk"));
 }
+
+// Moving from one indicator to another, the shell may report the close of the first icon after the open of the second.
+// NIN_POPUPCLOSE carries no icon identity, so the host passes pointerOnIndicator: whether the pointer is on an indicator
+// now. A close made while the pointer is on an indicator never starts the close timer; the open of that indicator
+// decides which panel shows.
+
+TEST(panel_late_close_of_previous_icon_keeps_the_switched_panel)
+{
+    PanelController controller;
+    controller.IconPopupOpen("cpu", 0);
+    CHECK_EQ(Describe(controller.IconPopupOpen("mem", 2)), std::string("Switch(mem,2)"));
+    // The late close of cpu arrives while the pointer is on mem.
+    CHECK_EQ(Describe(controller.IconPopupClose(true)), std::string("none"));
+    CHECK(!controller.CloseTimerPending());
+    CHECK_EQ(Describe(controller.TimerFired()), std::string("none"));
+    CHECK(controller.IsOpen());
+    CHECK_EQ(controller.Module(), std::string("mem"));
+    CHECK_EQ(controller.Slot(), std::uint16_t{2});
+}
+
+TEST(panel_close_while_pointer_is_on_an_indicator_keeps_the_panel)
+{
+    // The panel of cpu stays open when a close of another indicator arrives while the pointer is on an indicator.
+    PanelController controller;
+    controller.IconPopupOpen("cpu", 0);
+    CHECK_EQ(Describe(controller.IconPopupClose(true)), std::string("none"));
+    CHECK_EQ(Describe(controller.TimerFired()), std::string("none"));
+    CHECK(controller.IsOpen());
+    CHECK_EQ(controller.Module(), std::string("cpu"));
+}
+
+TEST(panel_close_while_pointer_is_on_an_indicator_cancels_a_pending_close)
+{
+    PanelController controller;
+    controller.IconPopupOpen("cpu", 0);
+    CHECK_EQ(Describe(controller.IconPopupClose(false)), std::string("StartCloseTimer(200)"));
+    CHECK_EQ(Describe(controller.IconPopupClose(true)), std::string("CancelCloseTimer"));
+    CHECK(!controller.CloseTimerPending());
+    CHECK_EQ(Describe(controller.TimerFired()), std::string("none"));
+    CHECK(controller.IsOpen());
+}
+
+TEST(panel_open_close_then_open_other_before_timer_shows_the_new_icon)
+{
+    // The timer of the first icon is still running when the second icon is hovered: the new panel shows, and the old
+    // timer, which the cancel stopped, never closes it.
+    PanelController controller;
+    FakeClock clock;
+    FakeCloseTimer timer;
+    timer.Apply(controller.IconPopupOpen("cpu", 0), clock.now);
+    timer.Apply(controller.IconPopupClose(false), clock.now);
+    clock.now += 100;
+    const std::vector<PanelCommand> opened = controller.IconPopupOpen("mem", 2);
+    CHECK_EQ(Describe(opened), std::string("CancelCloseTimer Switch(mem,2)"));
+    timer.Apply(opened, clock.now);
+    CHECK(!timer.Pending());
+    clock.now += 500;
+    CHECK(!timer.Due(clock.now));
+    CHECK_EQ(Describe(controller.TimerFired()), std::string("none"));
+    CHECK(controller.IsOpen());
+    CHECK_EQ(controller.Module(), std::string("mem"));
+}
+
+TEST(panel_pointer_leaving_the_switched_icon_closes_after_200_ms)
+{
+    // After a late close of the first icon, the pointer leaves the second one: the panel closes 200 ms later.
+    PanelController controller;
+    FakeClock clock;
+    FakeCloseTimer timer;
+    timer.Apply(controller.IconPopupOpen("cpu", 0), clock.now);
+    timer.Apply(controller.IconPopupOpen("mem", 2), clock.now);
+    timer.Apply(controller.IconPopupClose(true), clock.now);
+    CHECK(!timer.Pending());
+    timer.Apply(controller.IconPopupClose(false), clock.now);
+    CHECK(timer.Pending());
+    clock.now += 199;
+    CHECK(!timer.Due(clock.now));
+    clock.now += 1;
+    CHECK(timer.Due(clock.now));
+    timer.Consume();
+    CHECK_EQ(Describe(controller.TimerFired()), std::string("Close"));
+    CHECK(!controller.IsOpen());
+}
+
+TEST(panel_unmatched_hover_is_a_leave_and_closes_after_200_ms)
+{
+    // A hover whose anchor matches no indicator (FindSlot found none) is handled by the host as a leave: the panel of
+    // the previous icon must not stay open for ever.
+    PanelController controller;
+    FakeClock clock;
+    FakeCloseTimer timer;
+    timer.Apply(controller.IconPopupOpen("cpu", 0), clock.now);
+    timer.Apply(controller.IconPopupClose(false), clock.now);
+    clock.now += 200;
+    CHECK(timer.Due(clock.now));
+    timer.Consume();
+    CHECK_EQ(Describe(controller.TimerFired()), std::string("Close"));
+    CHECK(!controller.IsOpen());
+}
+
+TEST(panel_close_while_closed_is_ignored)
+{
+    PanelController controller;
+    CHECK_EQ(Describe(controller.IconPopupClose(true)), std::string("none"));
+    CHECK_EQ(Describe(controller.IconPopupClose(false)), std::string("none"));
+    CHECK(!controller.IsOpen());
+    CHECK(!controller.CloseTimerPending());
+}
