@@ -10,9 +10,9 @@
 // and the pins of an icon by its GUID, so the table must never change: its GUIDs were generated
 // once with [guid]::NewGuid() and are hardcoded. A new indicator gets a new GUID, never a reused one.
 
-#include "Platform/CoreJson.h"
-#include "Platform/IconCache.h"
-#include "Platform/TrayRenderer.h"
+#include "CoreJson.h"
+#include "IconCache.h"
+#include "TrayRenderer.h"
 #include "vitalis_core.h"
 
 #include <windows.h>
@@ -144,7 +144,8 @@ public:
     };
 
     // window and callbackMessage are passed to every NIM_ADD. Nothing is called in the constructor;
-    // the theme and the icon size are read on the first layout.
+    // the theme and the icon size are read when the first layout is applied, and again on
+    // ClearCacheAndRedraw.
     TrayModel(Seams seams, HWND window, UINT callbackMessage);
 
     TrayModel(const TrayModel&) = delete;
@@ -168,6 +169,10 @@ public:
     // redraws every icon that has a reading.
     void ClearCacheAndRedraw();
 
+    // The "crisp icon" setting of the General page: 16 px pixel-master drawing (digits, and the network icons).
+    // A change redraws every icon that has a reading; icons added later take the value as well.
+    void SetCrispIcon(bool crisp);
+
     // Deletes every icon (quit).
     void RemoveAll();
 
@@ -178,15 +183,36 @@ public:
     // reports a rectangle. Used for NIN_* notifications, which carry the anchor point in wParam.
     std::optional<TrayHit> FindSlot(POINT anchor);
 
+    // True when the point lies inside the rectangle of a shown icon. No nearest fallback: a point between icons is not on one.
+    // Used for NIN_POPUPCLOSE, which carries no identity, to tell whether the pointer is still on an indicator.
+    bool PointInIndicator(POINT point);
+
 private:
-    struct Entry;
+    // One layout slot as applied to the shell.
+    struct Entry {
+        LayoutSlot slot;
+        GUID guid{};
+        bool shown = false;             // the shell accepted NIM_ADD
+        bool pendingDraw = false;       // modify on the next frame, whatever changed says
+        std::optional<VtReading> last;  // latest reading, for a redraw without a new frame
+    };
+
+    // Reads the theme and the icon size from their seams.
+    void ReadSources();
+    // Adds one icon with its last reading when there is one, and marks it for a redraw on the next frame.
+    void AddEntry(Entry& entry);
+    // Renders the entry's last reading and modifies its shell icon.
+    void Redraw(Entry& entry);
+    std::wstring TooltipFor(const Entry& entry, const VtReading& reading) const;
 
     Seams seams_;
     HWND window_;
     UINT callbackMessage_;
     std::vector<Entry> entries_;  // in layout order
     std::optional<std::uint32_t> revision_;
+    bool sourcesRead_ = false;
     bool lightTaskbar_ = false;
+    bool crispIcon_ = false;
     std::uint32_t iconSizePx_ = 16;
 };
 

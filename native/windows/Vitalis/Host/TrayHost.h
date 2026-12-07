@@ -7,12 +7,14 @@
 
 #include "CoreBridge.h"
 #include "Platform/CoreJson.h"
+#include "Platform/SettingsIpc.h"
 
 #include <windows.h>
 
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <string>
 
 namespace vitalis::host {
 
@@ -22,20 +24,27 @@ class ITrayHostDelegate {
 public:
     virtual ~ITrayHostDelegate() = default;
 
-    // The pointer entered an indicator (NIN_POPUPOPEN): open its panel, anchored to the icon.
-    virtual void OnPopupOpen(std::uint16_t slot, const RECT& anchor) = 0;
-    // The pointer left the indicators (NIN_POPUPCLOSE). Closing waits for the 200 ms rule of the panel layer.
-    virtual void OnPopupClose() = 0;
+    // The pointer entered an indicator (NIN_POPUPOPEN): open its panel, anchored to the icon. point is the anchor from
+    // wParam, kept for the diagnostics.
+    virtual void OnPopupOpen(std::uint16_t slot, const RECT& rect, POINT point) = 0;
+    // The pointer entered a point that FindSlot could not match to an indicator. The panel layer treats it as a leave.
+    virtual void OnPopupOpenUnmatched(POINT point) = 0;
+    // The pointer left an indicator (NIN_POPUPCLOSE). The close has no icon identity: pointerOnIndicator tells whether the
+    // pointer is on an indicator now. Closing waits for the 200 ms rule of the panel layer.
+    virtual void OnPopupClose(bool pointerOnIndicator, POINT point) = 0;
     // Keyboard focus on an indicator (NIN_KEYSELECT).
     virtual void OnKeySelect(std::uint16_t slot, const RECT& anchor) = 0;
     // A click on an indicator (NIN_SELECT). Touch has no hover, so the panel layer may open the panel here.
     virtual void OnSelect(std::uint16_t slot, const RECT& anchor) = 0;
+    // The Settings or About item of the context menu (T106): the settings process opens on that page.
+    virtual void OnSettingsMenu(vitalis::ipc::SettingsPage page) = 0;
 };
 
 class TrayHost {
 public:
     // window receives the tray callbacks and anchors the context menu. Icons appear with ApplyLayout.
-    TrayHost(HWND window, ITrayHostDelegate& delegate);
+    // log, when given, receives one Info line per icon add (the shell's result).
+    TrayHost(HWND window, ITrayHostDelegate& delegate, Log* log = nullptr);
     // Removes every icon from the notification area.
     ~TrayHost();
 
@@ -56,11 +65,26 @@ public:
     // "TaskbarCreated": Explorer restarted, so every icon is added again.
     void OnTaskbarCreated();
 
-    // WM_SETTINGCHANGE "ImmersiveColorSet" or WM_DPICHANGED: clears the icon cache and redraws every icon.
+    // Diagnostic (--debug-open-menu): opens the context menu above the primary taskbar, at the centre of its work area.
+    // The menu runs its own modal loop, so the call returns when the menu closes.
+    void ShowDebugMenu();
+
+    // WM_SETTINGCHANGE "ImmersiveColorSet" or WM_DPICHANGED: clears the icon cache, redraws every icon and
+    // refreshes the menu theme.
     void OnThemeOrDpiChanged();
+
+    // The "crisp icon" setting (SettingsSummary::crispIcon). A change redraws every icon that has a reading.
+    void SetCrispIcon(bool crisp);
 
     // The layout revision applied, or nullopt before the first layout.
     std::optional<std::uint32_t> LayoutRevision() const;
+
+    // True once the shell accepted at least one icon (NIM_ADD).
+    bool HasIcons() const;
+
+    // Shows a balloon on the first icon the shell accepted (NIM_MODIFY with NIF_INFO, no sound). False when no
+    // icon was added or the shell refused the call. Title and body are clipped to the shell's field sizes.
+    bool ShowBalloon(const std::wstring& title, const std::wstring& body);
 
 private:
     struct Impl;

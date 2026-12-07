@@ -2,21 +2,27 @@
 
 #include "MessageWindow.h"
 #include "Platform/IconCache.h"
+#include "Platform/Log.h"
 #include "Platform/Strings.h"
 #include "Platform/TrayModel.h"
+#include "Platform/TrayMenuLayout.h"
 #include "Platform/TrayRenderer.h"
 #include "StringIds.h"
+#include "TrayMenuWindow.h"
 
 #include <windows.h>
 #include <shellapi.h>
 #include <windowsx.h>
 
+#include <algorithm>
 #include <cstdint>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace vitalis::host {
 namespace {
@@ -60,7 +66,6 @@ private:
             {"module.net.up.name", strings::IDS_MODULE_NET_UP_NAME},
             {"module.tmp.name", strings::IDS_MODULE_TMP_NAME},
             {"module.bat.name", strings::IDS_MODULE_BAT_NAME},
-            {"module.weather.name", strings::IDS_MODULE_WEATHER_NAME},
             {"state.normal", strings::IDS_STATE_NORMAL},
             {"state.warning", strings::IDS_STATE_WARNING},
             {"state.critical", strings::IDS_STATE_CRITICAL},
@@ -70,6 +75,7 @@ private:
             {"menu.settings", strings::IDS_MENU_SETTINGS},
             {"menu.about", strings::IDS_MENU_ABOUT},
             {"menu.quit", strings::IDS_MENU_QUIT},
+            {"app.name", strings::IDS_APP_NAME},
         };
         for (const Pair& pair : kPairs) {
             if (pair.key == key) {
@@ -155,27 +161,136 @@ private:
     IconCache cache_;  // declared last, so it is destroyed first
 };
 
+// The shell seam of the model with logging. Every NIM_ADD result is written at Info, and the first icon
+// that the shell accepted is remembered for the balloon, since NIM_MODIFY needs an icon that the shell knows.
+class LoggingTrayApi final : public ITrayApi {
+public:
+    explicit LoggingTrayApi(Log* log)
+        : log_(log)
+    {
+    }
+
+    bool Add(const GUID& id, HWND window, UINT callbackMessage, HICON icon, const std::wstring& tip) override
+    {
+        const bool added = shell_.Add(id, window, callbackMessage, icon, tip);
+        if (added && !first_) {
+            first_ = id;
+        }
+        if (log_ != nullptr) {
+            // The GUID identifies the slot; it holds no personal data.
+            std::string line = added ? "tray icon added " : "tray icon refused ";
+            for (const wchar_t c : FormatGuid(id)) {
+                line += static_cast<char>(c);
+            }
+            log_->log(LogLevel::Info, line);
+        }
+        return added;
+    }
+
+    bool Modify(const GUID& id, std::optional<HICON> icon, std::optional<std::wstring> tip) override
+    {
+        return shell_.Modify(id, icon, std::move(tip));
+    }
+
+    void Delete(const GUID& id) override
+    {
+        shell_.Delete(id);
+    }
+
+    bool SetVersion(const GUID& id) override
+    {
+        return shell_.SetVersion(id);
+    }
+
+    bool GetRect(const GUID& id, RECT& rect) override
+    {
+        return shell_.GetRect(id, rect);
+    }
+
+    const std::optional<GUID>& First() const
+    {
+        return first_;
+    }
+
+private:
+    ShellTrayApi shell_;
+    Log* log_;
+    std::optional<GUID> first_;
+};
+
+// Copies text into a fixed-size shell field, truncated and NUL-terminated.
+template <std::size_t N>
+void CopyField(wchar_t (&field)[N], const std::wstring& text)
+{
+    const std::size_t count = std::min(text.size(), N - 1);
+    std::copy_n(text.data(), count, field);
+    field[count] = L'\0';
+}
+
+// Sets the open flag of the context menu for the length of a ShowContextMenu call, also when it leaves early.
+class MenuOpenGuard final {
+public:
+    explicit MenuOpenGuard(bool& open)
+        : open_(open)
+    {
+        open_ = true;
+    }
+    ~MenuOpenGuard()
+    {
+        open_ = false;
+    }
+    MenuOpenGuard(const MenuOpenGuard&) = delete;
+    MenuOpenGuard& operator=(const MenuOpenGuard&) = delete;
+
+private:
+    bool& open_;
+};
+
 }  // namespace
 
 // The objects the TrayModel refers to. Declared in dependency order: the model comes last.
 struct TrayHost::Impl {
-    explicit Impl(HWND window)
-        : metrics(window),
+    Impl(HWND window, Log* log)
+        : api(log),
+          metrics(window),
           model(TrayModel::Seams{api, icons, text, theme, metrics}, window, kTrayCallbackMessage)
     {
     }
 
-    ShellTrayApi api;
+    LoggingTrayApi api;
     ResourceTrayText text;
     RegistryThemeSource theme;
     WindowIconMetrics metrics;
     RendererTrayIcons icons;
+    bool menuOpen = false;  // the context menu is on screen (TrayHost::ShowContextMenu)
     TrayModel model;
 };
 
-TrayHost::TrayHost(HWND window, ITrayHostDelegate& delegate)
-    : impl_(std::make_unique<Impl>(window)), window_(window), delegate_(delegate)
+TrayHost::TrayHost(HWND window, ITrayHostDelegate& delegate, Log* log)
+    : impl_(std::make_unique<Impl>(window, log)), window_(window), delegate_(delegate)
 {
+}
+
+bool TrayHost::HasIcons() const
+{
+    return impl_->api.First().has_value();
+}
+
+bool TrayHost::ShowBalloon(const std::wstring& title, const std::wstring& body)
+{
+    const std::optional<GUID>& first = impl_->api.First();
+    if (!first) {
+        return false;
+    }
+    NOTIFYICONDATAW data{};
+    data.cbSize = sizeof(data);
+    data.hWnd = window_;
+    data.uFlags = NIF_INFO | NIF_GUID;
+    data.guidItem = *first;
+    CopyField(data.szInfoTitle, title);
+    CopyField(data.szInfo, body);
+    data.dwInfoFlags = NIIF_INFO | NIIF_NOSOUND;
+    return Shell_NotifyIconW(NIM_MODIFY, &data) != FALSE;
 }
 
 TrayHost::~TrayHost()
@@ -207,12 +322,19 @@ void TrayHost::OnTrayCallback(WPARAM wParam, LPARAM lParam)
     switch (LOWORD(lParam)) {
     case NIN_POPUPOPEN:
         if (const std::optional<TrayHit> hit = impl_->model.FindSlot(anchor)) {
-            delegate_.OnPopupOpen(hit->slot, hit->rect);
+            delegate_.OnPopupOpen(hit->slot, hit->rect, anchor);
+        } else {
+            delegate_.OnPopupOpenUnmatched(anchor);
         }
         break;
-    case NIN_POPUPCLOSE:
-        delegate_.OnPopupClose();
+    case NIN_POPUPCLOSE: {
+        // The close carries no icon identity. The pointer position tells whether it is still on an indicator, which
+        // means the close belongs to an icon the pointer has already left (PanelController::IconPopupClose).
+        POINT cursor{};
+        GetCursorPos(&cursor);
+        delegate_.OnPopupClose(impl_->model.PointInIndicator(cursor), anchor);
         break;
+    }
     case NIN_KEYSELECT:
         if (const std::optional<TrayHit> hit = impl_->model.FindSlot(anchor)) {
             delegate_.OnKeySelect(hit->slot, hit->rect);
@@ -233,26 +355,45 @@ void TrayHost::OnTrayCallback(WPARAM wParam, LPARAM lParam)
 
 void TrayHost::ShowContextMenu(POINT anchor)
 {
-    HMENU menu = CreatePopupMenu();
-    if (menu == nullptr) {
+    // One menu at a time: a second request while the menu is on screen is dropped.
+    if (impl_->menuOpen) {
         return;
     }
-    // Settings and About stay disabled until the settings application exists (phase W4).
-    AppendMenuW(menu, MF_STRING | MF_GRAYED, kCommandSettings, impl_->text.Text("menu.settings").c_str());
-    AppendMenuW(menu, MF_STRING | MF_GRAYED, kCommandAbout, impl_->text.Text("menu.about").c_str());
-    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, kCommandQuit, impl_->text.Text("menu.quit").c_str());
+    const MenuOpenGuard open(impl_->menuOpen);
 
-    // The shell menu rules: the window must be foreground before TrackPopupMenu, and a WM_NULL
-    // afterwards lets the menu close on the next click elsewhere.
-    SetForegroundWindow(window_);
-    const int command = TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_RETURNCMD, anchor.x, anchor.y, 0, window_, nullptr);
-    PostMessageW(window_, WM_NULL, 0, 0);
-    DestroyMenu(menu);
+    const std::vector<TrayMenuEntry> entries = {
+        {kCommandSettings, vitalis::MenuIcon::Settings, impl_->text.Text("menu.settings")},
+        {kCommandAbout, vitalis::MenuIcon::About, impl_->text.Text("menu.about")},
+        {kCommandQuit, vitalis::MenuIcon::Quit, impl_->text.Text("menu.quit")},
+    };
 
-    if (command == static_cast<int>(kCommandQuit)) {
+    UINT command = 0;
+    {
+        // The window and its Direct2D and DirectWrite objects exist only while the menu is open: they are released at the
+        // end of this block, before the command runs. The window runs its own modal loop, as TrackPopupMenu did.
+        TrayMenuWindow menu(entries, impl_->text.Text("app.name"), anchor);
+        command = menu.Run();
+    }
+
+    // The settings process is started after the menu has closed; nothing here waits for it.
+    if (command == kCommandSettings) {
+        delegate_.OnSettingsMenu(vitalis::ipc::SettingsPage::General);
+    } else if (command == kCommandAbout) {
+        delegate_.OnSettingsMenu(vitalis::ipc::SettingsPage::About);
+    } else if (command == kCommandQuit) {
         PostQuitMessage(0);
     }
+}
+
+void TrayHost::ShowDebugMenu()
+{
+    // Diagnostic (--debug-open-menu): the menu opens above the taskbar of the primary monitor, its right edge at the
+    // horizontal centre of the work area.
+    RECT work{};
+    if (!SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0)) {
+        return;
+    }
+    ShowContextMenu(POINT{(work.left + work.right) / 2, work.bottom});
 }
 
 void TrayHost::OnTaskbarCreated()
@@ -263,6 +404,11 @@ void TrayHost::OnTaskbarCreated()
 void TrayHost::OnThemeOrDpiChanged()
 {
     impl_->model.ClearCacheAndRedraw();
+}
+
+void TrayHost::SetCrispIcon(bool crisp)
+{
+    impl_->model.SetCrispIcon(crisp);
 }
 
 std::optional<std::uint32_t> TrayHost::LayoutRevision() const

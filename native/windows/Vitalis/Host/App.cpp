@@ -1,18 +1,28 @@
 #include "App.h"
 
+#include "../Panels/PanelContentFactory.h"
+#include "Platform/ExitAfter.h"
 #include "Platform/LoginItem.h"
+#include "Platform/NumberFormat.h"
+#include "Platform/SettingsIpc.h"
+#include "Platform/SettingsLauncher.h"
 #include "Platform/Strings.h"
+#include "Platform/TrayModel.h"
 #include "StringIds.h"
 
 #include <windows.h>
+#include <shellapi.h>
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdio>
 #include <exception>
 #include <iterator>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace vitalis::host {
 namespace {
@@ -41,6 +51,65 @@ std::string ToUtf8(std::wstring_view text)
     std::string out(static_cast<std::size_t>(size), '\0');
     WideCharToMultiByte(CP_UTF8, 0, text.data(), length, out.data(), size, nullptr, nullptr);
     return out;
+}
+
+// "(x,y)" of a point, for the hover diagnostics.
+std::string DescribePoint(POINT point)
+{
+    return "(" + std::to_string(point.x) + "," + std::to_string(point.y) + ")";
+}
+
+// "(l,t,r,b)" of a rectangle, for the hover diagnostics.
+std::string DescribeRect(const RECT& rect)
+{
+    return "(" + std::to_string(rect.left) + "," + std::to_string(rect.top) + "," + std::to_string(rect.right) + "," +
+           std::to_string(rect.bottom) + ")";
+}
+
+// "(l,t,w,h)" of the open panel, for the hover diagnostics. "none" when no panel is open.
+std::string DescribePanel(bool open, const PanelWindow* panel)
+{
+    if (!open || panel == nullptr) {
+        return "none";
+    }
+    const RECT placed = panel->PlacedRect();
+    return "(" + std::to_string(placed.left) + "," + std::to_string(placed.top) + "," +
+           std::to_string(placed.right - placed.left) + "," + std::to_string(placed.bottom - placed.top) + ")";
+}
+
+// The commands of a controller decision by name, for the hover diagnostics. "none" for an empty list.
+std::string DescribeDecision(const std::vector<PanelCommand>& commands)
+{
+    if (commands.empty()) {
+        return "none";
+    }
+    std::string text;
+    for (const PanelCommand& command : commands) {
+        if (!text.empty()) {
+            text += "+";
+        }
+        switch (command.kind) {
+        case PanelCommandKind::Open:
+            text += "open";
+            break;
+        case PanelCommandKind::Switch:
+            text += "switch";
+            break;
+        case PanelCommandKind::Activate:
+            text += "activate";
+            break;
+        case PanelCommandKind::StartCloseTimer:
+            text += "start-timer";
+            break;
+        case PanelCommandKind::CancelCloseTimer:
+            text += "cancel-timer";
+            break;
+        case PanelCommandKind::Close:
+            text += "close";
+            break;
+        }
+    }
+    return text;
 }
 
 // True only when the variable is exactly "1".
@@ -72,15 +141,59 @@ std::wstring ExecutablePath()
     }
 }
 
+// Current value of the performance counter. The open latency of a panel (SC-009) is measured with it.
+std::int64_t PerformanceTicks()
+{
+    LARGE_INTEGER ticks{};
+    QueryPerformanceCounter(&ticks);
+    return ticks.QuadPart;
+}
+
+// Milliseconds since startTicks.
+double ElapsedMs(std::int64_t startTicks)
+{
+    LARGE_INTEGER frequency{};
+    QueryPerformanceFrequency(&frequency);
+    if (frequency.QuadPart <= 0) {
+        return 0.0;
+    }
+    return static_cast<double>(PerformanceTicks() - startTicks) * 1000.0 / static_cast<double>(frequency.QuadPart);
+}
+
+// One decimal with a dot, so the log line reads the same in every locale.
+std::string FormatMs(double ms)
+{
+    char text[32] = {};
+    std::snprintf(text, sizeof(text), "%.1f", ms);
+    return text;
+}
+
+// Name of a clock reason in the log lines.
+const char* ClockReasonName(ClockReason reason)
+{
+    switch (reason) {
+    case ClockReason::Lock:
+        return "lock";
+    case ClockReason::Display:
+        return "display";
+    case ClockReason::Suspend:
+        return "suspend";
+    }
+    return "unknown";
+}
+
 }  // namespace
 
 App::App(AppPaths paths, AppOptions options)
     : paths_(std::move(paths)),
       options_(std::move(options)),
       log_(paths_.logFile(), LogLevel::Info),
-      controller_(efficiency_, GetCurrentThreadId())
+      controller_(efficiency_, GetCurrentThreadId()),
+      settingsLauncher_(processLauncher_, ExecutablePath())
 {
 }
+
+App::~App() = default;
 
 int App::Run()
 {
@@ -133,6 +246,7 @@ int App::Start()
     // Settings: the interval of the tick, and the Run value when it differs from start_at_login.
     if (const std::optional<SettingsSummary> settings = core_->Settings()) {
         intervalMs_ = settings->updateIntervalS * 1000;
+        crispIcon_ = settings->crispIcon;
         ApplyStartAtLogin(settings->startAtLogin);
     } else {
         intervalMs_ = kDefaultIntervalMs;
@@ -142,7 +256,7 @@ int App::Start()
     try {
         window_.emplace(*this);
         PowerEventCallbacks callbacks;
-        callbacks.OnActivityChanged = [this](bool paused) { SetPaused(paused); };
+        callbacks.OnActivityChanged = [this](const ActivityChange& change) { SetPaused(change); };
         // The tray does not use battery values yet, so OnBatteryChanged stays empty.
         power_.emplace(std::move(callbacks));
         if (!power_->RegisterFor(window_->Hwnd())) {
@@ -150,6 +264,7 @@ int App::Start()
         }
 
         tray_.emplace(window_->Hwnd(), *this, &log_);
+        tray_->SetCrispIcon(crispIcon_);
     } catch (const std::exception& error) {
         log_.log(LogLevel::Error, std::string("window or tray could not be created: ") + error.what());
         return kExitFailed;
@@ -157,23 +272,42 @@ int App::Start()
 
     if (const std::optional<vitalis::Layout> layout = core_->Layout()) {
         tray_->ApplyLayout(*layout);
+        log_.log(LogLevel::Info, "layout applied, revision " + std::to_string(layout->revision));
     } else {
         // TrayHost::ApplyFrame reads the layout again on the next tick.
         log_.log(LogLevel::Error, "layout could not be read at start");
     }
 
-    if (!window_->StartTick(intervalMs_)) {
-        log_.log(LogLevel::Error, "tick timer could not start");
-        return kExitFailed;
+    // A pause that the power events reported already stops the clock: it must not tick until it resumes.
+    if (!paused_) {
+        if (!window_->StartTick(intervalMs_)) {
+            log_.log(LogLevel::Error, "tick timer could not start");
+            return kExitFailed;
+        }
+        log_.log(LogLevel::Info, "tick every " + std::to_string(intervalMs_) + " ms");
     }
-    log_.log(LogLevel::Info, "tick every " + std::to_string(intervalMs_) + " ms");
 
     if (options_.exitAfterSeconds) {
-        exitAtMs_ = GetTickCount64() + static_cast<std::uint64_t>(*options_.exitAfterSeconds) * 1000;
+        // A timer of its own, so --exit-after also ends a run whose clock stays paused.
+        if (!window_->StartExitTimer(ExitAfterDelayMs(*options_.exitAfterSeconds))) {
+            log_.log(LogLevel::Error, "exit timer could not start");
+            return kExitFailed;
+        }
     }
 
     // One tick at once, so the icons show their values without waiting for the first interval.
-    OnTick();
+    if (!paused_) {
+        OnTick();
+    }
+
+    // Diagnostic (--debug-open-panel): the panel opens at start, anchored to the first icon.
+    if (options_.debugOpenPanel) {
+        OpenDebugPanel(*options_.debugOpenPanel);
+    }
+    // Diagnostic (--debug-open-menu): the context menu opens at start and runs until it closes.
+    if (options_.debugOpenMenu && tray_) {
+        tray_->ShowDebugMenu();
+    }
 
     // The first-run hint is a balloon on the tray icons, so it waits until the shell has accepted one.
     // TakeFirstRunHint persists the flag, so it is called only when the hint can be shown.
@@ -188,6 +322,9 @@ void App::Shutdown()
     if (window_) {
         window_->StopTick();
     }
+    // The panel goes first: it reads the core's panel state and its window belongs to the message window.
+    ClosePanel();
+    panelWindow_.reset();
     if (core_) {
         // Pausing flushes history and records a gap; vt_destroy flushes again.
         core_->SetActivity(VT_PAUSED);
@@ -228,26 +365,29 @@ void App::ApplyStartAtLogin(bool wanted)
     }
 }
 
-void App::SetPaused(bool paused)
+void App::SetPaused(const ActivityChange& change)
 {
-    if (paused == paused_) {
+    if (change.paused == paused_) {
         return;
     }
-    paused_ = paused;
+    paused_ = change.paused;
     if (!core_ || !window_) {
         return;
     }
-    if (paused) {
+    // One line per transition: the event that caused it and the raw Windows value it reported.
+    const std::string detail = std::string(": reason=") + ClockReasonName(change.reason) +
+                               " code=" + std::to_string(change.code);
+    if (paused_) {
         window_->StopTick();
         core_->SetActivity(VT_PAUSED);
-        log_.log(LogLevel::Info, "clock paused");
+        log_.log(LogLevel::Notice, "clock paused" + detail);
         return;
     }
     core_->SetActivity(VT_ACTIVE);
     if (!window_->StartTick(intervalMs_)) {
         log_.log(LogLevel::Error, "tick timer could not restart");
     }
-    log_.log(LogLevel::Info, "clock resumed");
+    log_.log(LogLevel::Notice, "clock resumed" + detail);
     // One tick at once and no catch-up for the time that passed.
     OnTick();
 }
@@ -276,6 +416,7 @@ void App::OnTrayCallback(WPARAM wParam, LPARAM lParam)
 
 void App::OnTick()
 {
+    ReleaseDestroyedPanel();
     if (!core_ || !tray_) {
         return;
     }
@@ -283,18 +424,30 @@ void App::OnTick()
         tickRefused_ = false;
         // ApplyFrame reads the layout again when the frame's layout_revision differs from the applied one.
         tray_->ApplyFrame(*core_, *frame);
+        // The core rewrote capabilities.json. The settings window refreshes through this broadcast (T105).
+        if (frame->capabilitiesChanged()) {
+            if (vitalis::ipc::BroadcastCapabilitiesChanged()) {
+                log_.log(LogLevel::Info, "capabilities changed; broadcast sent");
+            } else {
+                log_.log(LogLevel::Error, "capabilities changed; broadcast not queued");
+            }
+        }
     } else if (!tickRefused_) {
         tickRefused_ = true;
         log_.log(LogLevel::Error, "the core refused a tick");
     }
+    // While a panel is open its details refresh on every tick (contracts.md, Panel).
+    RefreshPanel();
     core_->DiagnosticsDrain(log_);
+}
 
-    if (exitAtMs_ && window_ && GetTickCount64() >= *exitAtMs_) {
-        // --exit-after: stop the timer and leave the message loop once.
-        exitAtMs_.reset();
+void App::OnExitTimer()
+{
+    // --exit-after: stop the tick and leave the message loop once. The timer fires whether or not the clock is paused.
+    if (window_) {
         window_->StopTick();
-        PostQuitMessage(0);
     }
+    PostQuitMessage(0);
 }
 
 std::optional<LRESULT> App::OnPowerOrSession(UINT message, WPARAM wParam, LPARAM lParam)
@@ -317,6 +470,8 @@ void App::OnThemeChanged()
 
 void App::OnLocaleChanged()
 {
+    // The shell's own numbers (chart readouts) read the regional format again on their next text.
+    InvalidateNumberStyle();
     if (!core_) {
         return;
     }
@@ -346,9 +501,12 @@ void App::OnSettingsChanged()
     }
     if (!core_->SettingsReload()) {
         log_.log(LogLevel::Error, "settings reload refused by the core");
+    } else {
+        log_.log(LogLevel::Info, "settings reloaded");
     }
     if (const std::optional<vitalis::Layout> layout = core_->Layout(); layout && tray_) {
         tray_->ApplyLayout(*layout);
+        log_.log(LogLevel::Info, "layout applied, revision " + std::to_string(layout->revision));
     }
     // start_at_login is applied at start only (T081); a change made in Settings takes effect at the next start.
     const std::optional<SettingsSummary> settings = core_->Settings();
@@ -356,6 +514,10 @@ void App::OnSettingsChanged()
         return;
     }
     intervalMs_ = settings->updateIntervalS * 1000;
+    crispIcon_ = settings->crispIcon;
+    if (tray_) {
+        tray_->SetCrispIcon(crispIcon_);
+    }
     // A paused clock stays paused; the new interval applies when it resumes.
     if (!paused_ && window_ && !window_->StartTick(intervalMs_)) {
         log_.log(LogLevel::Error, "tick timer could not restart with the new interval");
@@ -367,30 +529,291 @@ void App::OnCapabilitiesChanged()
     // W3: the panels read the capabilities through the core. The tray has nothing to change here.
 }
 
-void App::OnOpenSettings()
+void App::OnOpenSettings(WPARAM pageIndex)
 {
-    // W4: open or focus the Settings window (VitalisSettings.exe). Ignored until then.
+    // A second start of Vitalis.exe sends 0, so the general page opens; an index outside the pages does the same.
+    LaunchSettings(vitalis::SettingsPageForRequest(pageIndex));
 }
 
-void App::OnPopupOpen(std::uint16_t, const RECT&)
+void App::OnSettingsMenu(vitalis::ipc::SettingsPage page)
 {
-    // W3: open the panel of this slot anchored to the icon, then controller_.SetPanelOpen(true), which turns
-    // process EcoQoS off while the panel is visible. Ignored until then.
+    LaunchSettings(page);
 }
 
-void App::OnPopupClose()
+void App::LaunchSettings(vitalis::ipc::SettingsPage page)
 {
-    // W3: close the panel after the 200 ms rule, then controller_.SetPanelOpen(false).
+    // VitalisSettings.exe is single-instance, so a repeated start only brings its window forward.
+    std::wstring error;
+    if (settingsLauncher_.Open(page, error)) {
+        log_.log(LogLevel::Info, "settings: started page " + ToUtf8(vitalis::ipc::SettingsPageName(page)));
+    } else {
+        // Silent for the user: the failure is only logged (no balloon, no message box).
+        log_.log(LogLevel::Error, "settings: " + ToUtf8(error));
+    }
 }
 
-void App::OnKeySelect(std::uint16_t, const RECT&)
+void App::OnPopupOpen(std::uint16_t slot, const RECT& rect, POINT point)
 {
-    // W3: keyboard focus on an indicator opens its panel, the same as a hover. Ignored until then.
+    openStartTicks_ = PerformanceTicks();
+    ReleaseDestroyedPanel();
+    std::string decision = "none";
+    if (const std::optional<std::string> module = ModuleForSlot(slot)) {
+        const std::vector<PanelCommand> commands = panelController_.IconPopupOpen(*module, slot);
+        ApplyPanelCommands(commands, rect);
+        decision = DescribeDecision(commands);
+    }
+    // One Notice line per hover open: the raw anchor of wParam, the indicator, its icon rectangle, the DPI the panel was
+    // sized with, the panel rectangle that resulted and the controller decision.
+    const std::string dpi = panelOpen_ && panelWindow_ ? std::to_string(panelWindow_->Dpi()) : std::string("none");
+    log_.log(LogLevel::Notice, "popup open: anchor=" + DescribePoint(point) + " slot=" + std::to_string(slot) +
+                                   " rect=" + DescribeRect(rect) + " dpi=" + dpi +
+                                   " panel=" + DescribePanel(panelOpen_, panelWindow_.get()) + " decision=" + decision);
 }
 
-void App::OnSelect(std::uint16_t, const RECT&)
+void App::OnPopupOpenUnmatched(POINT point)
 {
-    // W3: a click on an indicator (touch) may open its panel. Ignored until then.
+    // No indicator matched the anchor: the pointer is handled as a leave, so an open panel closes 200 ms later
+    // instead of staying open for ever.
+    const std::vector<PanelCommand> commands = panelController_.IconPopupClose(false);
+    ApplyPanelCommands(commands, RECT{});
+    log_.log(LogLevel::Notice, "popup open: anchor=" + DescribePoint(point) +
+                                   " slot=none rect=none decision=" + DescribeDecision(commands) + " (handled as leave)");
+}
+
+void App::OnPopupClose(bool pointerOnIndicator, POINT point)
+{
+    const std::vector<PanelCommand> commands = panelController_.IconPopupClose(pointerOnIndicator);
+    ApplyPanelCommands(commands, RECT{});
+    log_.log(LogLevel::Notice, "popup close: anchor=" + DescribePoint(point) +
+                                   " on_indicator=" + (pointerOnIndicator ? "1" : "0") +
+                                   " decision=" + DescribeDecision(commands));
+}
+
+void App::OnKeySelect(std::uint16_t slot, const RECT& anchor)
+{
+    openStartTicks_ = PerformanceTicks();
+    ReleaseDestroyedPanel();
+    if (const std::optional<std::string> module = ModuleForSlot(slot)) {
+        ApplyPanelCommands(panelController_.KeySelect(*module, slot), anchor);
+    }
+}
+
+void App::OnPanelPointerEnter()
+{
+    ApplyPanelCommands(panelController_.PanelMouseEnter(), RECT{});
+}
+
+void App::OnPanelPointerLeave()
+{
+    ApplyPanelCommands(panelController_.PanelMouseLeave(), RECT{});
+}
+
+void App::OnPanelEscape()
+{
+    ApplyPanelCommands(panelController_.Escape(), RECT{});
+}
+
+void App::OnPanelCloseTimer()
+{
+    ApplyPanelCommands(panelController_.TimerFired(), RECT{});
+}
+
+void App::OnPanelFirstPaint()
+{
+    // SC-009: from the open request (the shell's NIN_POPUPOPEN or NIN_KEYSELECT) to the first painted frame.
+    log_.log(LogLevel::Info, "panel: opened " + panelModule_ + " in " + FormatMs(ElapsedMs(openStartTicks_)) + " ms");
+}
+
+void App::OnPanelInteraction()
+{
+    RefreshHistory();
+}
+
+void App::OnPanelFocusDenied(bool fallbackGranted)
+{
+    // The Log class has no warning level; Notice is the level kept for support.
+    log_.log(LogLevel::Notice, "panel keyboard focus not granted");
+    log_.log(LogLevel::Notice,
+             fallbackGranted ? "panel keyboard focus fallback: granted" : "panel keyboard focus fallback: not granted");
+}
+
+void App::ApplyPanelCommands(const std::vector<PanelCommand>& commands, const RECT& anchor)
+{
+    for (const PanelCommand& command : commands) {
+        switch (command.kind) {
+        case PanelCommandKind::Open:
+            OpenPanel(command.module, command.activate, anchor);
+            break;
+        case PanelCommandKind::Switch:
+            SwitchPanel(command.module, anchor);
+            break;
+        case PanelCommandKind::Activate:
+            if (panelWindow_) {
+                panelWindow_->Activate();
+            }
+            break;
+        case PanelCommandKind::StartCloseTimer:
+            if (panelWindow_) {
+                panelWindow_->StartCloseTimer(command.delayMs);
+            }
+            break;
+        case PanelCommandKind::CancelCloseTimer:
+            if (panelWindow_) {
+                panelWindow_->CancelCloseTimer();
+            }
+            break;
+        case PanelCommandKind::Close:
+            ClosePanel();
+            break;
+        }
+    }
+}
+
+void App::OpenPanel(const std::string& module, bool activate, const RECT& anchor)
+{
+    ReleaseDestroyedPanel();
+    ClosePanel();
+    if (!core_) {
+        return;
+    }
+
+    // The core samples the panel's sources from here on (architecture Decision 11). The module is set before the
+    // window exists, so the first details are for this module.
+    core_->SetPanel(module);
+    controller_.SetPanelOpen(true);
+    panelModule_ = module;
+
+    auto content = CreatePanelContent(module);
+    panelWindow_ = std::make_unique<PanelWindow>(*this, std::move(content), anchor, activate);
+    if (!panelWindow_->IsAlive()) {
+        log_.log(LogLevel::Error, "panel: window could not be created");
+        panelWindow_.reset();
+        panelModule_.clear();
+        core_->SetPanel(std::nullopt);
+        controller_.SetPanelOpen(false);
+        return;
+    }
+    panelOpen_ = true;
+    RefreshPanel();
+}
+
+void App::SwitchPanel(const std::string& module, const RECT& anchor)
+{
+    if (!panelOpen_ || !panelWindow_ || !core_) {
+        return;
+    }
+    log_.log(LogLevel::Notice, "panel switch: " + panelModule_ + " -> " + module);
+    core_->SetPanel(module);
+    panelModule_ = module;
+    panelWindow_->SetContent(CreatePanelContent(module));
+    panelWindow_->MoveTo(anchor);
+    RefreshPanel();
+}
+
+void App::ClosePanel()
+{
+    if (!panelOpen_) {
+        return;
+    }
+    panelOpen_ = false;
+    // Destroy is safe inside the panel's own procedure. The object goes on the next tick (ReleaseDestroyedPanel).
+    if (panelWindow_) {
+        panelWindow_->Destroy();
+    }
+    log_.log(LogLevel::Info, "panel: closed " + panelModule_);
+    panelModule_.clear();
+    if (core_) {
+        core_->SetPanel(std::nullopt);
+    }
+    controller_.SetPanelOpen(false);
+}
+
+void App::ReleaseDestroyedPanel()
+{
+    if (panelWindow_ && !panelWindow_->IsAlive()) {
+        panelWindow_.reset();
+    }
+}
+
+void App::RefreshPanel()
+{
+    if (!panelOpen_ || !panelWindow_ || !core_) {
+        return;
+    }
+    if (const std::optional<PanelData> details = core_->PanelDetails()) {
+        panelWindow_->Update(*details);
+    }
+    RefreshHistory();
+}
+
+void App::RefreshHistory()
+{
+    if (!panelOpen_ || !panelWindow_ || !core_) {
+        return;
+    }
+    // The window asks for the history when a query is due (on open, on a range change and every 10 s while open).
+    const std::optional<PanelHistoryRequest> request = panelWindow_->HistoryDue(GetTickCount64());
+    if (!request) {
+        return;
+    }
+    if (const std::optional<HistoryResult> result = core_->HistoryQuery(request->seriesCsv, request->rangeS, request->bars)) {
+        panelWindow_->SetHistory(*result);
+    }
+}
+
+std::optional<std::string> App::ModuleForSlot(std::uint16_t slot)
+{
+    if (!core_) {
+        return std::nullopt;
+    }
+    const std::optional<vitalis::Layout> layout = core_->Layout();
+    if (!layout) {
+        return std::nullopt;
+    }
+    for (const LayoutSlot& item : layout->slots) {
+        if (item.slot == slot) {
+            return item.module;
+        }
+    }
+    return std::nullopt;
+}
+
+void App::OpenDebugPanel(const std::string& module)
+{
+    if (!core_ || !window_) {
+        return;
+    }
+    const std::optional<vitalis::Layout> layout = core_->Layout();
+    if (!layout || layout->slots.empty()) {
+        log_.log(LogLevel::Error, "panel: no tray icon to anchor the debug panel to");
+        return;
+    }
+    const LayoutSlot& first = layout->slots.front();
+
+    // The icon rectangle of the first indicator. An empty rectangle anchors the panel to the cursor.
+    RECT icon{};
+    if (const std::optional<GUID> guid = TrayGuidFor(first.indicator, first.gpuSlot)) {
+        NOTIFYICONIDENTIFIER identifier{};
+        identifier.cbSize = sizeof(identifier);
+        identifier.hWnd = window_->Hwnd();
+        identifier.guidItem = *guid;
+        if (FAILED(Shell_NotifyIconGetRect(&identifier, &icon))) {
+            icon = RECT{};
+        }
+    }
+    openStartTicks_ = PerformanceTicks();
+    ApplyPanelCommands(panelController_.IconPopupOpen(module, first.slot), icon);
+}
+
+void App::OnSelect(std::uint16_t slot, const RECT& anchor)
+{
+    // A click or tap on an indicator (NIN_SELECT) opens the panel with the keyboard, as a keyboard select does,
+    // so people who do not hover can open it.
+    openStartTicks_ = PerformanceTicks();
+    ReleaseDestroyedPanel();
+    if (const std::optional<std::string> module = ModuleForSlot(slot)) {
+        ApplyPanelCommands(panelController_.Select(*module, slot), anchor);
+    }
 }
 
 }  // namespace vitalis::host
