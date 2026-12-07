@@ -48,3 +48,13 @@ The design package says the system draws only the frame and Vitalis draws the pa
 ## Amendment 2026-12-06: panel frame
 
 The panel does not use the system transient backdrop (`DWMWA_SYSTEMBACKDROP_TYPE`) that the sub-decision above names. Its client area is filled with the `surface` color on every system, and DWM rounds the corners (`DWMWA_WINDOW_CORNER_PREFERENCE`, round) on Windows 11 22H2 and later. The reason is recorded in the code: with an extended frame and a transparent client, the panel's Direct2D content did not show (`native/windows/Vitalis/Panels/PanelWindow.cpp`, `ApplyWindowAttributes`). The original text above is kept unchanged.
+
+## Amendment (2026-12-07): Windows App SDK license exception
+
+- The settings process, `VitalisSettings` (WinUI 3, unpackaged and self-contained), redistributes the Microsoft.WindowsAppSDK runtime in the Windows zip. The license of that runtime is the Microsoft Software License Terms, which are not an open-source license.
+- The owner accepts those terms as a named exception to the open-source-only rule of `AGENTS.md`. This is option (a) of telaviva-oled ADR 0025.
+- The exception covers only the files binplaced by the Microsoft.WindowsAppSDK packages in the Windows zip. `Vitalis.exe`, the resident process, never loads them.
+- Alternatives considered and not chosen:
+  - Replace the settings shell framework with one that redistributes no Microsoft-licensed runtime.
+  - Build the Windows App SDK runtime from its MIT-licensed source.
+  - Both are much more work than the exception.
