@@ -34,7 +34,7 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           # The job never pushes, so the token that checkout would keep in the git config is not needed.
           persist-credentials: false
@@ -79,7 +79,7 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           # The job never pushes, so the token that checkout would keep in the git config is not needed.
           persist-credentials: false
@@ -98,7 +98,7 @@ jobs:
 
       # Caches only the download side: the registry and git checkouts. Build output is not cached.
       - name: Cache cargo registry and git
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ~/.cargo/registry
@@ -108,7 +108,7 @@ jobs:
       # NuGet packages for the Windows App SDK and C++/WinRT, restored by msbuild /restore. The patterns stop at the project
       # folders on purpose: native/windows/*/obj holds restore output that git ignores, and it must not change the key.
       - name: Cache NuGet packages
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ~/.nuget/packages
           key: windows-2022-nuget-${{ hashFiles('native/windows/*/*.vcxproj', 'native/windows/*/*.props', 'native/windows/*/*.targets', 'native/windows/*/packages.config', 'native/windows/*.props', 'native/windows/*.targets', 'native/windows/nuget.config') }}
@@ -200,7 +200,7 @@ jobs:
 
       # Only the zip and its SHA-256 file are uploaded, not the app folder. The step fails when neither file exists.
       - name: Upload release zip and SHA-256
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: vitalis-windows-x64
           path: |
