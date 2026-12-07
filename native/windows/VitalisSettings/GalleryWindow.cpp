@@ -203,12 +203,17 @@ bool GalleryRequested()
     return requested;
 }
 
+xaml::UIElement GalleryContent()
+{
+    return MakeSettingsPage(GalleryPage());
+}
+
 void OpenGalleryWindow()
 {
     xaml::Window window;
     window.Title(L"Vitalis settings gallery (developer)");
     window.SystemBackdrop(xaml::Media::MicaBackdrop{});
-    window.Content(MakeSettingsPage(GalleryPage()));
+    window.Content(GalleryContent());
 
     // Closing the window leaves the message loop, as in App::OnLaunched: the window is released on the dispatcher first.
     const auto dispatcher = winrt::Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread();

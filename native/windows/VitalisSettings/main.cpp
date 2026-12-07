@@ -1,9 +1,11 @@
 // Entry point of VitalisSettings.exe. It replaces the XAML-generated wWinMain (DISABLE_XAML_GENERATED_MAIN is defined).
 // Usage: VitalisSettings.exe [--page general|indicators|disks|optional|about]
+//        VitalisSettings.exe --render-page <page> --out <file.png> [...]   (offscreen render, RenderPageMode.h)
 #include "pch.h"
 
 #include "App.xaml.h"
 #include "Platform/SettingsIpc.h"
+#include "RenderPageMode.h"
 #include "StringIds.h"
 #include "Strings.h"
 
@@ -128,6 +130,12 @@ void activateRunningWindow(SettingsPage page)
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
 {
+    // --render-page renders one page to a PNG and returns its exit code (RenderPageMode.h). It takes no single-instance
+    // mutex and never asks a running instance, so it works while the settings window is open.
+    if (vitalis::settings::render::RenderPageRequested()) {
+        return vitalis::settings::render::RunRenderPage();
+    }
+
     const SettingsPage page = pageFromCommandLine();
 
     // The mutex is taken before any XAML work, so a second start never loads the framework.

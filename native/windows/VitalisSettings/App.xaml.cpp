@@ -2,6 +2,7 @@
 
 #include "App.xaml.h"
 #include "GalleryWindow.h"
+#include "RenderPageMode.h"
 #include "SettingsWindow.xaml.h"
 
 namespace winrt::VitalisSettings::implementation
@@ -13,6 +14,13 @@ namespace winrt::VitalisSettings::implementation
 
     void App::OnLaunched(Microsoft::UI::Xaml::LaunchActivatedEventArgs const&)
     {
+        // --render-page renders one page to a PNG and leaves, with no window on screen (RenderPageMode.h).
+        if (vitalis::settings::render::RenderPageActive())
+        {
+            vitalis::settings::render::StartRenderPage();
+            return;
+        }
+
         // --gallery opens the developer gallery of the settings controls instead of the settings window (GalleryWindow.h).
         if (vitalis::settings::ui::GalleryRequested())
         {
