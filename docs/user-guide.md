@@ -219,7 +219,7 @@ Two readings are optional. Both are off by default. Each one costs something, so
 - For a host name, Vitalis first asks the DNS servers of your PC for its address. Those servers see the name. See [Privacy and network use](#privacy-and-network-use).
 - If the target does not answer, the reading shows a dash. Vitalis then waits longer between probes, up to one minute, until one probe succeeds.
 
-Each reading says in Settings what it costs: the frame rate costs a little CPU, and the latency uses the network and a little CPU. The cost of each reading is not measured yet (SC-004 in the validation checklist).
+The Optional page of Settings says in its section text that the readings cost something only while they are on. The latency card also says what it costs: it uses the network and a little CPU. The frame rate costs a little CPU while it is on, but its card does not say so. The cost of each reading is not measured yet (SC-004 in the validation checklist).
 
 ## Resource use
 

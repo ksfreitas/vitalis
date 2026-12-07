@@ -1,0 +1,1110 @@
+# Tasks: Code review — vitalis-system-monitor
+
+**Branch**: vitalis-system-monitor **Context**: specs/vitalis-system-monitor (spec, architecture, contracts, plan, validation), AGENTS.md, adr/0001-0010, owner decisions of 2026-12-06 **Target**: whole project at HEAD (437 reviewed source and doc files; no main/master branch exists, so there is no diff base; design package, binary assets, generated icon data and golden PNGs excluded) **Base**: none (whole tree, from the root commit) **Head**: 604e9c2 **Reviewed**: 2026-12-07 **Status**: Implemented on 2026-12-07, 15 tasks partly done (see the lines marked Partly done)
+
+## Summary
+
+Verdict: **ship after fixes**. The project does what the specification and the owner's later decisions ask on the paths read: planner gating, ABI contract, history, settings, tray, click-to-open panels, elevated mode, per-process network list, string parity (294 keys in both languages, no empty value, no exclamation mark, no emoji), no thread started by the core, no network use outside the update check and the ICMP probe. Two High findings break a visible feature: the Disk panel document is rejected when any monitored disk is disconnected (the core sends the disk reason as a number, the shell parses a string), and the General settings page overwrites changes made on the other pages (it keeps one stale core handle). The Medium findings are mostly (a) FR-022d applied per module instead of per indicator, (b) an uninstaller that can delete a folder holding user files, (c) license and notice gaps for redistributed code, (d) UI Automation gaps in the panels (FR-036), (e) tests that can pass for the wrong reason or need hardware on CI, and (f) documents, specs and validation records that still describe hover panels, battery, weather, and results that no record backs.
+
+Counts are findings after deduplication (F-F01 is F-C01, F-C06 is F-D05). The Info observations of the clones are in Needs Verification and are not tasks.
+
+| Severity | Count |
+|---|---|
+| Critical | 0 |
+| High | 2 |
+| Medium | 33 |
+| Low | 152 |
+| Info | 0 |
+
+Every task below is independently implementable by a worker; paths are repo-relative. Findings marked "needs-verification" in their body have a traced code path but a trigger that was not run; treat them as tasks with a verification step. Owner decisions that the review settled on its own are written as `Decision:` lines in the task.
+
+Requirement fit:
+
+| Criterion | Status | file:line |
+|---|---|---|
+| Disabled means free: the planner decides what each tick reads (AGENTS.md, FR-029) | Partial: module grain for history (F-A01), a failed thermal open repeats every tick (F-B01), 60 s re-probe outside the plan (see Needs Verification) | crates/vitalis-core/src/planner.rs:35; crates/vitalis-core/src/frame.rs:406; crates/vitalis-sensors/src/windows/thermal.rs:61 |
+| FR-022d: hidden indicator with keep-history off is not stored | Partial | crates/vitalis-core/src/frame.rs:406 |
+| ABI is a contract: header, structs, sizes, null checks, no panic across FFI | Met (comments stale: F-A20) | crates/vitalis-core/src/ffi.rs:91; include/vitalis_core.h:68 |
+| Core returns codes; shell maps them | Partial: disk reason code is parsed as a string by the shell | native/windows/Platform/CoreJson.cpp:422 |
+| Panels open by click, close by click outside, Esc or second click; hover only tooltip | Met in code (logic and shell); owner-only run pending | native/windows/Platform/PanelController.cpp:33; native/windows/Vitalis/Host/TrayHost.cpp:322 |
+| FR-024 start at login and settings write paths | Partial: Start with Windows applied only at next start (F-D04); General page overwrites other pages (F-D01) | native/windows/Vitalis/Host/App.cpp:555; native/windows/VitalisSettings/GeneralPage.xaml.cpp:340 |
+| FR-026 / FR-026a / ADR 0006: network only for the update check and the ICMP probe | Met with two undocumented details (redirects, single-label host names) and an update cache that is specified but not enforced (F-A02) | native/windows/Platform/WinHttpGet.cpp:72; crates/vitalis-core/src/net/update.rs:213 |
+| FR-032 / ADR 0009 / ADR 0010: no elevation by default, optional elevated mode | Met in code; trade-offs not recorded (install folder is user-writable, TaskbarCreated filter, thread list) | native/windows/Platform/ElevatedTask.cpp:197; native/windows/Vitalis/Host/App.cpp:287 |
+| FR-035 strings in both languages, none hard-coded | Partial: parity holds; exceptions F-C13, F-C14, F-C15, F-D08 | native/windows/Strings; native/windows/Platform/ElevatedTask.cpp:185 |
+| FR-036 accessible names and focus | Partial: panel focus is drawn but not reported to UI Automation; unavailable view exposes hidden items | native/windows/Vitalis/Panels/PanelAccessibility.cpp:196; native/windows/Vitalis/Panels/CodedPanelContent.cpp:67 |
+| FR-037 no font files shipped | Partial: none present, no guard in the packager (F-E06) | packaging/windows/build-app.ps1:93 |
+| Open-source dependencies with license and provenance in licenses/ | Partial: Windows App SDK entry open, no notice texts shipped, three assets unlisted | licenses/README.md:113 |
+| Claims kept apart (Intended, Implemented, Verified); no measured value without a record | Partial: several code comments, docs and records carry results with no record | native/windows/Vitalis/... see Phase 4; specs/vitalis-system-monitor/validation/accuracy.md:86 |
+| macOS items stay "Not run" | Met | .github/workflows/macos.yml |
+
+Units or checks that could not be completed: diagnostics (check 8) did not cover any file. SonarLint has no analyzer for Rust, C, C++, PowerShell, XAML, JSON or TOML and ran only on the two workflow files (clean); the IntelliJ inspection tool was not available in this session. The Windows shell area (D) was reviewed in two passes (the first without workers). `crates/vitalis-sensors/examples/*.rs` (about 4,800 lines), `memory_info.rs`, `cpu_model.rs` and parts of `tools/gen-assets` (icon_paths, ui_icons, net_glyphs) were only spot-checked.
+
+## Phase 1: Critical and High ⏳
+
+- [x] T001 [High] Fix the disk reason parse in native/windows/Platform/CoreJson.cpp and native/windows/Platform/CoreJson.h (F-C01, F-F01).
+  - Problem: `ParsePanelDisk` reads the disk `reason` with `ReadOptionalString` (CoreJson.cpp:422) but the core sends a number, so one disconnected or driver-short disk makes the whole panel-details document fail and the Disk panel gets no update.
+  - Why (trace): crates/vitalis-core/src/panel.rs:785 and :797 write `entry["reason"] = json!(Reason::X.code())` (u8, crates/vitalis-sensors/src/lib.rs:43-45); crates/vitalis-core/tests/panel_details.rs:966 asserts the number. `ReadOptionalString` (CoreJson.cpp:140-151) returns false for a number, `ParsePanelDisk` returns nullopt (:421-427), `ReadList("disks")` fails (:371-393), `ParsePanelDetails` returns nullopt, and Host/CoreBridge.cpp:335-339 logs "panel details response rejected" and returns nothing, so the healthy disks and the hero are lost too. Trigger: any configured disk whose volume is unplugged (contracts.md:326). The hero reason is already parsed as an integer (CoreJson.cpp:588-589).
+  - Fix direction: parse the reason as an integer 1..9 (IntegerMember, like `cores_reason` at CoreJson.cpp:649) and change `PanelDisk::reason` (CoreJson.h:~109, documented as a string there) to an integer type; keep the other disks when one reason is out of range.
+  - Verify: add a test in native/windows/Tests/core_json_tests.cpp parsing `{"id":"vol-d","label":"D","used_pct":null,"state":3,"reason":5}` next to a healthy disk: both disks parsed, reason 5 kept; `tests.exe core_json`.
+- [x] T002 [High] Map the numeric disk reason in native/windows/Vitalis/Panels/DiskPanelContent.cpp (F-C01, F-F01).
+  - Problem: DiskPanelContent.cpp:41-64 compares the reason against the strings "disk_disconnected" and "driver_missing_field" and has its own `ReasonWordId`; an unknown code gives an empty note that hides the free-space text (:60-66).
+  - Why (trace): after the CoreJson task above the shell receives an integer; the shared mapping is `panels::ReasonWordId` (native/windows/Platform/PanelWording.h:45-67).
+  - Fix direction: delete the local ReasonWordId and use `panels::ReasonWordId(reason)`; an unknown code must still show the free-space text with the generic reason word. Depends on the CoreJson task above.
+  - Verify: panel snapshot of a disconnected disk (tools/windows/validate/render-panels.ps1 or the snapshot test) shows the reason word; `tests.exe panel_disk`.
+- [x] T003 [High] Fix the disk fixtures in native/windows/Tests/panel_disk_network_tests.cpp (F-C02).
+  - Problem: the fixture uses `"reason": "disk_disconnected"` (lines 68, 86) and asserts the string (line 93), which the core never sends; the test passes only because it matches the wrong parser.
+  - Why (trace): panel.rs:785, panel_details.rs:966 versus test lines 68 and 93.
+  - Fix direction: fixture `"reason": 5` (disk_disconnected), assert the numeric reason at :93 and add a second disk with `driver_missing_field` (8); the test must fail before the CoreJson fix and pass after (write it first).
+  - Verify: `tests.exe panel_disk`.
+
+- [x] T004 [High] native/windows/VitalisSettings/GeneralPage.xaml.cpp:340: General page keeps one `CoreSettings` handle (`core_`) for its whole life; a change made on another page afterwards is overwritten with the stale in-memory copy (F-D01).
+  - **Problem**: General page keeps one `CoreSettings` handle (`core_`) for its whole life; a change made on another page afterwards is overwritten with the stale in-memory copy.
+  - **Why (trace)**: `EnsureCore()` (:340-347) creates `core_` once at first `ShowStoredSettings()` (OnLoaded :328-333). `CoreSettings::Update` (CoreSettings.cpp:204-224) calls `vt_settings_update`, which applies the patch to the handle's in-memory settings then writes the whole file (crates/vitalis-core/src/engine.rs:577-586). Settings app never calls `vt_settings_reload`. Sequence: open Settings (General holds S0), hide CPU on Indicators (fresh handle, writes S1), back to General, toggle crisp icon: file written from S0 with CPU visible again. ShowStoredSettings on each Loaded (:349-374) also reads the stale copy. OptionalPage.xaml.cpp:173-179, DisksPage.xaml.cpp:348-352, IndicatorsPage.xaml.cpp:428-430 already use a fresh handle per operation.
+  - **Fix direction**: Drop cached `core_`; open a new `CoreSettings` in ShowStoredSettings(), SavePatch() and UpdateGpuAvailability() as OptionalPage's OpenCore() does; update GeneralPage.xaml.h and file header comment.
+  - **Verify**: manual: hide an indicator on Indicators, return to General, toggle crisp icon, confirm settings.json keeps the indicator hidden.
+  - **Source**: clone, solo. **Confidence**: confirmed (traced by the orchestrator in the code)
+
+**Checkpoint**: ✋ Run the related tests first (`tests.exe core_json panel_disk`, then the settings pages render), then `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --all-targets --locked` and `scripts/build-windows.ps1`. Never skip the failing-test-first step.
+
+## Phase 2: Medium ⏳
+
+- [x] T005 [Medium] crates/vitalis-core/src/frame.rs:406: FR-022d applied per module, not per indicator: `KeptHistory::of` (frame.rs:400-415) one bit per module; `keeps` (419-428) returns it for every series of the module; engine.rs:340-345 records through it (F-A01).
+  - Problem and trace: FR-022d applied per module, not per indicator: `KeptHistory::of` (frame.rs:400-415) one bit per module; `keeps` (419-428) returns it for every series of the module; engine.rs:340-345 records through it. gpu visible + vram hidden keep off + GPU panel open (planner.rs:148-151 adds GPU_VRAM) => gpu.N.vram stored; same net.tx when only net.up hidden; disk.<id>.* of a hidden disk while another is shown (planner.rs:130 maps any disk indicator to DISK_SPACE/DISK_IO for all disks). Only test hides all three GPU indicators (tests/core_history.rs `a_hidden_gpu_module_records_no_gpu_series`).
+  - Fix direction: map each series key to its indicator (net.rx->net.down, net.tx->net.up, gpu.N.usage->gpu, gpu.N.vram->vram, gpu.N.temp->gtp, disk.<id>.*->disk:<slot>, tmp.max->tmp, cpu.*->cpu, mem.*->mem) and gate on that indicator's visible/keep flag; check whether disk sampling can be limited to kept volumes else ADR amendment trade-off.
+  - Verify: tests in tests/core_history.rs with mixed visibility (gpu vram off with GPU panel open, net up off, disk:1 off): hidden series absent. `cargo test -p vitalis-core --test core_history`.
+- [x] T006 [Medium] crates/vitalis-core/src/net/update.rs:213: Update-check cache (6 h success / 30 s failure, contracts.md:292) not enforced: `is_due`/`user_agent` dead outside tests; ffi.rs exports only vt_update_request (582) and vt_update_evaluate (601); (F-A02).
+  - Problem and trace: Update-check cache (6 h success / 30 s failure, contracts.md:292) not enforced: `is_due`/`user_agent` dead outside tests; ffi.rs exports only vt_update_request (582) and vt_update_evaluate (601); engine.rs:708-713 stores update_cache only when runtime is Some, but About runs on a settings handle (runtime None, engine.rs:217); AboutPage.xaml.cpp:397-424 checks on every open and "Check now"; Platform/UpdateChecker.cpp reads no cache. 403/429 gets only the 30 s window though ADR 0006 warns of the per-IP limit.
+  - Fix direction: add a core call consulted before the GET (e.g. `vt_update_is_due`, or make vt_update_request return empty when cached outcome fresh; settings role keeps its cache) or remove is_due/user_agent and amend contracts.md and ADR 0006 to say not cached; fix module comment update.rs:4-5.
+  - Verify: Rust test that fresh update_cache makes request report not due on a settings handle; header_contract test for any new export; native test Tests/update_checker_tests.cpp.
+  - Decision: take the second option. The check is user-initiated (About opens, Check now), so remove the dead `is_due` and `user_agent` code (grep every caller first, tests included) and amend contracts.md (around line 292) and ADR 0006 with an `## Amendment` saying the answer is not cached. Do not add an ABI call. If the owner prefers the cache, add `vt_update_is_due` in a separate task.
+- [x] T007 [Medium] crates/vitalis-core/src/history/store.rs:103: `write_batch` builds the batch from every in-memory series (105-119, incl. open partials on close) before `drop_idle_series` (129-134, 144-168) removes series idle >7 days from file and self.series; (F-A03).
+  - Problem and trace: `write_batch` builds the batch from every in-memory series (105-119, incl. open partials on close) before `drop_idle_series` (129-134, 144-168) removes series idle >7 days from file and self.series; `file.write_buckets` (file.rs:158-168) returns NotFound for the first entry whose series is gone, before any write. Trigger: in-memory series with no sample for 7 days plus a new series at the same flush. `close` (engine.rs:773-782) has no retry => last 5 minutes and open partials lost at exit. Drop test (store.rs:446-474) uses file-only series. Confidence: confirmed code path, rare trigger.
+  - Fix direction: build batch after drop_idle_series and ensure_series, or skip entries whose series is gone; never drop an in-memory series with pending/open buckets.
+  - Verify: store.rs test: in-memory series with partial and last_seen >7 days + new series, then close: other buckets written. `cargo test -p vitalis-core history::store`.
+- [x] T008 [Medium] crates/vitalis-sensors/src/windows/thermal.rs:61-63: When the thermal zone counter cannot be opened, sample() runs PdhOpenQueryW + PdhAddEnglishCounterW again on every tick that requests THERMAL (F-B01).
+  - Problem and trace: When the thermal zone counter cannot be opened, sample() runs PdhOpenQueryW + PdhAddEnglishCounterW again on every tick that requests THERMAL. planner.rs:147 adds THERMAL to CPU panel sources whatever capabilities say (132 for Tmp). With no ACPI zones (owner's desktop) ZoneQuery::open() fails (121-130), zones stays None, sample() returns NoSensor (64-66), next tick opens again; cpu.rs avoids this with Frequency::Unavailable (330-338, 465-467). Failure branches 61-74 untested. Cost not measured.
+  - Fix direction: keep a failed-open state (Closed/Unavailable/Open), retry only after close() (mod.rs:258-260 already calls it when THERMAL not wanted); open behind a seam; unit test: two failing sample() calls open once.
+  - Verify: `cargo test -p vitalis-sensors thermal`.
+- [x] T009 [Medium] tools/gen-assets/src/main.rs:218 (tests 291-363): find_stale (`--check`) and the five `committed_*_is_current` tests compare raw bytes, so a CRLF checkout of a generated .h/.xaml counts as stale; gen-tokens normalizes CRLF (F-B04).
+  - Problem and trace: find_stale (`--check`) and the five `committed_*_is_current` tests compare raw bytes, so a CRLF checkout of a generated .h/.xaml counts as stale; gen-tokens normalizes CRLF (tools/gen-tokens/src/lib.rs:113-115); no .gitattributes. main.rs:218 `current == output.bytes`; tests 297-301, 312-317, 327-332, 342-347, 357-362. With core.autocrlf=true (Git for Windows default, common on hosted runners) --check exits 1 and five tests fail. Owner has autocrlf=false. Confidence: needs-verification.
+  - Fix direction: compare after \r\n->\n for .h/.xaml (shared helper in find_stale and tests), byte compare for .ico/.png; optionally .gitattributes `eol=lf` for generated files.
+  - Verify: new test that a CRLF copy of one output is clean; `cargo test -p gen-assets`.
+- [x] T010 [Medium] native/windows/Vitalis/Host/ElevatedTaskCli.cpp:89: The elevated-mode helper reads `start_at_login` by creating a full resident-role core (samples hardware, rewrites capabilities.json, opens history.vtr, flushes on destroy) while the real resident may (F-D02).
+  - **Problem**: The elevated-mode helper reads `start_at_login` by creating a full resident-role core (samples hardware, rewrites capabilities.json, opens history.vtr, flushes on destroy) while the real resident may still run.
+  - **Why (trace)**: `ProductionHelperHost::StartAtLogin()` (:89-100) calls `CoreBridge::Create`, whose options JSON hard-codes `"role":"resident"` (CoreBridge.cpp:91). Resident role builds WindowsSampler (ffi.rs:277-278), probes, writes capabilities.json, opens history (engine.rs:229-263). `RunEnable` calls StartAtLogin at Platform/ElevatedTask.cpp:102 before QuitResident at :104; RunDisable at :161. contracts.md:239 defines a `settings` role.
+  - **Fix direction**: Add a `role` member to CoreBridgeOptions (CoreBridge.h/.cpp, default resident); use the settings role in StartAtLogin().
+  - **Verify**: run `--elevated-task disable` with VITALIS_DATA_DIR on a temp folder; history.vtr and capabilities.json untouched.
+  - **Source**: clone, solo. **Confidence**: confirmed (code path)
+- [x] T011 [Medium] native/windows/Vitalis/Host/App.cpp:287: In elevated mode the resident does not allow `TaskbarCreated` through the UIPI filter, so after an Explorer restart the tray icons are never re-added (F-D03).
+  - **Problem**: In elevated mode the resident does not allow `TaskbarCreated` through the UIPI filter, so after an Explorer restart the tray icons are never re-added.
+  - **Why (trace)**: App::Start allows SettingsChanged, OpenSettings, ResidentQuit (:287-298). TaskbarCreated (MessageWindow.cpp:69-73, handled :203-206) is broadcast by medium-integrity explorer.exe and is dropped by UIPI unless ChangeWindowMessageFilterEx MSGFLT_ALLOW. TrayHost::OnTaskbarCreated -> ReAddAll (TrayHost.cpp:392-395) never runs. ADR 0010:39 omits it.
+  - **Fix direction**: in the `elevation.processElevated` block also call `window_->AllowFromLowerIntegrity(TaskbarCreatedMessage())`; include in `ok` check and log line; ADR 0010 `## Amendment` and its list at line 39.
+  - **Verify**: owner-only runtime check (restart explorer.exe while elevated); in code confirm the filter call.
+  - **Source**: clone, solo. **Confidence**: confirmed (code gap)
+  - Coordinate with the F-D05 task: both append to ADR 0010 (one worker for the ADR edits).
+- [x] T012 [Medium] native/windows/Vitalis/Host/App.cpp:555: A change of "Start with Windows" is applied only at the next process start, not on settings reload, although docs/user-guide.md:49 says it is (F-D04).
+  - **Problem**: A change of "Start with Windows" is applied only at the next process start, not on settings reload, although docs/user-guide.md:49 says it is.
+  - **Why (trace)**: OnSettingsChanged (:541-569) reloads core and re-lays out icons; comment :555 "start_at_login is applied at start only"; ApplyStartAtLogin only from Start (:263-265).
+  - **Fix direction**: keep `elevation.taskInstalled` from Start() in a member; call ApplyStartAtLogin(settings->startAtLogin, taskInstalled_) in OnSettingsChanged; update comment.
+  - **Verify**: test profile with VITALIS_NO_LOGIN_ITEM unset, toggle option, read HKCU\...\Run\Vitalis without restart.
+  - **Source**: clone, solo. **Confidence**: confirmed
+- [x] T013 [Medium] native/windows/Vitalis/Host/ElevatedTaskCli.cpp:79: The elevated logon task (and UAC helper) runs the Vitalis.exe beside the helper; the installer puts it in a user-writable folder, so any same-user process can replace it and gain highest privileges (F-D05).
+  - **Problem**: The elevated logon task (and UAC helper) runs the Vitalis.exe beside the helper; the installer puts it in a user-writable folder, so any same-user process can replace it and gain highest privileges without a prompt.
+  - **Why (trace)**: ResidentPath() = ResidentPathBeside(ModulePath()) (:79); BuildLogonTaskXml registers it with RunLevel HighestAvailable, InteractiveToken (Platform/ElevatedTask.cpp:193-216); installer default %LOCALAPPDATA%\Programs\Vitalis (Install-Vitalis.ps1:19). ADR 0010 does not state the trade-off.
+  - **Fix direction**: owner's choice: warn/refuse in RunEnable when exe folder is writable by non-administrators (DACL check) or document that the mode is only safe under Program Files and offer that path; record as ADR 0010 amendment.
+  - **Verify**: ADR amendment; for the code option, Platform unit test with fake host whose path check fails: RunEnable returns distinct exit code without registering.
+  - **Source**: clone, solo. **Confidence**: confirmed (facts)
+  - Decision: record the accepted risk as an `## Amendment` in adr/0010-optional-elevated-mode.md: the mode is optional and off by default, the installer default is the per-user folder %LOCALAPPDATA%\Programs\Vitalis, any process of the same user can replace the file the task runs, and the options to close the gap are installing under Program Files or a DACL check in RunEnable. Do not change behaviour in this task. Also reported as F-C06 (native/windows/Platform/ElevatedTask.cpp:197, :213).
+- [x] T014 [Medium] native/windows/VitalisSettings/DisksPage.xaml.cpp:1005-1008: After the user changes the volume of a row, the row keeps the old volume's header, usage bar, usage text, chip and accessible names: ChangeVolume writes the patch (:1006) and calls Reload() (:1007); (F-F02).
+  - Problem and trace: After the user changes the volume of a row, the row keeps the old volume's header, usage bar, usage text, chip and accessible names: ChangeVolume writes the patch (:1006) and calls Reload() (:1007); Reload (:843-852) calls only ApplyState (:792-841) which updates combo selection, placeholder, label text, Remove state and chip label. Expander header and accessibility name (:772, :778), description (:773), usage bar (:684-692), chip usage (:670) and names built from `header` (:697, :715, :748) are set only in AddRow (:624-790). RefreshUsage and Render are not called; the screen reader reads the old volume ("Remove <old volume>").
+  - Fix direction: after a successful write in ChangeVolume call Render(slot, false) (usage cache already holds every volume since RefreshUsage reads all snap->choices), or rebuild only that row; keep Reload for the failure path.
+  - Verify: Settings, Disks: change the volume of a non-system row; header, bar and description follow the new volume.
+  - Confidence: confirmed
+- [ ] T015 [Medium] native/windows/Vitalis/Panels/PanelAccessibility.cpp:196-199, 402-410: FR-036: the panel draws a keyboard focus ring on range buttons, the chart and disk rows, but UI Automation never reports which element has focus: HasKeyboardFocus always false (196-199), GetFocus (F-F03). Partly done: the optional Selection pattern on the root is not added.
+  - Problem and trace: FR-036: the panel draws a keyboard focus ring on range buttons, the chart and disk rows, but UI Automation never reports which element has focus: HasKeyboardFocus always false (196-199), GetFocus returns null (407 comment says deliberate), no focus-changed event is raised (only StructureChanged :553 when the fingerprint changes), chart stop not focusable or reachable through SetFocus (335-357 handles RadioButton and ListItem only). Tab (PanelWindow.cpp:507-516) announces nothing. Tray menu does it right (Host/TrayMenuAccessibility.cpp:150, 340, 430 raise UIA_AutomationFocusChangedEventId). UIA Select/Invoke also raise no SelectionItem event (PanelWindow.cpp:388-395 does not call NotifyAccessibility). Root offers no Selection pattern and get_SelectionContainer returns null (441-448) although range buttons and rows expose SelectionItem. Ring: RangeSelector.cpp:85-87, ModulePanelContent.cpp:184-187, 214, DiskPanelContent.cpp:256-260.
+  - Fix direction: add a `focused` flag to A11yItem (Platform/PanelA11yModel) set from range_.Selection().Focus()/FocusedRow()/kChartStop while keyboardFocus_ is true; report HasKeyboardFocus and GetFocus from it; raise UIA_AutomationFocusChangedEventId when the stop changes; mark the chart item focusable and add a FocusChart action; call NotifyAccessibility after UIA selects; optional Selection pattern on the root. One task per file (Platform model plus test, PanelAccessibility.cpp, PanelWindow.cpp, ModulePanelContent.cpp).
+  - Verify: Platform test for the new flag; Narrator check is owner-only.
+  - Confidence: confirmed (code gap; screen-reader effect not run)
+- [x] T016 [Medium] native/windows/Vitalis/Panels/CodedPanelContent.cpp:67-74, 144-166: FR-036: in the unavailable view (the owner's Temperature panel) the reason card that is drawn is not exposed to UIA while the hidden details layout is (F-F04).
+  - Problem and trace: FR-036: in the unavailable view (the owner's Temperature panel) the reason card that is drawn is not exposed to UIA while the hidden details layout is. Draw switches to DrawUnavailable (67-74) drawing only header and reason (144-166); CodedPanelContent.h declares no Accessible* override; inherited ModulePanelContent::AccessibleModel (ModulePanelContent.cpp:431-506) still adds range buttons (453-459), chart summary (468) and empty process line (502-504) at rectangles where nothing is drawn; reason text has no item; actions AccessibleSelectRange/FocusRange/SelectRow/FocusRow (529-559) not guarded (OnMouseDown/OnClick/OnKey are, 76-93).
+  - Fix direction: override AccessibleModel in CodedPanelContent: while Unavailable() expose title, hero, state word and the reason text (panels::ReasonWordId), skip range, chart and process items; make the Accessible* actions no-ops while Unavailable().
+  - Verify: Platform-level test of the item list if moved there; manual Narrator check (owner-only).
+  - Confidence: confirmed
+- [ ] T017 [Medium] native/windows/Vitalis/Panels/PanelAccessibility.cpp:453-470 and 508-517: A UIA call that times out leaves a window message in flight pointing at stack objects of the caller: every provider call builds a PanelA11yCapture and PanelA11yRequest on its stack (e.g. 150-152, (F-F05). Partly done: a request keeps one reference when SendMessageTimeoutW fails without delivering (panel and tray menu): small rare leak.
+  - Problem and trace: A UIA call that times out leaves a window message in flight pointing at stack objects of the caller: every provider call builds a PanelA11yCapture and PanelA11yRequest on its stack (e.g. 150-152, 453-459) and sends their addresses with SendMessageTimeoutW (514-515, kCallTimeoutMs 2000); on timeout the function returns and the sent message is not cancelled; when the window thread resumes PanelWindow::Dispatch (PanelWindow.cpp:456-458) calls ServeAccessibility which writes request.capture->items/rootName/windowRect and request.ok (PanelWindow.cpp:376-386) into dead stack memory. Needs a UI thread busy > 2 s: rare, but memory corruption.
+  - Fix direction: pass heap state (a shared state object held by the caller and by the message, released by the receiver, with a `cancelled` flag the window checks before writing); never pass stack addresses across threads.
+  - Verify: review the diff for no stack addresses in lParam; optionally a debug test that blocks the window thread for 3 s while a provider call times out.
+  - Confidence: confirmed (code path)
+- [x] T018 [Medium] packaging/windows/Uninstall-Vitalis.ps1:200-229,282: Uninstaller recursively deletes any folder inside the user profile that holds Vitalis.exe; with no -InstallDir it defaults to the script's own folder (F-E01).
+  - Problem and trace: Uninstaller recursively deletes any folder inside the user profile that holds Vitalis.exe; with no -InstallDir it defaults to the script's own folder. Line 203 picks $scriptDir when Vitalis.exe is beside the script; 218-228 accept; 282 Remove-Item -Recurse -Force. Zip has entries at root (build-app.ps1:26-28,243-258): extracting flat into Desktop/Downloads and running the uninstaller deletes that whole folder.
+  - Fix direction: Install-Vitalis.ps1 writes a marker file (e.g. `.vitalis-installed`) after the swap; uninstaller deletes only when the marker exists and refuses the script folder without it (message names -InstallDir).
+  - Verify: round-trip test case with a folder holding Vitalis.exe plus keep.txt and no marker: exit 1, files intact.
+- [ ] T019 [Medium] licenses/README.md:113-122 (with packaging/windows/build-app.ps1:159-179): Windows App SDK 2.5.1 runtime is redistributed in the zip but its licenses/ entry is "Status: to be filled when added" (no license path, files, owner decision) (F-E09). Partly done: owner must confirm the Windows App SDK terms (the entry states they are not open source).
+  - Problem and trace: Windows App SDK 2.5.1 runtime is redistributed in the zip but its licenses/ entry is "Status: to be filled when added" (no license path, files, owner decision). AGENTS.md requires license + provenance for every redistributed asset in the same change. VitalisSettings.vcxproj:48 references the package; build-app.ps1:159-170 copies runtime files. plan.md:36 T017 ticked while open.
+  - Fix direction: fill the entry (package id/version, license text path, shipped files, source URL; record the open-source-only exception in an ADR amendment or the entry, orchestrator decision: record facts, flag for owner) and ship the license text in licenses/.
+  - Verify: no "to be filled" text; zip holds the license file.
+  - Decision: fill the entry from the facts of the package (id Microsoft.WindowsAppSDK, the version referenced in VitalisSettings.vcxproj, license terms and files taken from the package in the NuGet cache, the list of redistributed files copied by build-app.ps1, source URL) and copy the license text into licenses/. If the package license is not an open-source license, say so in the entry and add an ADR amendment about the exception to open-source-only; the owner confirms.
+- [ ] T020 [Medium] licenses/README.md:14-77 (with packaging/windows/build-app.ps1:172-179): Zip's licenses\ folder holds only README.md (F-E10). Partly done: owner must confirm the notices: some crates have no copyright line in their license file; the Windows App SDK NOTICE.txt is not shipped.
+  - Problem and trace: Zip's licenses\ folder holds only README.md. Crates marked "Ships in app: Yes" (itoa, libc, mach2, memchr, serde, serde_core, serde_json, windows-link, windows-sys, zmij) have license expressions but no notice/license text distributed with binaries (build-app.ps1:176-179 copies only files under licenses/). MIT/Apache-2.0 require the notice with copies. Confidence: confirmed absence; sufficiency is owner judgment.
+  - Fix direction: commit a third-party notices file (full text per crate, generated from Cargo.lock; no new tool without asking owner) under licenses/ and list it in the README.
+  - Verify: zip contains the notices file with a text per shipped crate.
+  - Decision: write licenses/THIRD-PARTY-NOTICES.md by hand from `cargo metadata` and the LICENSE files found in the local cargo registry sources for the crates marked "Ships in app: Yes"; no new tool. build-app.ps1 already copies everything under licenses/.
+
+**Checkpoint**: ✋ Run the specs and tests of the touched crates and projects (`cargo test -p vitalis-core`, `cargo test -p vitalis-sensors`, `tests.exe`), the Rust gates and `scripts/build-windows.ps1`; re-render panels and settings pages when UI code changed.
+
+## Phase 3: Low and conventions ⏳
+
+- [x] T021 [Low] crates/vitalis-core/src/settings.rs:350: Unreadable (sharing violation/access denied) settings.json treated as missing: load returns defaults, corrupt_backup false (350-356) (F-A04).
+  - Problem and trace: Unreadable (sharing violation/access denied) settings.json treated as missing: load returns defaults, corrupt_backup false (350-356). `settings_reload` (engine.rs:590-604) adopts defaults on resident; on a settings handle next `settings_update` stores defaults over the real file (377-392).
+  - Fix direction: distinguish NotFound from other read errors in load; keep current settings in settings_reload on other error, record a diagnostic code, settings role refuses to store until a read succeeded.
+  - Verify: tests/settings_migration.rs: file opened exclusively or replaced by a directory does not change handle settings on reload nor get overwritten by update.
+- [x] T022 [Low] crates/vitalis-core/src/totals.rs:84: StateFile::load treats any read error as no file; next write replaces real state.json (loses net_today, update_cache, first_run_hint_shown, unknown members) (84-88; engine.rs:270-271, persist (F-A05).
+  - Problem and trace: StateFile::load treats any read error as no file; next write replaces real state.json (loses net_today, update_cache, first_run_hint_shown, unknown members) (84-88; engine.rs:270-271, persist 891-903, StateFile::store 100-110). Whole file read before MAX_STATE_BYTES check (115-118). `schema` parsed but never compared with SCHEMA_VERSION.
+  - Fix direction: check metadata len or read via take(MAX+1); after non-NotFound read error block writes until a read succeeds (or move aside); decide newer-schema behaviour and document.
+  - Verify: totals.rs tests: unreadable state.json not overwritten; 70 KiB file rejected without full read; schema 2 behaviour.
+- [x] T023 [Low] crates/vitalis-core/src/capabilities.rs:233: `changed` compares only is_ok() of module and frame-rate statuses (233-240): reason change Err(NoSensor)->Err(NeedsPerfLogUsers) not detected; reprobe (engine.rs:858-863) does not rewrite (F-A06).
+  - Problem and trace: `changed` compares only is_ok() of module and frame-rate statuses (233-240): reason change Err(NoSensor)->Err(NeedsPerfLogUsers) not detected; reprobe (engine.rs:858-863) does not rewrite capabilities.json nor set VT_FRAME_CAPABILITIES_CHANGED; capabilities_json (629-630) returns old reason. Test at 654 covers availability only.
+  - Fix direction: compare full Sampled<()> values (reasons included) for six modules and fps_status.
+  - Verify: capabilities.rs test where only reason differs asserts changed.
+- [x] T024 [Low] crates/vitalis-core/src/frame.rs:1074: `differs` ignores long_text although header says changed covers text/state/columns and tooltip is built from long_text (1074-1083 compares tray_text, state, unit_letter, columns) (F-A07).
+  - Problem and trace: `differs` ignores long_text although header says changed covers text/state/columns and tooltip is built from long_text (1074-1083 compares tray_text, state, unit_letter, columns). native/windows/Platform/TrayModel.cpp (~534-547, 592) skips redraw/tooltip refresh when changed==0 (native consumer not re-read in full).
+  - Fix direction: add `previous.long_text != current.long_text`.
+  - Verify: frame.rs unit test: readings equal except long_text give changed==1.
+- [x] T025 [Low] crates/vitalis-core/src/settings.rs:481: UTF-8 BOM makes valid settings.json (and patch) invalid: parse_settings (481-484) and parse_patch (472-478) pass bytes to strict_json::parse_object/serde_json without EF BB BF handling; file moved to (F-A08).
+  - Problem and trace: UTF-8 BOM makes valid settings.json (and patch) invalid: parse_settings (481-484) and parse_patch (472-478) pass bytes to strict_json::parse_object/serde_json without EF BB BF handling; file moved to .corrupt, settings reset. PowerShell 5.1 `-Encoding utf8` writes a BOM.
+  - Fix direction: strip leading EF BB BF in parse_settings, parse_patch and parse_state (totals.rs:115).
+  - Verify: tests in tests/settings_migration.rs and totals.rs: BOM file loads and creates no .corrupt.
+- [x] T026 [Low] crates/vitalis-core/src/settings.rs:487: Failed rename of a corrupt settings.json swallowed: move_aside returns .is_ok() as corrupt_backup (365-369); engine.rs:221, 593 record settings_corrupt only when true => no diagnostic on failure; (F-A09).
+  - Problem and trace: Failed rename of a corrupt settings.json swallowed: move_aside returns .is_ok() as corrupt_backup (365-369); engine.rs:221, 593 record settings_corrupt only when true => no diagnostic on failure; totals.rs:122-126 same.
+  - Fix direction: three-state outcome (none, moved, corrupt-not-moved) and a diagnostic with its own code for the last.
+  - Verify: test with locked/read-only `.corrupt` target drains a diagnostic.
+- [x] T027 [Low] crates/vitalis-core/src/settings.rs:883: saturating_u32/saturating_slot truncate fractions silently (update_interval_s 2.9 -> 2; slot 7.9 -> 7); apply_patch (406) uses same deserializers (F-A10).
+  - Problem and trace: saturating_u32/saturating_slot truncate fractions silently (update_interval_s 2.9 -> 2; slot 7.9 -> 7); apply_patch (406) uses same deserializers.
+  - Fix direction: reject non-integral on the update path with invalid_value (keep saturation for load), e.g. separate patch deserializer.
+  - Verify: patch tests 2.9 and 7.5 expect invalid_value.
+- [x] T028 [Low] crates/vitalis-core/src/settings.rs:377: `store` writes whatever validates but `load` rejects any file >256 KB (MAX_JSON_BYTES) and moves it aside (reset at next start) (F-A11).
+  - Problem and trace: `store` writes whatever validates but `load` rejects any file >256 KB (MAX_JSON_BYTES) and moves it aside (reset at next start). `extra` members survive patches (404-405), each patch capped separately (473-474), disk id has no length rule (170-171, validate_disks 745-779).
+  - Fix direction: in store (or validate) reject output > MAX_JSON_BYTES with too_long; cap disk id length.
+  - Verify: patch that would push file above cap returns VT_ERR_VALIDATION and leaves file unchanged.
+- [ ] T029 [Low] crates/vitalis-core/src/history/tiers.rs:77: Forward clock step then correction back stalls recording and writes future-stamped buckets over valid ring slots (tiers.rs:77-81 drops sample only when window before open bucket; file.rs:169-172 (F-A12). Partly done: a future-stamped bucket that was already flushed before the clock stepped back stays in the file.
+  - Problem and trace: Forward clock step then correction back stalls recording and writes future-stamped buckets over valid ring slots (tiers.rs:77-81 drops sample only when window before open bucket; file.rs:169-172 writes slot q % slots with no check vs present). spec.md:166 requires consistency across clock changes. Only backward test (349-371) moves < one bucket. Confidence: needs-verification (large clock jump).
+  - Fix direction: keep high-water mark of last wall time; on backward step beyond tolerance close open buckets as gaps and rebase; refuse to write buckets stamped after the high-water mark.
+  - Verify: aggregator/store test: record at T, T+1 day, back at T+60 s: T-era buckets still read back; future bucket does not overwrite.
+- [x] T030 [Low] crates/vitalis-core/src/history/query.rs:190: Any I/O error reading history turned into gaps (`if let Ok`, 185-198); `query` returns Vec<u8>; Core::history_query (engine.rs:673-679) cannot report (F-A13).
+  - Problem and trace: Any I/O error reading history turned into gaps (`if let Ok`, 185-198); `query` returns Vec<u8>; Core::history_query (engine.rs:673-679) cannot report.
+  - Fix direction: return io::Result from query and map to CoreError::Io (VT_ERR_IO), or count read errors and record `history_read_failed`.
+  - Verify: history path replaced by directory after open: history_query returns VT_ERR_IO.
+- [x] T031 [Low] crates/vitalis-core/src/panel.rs:362: CPU ring list does not filter non-finite usage while class_mean does (388): round1(NaN) (366) -> null; shell parser (native/windows/Platform/CoreJson.cpp ~371-385, 514-519; not re-read) rejects (F-A14).
+  - Problem and trace: CPU ring list does not filter non-finite usage while class_mean does (388): round1(NaN) (366) -> null; shell parser (native/windows/Platform/CoreJson.cpp ~371-385, 514-519; not re-read) rejects non-number and drops CPU panel for that tick. Latent (Windows sampler returns gap). Confidence: needs-verification.
+  - Fix direction: skip non-finite rings or send cores_reason, consistent with class_mean.
+  - Verify: panel_details test with NaN core usage: no null usage in JSON.
+- [x] T032 [Low] crates/vitalis-core/src/net/update.rs:286: Release tag no length cap: running version capped at 64 bytes (241) but tag_chars_valid (159-164), valid_identifiers (140-147) have no limit; tag goes into release_url (303) and outcome JSON (F-A15).
+  - Problem and trace: Release tag no length cap: running version capped at 64 bytes (241) but tag_chars_valid (159-164), valid_identifiers (140-147) have no limit; tag goes into release_url (303) and outcome JSON (321-323); 1 MiB body -> ~1 MB URL.
+  - Fix direction: reject tags longer than MAX_VERSION_BYTES (64) with Status::Error.
+  - Verify: update.rs test with 200-byte tag expects error and no release_url.
+- [x] T033 [Low] crates/vitalis-core/src/history/file.rs:364: record_value treats only NaN as gap (369-373); +/-inf avg/max (bit flip, no per-record checksum) returned as value; aggregate (query.rs:242-259) can make NaN/infinite chart peak; aggregator never (F-A16).
+  - Problem and trace: record_value treats only NaN as gap (369-373); +/-inf avg/max (bit flip, no per-record checksum) returned as value; aggregate (query.rs:242-259) can make NaN/infinite chart peak; aggregator never writes non-finite (tiers.rs:69-71).
+  - Fix direction: return None unless both avg and max finite.
+  - Verify: file.rs test: record with +inf avg or max reads as gap.
+- [ ] T034 [Low] crates/vitalis-core/src/history/store.rs:112: On close open partials written for every in-memory series incl. those disabled during session (keep filter only in `record`, engine.rs:340-345); history.vtr created at start even when nothing kept (F-A17). Partly done: history.vtr is still created at start when nothing is kept (the close path now skips unkept series).
+  - Problem and trace: On close open partials written for every in-memory series incl. those disabled during session (keep filter only in `record`, engine.rs:340-345); history.vtr created at start even when nothing kept (engine.rs:242, file.rs:100 writes 68 bytes). AGENTS.md: disabled means no history write.
+  - Fix direction: pass kept set to close and skip unkept series; create file lazily in ensure_series or accept and record trade-off.
+  - Verify: core_history test: hide an indicator keep off mid-session, close, no write for its series.
+- [x] T035 [Low] crates/vitalis-core/src/engine.rs:658: history_query does not bound number of series: 64 KiB series_csv (~32,000 keys) at 2,000 bars allocates ~0.5 GB, failed alloc aborts (catch_unwind cannot stop) (F-A18).
+  - Problem and trace: history_query does not bound number of series: 64 KiB series_csv (~32,000 keys) at 2,000 bars allocates ~0.5 GB, failed alloc aborts (catch_unwind cannot stop). ffi.rs:494-497 (limit 64 KiB, ffi.rs:75); engine.rs:658-667 only checks non-empty; query.rs:87 reserves rows*(bars*8+4); bars clamped to 2000 (query.rs:67).
+  - Fix direction: cap series count (catalog series count or 64) and return InvalidArgument before any allocation.
+  - Verify: 1,000 series names return VT_ERR_INVALID_ARGUMENT.
+- [x] T036 [Low] crates/vitalis-core/src/frame.rs:335: Reserved frame flag bit 1 not masked: compute copies input.flags unmasked and add_flags (367-369) ORs anything; header vitalis_core.h:92-99 and contracts.md say bit 1 never set (F-A19).
+  - Problem and trace: Reserved frame flag bit 1 not masked: compute copies input.flags unmasked and add_flags (367-369) ORs anything; header vitalis_core.h:92-99 and contracts.md say bit 1 never set. Constants test (1457-1460) checks only values 2 and 4. No live bug.
+  - Fix direction: mask with VT_FRAME_CAPABILITIES_CHANGED | VT_FRAME_STATE_DIRTY in compute and add_flags.
+  - Verify: frame.rs test add_flags(0xFFFF_FFFF) leaves bit 1 clear.
+- [x] T037 [Low] crates/vitalis-sensors/src/windows/fps_etw.rs:795-803: When consumer thread has ended, latest() returns UnsupportedOs but keeps self.session, so ETW session stays registered with provider enabled and set_enabled(true) returns early (767-768); (F-B05).
+  - Problem and trace: When consumer thread has ended, latest() returns UnsupportedOs but keeps self.session, so ETW session stays registered with provider enabled and set_enabled(true) returns early (767-768); net_processes.rs:733-738 releases in the same case.
+  - Fix direction: make is_running() false once consumer finished so WindowsSampler::set_frame_rate_running (mod.rs:150-155) restarts it, or release like net_processes; test or document.
+  - Verify: manual `logman stop Vitalis-FPS -ets` while FPS on: reading recovers or session released. (needs-verification)
+- [x] T038 [Low] crates/vitalis-sensors/src/windows/fps_etw.rs:804 (523-539): Every latest() (once per tick while FPS on) runs OpenProcess, QueryFullProcessImageNameW, CloseHandle, 2 KB vec![0u16;1024] and a String for the foreground process although the name is needed only (F-B06).
+  - Problem and trace: Every latest() (once per tick while FPS on) runs OpenProcess, QueryFullProcessImageNameW, CloseHandle, 2 KB vec![0u16;1024] and a String for the foreground process although the name is needed only when the foreground pid changes (latest 804 -> foreground_app 279-291 -> image_path 523-539); only the 5 s enumeration is rate-limited.
+  - Fix direction: cache (pid, image), re-read only when GetForegroundWindow gives another pid; stack buffer in image_path.
+  - Verify: `cargo test -p vitalis-sensors fps_etw`; fake ForegroundSource test: one image_name call for two ticks with same pid.
+- [x] T039 [Low] crates/vitalis-sensors/src/windows/fps_etw.rs:629-643 (same net_processes.rs:537-549): Stale session stopped only when the same reading is enabled again; a crash while FPS (or elevated Network panel) is active leaves Vitalis-FPS/Vitalis-NET running with provider enabled until next (F-B08).
+  - Problem and trace: Stale session stopped only when the same reading is enabled again; a crash while FPS (or elevated Network panel) is active leaves Vitalis-FPS/Vitalis-NET running with provider enabled until next enable or reboot (contradicts "disabled means free" and fps_etw.rs:7 "Nothing is left behind"). Confidence: needs-verification.
+  - Fix direction: at resident start run existing ControlTraceW STOP for Vitalis-FPS once (and Vitalis-NET when elevated); ADR 0009 `## Amendment`.
+  - Verify: kill Vitalis.exe while FPS on, restart with FPS off, `logman query -ets` shows no Vitalis-FPS.
+- [x] T040 [Low] crates/vitalis-sensors/src/windows/net_processes.rs:741, 747-756: Each tick clones the whole totals map under the callback lock (session.shared.lock().totals.clone()) and resolves/clones a name for every process with nonzero rate before ranked_rows cuts to 8; add (F-B09).
+  - Problem and trace: Each tick clones the whole totals map under the callback lock (session.shared.lock().totals.clone()) and resolves/clones a name for every process with nonzero rate before ranked_rows cuts to 8; add (204-210) never prunes (every PID with traffic since panel open stays); rates_between 254-267; name_of 762-777 clones cached String.
+  - Fix direction: diff against live map under lock without cloning; rank first, name only kept rows; drop long-idle entries.
+  - Verify: `cargo test -p vitalis-sensors net_processes`; test that only ranked rows are named.
+- [x] T041 [Low] crates/vitalis-sensors/src/windows/gpu.rs:794-797: refresh() replaces adapter list with enumerate_adapters().unwrap_or_default(): one failed D3DKMTEnumAdapters2 drops every adapter, handle and carried usage state; sample() returns NoHardware (F-B10).
+  - Problem and trace: refresh() replaces adapter list with enumerate_adapters().unwrap_or_default(): one failed D3DKMTEnumAdapters2 drops every adapter, handle and carried usage state; sample() returns NoHardware (784-785), next enumeration waits 30 s (591-596) unless lost forces one.
+  - Fix direction: on Err keep adapters and remembered unchanged and return; test via seam or pure merge function.
+  - Verify: `cargo test -p vitalis-sensors gpu`.
+- [ ] T042 [Low] crates/vitalis-sensors/src/windows/processes.rs:497-506 (vs gpu.rs:298-302, 356-373): Per-process GPU slot comes from a different adapter list than GpuInfo::slot: processes.rs ordered_adapters drops only software adapters and numbers by sorted LUID each time; gpu.rs also drops (F-B11). Partly done: previous per-process node times are keyed by slot index: one wrong share possible after a hot-plug.
+  - Problem and trace: Per-process GPU slot comes from a different adapter list than GpuInfo::slot: processes.rs ordered_adapters drops only software adapters and numbers by sorted LUID each time; gpu.rs also drops adapters without render engine (is_excluded_type) and uses assign_slots remembering per LUID; gpu_result (464-480) returns that index as ProcessUsage.gpu_slot which the panel matches with GpuInfo.slot. With a display-only adapter or a GPU that came and went a process shows under the wrong GPU. Confidence: needs-verification.
+  - Fix direction: same exclusion rule (RENDER_SUPPORTED) and one shared slot source (pass slot table from GpuSampler via WindowsSampler); test with a non-render adapter.
+  - Verify: `cargo test -p vitalis-sensors processes`.
+- [x] T043 [Low] crates/vitalis-sensors/src/windows/processes.rs:359-363, 539, 549-570: Each tick with a panel open decodes and allocates the image name of every process (Vec<u16>, String via from_utf16_lossy, owned copy; ~300 records) though at most 16 rows shown; only the idle check (F-B12).
+  - Problem and trace: Each tick with a panel open decodes and allocates the image name of every process (Vec<u16>, String via from_utf16_lossy, owned copy; ~300 records) though at most 16 rows shown; only the idle check (204) needs the name before ranking (parse_records->parse_record->image_name; rank_union 406-439).
+  - Fix direction: keep name as offset/length into the buffer, compare the idle name on the UTF-16 slice, decode only picked rows.
+  - Verify: `cargo test -p vitalis-sensors processes`.
+- [x] T044 [Low] crates/vitalis-sensors/src/windows/disk.rs:134: Failed volume enumeration reported as Reason::NoHardware: FindNextVolumeW fails with error other than ERROR_NO_MORE_FILES (402) -> find_volume_ids None (408) -> enumerate_volumes None (504) -> (F-B14).
+  - Problem and trace: Failed volume enumeration reported as Reason::NoHardware: FindNextVolumeW fails with error other than ERROR_NO_MORE_FILES (402) -> find_volume_ids None (408) -> enumerate_volumes None (504) -> refresh Err(NoHardware) (134); lib.rs:20-21 defines NoHardware as hardware absent.
+  - Fix direction: return NoSensor (or keep previous table); test via seam.
+  - Verify: `cargo test -p vitalis-sensors disk`.
+- [x] T045 [Low] crates/vitalis-sensors/src/windows/latency.rs:135-151 (adr/0006-network-uses.md:71): Single-label name (`router`) passes is_valid_target and goes to GetAddrInfoW; ADR 0006 says only the configured name is queried "to the DNS servers that the machine uses"; single-label names may also (F-B20).
+  - Problem and trace: Single-label name (`router`) passes is_valid_target and goes to GetAddrInfoW; ADR 0006 says only the configured name is queried "to the DNS servers that the machine uses"; single-label names may also go via LLMNR/NetBIOS, not described by the ADR; SC-014 capture "not yet run" (ADR 0006:77). Confidence: needs-verification.
+  - Fix direction: require at least one dot in host-name targets, or amend ADR 0006 (`## Amendment`) stating LLMNR/NetBIOS may be used; unit test of is_valid_target("router") per chosen rule. (Orchestrator decision: require a dot, plus note in ADR.)
+  - Decision: keep single-label names allowed (the spec allows a host name) and amend ADR 0006 to say that the Windows resolver may use LLMNR or NetBIOS for a single-label name; the SC-014 capture decides whether that shows on the wire. Same ADR file as F-C08 and F-A02: one worker.
+- [x] T046 [Low] tools/windows/validate/render-panels.ps1:3, 13, 21-22, 176, 217, 259, 273-276: (a) synopsis says "hover panel" (click since 2026-12-06); line 13 lists 510 px but only 96/120 DPI rendered (158); (b) Start-Process -Wait (176) no timeout; finally (267-271) removes only temp (F-B24).
+  - Problem and trace: (a) synopsis says "hover panel" (click since 2026-12-06); line 13 lists 510 px but only 96/120 DPI rendered (158); (b) Start-Process -Wait (176) no timeout; finally (267-271) removes only temp folder; (c) truncated PNG makes Measure (217) throw and missing cpu-120-dark.png makes Get-FileHash (259) throw outside any catch, failure list lost; (d) header says %LOCALAPPDATA%\Vitalis "unchanged" but 273-276 compare presence only.
+  - Fix direction: reword header; -PassThru + WaitForExit(timeout) + Kill; try/catch per file and Test-Path before hashing; snapshot names/sizes/times as render-settings-pages.ps1:170-187 does, or reword to "presence".
+  - Verify: run with a stub exe that sleeps.
+- [x] T047 [Low] tools/windows/build-settings-locked.ps1:48: Hard-codes `C:\Program Files\Microsoft Visual Studio\2022\Community\...\MSBuild.exe`; update-golden.ps1:68-76 falls back to vswhere; line 96 fails "MSBuild not found" on Professional/Enterprise/Build (F-B25).
+  - Problem and trace: Hard-codes `C:\Program Files\Microsoft Visual Studio\2022\Community\...\MSBuild.exe`; update-golden.ps1:68-76 falls back to vswhere; line 96 fails "MSBuild not found" on Professional/Enterprise/Build Tools.
+  - Fix direction: reuse the vswhere fallback (or shared helper).
+- [x] T048 [Low] tools/windows/validate/walk-uia.ps1:55, 96: GetCurrentPattern(SelectionItemPattern) (55) throws for a radio button without that pattern; file sets no $ErrorActionPreference so under run-panel-check.ps1:58 (Stop, same session) the dump aborts, (F-B26).
+  - Problem and trace: GetCurrentPattern(SelectionItemPattern) (55) throws for a radio button without that pattern; file sets no $ErrorActionPreference so under run-panel-check.ps1:58 (Stop, same session) the dump aborts, finally kills Vitalis and no section is written. Line 96 prints `elements=0 problems=0` when no Vitalis.Panel window exists, which run-panel-check records as a clean dump. Confidence: code confirmed; abort needs-verification.
+  - Fix direction: use GetSupportedPatterns() (as line 57 does) and count missing pattern as a problem; print FAIL / exit 1 when panelName empty.
+  - Verify: run against a process with no panel.
+- [x] T049 [Low] tools/windows/validate/run-optional-cost.ps1:73, 323: Output parent folder not created before the run; AppendAllText (323) fails after the measurement and finally (339-343) removes the data folder (F-B28).
+  - Problem and trace: Output parent folder not created before the run; AppendAllText (323) fails after the measurement and finally (339-343) removes the data folder.
+  - Fix direction: create the output parent folder at start. Verify: run with a missing output folder.
+- [x] T050 [Low] tools/gen-assets/src/ui_icons.rs:870-872: If tiny-skia stroke() returns None, stroke_outline returns Ok(Vec::new()): stroke dropped silently (only the 3 % pixel test (1519-1545) notices, only for committed icons) (F-B31).
+  - Problem and trace: If tiny-skia stroke() returns None, stroke_outline returns Ok(Vec::new()): stroke dropped silently (only the 3 % pixel test (1519-1545) notices, only for committed icons).
+  - Fix direction: return an error naming the icon. Verify: unit test with a degenerate piece.
+- [x] T051 [Low] tools/gen-assets/src/net_glyphs.rs:59-78, 216: NetGlyphsFile/SetFile/GlyphFile lack deny_unknown_fields (ui_icons.rs:75, 82, 92 have it) so data/net-glyphs.json:3 `correction` is silently ignored; provenance string written raw with trim() (216): (F-B32).
+  - Problem and trace: NetGlyphsFile/SetFile/GlyphFile lack deny_unknown_fields (ui_icons.rs:75, 82, 92 have it) so data/net-glyphs.json:3 `correction` is silently ignored; provenance string written raw with trim() (216): newline ends the `//` comment early and trailing backslash splices next line of PixelMasterData.h (latent); "Set is missing" and "listed N times" branches (124-127) untested.
+  - Fix direction: add the attribute (move `correction` into provenance or drop it), reuse wrapped_comment (ui_icons.rs:1175) or strip line breaks, add the two tests.
+  - Verify: `cargo test -p gen-assets`.
+- [x] T052 [Low] native/windows/Platform/ElevatedMode.cpp:290: `TaskExists` checks only folder and name, so on a multi-account machine account A's elevated mode reads as on for account B (F-C07).
+  - **Problem**: `TaskExists` checks only folder and name, so on a multi-account machine account A's elevated mode reads as on for account B.
+  - **Why it matters (trace)**: Task Scheduler namespace is machine-wide. `QueryElevationState` (:202-208) sets `taskInstalled`; the resident passes it to `ApplyStartAtLogin`, which removes B's Run value (LoginItem.cpp:153-166), while B's logon does not start Vitalis because the trigger UserId is A (ElevatedTask.cpp:190). ElevatedMode.h:2 says "for the current user", which the code does not check.
+  - **Suggested fix direction**: Compare the registered task principal UserId with `CurrentUserSamName()` before reporting `taskInstalled`; test through the ITaskStore seam.
+  - **How to verify**: Unit test with a fake store returning another user's task; manual check with two accounts.
+  - **Source**: worker haiku (core-client cluster), confirmed by clone.
+  - **Confidence**: needs-verification
+- [x] T053 [Low] native/windows/Platform/WinHttpGet.cpp:72: Redirects are followed to any https host (policy DISALLOW_HTTPS_TO_HTTP) though ADR 0006 describes the update check as one HTTPS request and AGENTS.md allows no other network call (F-C08).
+  - **Problem**: Redirects are followed to any https host (policy DISALLOW_HTTPS_TO_HTTP) though ADR 0006 describes the update check as one HTTPS request and AGENTS.md allows no other network call.
+  - **Why it matters (trace)**: WinHttpGet.cpp:72-77; the body reaches `IUpdateCore::Evaluate` (UpdateChecker.cpp:48). adr/0006-network-uses.md:25 says "one HTTPS request"; grep "redirect" in adr/ finds nothing. A repo rename may need redirects, but it is undocumented.
+  - **Suggested fix direction**: Set WINHTTP_OPTION_REDIRECT_POLICY_NEVER or allow same-host only, or amend ADR 0006.
+  - **How to verify**: Unit test on the options function, or read the amendment.
+  - **Source**: worker haiku (core-client cluster), confirmed by clone.
+  - **Confidence**: confirmed
+  - Decision: amend ADR 0006 to say the update request may follow https redirects (a renamed repository answers with 301) and that this stays one request chain to the same service; no code change. If the owner wants no redirects, set WINHTTP_OPTION_REDIRECT_POLICY_NEVER instead.
+- [x] T054 [Low] native/windows/Platform/TrayModel.cpp:186: `DataHash` quantizes bar level and column heights to `sizePx`, but the renderer draws over fewer pixels, so two different icons share one cache key and the older one stays until another key is (F-C09).
+  - **Problem**: `DataHash` quantizes bar level and column heights to `sizePx`, but the renderer draws over fewer pixels, so two different icons share one cache key and the older one stays until another key is reached.
+  - **Why it matters (trace)**: At 16 px, levels 0.534 and 0.5375 both hash to 9 (`lround(x*16)`) but TrayRenderer.cpp:215 draws `RoundToInt(level*14)` = 7 and 8. Columns: 0.47 and 0.50 hash to 8, TrayRenderer.cpp:238 draws 3 and 4. IconCache.cpp:19-24 treats equal keys as equal; the bar is one pixel off.
+  - **Suggested fix direction**: Hash the pixel counts the renderer draws (share the helper).
+  - **How to verify**: tray_model_tests case with the two levels expecting different `dataHash`; run `tests.exe tray_model` and goldens.
+  - **Source**: worker haiku (tray cluster), confirmed by clone reading both files.
+  - **Confidence**: confirmed
+- [x] T055 [Low] native/windows/Platform/CpuCoresLayout.cpp:99: A gap reading (no rings) after a reading with `cores_reason` clears the reason and shows the card again with old rings, against the documented rule (F-C10).
+  - **Problem**: A gap reading (no rings) after a reading with `cores_reason` clears the reason and shows the card again with old rings, against the documented rule.
+  - **Why it matters (trace)**: `Apply` sets `reason_ = data.coresReason.has_value()` (:99) before the early return (:100-103); `Visible()` (CpuCoresLayout.h:83) becomes true. CpuCoresLayout.h:76-77 says a reason hides the card until the next reading with rings. cpu_cores_layout_tests.cpp:221-233 covers only a rings reading after unavailable.
+  - **Suggested fix direction**: Assign `reason_` only when the reading has rings or a reason; add test "unavailable, then gap, stays hidden".
+  - **How to verify**: `tests.exe cpu_cores_layout`.
+  - **Source**: worker haiku (model/text/layout tests), confirmed by clone.
+  - **Confidence**: confirmed
+- [x] T056 [Low] native/windows/Platform/CpuCoresLayout.cpp:27: Ring grid is not balanced as CpuCoresLayout.h:7-8 promises (rows differ by at most one): the remainder goes to the last row (F-C11).
+  - **Problem**: Ring grid is not balanced as CpuCoresLayout.h:7-8 promises (rows differ by at most one): the remainder goes to the last row.
+  - **Why it matters (trace)**: kCoresPerRow = 8; `CoreRingGridFor(25)` gives rows 4, columns 7, so `CoreRingsInRow` returns 7,7,7,4; 19 gives 7,7,5; 26 gives 7,7,7,5; 33 gives 7,7,7,7,5. Tests cover only 14, 9, 17 (cpu_cores_layout_tests.cpp:114-122).
+  - **Suggested fix direction**: Spread the count over rows in `CoreRingsInRow` and `CoreRingRect`, or correct the header; add a 25-ring test.
+  - **How to verify**: `tests.exe cpu_cores_layout`.
+  - **Source**: worker haiku (layout cluster), confirmed by clone.
+  - **Confidence**: confirmed
+- [x] T057 [Low] native/windows/Platform/ElevatedTask.cpp:150: When the task is deleted but `DeleteFolderIfEmpty` fails with a real error, `RunDisable` returns `kExitDeleteFailed` before restoring the Run value, so start at login stays off while the mode is gone (F-C12).
+  - **Problem**: When the task is deleted but `DeleteFolderIfEmpty` fails with a real error, `RunDisable` returns `kExitDeleteFailed` before restoring the Run value, so start at login stays off while the mode is gone.
+  - **Why it matters (trace)**: `DeleteTask` succeeds (:141); `DeleteFolderIfEmpty` returns false only on a real error (ElevatedMode.cpp:404-408); :150-157 returns, skipping the restore at :161-163; the Run value was removed at enable (:99). Test elevated_helper_tests.cpp:281-286 checks only exit 12.
+  - **Suggested fix direction**: Log the folder failure and continue to the restore and unelevated start, or restore before returning; extend the test to assert `run-value:restore` and `unelevated-start`.
+  - **How to verify**: `tests.exe elevated_helper`.
+  - **Source**: worker haiku (core-client cluster and elevated tests), confirmed by clone.
+  - **Confidence**: confirmed
+- [x] T058 [Low] native/windows/Platform/ElevatedTask.cpp:185: The task Description shown in Task Scheduler is hard-coded English with an ADR reference (F-C13).
+  - **Problem**: The task Description shown in Task Scheduler is hard-coded English with an ADR reference.
+  - **Why it matters (trace)**: AGENTS.md requires user-visible strings in both languages from resw files; pt-BR users see English after enabling the mode. `BuildLogonTaskXml` has no string parameter.
+  - **Suggested fix direction**: Pass a localized description from shell resources (new key in both Resources.resw) or use a neutral text; adjust elevated_task_xml_tests.cpp.
+  - **How to verify**: `tests.exe elevated_task_xml`, `strings_resw_same_keys_in_both_languages`.
+  - **Source**: worker haiku (core-client cluster), confirmed by clone.
+  - **Confidence**: confirmed
+  - Decision: add a localized description key to both Resources.resw files and pass it in; keep the ADR reference out of the user-visible text.
+- [x] T059 [Low] native/windows/Platform/TrayModel.cpp:51: Fallback tooltip format `L"{0}: {1} - {2}"` is hard-coded, uses a hyphen where the resource has an em dash (Strings/*/Resources.resw:128), and is called "the en-US default" while unknown languages (F-C14).
+  - **Problem**: Fallback tooltip format `L"{0}: {1} - {2}"` is hard-coded, uses a hyphen where the resource has an em dash (Strings/*/Resources.resw:128), and is called "the en-US default" while unknown languages fall back to pt-BR.
+  - **Why it matters (trace)**: Used at TrayModel.cpp:587-590 when `Text("tooltip.format")` is empty; tray_model_tests.cpp:110-126 always supplies the key.
+  - **Suggested fix direction**: Remove the literal or make it equal to the pt-BR resource; add a test with the key missing.
+  - **How to verify**: `tests.exe tray_model`.
+  - **Source**: worker haiku (tray cluster and tray tests), confirmed by clone.
+  - **Confidence**: confirmed
+- [x] T060 [Low] native/windows/Platform/DisksRowModel.cpp:107: `LivePreviewLabel` returns the literal `L"?"` for an empty label (user-visible string in platform code) (F-C15).
+  - **Problem**: `LivePreviewLabel` returns the literal `L"?"` for an empty label (user-visible string in platform code).
+  - **Why it matters (trace)**: Drawn at VitalisSettings/DisksPage.xaml.cpp:670 and :722; AGENTS.md says strings come from resource files. Small impact.
+  - **Suggested fix direction**: Take the placeholder from the string table via the caller, or record a design exception.
+  - **How to verify**: `tests.exe disks_row_model`.
+  - **Source**: worker haiku (layout cluster), confirmed by clone.
+  - **Confidence**: confirmed
+  - Decision: the caller passes the placeholder from the string table.
+- [x] T061 [Low] native/windows/Platform/ChartGeometry.cpp:57: Hover readout `ReadoutNumber` duplicates `FormatChartValue` with a different clamp (decimals 0..6 vs 0..3) and, for a non-finite non-NaN average, appends the unit to the em dash (:288-289), against (F-C16).
+  - **Problem**: Hover readout `ReadoutNumber` duplicates `FormatChartValue` with a different clamp (decimals 0..6 vs 0..3) and, for a non-finite non-NaN average, appends the unit to the em dash (:288-289), against ChartReadout.h:20-22.
+  - **Why it matters (trace)**: ChartView.cpp:157-160 -> HitTest -> ReadoutNumber; peak label uses `FormatChartValue` (ChartView.cpp:113). `decimals = 4` gives "1,2346" on hover but "1,235" on the peak. Latent: panels pass 0 or 1.
+  - **Suggested fix direction**: Have `ReadoutNumber` call `FormatChartValue`; add chart_tests cases with decimals 4 and avg +inf.
+  - **How to verify**: `tests.exe chart`.
+  - **Source**: worker haiku (text cluster), confirmed by clone (FormatChartValue does have production callers, contrary to the worker).
+  - **Confidence**: confirmed
+- [x] T062 [Low] native/windows/Platform/OptionalPageModel.cpp:209: `LatencyDestinationOf` compares the saved target to `gateway` case-sensitively while the typed-text check reserves it case-insensitively (:255), so a saved `GATEWAY` reads as host mode (F-C17).
+  - **Problem**: `LatencyDestinationOf` compares the saved target to `gateway` case-sensitively while the typed-text check reserves it case-insensitively (:255), so a saved `GATEWAY` reads as host mode.
+  - **Why it matters (trace)**: :209 vs :255. Whether the core treats `GATEWAY` as the gateway was not checked.
+  - **Suggested fix direction**: Use one comparison in both places (and the core if different); add `LatencyDestinationOf(L"GATEWAY")` to optional_page_model_tests.cpp.
+  - **How to verify**: `tests.exe optional_page_model`.
+  - **Source**: worker haiku (model tests), confirmed by clone reading the lines.
+  - **Confidence**: needs-verification
+- [x] T063 [Low] native/windows/Strings/pt-BR/Panels.resw:16: Seven keys have no reference in any C++/XAML source (neither `IDS_` constant nor literal): `panels.title`, `panel.range.group`, `panel.number.efficiency_cores`, `panel.number.performance_cores` (F-C18).
+  - **Problem**: Seven keys have no reference in any C++/XAML source (neither `IDS_` constant nor literal): `panels.title`, `panel.range.group`, `panel.number.efficiency_cores`, `panel.number.performance_cores` (Panels.resw), `process.title`, `process.header.name`, `process.header.usage` (Resources.resw), in both languages.
+  - **Why it matters (trace)**: grep over native/windows (excluding build folders) finds them only in resw. Core still emits efficiency_cores/performance_cores number keys (panel.rs:318-322) but CpuPanelContent.cpp:31-32 maps only user and system. Dead translated strings compiled into the RC.
+  - **Suggested fix direction**: Confirm they are obsolete, then delete the seven keys from both languages (parity test keeps them aligned).
+  - **How to verify**: Rebuild resources (tools/windows/resw-to-rc.ps1), `tests.exe strings_`.
+  - **Source**: clone, solo (key scan and grep).
+  - **Confidence**: needs-verification
+- [x] T064 [Low] native/windows/Platform/TrayModel.cpp:529: `ApplyFrame` allocates a `std::vector<bool>` on every frame (F-C19).
+  - **Problem**: `ApplyFrame` allocates a `std::vector<bool>` on every frame.
+  - **Why it matters (trace)**: Runs each tick once an entry exists; AGENTS.md lightness first. Small but avoidable.
+  - **Suggested fix direction**: Per-entry flag reset each frame, or a reused member buffer.
+  - **How to verify**: `tests.exe tray_model`.
+  - **Source**: worker haiku (tray cluster), confirmed by clone.
+  - **Confidence**: confirmed
+- [x] T065 [Low] native/windows/Platform/TrayRenderer.cpp:197: `FillRect` (and `DrawPlaced`, :189-191) creates a new `ID2D1SolidColorBrush` per rectangle or text run: 2 per bar, 10 per columns icon, per redraw (F-C20).
+  - **Problem**: `FillRect` (and `DrawPlaced`, :189-191) creates a new `ID2D1SolidColorBrush` per rectangle or text run: 2 per bar, 10 per columns icon, per redraw.
+  - **Why it matters (trace)**: Redraw only on changed readings, so bounded, but lightness first.
+  - **Suggested fix direction**: One brush per color in `Render` with `SetColor`; goldens stay identical.
+  - **How to verify**: `tests.exe tray_renderer`.
+  - **Source**: worker haiku (tray cluster), confirmed by clone.
+  - **Confidence**: confirmed
+- [x] T066 [Low] native/windows/Vitalis/Panels/PanelWindow.cpp:476: Every WM_MOUSEMOVE over an open panel repaints the whole panel even if nothing changed (F-D06).
+  - **Problem**: Every WM_MOUSEMOVE over an open panel repaints the whole panel even if nothing changed.
+  - **Why (trace)**: PanelWindow::Dispatch calls content_->OnMouseMove then InvalidateRect unconditionally (:476-481); IPanelContent::OnMouseMove returns void (IPanelContent.h:46) while RangeSelector::OnMouseMove (RangeSelector.cpp:91-97) and ChartView::OnMouseMove (ChartView.cpp:196-209) return whether hover changed; ModulePanelContent::OnMouseMove discards both (ModulePanelContent.cpp:286-291).
+  - **Fix direction**: IPanelContent::OnMouseMove returns bool; ModulePanelContent returns range_|chart_; invalidate only when true or TrackMouseEvent state changes.
+  - **Verify**: panel snapshot renders still pass; moving over non-interactive areas causes no repaint.
+  - **Source**: clone, solo. **Confidence**: confirmed
+- [x] T067 [Low] native/windows/Vitalis/Panels/PanelCommon.cpp:127: Every text layout creates its own IDWriteTypography and every primitive its own solid brush on every paint (F-D07).
+  - **Problem**: Every text layout creates its own IDWriteTypography and every primitive its own solid brush on every paint.
+  - **Why (trace)**: MakeLayout (:117-133) calls MakeTabularTypography (:84-95) per layout; FillRect/StrokeRect/FillDot/DrawRing (:197-259) each call MakeBrush; DrawPanelContent creates the border brush (PanelWindow.cpp:347-350).
+  - **Fix direction**: create the tabular typography once per IDWriteFactory (TextStyles or small cache) and reuse; optionally cache brushes per paint pass reset on D2DERR_RECREATE_TARGET. Output must stay identical.
+  - **Verify**: golden PNG snapshots unchanged.
+  - **Source**: clone, solo. **Confidence**: confirmed
+- [x] T068 [Low] native/windows/VitalisSettings/AboutPage.xaml.cpp:324: About app card header is the literal `L"Vitalis"` instead of the `app.name` string (AGENTS.md: no hard-coded user-visible strings) (F-D08).
+  - **Problem**: About app card header is the literal `L"Vitalis"` instead of the `app.name` string (AGENTS.md: no hard-coded user-visible strings).
+  - **Why (trace)**: `app.name` exists in both Strings/*/Resources.resw (line 61); tray loads IDS_APP_NAME (TrayHost.cpp:77); VitalisSettings includes the same StringIds.h (vcxproj:106-110, :197-204).
+  - **Fix direction**: use `localized(vitalis::strings::IDS_APP_NAME)` for `app.header`.
+  - **Verify**: build settings app, `--render-page about`.
+  - **Source**: clone, solo. **Confidence**: confirmed
+- [x] T069 [Low] native/windows/VitalisSettings/DisksPage.xaml.cpp:595-622: An error bar set by Render is never cleared by a later successful Render: Render shows ERROR_VOLUMES (607-609) or ERROR_READ via ShowUnavailable (603-605); ClearError runs only on Loaded (577-579) (F-F06).
+  - Problem and trace: An error bar set by Render is never cleared by a later successful Render: Render shows ERROR_VOLUMES (607-609) or ERROR_READ via ShowUnavailable (603-605); ClearError runs only on Loaded (577-579) and on a successful Send (933). capabilities.json unreadable -> bar opens; file becomes readable; OnCapabilitiesChanged (589-593) calls Render; bar stays. Same for ERROR_LABEL (1027), ERROR_DUPLICATE (1000). Comment at 558-559 inaccurate.
+  - Fix direction: call ClearError at the start of Render (errors it raises come after) and at the start of each user operation.
+  - Verify: manual: remove capabilities.json, open page, restore file.
+  - Confidence: confirmed
+- [ ] T070 [Low] native/windows/VitalisSettings/DisksPage.xaml.cpp:589-593, 854-910: (a) A capability change or finished usage read rebuilds every row while the user is typing a label, destroying the TextBox and dropping typed text without commit (OnCapabilitiesChanged and ApplyUsage (F-F07). Partly done: a capability change still rebuilds every row, so a label being typed can be lost (usage updates are in place now).
+  - Problem and trace: (a) A capability change or finished usage read rebuilds every row while the user is typing a label, destroying the TextBox and dropping typed text without commit (OnCapabilitiesChanged and ApplyUsage 907-909 call Render which clears rows_ and diskList_ 598-599 under `updating_`; LostFocus handler guarded by !updating_ 725-729). (b) Overlapping usage reads can apply an older result last: RefreshUsage starts a detached thread per call (883-894) with no sequence number; ApplyUsage replaces usage_ wholesale (903-905).
+  - Fix direction: (a) for a usage-only change update bars, texts and chips of existing rows instead of Render; for a capability change keep the focused TextBox when its slot still exists. (b) generation counter captured by the lambda; ignore stale results.
+  - Verify: manual: type in a label while a usage read finishes.
+  - Confidence: confirmed (code); trigger timing needs run
+- [x] T071 [Low] native/windows/VitalisSettings/DisksPage.xaml.cpp:127-141: A second `Format` helper duplicates settings::FormatText with different behaviour: multi-pass (132-139), so inserted text containing a later placeholder is substituted again; ItemText (182) uses "{0} (F-F08).
+  - Problem and trace: A second `Format` helper duplicates settings::FormatText with different behaviour: multi-pass (132-139), so inserted text containing a later placeholder is substituted again; ItemText (182) uses "{0} - {1} - {2}": a volume label `{2}` shows the third value. Single-pass helper is Platform/IndicatorsRowModel.cpp:193-210 (declared IndicatorsRowModel.h:140, tested Tests/indicators_row_model_tests.cpp:414-417); IndicatorsPage uses it.
+  - Fix direction: delete the local Format and call settings::FormatText (wrap in wstring).
+  - Verify: Platform test already covers FormatText; add one with a `{1}` in a value.
+  - Confidence: confirmed
+- [x] T072 [Low] native/windows/VitalisSettings/IndicatorsPage.xaml.cpp:717-735: Clearing a warning or critical NumberBox leaves the box empty while stored value, summary and chip keep the old value, with no error and no revert: empty NumberBox gives NaN; handlers return early (F-F09).
+  - Problem and trace: Clearing a warning or critical NumberBox leaves the box empty while stored value, summary and chip keep the old value, with no error and no revert: empty NumberBox gives NaN; handlers return early (719, 729); nothing reloads; MakeLimitBox (234-245) sets no ValidationMode.
+  - Fix direction: on NaN restore the stored value into the box (under `quiet_`) or show ERROR_INVALID.
+  - Verify: manual: clear the box, tab away, reopen page; box shows the stored value at once.
+  - Confidence: confirmed
+- [x] T073 [Low] native/windows/Vitalis/Panels/GpuPanelContent.cpp:226 vs :467: GPU process card is drawn from the running maximum height (ModulePanelContent::Measure returns maxHeight_, never shrinks, ModulePanelContent.cpp:172-174) but accessible rows use the current layout (F-F10).
+  - Problem and trace: GPU process card is drawn from the running maximum height (ModulePanelContent::Measure returns maxHeight_, never shrinks, ModulePanelContent.cpp:172-174) but accessible rows use the current layout (AccessibleCards cardsBottom :467; ModulePanelContent.cpp:493-498); when fpsNote_ becomes None (extra height 258-265) or the GPU list empties, UIA rectangles move up while the drawn card stays (hit tests and Narrator highlight off).
+  - Fix direction: compute process-card top from one helper used by both Draw and the accessible model.
+  - Verify: panel snapshot with fps note cleared; compare UIA rect and drawn rect.
+  - Confidence: confirmed (code); rare trigger
+- [x] T074 [Low] native/windows/Vitalis/Panels/RangeSelector.cpp:99-127, 147-152: Click not matched to its press: OnClick selects HitIndex at release point and never compares with pressed_ (115-127): press 1 h, drag to 6 h, release selects 6 h (F-F11).
+  - Problem and trace: Click not matched to its press: OnClick selects HitIndex at release point and never compares with pressed_ (115-127): press 1 h, drag to 6 h, release selects 6 h. OnMouseLeave clears hover_ only (99-102) and PanelWindow uses no SetCapture (497-506), so a release outside never arrives and the segment keeps the pressed fill (70-71). ModulePanelContent::OnClick returns before range_.OnMouseUp() when the disk card takes the click (309-317). HitIndex uses `y > y_ + kHeight` (149) (bottom edge inclusive) while x and SegmentRect are half-open.
+  - Fix direction: in OnClick select only when index == pressed_; clear pressed_ in OnMouseLeave and before the early return; use >= for the bottom edge; add a RangeSelector hit-test unit test via a Platform helper.
+  - Verify: manual and layout test (Tests/panel_layout_tests.cpp covers rectangles only).
+  - Confidence: confirmed
+- [ ] T075 [Low] native/windows/Vitalis/Panels/ChartRenderer.cpp:136-146, 181-188: Every chart paint creates 17 solid brushes (MakeBrushes 72-89), 2 stroke styles (MakeStrokes 91-102) and 2 path geometries per line series (BuildPath 106-132) then releases them (ChartView.cpp:148 on (F-F12). Partly done: path geometries are still built on every paint.
+  - Problem and trace: Every chart paint creates 17 solid brushes (MakeBrushes 72-89), 2 stroke styles (MakeStrokes 91-102) and 2 path geometries per line series (BuildPath 106-132) then releases them (ChartView.cpp:148 on every paint; panel repaints on each mouse move and tick); function returns true even when BuildPath fails (181-188, 221) against ChartRenderer.h:27-28. Separate from F-D07.
+  - Fix direction: cache brushes and stroke styles per render target in window or ChartView (reset on D2DERR_RECREATE_TARGET); build geometry only when data changes; count failures and return false.
+  - Verify: golden PNG snapshots unchanged.
+  - Confidence: confirmed
+- [x] T076 [Low] native/windows/Vitalis/Panels/PanelWindow.cpp:554-558 (and native/windows/Vitalis/Host/TrayMenuWindow.cpp WM_NCDESTROY): UIA provider not disconnected when the window is destroyed: both windows create a provider with UiaReturnRawElementProvider (PanelAccessibility.cpp:531, TrayMenuAccessibility.cpp:419) and on destroy (F-F14).
+  - Problem and trace: UIA provider not disconnected when the window is destroyed: both windows create a provider with UiaReturnRawElementProvider (PanelAccessibility.cpp:531, TrayMenuAccessibility.cpp:419) and on destroy only reset the owning object (PanelWindow.cpp:557); no UiaReturnRawElementProvider(hwnd, 0, 0, nullptr) runs, so UIA keeps provider references of every closed panel while a client (Narrator) is attached.
+  - Fix direction: on WM_DESTROY call UiaReturnRawElementProvider(hwnd, 0, 0, nullptr) (and optionally UiaDisconnectProvider on the root) when a root exists, in both windows.
+  - Verify: code review; owner-only watch of handle/private bytes with Narrator.
+  - Confidence: confirmed (gap); effect small
+- [x] T077 [Low] native/windows/Vitalis/Panels/PanelAccessibility.cpp:453-470: Every UIA property, pattern, navigate, bounds and hit-test call sends a message and rebuilds the full accessible model on the UI thread (Resolve 453 always sends a Capture request; (F-F15).
+  - Problem and trace: Every UIA property, pattern, navigate, bounds and hit-test call sends a message and rebuilds the full accessible model on the UI thread (Resolve 453 always sends a Capture request; PanelWindow.cpp:376-385 runs content_->AccessibleModel(), ModulePanelContent.cpp:431-506: text layouts, StateLineFor, string loads). Only while a client listens.
+  - Fix direction: keep the last snapshot in the provider and invalidate it with a generation counter that PanelWindow bumps on Update, SetHistory, selection or focus changes.
+  - Verify: counter in a debug build while Accessibility Insights walks the tree (owner-only).
+  - Confidence: confirmed (code); impact not measured
+- [ ] T078 [Low] native/windows/Vitalis/Panels/CodedPanelContent.cpp:34-49 (dead code in Panels/ and Platform): CodedPanelContent.cpp:34-49 WideToUtf8 (declared .h:16) has no caller and its <windows.h> include exists only for it; CodedPanelContent.cpp:111-121 AddEntries (a hook nothing overrides) and TextEntry (F-F18). Partly done: FpsLineText and ComposeMemorySubtitle stay: tests still use them.
+  - Problem and trace: CodedPanelContent.cpp:34-49 WideToUtf8 (declared .h:16) has no caller and its <windows.h> include exists only for it; CodedPanelContent.cpp:111-121 AddEntries (a hook nothing overrides) and TextEntry have no caller; PanelCommon.h:24 kInnerWidth and :28 kHeaderHeight, ModulePanelContent.h:124 Geometry::processRows (written .cpp:638, never read), CpuPanelContent.cpp:39-40 kCardLeft and kCardRight unused; Platform/GpuPanelModel.cpp:76 FpsLineText and Platform/MemoryHardwareText.cpp:75 ComposeMemorySubtitle used only by tests (app uses FitMemorySubtitle); Strings/*/Panels.resw:79-84 keys panel.number.efficiency_cores and performance_cores have no IDS_ user (see F-C18); GpuPanelContent.cpp:147-160 private ToUtf8 duplicates Platform/PanelDetailViews.cpp:127-142.
+  - Fix direction: delete or use; one task per file.
+  - Verify: build, tests.exe.
+  - Confidence: confirmed
+- [ ] T079 [Low] native/windows/Vitalis/Panels/ChartRenderer.cpp:27-50 (also PlaceholderPanelContent.cpp:23-82): Helpers duplicated and drifted: ToColor in PanelCommon.cpp:164, ChartRenderer.cpp:27, PlaceholderPanelContent.cpp:65; MakeBrush in PanelCommon.cpp:170 and ChartRenderer.cpp:67; UTF-8/UTF-16 (F-F19). Partly done: PlaceholderPanelContent keeps its own text format (switching would change wrapping and clipping).
+  - Problem and trace: Helpers duplicated and drifted: ToColor in PanelCommon.cpp:164, ChartRenderer.cpp:27, PlaceholderPanelContent.cpp:65; MakeBrush in PanelCommon.cpp:170 and ChartRenderer.cpp:67; UTF-8/UTF-16 conversion in PanelCommon.cpp:477-492, PlaceholderPanelContent.cpp:50-63, CodedPanelContent.cpp:34-49; font family constants in PlaceholderPanelContent.cpp:23-24 and PanelCommon.cpp:26-27. The two SeriesColor functions disagree for slot 6 and above (ChartRenderer clamps to series-f :22-24, 34-50; PanelCommon maps to series-a, documented PanelCommon.h:66). PlaceholderPanelContent's MakeFormat (72-82) lacks the no-wrap and trimming of MakeStyle (long text wraps below its rect), creates text formats on each Draw (114-115, 127-128) and shows the raw module code when the table has no name (110-113); reached only for unknown codes. CodedPanelContent.h:46-48 declares styles_ and dwrite_ that hide the base's members and builds a second TextStyles set per instance (.cpp:128-137).
+  - Fix direction: one set of helpers in PanelCommon.h; ChartRenderer uses panel::SeriesColor; Placeholder uses MakeStyle and DrawLine; expose base styles through a protected accessor.
+  - Verify: golden PNG snapshots unchanged.
+  - Confidence: confirmed
+- [x] T080 [Low] native/windows/VitalisSettings/RenderPageMode.cpp:211-219, 502-507: Dev render modes skip their own cleanup on timeout and exceptions: watchdog ends the process with TerminateProcess (218) so RemoveDataFolder (507) never runs, against the comment at :15-17; (F-F22).
+  - Problem and trace: Dev render modes skip their own cleanup on timeout and exceptions: watchdog ends the process with TerminateProcess (218) so RemoveDataFolder (507) never runs, against the comment at :15-17; winrt::init_apartment and Application::Start (502-505) have no try block so an exception leaves wWinMain without the documented exit code 1 (Platform/RenderPageOptions.h:12-13) and without cleanup; folder name vitalis-render-<pid> (185-186) reused as is if a killed run left it; a partial PNG remains after failure or kill (RenderPageMode.cpp:422-430; Host/PanelSnapshot.cpp:362-395).
+  - Fix direction: remove the folder before terminating; wrap the start in try/catch returning kRenderPageExitFailed; write the PNG under a temp name and rename on success.
+  - Verify: run `--render-page` with a forced failure (developer tool; owner-only).
+  - Confidence: confirmed (code)
+- [x] T081 [Low] packaging/windows/Install-Vitalis.ps1:224-233,254-255,272-279: A folder with Vitalis.exe counts as an earlier install; whole folder moved to Vitalis.old-* and deleted incl. foreign files (explicit -InstallDir only) (F-E02).
+  - Problem and trace: A folder with Vitalis.exe counts as an earlier install; whole folder moved to Vitalis.old-* and deleted incl. foreign files (explicit -InstallDir only). $isUpgrade (225) depends only on Vitalis.exe; non-empty check at 230 skipped; 255 moves, 274 deletes.
+  - Fix direction: same marker defines "earlier install"; otherwise refuse a non-empty folder.
+  - Verify: test case Vitalis.exe + keep.txt, no marker: exit 1, keep.txt intact.
+- [x] T082 [Low] packaging/windows/build-app.ps1:93-103,159-170: Nothing stops a font file entering the zip (AGENTS.md: do not ship font files); filter excludes only build artifacts, step 1 copies every build subfolder incl. WASDK runtime (F-E06).
+  - Problem and trace: Nothing stops a font file entering the zip (AGENTS.md: do not ship font files); filter excludes only build artifacts, step 1 copies every build subfolder incl. WASDK runtime. No font today; missing guard.
+  - Fix direction: after step 2 fail when the app folder holds .ttf .otf .ttc .woff .woff2 .eot .fon, naming the files.
+  - Verify: normal build passes; a .ttf placed in a scratch -VitalisBuildRoot output gives exit 1.
+- [ ] T083 [Low] .github/workflows/windows.yml:36,78,94,104,148 and .github/workflows/macos.yml:15: Actions pinned by tag (checkout, cache, upload-artifact @v4) not SHA; checkout keeps its token (no persist-credentials: false); macos.yml has no concurrency group (windows.yml has) (F-E08). Partly done: actions are still pinned by tag, not by SHA: no verified SHAs were available offline.
+  - Problem and trace: Actions pinned by tag (checkout, cache, upload-artifact @v4) not SHA; checkout keeps its token (no persist-credentials: false); macos.yml has no concurrency group (windows.yml has). Permissions already contents: read, no secrets.
+  - Fix direction: pin full SHAs with tag comment; persist-credentials: false on every checkout; copy concurrency block into macos.yml.
+  - Verify: actionlint / a CI run passes.
+
+**Checkpoint**: ✋ Run the Rust gates, `scripts/build-windows.ps1`, `tests.exe`, `cargo run -p gen-assets -- --check` and the render scripts for any panel or page that changed; golden PNGs must stay unchanged unless a task says otherwise.
+
+## Phase 4: Tests and docs ⏳
+
+- [x] T084 [Medium] crates/vitalis-sensors/src/windows/gpu.rs:1313-1314, 1355-1356: `live_gpu_flags_fill_only_their_fields` and `live_gpus_report_name_vram_and_usage` need a hardware GPU (assert_eq!(probe, Ok(())), !infos.is_empty()) and are not #[ignore] (F-B02).
+  - Problem and trace: `live_gpu_flags_fill_only_their_fields` and `live_gpus_report_name_vram_and_usage` need a hardware GPU (assert_eq!(probe, Ok(())), !infos.is_empty()) and are not #[ignore]. windows.yml:61-65 runs `cargo test --workspace --all-targets --locked` on windows-2022 (header line 12 "No hardware checks"); hosted runner has only Basic Render Driver which open_adapter drops (gpu.rs:298-302, 334-336) so probe gives NoHardware. Confidence: needs-verification (no CI run observed).
+  - Fix direction: `#[ignore = "needs a hardware GPU; run with --ignored"]` (as fps_etw.rs and mod.rs:388 do) or return early on Err(NoHardware).
+  - Verify: `cargo test -p vitalis-sensors gpu` without GPU; `-- --ignored` still runs here.
+- [x] T085 [Medium] crates/vitalis-sensors/tests/windows_smoke.rs:132, 138, 144, 255, 325: Smoke tests assume a GPU (probe.gpu == Ok(()), !probe.gpus.is_empty(), second.gpu Ok), a volume, and a loopback ICMP reply within 5 s, no skip path; same CI gate as F-B02; (F-B03).
+  - Problem and trace: Smoke tests assume a GPU (probe.gpu == Ok(()), !probe.gpus.is_empty(), second.gpu Ok), a volume, and a loopback ICMP reply within 5 s, no skip path; same CI gate as F-B02; `processes_with_gpu_detail_return_the_top_list` (325) and latency test (240-259) fail on runner without GPU/ICMP; comment at 137 says "two GPUs" but assert needs one. Confidence: needs-verification.
+  - Fix direction: branch on probe.gpu (accept Err(NoHardware), skip GPU asserts) or #[ignore] hardware-dependent tests with a run note; fix comment 137.
+  - Verify: `cargo test -p vitalis-sensors --test windows_smoke` without a GPU.
+- [x] T086 [Medium] native/windows/Tests/gpu_panel_tests.cpp:190: Hero fixture has `"reason": "no_hardware"` (string) but `ParsePanelHero` reads it with `IntegerMember`, which silently drops a string; the test asserts nothing on `hero.reason` (F-C03).
+  - **Problem**: Hero fixture has `"reason": "no_hardware"` (string) but `ParsePanelHero` reads it with `IntegerMember`, which silently drops a string; the test asserts nothing on `hero.reason`. Same silent-ignore pattern for `busiest_slot`, `fps_reason`, `free_total_partial`, process `gpu_slot`.
+  - **Why it matters (trace)**: CoreJson.cpp:588-590, :446-448, :627-645 keep the default on a wrong-typed optional member, while CoreJson.h:13-15 says a wrong-typed member gives nullopt. Core sends the number (panel.rs:176). No refusal test exists.
+  - **Suggested fix direction**: Fixture `"reason": 1` and assert `hero.reason == 1`; decide the policy (reject or ignore), align CoreJson.h or code, add refusal tests.
+  - **How to verify**: `tests.exe gpu_panel`, `core_json`.
+  - **Source**: worker haiku (panel tests), confirmed by clone (CoreJson.cpp:588).
+  - **Confidence**: confirmed
+- [x] T087 [Medium] native/windows/Tests/core_json_tests.cpp:79: Assertions wrapped in `if (x.size() == N)` or `if (!data || size != 2) return;` with no CHECK on the size, so a parser that drops entries passes with zero assertions (F-C04).
+  - **Problem**: Assertions wrapped in `if (x.size() == N)` or `if (!data || size != 2) return;` with no CHECK on the size, so a parser that drops entries passes with zero assertions.
+  - **Why it matters (trace)**: core_json_tests.cpp:79-81, :89-93; panel_disk_network_tests.cpp:103-106; gpu_panel_tests.cpp:142-143. TestHarness.h:83 counts a test as passed when no CHECK fails.
+  - **Suggested fix direction**: `CHECK_EQ(size, N)` before each guard in the three files.
+  - **How to verify**: Make the parser return an empty list and see these tests fail.
+  - **Source**: worker haiku (panel tests).
+  - **Confidence**: needs-verification
+- [x] T088 [Medium] native/windows/Tests/efficiency_tests.cpp:221: `efficiency_hook_thread_not_exempt_in_user_managed_state` uses reading `{false, true, false, false}` where `readable` is false, so onStartup ends in Unsupported and the UserManaged branch is never (F-C30).
+  - **Problem**: `efficiency_hook_thread_not_exempt_in_user_managed_state` uses reading `{false, true, false, false}` where `readable` is false, so onStartup ends in Unsupported and the UserManaged branch is never reached.
+  - **Why it matters (trace)**: IEfficiency.h:12-20 field order readable, idlePriority, throttleControlled, throttleOn; EfficiencyController.cpp:18-21 returns on `!readable`. The assertion passes for the wrong reason.
+  - **Suggested fix direction**: Use `{true, true, false, false}`.
+  - **How to verify**: `tests.exe efficiency`; mutate the UserManaged branch and see the test fail.
+  - **Source**: worker haiku (elevated tests), confirmed by clone.
+  - **Confidence**: confirmed
+- [x] T089 [Medium] native/windows/Tests/tray_model_tests.cpp:606: Only the first entry (`cpu`) of the GUID table is pinned though the comment says the GUIDs are pinned by Windows; a change to any of the other 19 entries (TrayModel.cpp:27-48) passes every test and (F-C61).
+  - **Problem**: Only the first entry (`cpu`) of the GUID table is pinned though the comment says the GUIDs are pinned by Windows; a change to any of the other 19 entries (TrayModel.cpp:27-48) passes every test and orphans the user's saved icon placement (TrayModel.cpp:24-26).
+  - **Why it matters (trace)**: Tray icon GUIDs are persisted by Windows per user.
+  - **Suggested fix direction**: Literal key-to-GUID list for all 20 entries.
+  - **How to verify**: `tests.exe tray_model`.
+  - **Source**: worker haiku (tray tests).
+  - **Confidence**: needs-verification
+- [x] T090 [Medium] CHANGELOG.md:7-24: Unreleased says "Hover panels for each module" (13) and "Native tray context menu" (22); panels open by click and menu is Direct2D (F-E12).
+  - Problem and trace: Unreleased says "Hover panels for each module" (13) and "Native tray context menu" (22); panels open by click and menu is Direct2D. Missing: optional elevated mode and per-process network list (ADR 0009/0010), net unit option, CPU model and per-core rings, regional number formatting, restore defaults, keep-history default on.
+  - Fix direction: reword the two lines and add Added bullets without measured values.
+  - Verify: no "hover" panel claim remains.
+- [x] T091 [Medium] README.md:30,60,103,111,138: (a) optional elevated mode not mentioned (30 optional readings; 60 "no administrator rights" no exception); (b) 111 "the Windows and macOS samplers" while crates/vitalis-sensors/src/macos/mod.rs is a (F-E13).
+  - Problem and trace: (a) optional elevated mode not mentioned (30 optional readings; 60 "no administrator rights" no exception); (b) 111 "the Windows and macOS samplers" while crates/vitalis-sensors/src/macos/mod.rs is a one-line stub; (c) 138 "Check for updates" but label is "Check now" (Settings.About.resw:37-38); (d) 103 "the install round trip" while CI runs it twice (windows.yml:133,143).
+  - Fix direction: add elevated mode ("off by default, UAC confirmation, not verified on hardware"); "macOS samplers are planned (phase M1)"; "Check now"; "two install round trips".
+- [x] T092 [Medium] docs/user-guide.md:20,112,151,220,250: (a) 112 heading "## Hover panels" but section says click; (b) 151 "disk rows do not respond to the keyboard in this build" vs DiskPanelContent.h:5-9 (rows are focus stops), (F-E14).
+  - Problem and trace: (a) 112 heading "## Hover panels" but section says click; (b) 151 "disk rows do not respond to the keyboard in this build" vs DiskPanelContent.h:5-9 (rows are focus stops), ModulePanelContent.cpp:345-350, Platform/RangeSelection.h:60-66 (say "not verified yet"; line 147 omits row stop); (c) 220 "each reading says in Settings what it costs, the frame rate costs a little CPU" but Settings.Optional.resw:33-41 frame-rate card has no cost text (only :65 latency); (d) 250 "Check for updates" vs "Check now"; (e) 20 "No administrator rights" without optional elevated mode documented at 159-165.
+  - Fix direction: rename to "## Panels"; describe disk-row keyboard as built, mark not verified; add cost sentence to frame-rate string in en-US and pt-BR resw (Strings) or reword 220; "Check now"; "No administrator rights by default".
+  - Verify: read against cited files; tests.exe strings test if strings change.
+- [x] T093 [Medium] ARCHITECTURE.md:7,35,46,64,94,137-146: (a) ADR index lists 0001-0008 only and line 35 says "All eight are Accepted"; ADR 0009, 0010 missing; (b) 7 and 46 describe macOS in present tense but native/macos holds only Tokens.swift; (c) 94 "a (F-E16).
+  - Problem and trace: (a) ADR index lists 0001-0008 only and line 35 says "All eight are Accepted"; ADR 0009, 0010 missing; (b) 7 and 46 describe macOS in present tense but native/macos holds only Tokens.swift; (c) 94 "a hover panel"; (d) 64 "about 34 KiB per series on disk and a few KiB resident": on-disk ~33 KiB (history/file.rs:25-35), resident not measured.
+  - Fix direction: add two index lines, fix count; "planned (phases M1 to M3)"; "a panel"; "about 33 KiB on disk; resident not measured".
+  - Verify: index matches adr/; grep "hover".
+- [x] T094 [Medium] api.md:54,150-152,163,281,323: (a) VtReason table stops at 8, VT_REASON_NEEDS_ELEVATION = 9 exists (include/vitalis_core.h:65, tests/header_contract.rs:741-745, sensors lib.rs:38); (b) thread rule (163) omits Network-panel ETW (F-E17).
+  - Problem and trace: (a) VtReason table stops at 8, VT_REASON_NEEDS_ELEVATION = 9 exists (include/vitalis_core.h:65, tests/header_contract.rs:741-745, sensors lib.rs:38); (b) thread rule (163) omits Network-panel ETW consumer thread (net_processes.rs:598-604, ADR 0009:26); (c) 323 says processes exist for processor, graphics, memory, disk only; Network panel also has processes and processes_reason (panel.rs:880-894); (d) vt_tick while VT_PAUSED (returns last frame, samples nothing, engine.rs:301-303) undocumented though engine.rs:286-288 says "as documented in the header"; (e) 150-152 "bit 1 counted from 1" next to flag value 2.
+  - Fix direction: add row 9; extend thread bullet; list network and processes_reason; document paused behaviour in api.md vt_tick and header comment include/vitalis_core.h:127-132 (area A, same change as F-A20); write "value 1 (0x01)".
+  - Verify: compare tables with header and header_contract.rs; cargo test --test header_contract.
+- [x] T095 [Medium] specs/vitalis-system-monitor/spec.md:23,37-38,79,122-123,186: (a) FR-017 (122) opens with hover and 200 ms close with click rule appended; 23 and 79 (US-003) also hover; (b) SC-009 (186) "within 150 ms of hover" then "now measured from the click"; (c) FR-018 (F-E22).
+  - Problem and trace: (a) FR-017 (122) opens with hover and 200 ms close with click rule appended; 23 and 79 (US-003) also hover; (b) SC-009 (186) "within 150 ms of hover" then "now measured from the click"; (c) FR-018 (123) says Network per-process data "where the platform reports per-process traffic without administrator rights" vs "only in the optional elevated mode"; (d) decisions 7 and 8 both numbered "7." (37, 38).
+  - Fix direction: rewrite FR-017 (click or Enter/Space opens; outside click, Esc, second click closes; hover = system tooltip only) and same wording in 23, 79, 186; keep only elevated wording in FR-018; renumber. NOTE: these spec edits must happen BEFORE /codeadvisor-dev:finalize archives the spec.
+  - Verify: grep "hover" in spec.md.
+- [x] T096 [Medium] specs/vitalis-system-monitor/plan.md:36,148,150-154,158,162,168,175,254,261,269,280,291: (a) T089 (168) ticked for removed hover lifecycle; T096 (175), W3 goal (162), macOS items 254, 261, 269 still say hover; (b) T148, T150, T151, T152 (150, 152-154) unticked but code exists (F-E23).
+  - Problem and trace: (a) T089 (168) ticked for removed hover lifecycle; T096 (175), W3 goal (162), macOS items 254, 261, 269 still say hover; (b) T148, T150, T151, T152 (150, 152-154) unticked but code exists (CpuPanelContent.cpp/.h; Platform/ElevatedMode.*, ElevatedTask.*; no battery code outside generated icon geometry and tests; DisksPage.xaml.cpp:10 GetDiskFreeSpaceExW; IndicatorsPage.xaml.cpp:994-999 restore defaults): mark Implemented, owner verification pending; (c) T017 (36) ticked while licenses has open entry; (d) T084 (148) lists SC-006 and SC-008 though SC-006 Not run; (e) W1 note claims CPU within 3 pp while accuracy.md:70 is Fail; (f) T138 (280) still asks for weather; (g) 291 cites validation/macos-checklist.md which does not exist.
+  - Fix direction: re-scope or untick T089 to click lifecycle; tick/annotate T148, T150-T152; annotate T017, T084, W1 note; replace hover wording; strike weather in 280; create macos-checklist.md with every item "Not run" or change 291.
+  - Verify: each tick has a file or record; grep "hover".
+- [x] T097 [Medium] specs/vitalis-system-monitor/architecture.md:11,46,165,204,222,236,249,284,300-301: 236 says NIN_POPUPOPEN opens the panel and leaving closes after 200 ms; 284 says NIF_SHOWTIP removed and NIN_POPUPOPEN handled "for hover panels" but code keeps NIF_SHOWTIP (TrayHost.h:6, (F-E24).
+  - Problem and trace: 236 says NIN_POPUPOPEN opens the panel and leaving closes after 200 ms; 284 says NIF_SHOWTIP removed and NIN_POPUPOPEN handled "for hover panels" but code keeps NIF_SHOWTIP (TrayHost.h:6, TrayHost.cpp:323) and uses NIN_SELECT/NIN_KEYSELECT; 249 "hover timing"; 204 lists windows/battery.rs (absent) and omits cpu_cores.rs, cpu_model.rs, memory_info.rs, net_processes.rs; 46 lists extra threads without Vitalis-NET; 300 "no administrator rights" without optional elevated mode; 301 says WinAppSDK licensing "taken and recorded" while licenses/README.md:119-122 leaves it open; 11 says rust-version 1.75 (Cargo.toml:13 is 1.80); 165 gives crates/vitalis-core/Cargo.toml as version source (AGENTS.md: root [workspace.package]); 222 cites missing macos-checklist.md; battery leftovers beyond the amendment at 159-161: 67, 107, 202, 208, 247, 286.
+  - Fix direction: correct each line or add dated notes where the file keeps a history.
+  - Verify: grep "hover", "battery", "1.75".
+- [x] T098 [Medium] specs/vitalis-system-monitor/validation/windows-checklist.md:44,86,90,125,142-152,181: (a) SC-009 still "of hover"/"a real hover" (142-152; 44); (b) SC-004 status conflicts: 86 "Pass for the never-raises part", 90 shows disabled-from-full-set check not run, resource-baseline.md:108 (F-E26).
+  - Problem and trace: (a) SC-009 still "of hover"/"a real hover" (142-152; 44); (b) SC-004 status conflicts: 86 "Pass for the never-raises part", 90 shows disabled-from-full-set check not run, resource-baseline.md:108 says Not run; (c) SC-012 (181) reports 11 .resw files and 240 keys but tree has 14 .resw per language and 294 data entries per language, and runs/SC-012-strings-2026-12-06.md records the older count; (d) SC-007 (125) "Not run" while accuracy.md:70-82 has Pass rows from performance counters.
+  - Fix direction: "click" in SC-009; mark SC-004 Partial everywhere; re-run the strings check and add a new run record (do not overwrite); mark SC-007 Partial and say "performance counters" in accuracy.md.
+- [x] T099 [Medium] specs/vitalis-system-monitor/validation/accuracy.md:59,70-86,125-144: Summary at 86 ("9 pass, 3 fail, 1 information (F-E27).
+  - Problem and trace: Summary at 86 ("9 pass, 3 fail, 1 information. The three Fails are ... video memory of both GPUs") does not match table (10 Pass rows, 1 information Pass, 1 Fail for CPU vs Processor Utility; both VRAM rows Pass); 137 and 144 still say VRAM "currently Fail"; header says 00:29 (59) while 127 says VRAM rows come from a 00:38 run with no record; 125 quotes a spot check with no record.
+  - Fix direction: recount and rewrite summary; remove "currently Fail"; add a run record or label the mixed run; remove or record the spot check.
+- [x] T100 [Low] include/vitalis_core.h:72: Header comments disagree with code: (1) line 80 long_text "19 characters at most" but core cuts at 19 BYTES on char boundary (format.rs:212-228, frame.rs:798-799); (2) line 72 `changed` promise (see (F-A20).
+  - Problem and trace: Header comments disagree with code: (1) line 80 long_text "19 characters at most" but core cuts at 19 BYTES on char boundary (format.rs:212-228, frame.rs:798-799); (2) line 72 `changed` promise (see F-A07); (3) lines 172-177 vt_settings_update fails with VT_ERR_VALIDATION but storage error returns VT_ERR_IO (ffi.rs:557, engine.rs:582-583); (4) line 185 omits VT_ERR_INVALID_ARGUMENT for unevaluable body (ffi.rs:601-619, engine.rs:705-707); (5) nothing on paused vt_tick (OK with previous frame, no sample, engine.rs:301-303) nor that readings is NULL with count 0 before first frame and on paused tick (frame.rs:298); (6) nothing says an output VtBuffer must be empty or freed before reuse (ffi.rs:134-139 overwrites and leaks).
+  - Fix direction: comments only (ABI unchanged); mirror in specs/.../contracts.md and api.md where repeated.
+  - Verify: `cargo test -p vitalis-core --test header_contract`.
+- [x] T101 [Low] crates/vitalis-core/src/engine.rs:9: Stale Rust comments: engine.rs:9-12 says settings role is only writer of settings.json but settings_update has no role check (577-586); 13-15 says clock read only at start/diagnostics but (F-A21).
+  - Problem and trace: Stale Rust comments: engine.rs:9-12 says settings role is only writer of settings.json but settings_update has no role check (577-586); 13-15 says clock read only at start/diagnostics but capabilities_json calls system_now_ms (632); 286-289 says paused behaviour "documented in the header" (it is not); 388-389 says diagnostic covers "could not start or stopped" but only UnsupportedOs matched (390-393); ffi.rs:3 says every export runs inside `guarded` but vt_abi_version and vt_core_version do not (319-328); ffi.rs:646-647 says empty buffer ignored but any non-null pointer freed (657-660); update.rs:4-5 (F-A02); format.rs:15-16 and 121-122 "19 characters" vs bytes.
+  - Fix direction: correct each comment, one task per file (engine.rs, ffi.rs, format.rs, update.rs).
+  - Verify: read-through; `cargo fmt --all -- --check`.
+- [x] T102 [Low] adr/0004-abi-binary-hot-path.md:18: ADR 0004 lists panel details as a cold call but architecture.md:236 and the shell call vt_panel_details every tick while a panel is open (JSON via serde panel.rs:129-140); AGENTS.md says per-tick path binary only (F-A22).
+  - Problem and trace: ADR 0004 lists panel details as a cold call but architecture.md:236 and the shell call vt_panel_details every tick while a panel is open (JSON via serde panel.rs:129-140); AGENTS.md says per-tick path binary only. ADR 0005 line 50 says only unknown version or bad CRC moves history.vtr aside but file.rs:15-16, 395-413 also move it for bad magic, bad index CRC, unreadable index, invalid key UTF-8, different tier table.
+  - Fix direction: `## Amendment` in ADR 0004 (panel details fetched each tick while a panel is open, cost and why accepted; no measured number) and ADR 0005 (full damage conditions).
+  - Verify: read-through against panel.rs and file.rs.
+- [x] T103 [Low] crates/vitalis-core/tests/ffi_contract.rs:1: FFI branches with no test: vt_diagnostics_drain never called (only typed in header_contract.rs:77); vt_set_locale only error path (ffi_contract.rs:249); vt_history_query errors (empty series, range (F-A23).
+  - Problem and trace: FFI branches with no test: vt_diagnostics_drain never called (only typed in header_contract.rs:77); vt_set_locale only error path (ffi_contract.rs:249); vt_history_query errors (empty series, range 0: engine.rs:663-672; over-long/invalid UTF-8 text ffi.rs:186-192); vt_update_evaluate body checks (NULL body with len>0, len>1 MiB ffi.rs:211-218); parse_options rejections (empty data_dir or separator, unknown os ffi.rs:253-263); non-validation error branch of vt_settings_update (ffi.rs:557); vt_tick while paused (ffi.rs:371-392).
+  - Fix direction: one test per branch in ffi_contract.rs with existing helpers.
+  - Verify: `cargo test -p vitalis-core --test ffi_contract`.
+- [x] T104 [Low] crates/vitalis-core/tests/core_tick.rs:1: Untested engine/store branches: pause/tick while paused/resume (engine.rs:301-303, 415-434); close and Drop flush (757-805); settings_reload with corrupt/missing file (590-604); probe_due interval (F-A24).
+  - Problem and trace: Untested engine/store branches: pause/tick while paused/resume (engine.rs:301-303, 415-434); close and Drop flush (757-805); settings_reload with corrupt/missing file (590-604); probe_due interval and monotonic clock going back (167-181); net_processes diagnostic (388-402); failed flush keeps pending and retries (store.rs:85-101); drop_idle_series with in-memory series (F-A03); state.json over 64 KiB and non-NotFound read error (totals.rs:84-88, 116); before-epoch branch of source_buckets (query.rs:185-189; all tests use base time ~1.8e9); header with valid CRC but different tier table (file.rs:405-413).
+  - Fix direction: add to core_tick.rs, core_history.rs and unit tests of store.rs, query.rs, file.rs, totals.rs.
+  - Verify: `cargo test -p vitalis-core` filtered by new names.
+- [x] T105 [Low] crates/vitalis-core/tests/header_contract.rs:448: Export-name check looks only for `extern "C" fn vt_` (448-456, match_indices); missing #[no_mangle] compiles and passes (symbol mangled in static lib); fn-pointer assignments (34-79) type-check but (F-A25).
+  - Problem and trace: Export-name check looks only for `extern "C" fn vt_` (448-456, match_indices); missing #[no_mangle] compiles and passes (symbol mangled in static lib); fn-pointer assignments (34-79) type-check but not names; build-rust.ps1 only checks the lib file exists; C offsets never compiled (header asserts only total size, vitalis_core.h:82-89).
+  - Fix direction: require #[no_mangle] on the line before each `extern "C" fn vt_`; optionally add a C translation unit with offsetof assertions.
+  - Verify: removing one #[no_mangle] must fail the test.
+- [x] T106 [Low] crates/vitalis-sensors/src/windows/fps_etw.rs:27, 90-93, 428-429: Comments state facts the repo does not back: 90-93 "event delivery lag measured on this machine reached about 2 s" (no validation record); 27 lock held "a few nanoseconds per event"; 428-429 (F-B07).
+  - Problem and trace: Comments state facts the repo does not back: 90-93 "event delivery lag measured on this machine reached about 2 s" (no validation record); 27 lock held "a few nanoseconds per event"; 428-429 timestamp unit "the reading checks against system_time_now" but nothing checks it (system_time_now only used at 819 to age the reading); if unit differed PidWindow::reading (156-161) returns 0 forever with no unavailable state. AGENTS.md Claims.
+  - Fix direction: reword without figures or record the measurement first; reword 428-429 or add start-up check mapping mismatch to UnsupportedOs.
+- [x] T107 [Low] crates/vitalis-sensors/src/windows/processes.rs:41, 665: Line 41 says rest of GPU candidates are "known GPU users" but gpu_candidates (444-460) takes 4 CPU users, then known GPU users, then remaining CPU users; line 665 says handle has "nothing that reads (F-B13).
+  - Problem and trace: Line 41 says rest of GPU candidates are "known GPU users" but gpu_candidates (444-460) takes 4 CPU users, then known GPU users, then remaining CPU users; line 665 says handle has "nothing that reads memory" but open_for_gpu requests PROCESS_VM_READ (669) (module doc 6-8 says so).
+  - Fix direction: reword both.
+- [x] T108 [Low] crates/vitalis-sensors/src/windows/disk.rs:379-384: Branch that drops a disk when reply names another device (perf.device_number == number) untested; only guard against crediting a reused PhysicalDriveN to the wrong disk; parse test (630-638) does not (F-B15).
+  - Problem and trace: Branch that drops a disk when reply names another device (perf.device_number == number) untested; only guard against crediting a reused PhysicalDriveN to the wrong disk; parse test (630-638) does not reach it.
+  - Fix direction: pure function counters_for(number, perf) -> Option<DiskIoCounters>, test match/mismatch.
+- [x] T109 [Low] crates/vitalis-sensors/src/windows/cpu.rs:204-220: GetSystemCpuSetInformation record walk (bounds guard 204, Size==0 break 211-213, type filter 214) is inline unsafe code with no test; cpu_cores.rs parse_core_entries shows the tested pattern (F-B16).
+  - Problem and trace: GetSystemCpuSetInformation record walk (bounds guard 204, Size==0 break 211-213, type filter 214) is inline unsafe code with no test; cpu_cores.rs parse_core_entries shows the tested pattern.
+  - Fix direction: factor parse_cpu_sets(&[u8]) -> Vec<(u8,u8)>; tests with hand-built records (zero size, truncated, non-CpuSet type).
+  - Verify: `cargo test -p vitalis-sensors cpu`.
+- [x] T110 [Low] crates/vitalis-sensors/src/windows/cpu_cores.rs:459-464: Test `a_missing_reading_is_an_error_and_the_next_one_keeps_the_base` claims next reading keeps the base but observe(None) clears previous (205) so next is a gap (215-216) and the test makes no second (F-B17).
+  - Problem and trace: Test `a_missing_reading_is_an_error_and_the_next_one_keeps_the_base` claims next reading keeps the base but observe(None) clears previous (205) so next is a gap (215-216) and the test makes no second call.
+  - Fix direction: rename to `..._the_next_one_is_a_gap`, add second observe(Some(..)) asserting Ok(Vec::new()); reword module doc lines 4-5 (cpu.rs:381 also reads for CPU_CORES alone).
+  - Verify: `cargo test -p vitalis-sensors cpu_cores`.
+- [x] T111 [Low] crates/vitalis-sensors/src/lib.rs:301-303: InterfaceCounters.id documented "Interface index" but Windows fills the interface LUID (network.rs:251 `id: row.luid`) (F-B18).
+  - Problem and trace: InterfaceCounters.id documented "Interface index" but Windows fills the interface LUID (network.rs:251 `id: row.luid`).
+  - Fix direction: "Stable interface identifier (the LUID on Windows)".
+- [x] T112 [Low] tools/gen-assets/src/main.rs:53-54: Comment on EXCLUDED_ICONS says "(the native shells have a battery indicator)" next to "battery removed by owner decision 2026-12-06"; contradicts licenses/README.md:104 (F-B19).
+  - Problem and trace: Comment on EXCLUDED_ICONS says "(the native shells have a battery indicator)" next to "battery removed by owner decision 2026-12-06"; contradicts licenses/README.md:104.
+  - Fix direction: delete the parenthesis or say the product ships neither indicator.
+  - Verify: `cargo test -p gen-assets`.
+- [x] T113 [Low] crates/vitalis-sensors/src/windows/latency.rs:1122-1125, 1149-1152, 1391-1404: Two tests assert waited < 100 ms while other tests run in parallel (flaky on loaded runner); `a_loopback_echo_is_answered_below_50_ms` sends a real ICMP echo and is not #[ignore] (fails where ICMP (F-B21).
+  - Problem and trace: Two tests assert waited < 100 ms while other tests run in parallel (flaky on loaded runner); `a_loopback_echo_is_answered_below_50_ms` sends a real ICMP echo and is not #[ignore] (fails where ICMP filtered).
+  - Fix direction: assert non-blocking via flag/channel (worker still blocked when set_enabled(false) returns); #[ignore] the loopback test with run note.
+  - Verify: `cargo test -p vitalis-sensors latency` repeated under load.
+- [ ] T114 [Low] crates/vitalis-sensors/tests/windows_smoke.rs:56-113, 286-310: assert_shape does not check memory_info and net_processes, and expects gpu only for GPU/GPU_DETAIL while mod.rs:246-253 also fills it for GPU_VRAM/GPU_TEMP; (F-B22). Partly done: the timing of the second sample is printed by the test but not recorded under validation/.
+  - Problem and trace: assert_shape does not check memory_info and net_processes, and expects gpu only for GPU/GPU_DETAIL while mod.rs:246-253 also fills it for GPU_VRAM/GPU_TEMP; `second_sample_of_every_value_source_is_within_budget` asserts a wall-clock budget (50/250 ms) dependent on load and a measurement-like claim without a validation record.
+  - Fix direction: add the two fields and two GPU flags to `fields`; print the budget instead of asserting and record it under validation/.
+  - Verify: `cargo test -p vitalis-sensors --test windows_smoke`.
+- [x] T115 [Low] crates/vitalis-sensors/src/windows/network.rs:423-429: `live_sample_reports_interfaces_and_counters_never_decrease` needs a physical interface (assert_eq!(sampler.probe(), Ok(()))) and is not #[ignore]; same gate as F-B02 (F-B23).
+  - Problem and trace: `live_sample_reports_interfaces_and_counters_never_decrease` needs a physical interface (assert_eq!(sampler.probe(), Ok(()))) and is not #[ignore]; same gate as F-B02. Confidence: needs-verification.
+  - Fix direction: early return with note on Err(NoHardware) or #[ignore].
+- [x] T116 [Low] tools/windows/validate/run-panel-check.ps1:16-17, 19-33, 206-207, 235: Header says it "checks that %LOCALAPPDATA%\Vitalis is unchanged" but 206-207 only record presence; `.PARAMETER ScreenshotPath` missing (param at 54, used 148-153); output folder never created so (F-B27).
+  - Problem and trace: Header says it "checks that %LOCALAPPDATA%\Vitalis is unchanged" but 206-207 only record presence; `.PARAMETER ScreenshotPath` missing (param at 54, used 148-153); output folder never created so AppendAllText (235) throws after the whole run for a missing parent and finally (238-252) deletes the evidence.
+  - Fix direction: reword to "records"; document ScreenshotPath; create Split-Path -Parent $outputFull before starting Vitalis.
+  - Verify: run with -OutputPath in a missing folder.
+- [x] T117 [Low] tools/windows/accuracy-check.ps1:26-27 (484): Says it "writes nothing except temporary files under %TEMP%" but line 484 runs `cargo build --release` which writes target\ in the repository (F-B29).
+  - Problem and trace: Says it "writes nothing except temporary files under %TEMP%" but line 484 runs `cargo build --release` which writes target\ in the repository.
+  - Fix direction: say so.
+- [x] T118 [Low] tools/gen-assets/src/icon_paths.rs:840-841 (generated native/windows/VitalisSettings/ModuleIcons.xaml:18): Text "This dictionary is not merged anywhere yet" is false: App.xaml:14 and :16 merge ModuleIcons.xaml and UiIcons.xaml; sentence copied into generated XAML (F-B30).
+  - Problem and trace: Text "This dictionary is not merged anywhere yet" is false: App.xaml:14 and :16 merge ModuleIcons.xaml and UiIcons.xaml; sentence copied into generated XAML.
+  - Fix direction: reword in the generator, run `cargo run -p gen-assets` so committed XAML matches (tests `committed_*_is_current` pass).
+  - Verify: `cargo run -p gen-assets -- --check`.
+  - Run `cargo run -p gen-assets` after the generator change so the committed ModuleIcons.xaml matches (the committed_*_is_current tests and `--check` then pass).
+- [x] T119 [Low] tools/gen-assets/src/ui_icons.rs:784-806, 831-846 and error branches (247-248, 286-290, 337-342, 354-357, 531-537, 625-629, 647-652, 739-742, 795-797, 819-822): Vertical-cut knockout and backward-travel branch (forward == false) not exercised (only nav.optional has horizontal forward bars); listed error branches have no negative test (F-B33).
+  - Problem and trace: Vertical-cut knockout and backward-travel branch (forward == false) not exercised (only nav.optional has horizontal forward bars); listed error branches have no negative test.
+  - Fix direction: one unit test for a backward and one for a vertical knockout through kept_parts; one negative test per error branch via parse_file/outline.
+- [x] T120 [Low] tools/gen-assets/src/icon_paths.rs:301-311, 326-337, 377-379, 389-391, 406-417, 422-425, 501-509: Stroke-only XAML branch and rejections (clip, mask, filter, group opacity, dasharray, miter-clip, gradient paint, skew, fill-rule mismatch) untested; test module (848-1076) covers text, image, (F-B34).
+  - Problem and trace: Stroke-only XAML branch and rejections (clip, mask, filter, group opacity, dasharray, miter-clip, gradient paint, skew, fill-rule mismatch) untested; test module (848-1076) covers text, image, non-uniform scale and one stroke mismatch.
+  - Fix direction: one inline-SVG test per rejection. Verify: `cargo test -p gen-assets`.
+- [x] T121 [Low] native/windows/Tests/core_json_panel_fields_tests.cpp:53: Fixtures carry units and codes the core never sends: hero `"unit": 4` for net (core BytesPerS = 3) and `"unit": 2` for cpu (core Percent = 1), also core_json_tests.cpp:278; (F-C05).
+  - **Problem**: Fixtures carry units and codes the core never sends: hero `"unit": 4` for net (core BytesPerS = 3) and `"unit": 2` for cpu (core Percent = 1), also core_json_tests.cpp:278; core_json_tests.cpp:279-280, :314 use `"mode"/"boost"`, `"uptime"`, `"invalid_host"`.
+  - **Why it matters (trace)**: catalog.rs:53-56; panel.rs:277-283, :835, :847; panel_details.rs:214. Nothing reads these units, but fixtures teach a wrong contract.
+  - **Suggested fix direction**: Use 3 and 1, real keys (`connection`, `out_of_range`), assert `hero.unit` once per module.
+  - **How to verify**: `tests.exe core_json`.
+  - **Source**: worker haiku (panel tests); unit values not re-read by clone.
+  - **Confidence**: needs-verification
+- [x] T122 [Low] native/windows/Platform/Platform.h:2: Platform.h says "Placeholder until the real Platform sources  (F-C21).
+  - **Problem**: Platform.h says "Placeholder until the real Platform sources ... land" and Platform.cpp:1-6 says it "Exists only to prove that the library builds", though the folder holds the real sources.
+  - **Why it matters (trace)**: `PlatformVersion` is used only by Tests/smoke_tests.cpp:8 (`> 0`, a constant).
+  - **Suggested fix direction**: Rewrite the comment; keep or remove the stub and smoke test.
+  - **How to verify**: Build; `tests.exe smoke`.
+  - **Source**: worker haiku, confirmed by clone.
+  - **Confidence**: confirmed
+- [x] T123 [Low] native/windows/Platform/TrayRenderer.h:14: Comment says the only Win32 call besides COM setup is `CreateIconIndirect`, but `CreateIcon` (TrayRenderer.cpp:504-540) also uses GetDC, ReleaseDC, CreateDIBSection, CreateBitmap, DeleteObject (F-C22).
+  - **Problem**: Comment says the only Win32 call besides COM setup is `CreateIconIndirect`, but `CreateIcon` (TrayRenderer.cpp:504-540) also uses GetDC, ReleaseDC, CreateDIBSection, CreateBitmap, DeleteObject.
+  - **Why it matters (trace)**: Stale claim used to argue the renderer is UI-free.
+  - **Suggested fix direction**: List the calls or drop the sentence.
+  - **How to verify**: Read against TrayRenderer.cpp:504-540.
+  - **Source**: worker haiku (tray cluster); header read by clone, call list from worker.
+  - **Confidence**: confirmed
+- [x] T124 [Low] native/windows/Platform/IconCache.cpp:11: Comment claims the hash mix "is the same on 32-bit and 64-bit builds", but seed and shifts are `std::size_t` (F-C23).
+  - **Problem**: Comment claims the hash mix "is the same on 32-bit and 64-bit builds", but seed and shifts are `std::size_t`.
+  - **Why it matters (trace)**: IconCache.cpp:12-15; hash is in-process only, so only a false claim.
+  - **Suggested fix direction**: Delete the claim.
+  - **How to verify**: Read.
+  - **Source**: worker haiku, confirmed by clone.
+  - **Confidence**: confirmed
+- [x] T125 [Low] native/windows/Platform/EfficiencyController.h:5: Header says "call onStartup before any other method", but SetPanelOpen and onWindowVisibilityChanged record state before startup by design and onStartup applies it (EfficiencyController.cpp:34; (F-C24).
+  - **Problem**: Header says "call onStartup before any other method", but SetPanelOpen and onWindowVisibilityChanged record state before startup by design and onStartup applies it (EfficiencyController.cpp:34; efficiency_tests.cpp:231).
+  - **Why it matters (trace)**: Comment contradicts implemented, tested behaviour.
+  - **Suggested fix direction**: Reword: earlier calls are recorded and applied by onStartup.
+  - **How to verify**: Read.
+  - **Source**: worker haiku (layout cluster), confirmed by clone.
+  - **Confidence**: confirmed
+- [x] T126 [Low] native/windows/Platform/NumberFormat.cpp:217: Comment says the en-US fallback of `UserNumberStyle` is what the core falls back to, but the core default is pt-BR (crates/vitalis-core/src/format.rs:39-46); only CoreBridge falls back to "." and "," (F-C25).
+  - **Problem**: Comment says the en-US fallback of `UserNumberStyle` is what the core falls back to, but the core default is pt-BR (crates/vitalis-core/src/format.rs:39-46); only CoreBridge falls back to "." and ",".
+  - **Why it matters (trace)**: AGENTS.md says unknown languages fall back to pt-BR; shell never sends empty separators (CoreBridge.cpp:195-198), so no current mismatch.
+  - **Suggested fix direction**: Fix the comment and decide the fallback style against the pt-BR rule.
+  - **How to verify**: Read.
+  - **Source**: worker haiku (text cluster), confirmed by clone.
+  - **Confidence**: confirmed
+- [x] T127 [Low] native/windows/Platform/ElevatedMode.h:3: Header says "no elevated child process", but the helper starts the elevated copy directly when start at login is off (ElevatedTask.cpp:113-114 `StartElevatedDirect`, pinned by (F-C26).
+  - **Problem**: Header says "no elevated child process", but the helper starts the elevated copy directly when start at login is off (ElevatedTask.cpp:113-114 `StartElevatedDirect`, pinned by elevated_helper_tests.cpp:180-187).
+  - **Why it matters (trace)**: Contradicts implemented path; ADR 0010 :48 rejects an elevated child kept beside the resident, so an amendment may be needed (AGENTS.md).
+  - **Suggested fix direction**: Fix the comment; add an ADR 0010 `## Amendment` if the direct start departs from the decision.
+  - **How to verify**: Read ADR 0010 against ElevatedTask.cpp.
+  - **Source**: worker haiku (elevated tests), confirmed by clone reading :111-114.
+  - **Confidence**: needs-verification
+- [x] T128 [Low] native/windows/Platform/OptionalPageModel.h:3: Header and :116-117 say the shell's host rules are the core's; the shell is stricter (label rules, IPv4/IPv6 structure) (F-C27).
+  - **Problem**: Header and :116-117 say the shell's host rules are the core's; the shell is stricter (label rules, IPv4/IPv6 structure).
+  - **Why it matters (trace)**: crates/vitalis-core/src/settings.rs:643-650 checks only the character set and non-empty; shell rejects `a..b`, `-web`. No case where the shell accepts what the core rejects.
+  - **Suggested fix direction**: Say "stricter than the core" in both comments.
+  - **How to verify**: Read.
+  - **Source**: worker haiku, confirmed by clone (settings.rs:643-650).
+  - **Confidence**: confirmed
+- [x] T129 [Low] native/windows/Tests/panel_wording_tests.cpp:35: Comment calls code 9 "a code this shell does not know", but the core defines Reason 9 as needs_elevation (crates/vitalis-sensors/src/lib.rs:36-38; contracts.md:43); PanelWording.h:6 (area D) also (F-C28).
+  - **Problem**: Comment calls code 9 "a code this shell does not know", but the core defines Reason 9 as needs_elevation (crates/vitalis-sensors/src/lib.rs:36-38; contracts.md:43); PanelWording.h:6 (area D) also says codes 1 to 8.
+  - **Why it matters (trace)**: Stale after the elevated-mode change; the generic word for 9 is right.
+  - **Suggested fix direction**: Reword the test comment (and the header in area D).
+  - **How to verify**: Read.
+  - **Source**: worker haiku (panel tests), confirmed by clone (contracts.md:43).
+  - **Confidence**: confirmed
+- [x] T130 [Low] native/windows/Tests/winhttp_tests.cpp:2: File header says the only public call is one refused before WinHTTP, but the test at :269-274 makes three public calls and its name omits the timeout case (F-C29).
+  - **Problem**: File header says the only public call is one refused before WinHTTP, but the test at :269-274 makes three public calls and its name omits the timeout case.
+  - **Why it matters (trace)**: Stale header and name.
+  - **Suggested fix direction**: Fix header and rename.
+  - **How to verify**: Read.
+  - **Source**: worker haiku (elevated tests).
+  - **Confidence**: needs-verification
+- [x] T131 [Low] native/windows/Tests/efficiency_tests.cpp:360: The real-OS test turns process EcoQoS on (:370-371) and does not turn it off despite its comment, with no skip when the OS refuses; fake flags `priorityOk`/`threadOk` are never set false (:64-66); (F-C31).
+  - **Problem**: The real-OS test turns process EcoQoS on (:370-371) and does not turn it off despite its comment, with no skip when the OS refuses; fake flags `priorityOk`/`threadOk` are never set false (:64-66); :112 and eight `stateString` asserts pin OS read counts and diagnostic text.
+  - **Why it matters (trace)**: EcoQoS persists for the rest of tests.exe; untested branches EfficiencyController.cpp:31, :72, :96-97.
+  - **Suggested fix direction**: Turn EcoQoS off and skip on refusal; add `priorityOk=false` and `threadOk=false` cases; compare `state()`.
+  - **How to verify**: `tests.exe efficiency`.
+  - **Source**: worker haiku (elevated tests), partly confirmed by clone.
+  - **Confidence**: needs-verification
+- [x] T132 [Low] native/windows/Tests/elevated_helper_tests.cpp:239: `CHECK(!host.messages.empty())` is always true because "task registered" is recorded before the Run-value step; missing tests for the empty exe path or user name guard (ElevatedTask.cpp:87-90) and, (F-C32).
+  - **Problem**: `CHECK(!host.messages.empty())` is always true because "task registered" is recorded before the Run-value step; missing tests for the empty exe path or user name guard (ElevatedTask.cpp:87-90) and, in elevated_request_tests.cpp:119-127, the empty-path guard (ElevatedTask.cpp:521).
+  - **Why it matters (trace)**: ElevatedTask.cpp:95 records before :99; FakeLauncher::FileExists defaults to true.
+  - **Suggested fix direction**: Keep the level in `FakeHost::Record` and assert an Error record naming the Run value; add the two guard tests.
+  - **How to verify**: `tests.exe elevated_helper`, `elevated_request`.
+  - **Source**: worker haiku (elevated tests), :239 confirmed by clone.
+  - **Confidence**: confirmed
+- [x] T133 [Low] native/windows/Tests/elevated_task_xml_tests.cpp:56: Escaping of `< > ' "` is tested only for the exe path (:67-71), never for UserId (ElevatedTask.cpp:190, :195); test name `escapes_ampersand_and_spaces_in_paths` is wrong; drive-root exe (`FolderOf` (F-C33).
+  - **Problem**: Escaping of `< > ' "` is tested only for the exe path (:67-71), never for UserId (ElevatedTask.cpp:190, :195); test name `escapes_ampersand_and_spaces_in_paths` is wrong; drive-root exe (`FolderOf` returns "C:") and path without separator untested.
+  - **Why it matters (trace)**: User names can contain `&`; the name is written into two XML elements.
+  - **Suggested fix direction**: Parameterize the user name test, rename, add the two edge cases.
+  - **How to verify**: `tests.exe elevated_task_xml`.
+  - **Source**: worker haiku (elevated tests).
+  - **Confidence**: needs-verification
+- [x] T134 [Low] native/windows/Tests/login_item_tests.cpp:100: Restore-failure branch (LoginItem.cpp:70-72), "Remove succeeded but value stays" (:118-119) and `ApplyForTask` remove failure (:157-166) untested; FakeStore in both login item test files has no (F-C34).
+  - **Problem**: Restore-failure branch (LoginItem.cpp:70-72), "Remove succeeded but value stays" (:118-119) and `ApplyForTask` remove failure (:157-166) untested; FakeStore in both login item test files has no switches for them.
+  - **Why it matters (trace)**: Failure paths of a startup entry.
+  - **Suggested fix direction**: Add `failRemove`, `ignoreRemove`, "second write fails" switches and assert ok=false with an error.
+  - **How to verify**: `tests.exe login_item`.
+  - **Source**: worker haiku (elevated tests).
+  - **Confidence**: needs-verification
+- [x] T135 [Low] native/windows/Tests/winhttp_tests.cpp:142: Missing boundaries: URL of exactly `kMaxUrlBytes` (WinHttpGet.cpp:119), port 0 (:154-156), timeouts 1 and `kMaxTimeoutMs`, a read failure after part of the body; per-request options (timeouts, (F-C35).
+  - **Problem**: Missing boundaries: URL of exactly `kMaxUrlBytes` (WinHttpGet.cpp:119), port 0 (:154-156), timeouts 1 and `kMaxTimeoutMs`, a read failure after part of the body; per-request options (timeouts, cookies, redirect policy) are behind the seam in an anonymous namespace, so deleting one leaves tests green.
+  - **Why it matters (trace)**: WinHttpGet.h:6-8 states them as rules.
+  - **Suggested fix direction**: Move option values into named constants or a function outside the anonymous namespace and test it; add the boundary tests.
+  - **How to verify**: `tests.exe winhttp`.
+  - **Source**: worker haiku (elevated tests).
+  - **Confidence**: needs-verification
+- [x] T136 [Low] native/windows/Tests/ipc_tests.cpp:115: Failed-post case tested only for `NotifySettingsChanged`; `RequestOpenSettings`, `PostOpenSettings` (also null window) and `BroadcastCapabilitiesChanged` never run with `postSucceeds=false` (F-C36).
+  - **Problem**: Failed-post case tested only for `NotifySettingsChanged`; `RequestOpenSettings`, `PostOpenSettings` (also null window) and `BroadcastCapabilitiesChanged` never run with `postSucceeds=false`.
+  - **Why it matters (trace)**: SettingsIpc.cpp:115-141; a mutation to `return true` passes.
+  - **Suggested fix direction**: One failure test per function.
+  - **How to verify**: `tests.exe ipc`.
+  - **Source**: worker haiku (elevated tests).
+  - **Confidence**: needs-verification
+- [x] T137 [Low] native/windows/Tests/settings_controls_tests.cpp:24: `CHECK_EQ(kSectionTitleTopMarginDip + kCardGapDip, 24)` is a tautology (margin defined as `kSectionGapDip - kCardGapDip`, SettingsLayout.h:32) (F-C37).
+  - **Problem**: `CHECK_EQ(kSectionTitleTopMarginDip + kCardGapDip, 24)` is a tautology (margin defined as `kSectionGapDip - kCardGapDip`, SettingsLayout.h:32).
+  - **Why it matters (trace)**: Cannot fail on its own.
+  - **Suggested fix direction**: Delete it.
+  - **How to verify**: Build.
+  - **Source**: worker haiku (elevated tests).
+  - **Confidence**: needs-verification
+- [x] T138 [Low] native/windows/Tests/settings_styles_tests.cpp:36: `WindowsFolder()` returns an empty path on failure (:36) and `ReadText` then opens a relative path (:42); `setters >= 9` (:86) contradicts the comment "nine"; the source scan omits (F-C38).
+  - **Problem**: `WindowsFolder()` returns an empty path on failure (:36) and `ReadText` then opens a relative path (:42); `setters >= 9` (:86) contradicts the comment "nine"; the source scan omits GeneralPage.xaml.cpp, IndicatorsPage.xaml.cpp, SettingsWindow.xaml.cpp and matches only exact `as<xaml::Media::Brush>()`. Same relative fallback in Tests/ReswValues.h:33,53.
+  - **Why it matters (trace)**: Test can read an unrelated file or pass without scanning.
+  - **Suggested fix direction**: CHECK the folder was found, use `== 9`, scan every VitalisSettings/*.cpp with a regex; return `{}` in ReswValues.h when the folder is empty.
+  - **How to verify**: `tests.exe settings_styles`.
+  - **Source**: worker haiku (elevated and tray tests), partly confirmed by clone.
+  - **Confidence**: needs-verification
+- [x] T139 [Low] native/windows/Tests/clock_gate_tests.cpp:2: Comment says raw values go through the same helpers `PowerEvents` uses, but applyDisplay/applyLock/applySuspend copy the glue of Vitalis/Host/PowerEvents.cpp:80-120 (F-C39).
+  - **Problem**: Comment says raw values go through the same helpers `PowerEvents` uses, but applyDisplay/applyLock/applySuspend copy the glue of Vitalis/Host/PowerEvents.cpp:80-120.
+  - **Why it matters (trace)**: A wrong setter or reason in PowerEvents passes.
+  - **Suggested fix direction**: State that only the mapping is covered, or move the glue into Platform.
+  - **How to verify**: Read.
+  - **Source**: worker haiku (elevated tests).
+  - **Confidence**: needs-verification
+- [x] T140 [Low] native/windows/Tests/panel_controller_tests.cpp:130: `panel_deactivation_when_closed_is_ignored` checks only the return value; a mutant that records the close would consume the next NIN_SELECT (PanelController.cpp:45-49) and pass (F-C40).
+  - **Problem**: `panel_deactivation_when_closed_is_ignored` checks only the return value; a mutant that records the close would consume the next NIN_SELECT (PanelController.cpp:45-49) and pass. Test at :238-242 repeats the static_asserts at :84-90.
+  - **Why it matters (trace)**: PanelController.cpp:59-61 returns early without recording.
+  - **Suggested fix direction**: After `Deactivate(0)` on a closed controller assert `Select("cpu",0,10)` returns Open; delete the duplicate.
+  - **How to verify**: `tests.exe panel_controller`.
+  - **Source**: worker haiku (panel tests).
+  - **Confidence**: needs-verification
+- [x] T141 [Low] native/windows/Tests/range_selection_tests.cpp:228: After `RememberRange("test.range.cpu", 4)` the write of 9 expects 4, so an implementation ignoring out-of-range writes also passes (RangeSelection.cpp:195-198 clamps); :504-508 compares two (F-C41).
+  - **Problem**: After `RememberRange("test.range.cpu", 4)` the write of 9 expects 4, so an implementation ignoring out-of-range writes also passes (RangeSelection.cpp:195-198 clamps); :504-508 compares two constants; Shift+Tab from first button with rows (RangeSelection.cpp:96-98) and `SetRowGroup` shrink (:67-69) untested; process-wide map (:27-31) makes :236-248 order dependent.
+  - **Why it matters (trace)**: Weak assertions plus shared state.
+  - **Suggested fix direction**: Store 2, write 9, expect 4; delete the constant comparison; add the focus cases; reserve or reset names.
+  - **How to verify**: `tests.exe range_selection`.
+  - **Source**: worker haiku (panel tests).
+  - **Confidence**: needs-verification
+- [x] T142 [Low] native/windows/Tests/chart_tests.cpp:127: No case for a line value above axisMax (ChartGeometry.cpp:164) or a negative value in stacked or mirrored charts (:79, :111); :477-481 pins kLineWidthDip only (F-C42).
+  - **Problem**: No case for a line value above axisMax (ChartGeometry.cpp:164) or a negative value in stacked or mirrored charts (:79, :111); :477-481 pins kLineWidthDip only. Also `AutoAxisMax` (ChartGeometry.cpp:203-208) sums negative averages while stacking clamps them to 0 (:79): A = -10, B = 55 gives peak 45, B drawn clipped (latent; the core sends no negative averages there).
+  - **Why it matters (trace)**: Inconsistency shows with the first negative series.
+  - **Suggested fix direction**: Clamp each term at 0 in `AutoAxisMax`; add the three cases.
+  - **How to verify**: `tests.exe chart`.
+  - **Source**: worker haiku (panel tests and text cluster), confirmed by clone reading ChartGeometry.cpp:195-221.
+  - **Confidence**: confirmed
+- [x] T143 [Low] native/windows/Tests/panel_layout_tests.cpp:87: `ToPixels` is a local copy of the DPI rule; `panel_focus_ring_scales_with_dpi` checks arithmetic against literals without calling production code (F-C43).
+  - **Problem**: `ToPixels` is a local copy of the DPI rule; `panel_focus_ring_scales_with_dpi` checks arithmetic against literals without calling production code. Same in disk_rows_layout_tests.cpp:82-96 (DPI block, no DPI input in DiskRowsLayout.h) and :102-104 (restates `RowPitch`).
+  - **Why it matters (trace)**: A broken production scale still passes.
+  - **Suggested fix direction**: Delete or test the real conversion where it lives.
+  - **How to verify**: `tests.exe panel_layout disk_rows_layout`.
+  - **Source**: worker haiku (panel and text tests).
+  - **Confidence**: needs-verification
+- [x] T144 [Low] native/windows/Tests/panel_snapshot_tests.cpp:262: Tests only check non-empty text while Vitalis/Host/PanelSnapshotFixtures.h:120-146 (area D) claims core texts but differs: `118` vs `118 fps`, `52°C` vs `52°`, `1.240 RPM` vs ` rpm`, `2,5 GHz` vs (F-C44).
+  - **Problem**: Tests only check non-empty text while Vitalis/Host/PanelSnapshotFixtures.h:120-146 (area D) claims core texts but differs: `118` vs `118 fps`, `52°C` vs `52°`, `1.240 RPM` vs ` rpm`, `2,5 GHz` vs `2,50 GHz` (format.rs:163-203, panel.rs:454-523).
+  - **Why it matters (trace)**: Snapshot renders show text the product never produces.
+  - **Suggested fix direction**: Regenerate fixture texts from core output or add a text check.
+  - **How to verify**: `tests.exe panel_snapshot`.
+  - **Source**: worker haiku (panel tests).
+  - **Confidence**: needs-verification
+- [x] T145 [Low] native/windows/Tests/panel_sizing_tests.cpp:1: No test for a panel taller than the work area (`ClampAxis` empty-range branch, PanelSizing.cpp:21-23; PanelSizing.h:42-45) (F-C45).
+  - **Problem**: No test for a panel taller than the work area (`ClampAxis` empty-range branch, PanelSizing.cpp:21-23; PanelSizing.h:42-45).
+  - **Why it matters (trace)**: Branch protects negative placement on small displays.
+  - **Suggested fix direction**: `PlacePanel(icon{672,1025,712,1065}, PanelSize{425,2200}, work{0,0,3840,2100}, Bottom, 10, 10)` expecting top == 10.
+  - **How to verify**: `tests.exe panel_sizing`.
+  - **Source**: worker haiku (panel tests).
+  - **Confidence**: needs-verification
+- [x] T146 [Low] native/windows/Tests/history_result_tests.cpp:137: No test for the oversize-header guard (HistoryResult.cpp:58-62; HistoryResult.h:28-29) (F-C46).
+  - **Problem**: No test for the oversize-header guard (HistoryResult.cpp:58-62; HistoryResult.h:28-29).
+  - **Why it matters (trace)**: A header with huge counts must not allocate.
+  - **Suggested fix direction**: `Header(0xFFFFFFFF, 0xFFFFFFFF)` with an empty body expecting nullopt.
+  - **How to verify**: `tests.exe history_result`.
+  - **Source**: worker haiku (panel tests).
+  - **Confidence**: needs-verification
+- [x] T147 [Low] native/windows/Tests/panel_a11y_tests.cpp:81: `a11y_state_word_is_present_for_every_state` claims a per-state mapping but the builder appends the word it is given (PanelA11yModel.cpp:143-154); `AddRange` skipping an empty label (:161-162) and (F-C47).
+  - **Problem**: `a11y_state_word_is_present_for_every_state` claims a per-state mapping but the builder appends the word it is given (PanelA11yModel.cpp:143-154); `AddRange` skipping an empty label (:161-162) and `A11yRectToPixels` with DPI 0 (:217) untested.
+  - **Why it matters (trace)**: Name overstates the test; branches uncovered.
+  - **Suggested fix direction**: Rename or test the caller's mapping; add two cases.
+  - **How to verify**: `tests.exe panel_a11y`.
+  - **Source**: worker haiku (panel tests).
+  - **Confidence**: needs-verification
+- [x] T148 [Low] native/windows/Tests/cpu_cores_layout_tests.cpp:312: The locale-style test uses 0..100 integers so pt-BR and en-US give the same text; `+inf` (CpuCoresLayout.cpp:195), partial-row centering (:63-64), out-of-range index (:58-59) and arc clamping (:89) (F-C48).
+  - **Problem**: The locale-style test uses 0..100 integers so pt-BR and en-US give the same text; `+inf` (CpuCoresLayout.cpp:195), partial-row centering (:63-64), out-of-range index (:58-59) and arc clamping (:89) untested.
+  - **Why it matters (trace)**: Passes if the style were dropped.
+  - **Suggested fix direction**: Use 1234.0 ("1.234%" vs "1,234%"), add +inf, `CoreRingRect(CoreRingGridFor(9), 9, 5, 24, 316, 100).left == 86`, index == count, `CoreArcEnd(150)`/`CoreArcEnd(NaN)` both (50, 40).
+  - **How to verify**: `tests.exe cpu_cores_layout`.
+  - **Source**: worker haiku (layout tests).
+  - **Confidence**: needs-verification
+- [x] T149 [Low] native/windows/Tests/process_rows_tests.cpp:114: Text tie-break (ProcessRows.cpp:24-27) and the `+inf` size-scale branch (:40-42) are untested (F-C49).
+  - **Problem**: Text tie-break (ProcessRows.cpp:24-27) and the `+inf` size-scale branch (:40-42) are untested.
+  - **Why it matters (trace)**: Explicit branches of `BuildProcessRows`.
+  - **Suggested fix direction**: Two rows named "Chrome" value 2.0 with texts "2%"/"1%" in both orders (expect "1%" first); `{+inf "Huge", 4.0}` expecting fractions 1.0 and 0.0.
+  - **How to verify**: `tests.exe process_rows`.
+  - **Source**: worker haiku (layout and text tests), branch confirmed by clone.
+  - **Confidence**: confirmed
+- [x] T150 [Low] native/windows/Tests/number_format_tests.cpp:86: Overflow fallback (NumberFormat.cpp:154-158), decimals clamp (:146), non-zero last grouping size (:65-66) and `ParseGrouping` overflow (:122-123) untested; user-style test (:168-177) cannot fail on (F-C50).
+  - **Problem**: Overflow fallback (NumberFormat.cpp:154-158), decimals clamp (:146), non-zero last grouping size (:65-66) and `ParseGrouping` overflow (:122-123) untested; user-style test (:168-177) cannot fail on the decimal mark.
+  - **Why it matters (trace)**: Regional number formatting is an owner decision.
+  - **Suggested fix direction**: `FormatNumber(1e307,2,en)` has no '.', `FormatNumber(1.5,-3,en)=="2"`, `FormatNumber(1.0/3,20,en)=="0.333333333333333"`, grouping {3,2} on 12345678 gives "123,45,678", {3} on 1234567 gives "1234,567".
+  - **How to verify**: `tests.exe number_format`.
+  - **Source**: worker haiku (text tests).
+  - **Confidence**: needs-verification
+- [x] T151 [Low] native/windows/Tests/disks_row_model_tests.cpp:242: Threshold boundaries and the one-limit case are untested (DiskChipIcon.cpp:25-29 uses `>=`), and a known volume with total 0 gives unavailable text in `UsageLine` (DisksRowModel.cpp:58) but a 0% bar (F-C51).
+  - **Problem**: Threshold boundaries and the one-limit case are untested (DiskChipIcon.cpp:25-29 uses `>=`), and a known volume with total 0 gives unavailable text in `UsageLine` (DisksRowModel.cpp:58) but a 0% bar in `DiskChipSpec` (DiskChipIcon.cpp:17).
+  - **Why it matters (trace)**: The two models disagree for `Known(0,0)`; a `>` mutant passes.
+  - **Suggested fix direction**: Add `Known(1000,300)` warn 70 crit 90 (state 1), `Known(1000,100)` (state 2), warn-only (state 0), `Known(0,0)` for both; make DiskChipIcon.cpp:17 also check `totalBytes == 0`.
+  - **How to verify**: `tests.exe disks_row_model`.
+  - **Source**: worker haiku (text tests), confirmed by clone.
+  - **Confidence**: confirmed
+- [x] T152 [Low] native/windows/Tests/disk_subtitle_tests.cpp:44: Top unit and 64-bit limit untested (DiskSubtitleText.cpp:54); comment at :59 says the test covers "the sum read as TiB" but sums nothing (F-C52).
+  - **Problem**: Top unit and 64-bit limit untested (DiskSubtitleText.cpp:54); comment at :59 says the test covers "the sum read as TiB" but sums nothing.
+  - **Why it matters (trace)**: `index + 1 < kUnitCount` never reached.
+  - **Suggested fix direction**: `FormatBinaryBytes(1024*kTiB)=="1 PiB"`, `FormatBinaryBytes(UINT64_MAX)` ("16.384 PiB"); fix the comment.
+  - **How to verify**: `tests.exe disk_subtitle`.
+  - **Source**: worker haiku (text tests).
+  - **Confidence**: needs-verification
+- [x] T153 [Low] native/windows/Tests/layout_diff_tests.cpp:13: Helper uses `value_or(GUID{})`, so a nullopt from `TrayGuidFor` (TrayModel.cpp:292-301) becomes the zero GUID and diff tests can still pass; `gpu` parameter unused (GPU0-GPU3 never diffed, (F-C53).
+  - **Problem**: Helper uses `value_or(GUID{})`, so a nullopt from `TrayGuidFor` (TrayModel.cpp:292-301) becomes the zero GUID and diff tests can still pass; `gpu` parameter unused (GPU0-GPU3 never diffed, TrayModel.cpp:284-290); removal plus addition not covered.
+  - **Why it matters (trace)**: Broken lookups hidden.
+  - **Suggested fix direction**: `CHECK(guid.has_value())` in the helper; add gpu cases and `{cpu,mem}` to `{cpu,disk:0}`.
+  - **How to verify**: `tests.exe layout_diff`.
+  - **Source**: worker haiku (text tests).
+  - **Confidence**: needs-verification
+- [x] T154 [Low] native/windows/Tests/cpu_subtitle_tests.cpp:22: Branches with no model or no clock untested (CpuSubtitleText.cpp:30, :35, :41); "clock never cut" test (:67-74) uses three `find()` calls instead of the exact string (F-C54).
+  - **Problem**: Branches with no model or no clock untested (CpuSubtitleText.cpp:30, :35, :41); "clock never cut" test (:67-74) uses three `find()` calls instead of the exact string.
+  - **Why it matters (trace)**: Weak assertion on a width-fitting function.
+  - **Suggested fix direction**: `ComposeCpuSubtitle("AMD","","79°",292)=="AMD · 79°"`, a model-only case, exact expectation at width 150.
+  - **How to verify**: `tests.exe cpu_subtitle`.
+  - **Source**: worker haiku (text tests).
+  - **Confidence**: needs-verification
+- [x] T155 [Low] native/windows/Tests/state_line_tests.cpp:125: Only NaN tested as non-finite limit though StateLineText.cpp:34 rejects all non-finite; unknown-state test (:145-148) expects the word it passes in (F-C55).
+  - **Problem**: Only NaN tested as non-finite limit though StateLineText.cpp:34 rejects all non-finite; unknown-state test (:145-148) expects the word it passes in.
+  - **Why it matters (trace)**: Edge inputs uncovered.
+  - **Suggested fix direction**: Add +inf/-inf; for code 9 assert output equals the passed word with no limit text.
+  - **How to verify**: `tests.exe state_line`.
+  - **Source**: worker haiku (text tests).
+  - **Confidence**: needs-verification
+- [x] T156 [Low] native/windows/Tests/memory_hardware_text_tests.cpp:97: Installed size 0 and speed 0 untested; size 0 is treated differently from total 0 (MemoryHardwareText.cpp:26-28, :41) (F-C56).
+  - **Problem**: Installed size 0 and speed 0 untested; size 0 is treated differently from total 0 (MemoryHardwareText.cpp:26-28, :41).
+  - **Why it matters (trace)**: "0 GiB" could show for an unreadable size.
+  - **Suggested fix direction**: Add `Hardware(0,"DDR5",6000)` and `Hardware(64 GiB,"DDR5",0)`; decide if 0 means absent and align the code.
+  - **How to verify**: `tests.exe memory_hardware_text`.
+  - **Source**: worker haiku (text tests).
+  - **Confidence**: needs-verification
+- [x] T157 [Low] native/windows/Tests/optional_page_model_tests.cpp:97: IPv4-tail IPv6 form (OptionalPageModel.cpp:77-81, :112-113) and the 253-character boundary untested (F-C57).
+  - **Problem**: IPv4-tail IPv6 form (OptionalPageModel.cpp:77-81, :112-113) and the 253-character boundary untested.
+  - **Why it matters (trace)**: Validation branches of the latency target.
+  - **Suggested fix direction**: `::ffff:1.2.3.4` Ok, `1:2:3:4:5:6:1.2.3.4` Ok, `1:2:3:4:5:6:7:1.2.3.4` Invalid, 253-char host Ok, 254 Invalid.
+  - **How to verify**: `tests.exe optional_page_model`.
+  - **Source**: worker haiku (text tests).
+  - **Confidence**: needs-verification
+- [x] T158 [Low] native/windows/Tests/indicators_row_model_tests.cpp:367: Two `ParseIndicatorField` rejections untested (IndicatorsRowModel.cpp:179-181 index above 1000000, :187-188 empty member); the source-text guard at :391-410 counts any `Data(` substring and (F-C58).
+  - **Problem**: Two `ParseIndicatorField` rejections untested (IndicatorsRowModel.cpp:179-181 index above 1000000, :187-188 empty member); the source-text guard at :391-410 counts any `Data(` substring and hard-codes two.
+  - **Why it matters (trace)**: Brittle guard fails on a comment or a third correct copy.
+  - **Suggested fix direction**: Add `indicators[1000001].warn` nullopt, `indicators[1000000].warn` accepted, `indicators[2].` nullopt; match `.Data(` with an `ui::IconGeometryOf(` argument.
+  - **How to verify**: `tests.exe indicators_row_model`.
+  - **Source**: worker haiku (text tests).
+  - **Confidence**: needs-verification
+- [x] T159 [Low] native/windows/Tests/general_page_model_tests.cpp:131: Test named for the elevated mode asserts nothing about it (GeneralPageModel.cpp:70-73 has no elevated key); `exitCode` 0 for Ok and Cancelled (GeneralPageModel.h:61) not asserted (F-C59).
+  - **Problem**: Test named for the elevated mode asserts nothing about it (GeneralPageModel.cpp:70-73 has no elevated key); `exitCode` 0 for Ok and Cancelled (GeneralPageModel.h:61) not asserted.
+  - **Why it matters (trace)**: Redundant test plus a missing assertion.
+  - **Suggested fix direction**: Remove the redundant test; assert exitCode 0 for Ok and Cancelled with a nonzero result.
+  - **How to verify**: `tests.exe general_page_model`.
+  - **Source**: worker haiku (text tests).
+  - **Confidence**: needs-verification
+- [x] T160 [Low] native/windows/Tests/process_empty_word_tests.cpp:26: Comment says four lines including CPU and memory "say the same thing" but the file checks five ids and compares only gpu, disk and network (F-C60).
+  - **Problem**: Comment says four lines including CPU and memory "say the same thing" but the file checks five ids and compares only gpu, disk and network.
+  - **Why it matters (trace)**: Stale comment.
+  - **Suggested fix direction**: Rewrite to match the checks.
+  - **How to verify**: Read.
+  - **Source**: worker haiku (text tests).
+  - **Confidence**: needs-verification
+- [x] T161 [Low] native/windows/Tests/tray_model_tests.cpp:564: Missing cases: right/bottom edge of `PointInIndicator`/`FindSlot` (PtInRect), repeated identity skip (TrayModel.cpp:466-471), attribute change on kept identity (:269-273, :486), icon size clamp (F-C62).
+  - **Problem**: Missing cases: right/bottom edge of `PointInIndicator`/`FindSlot` (PtInRect), repeated identity skip (TrayModel.cpp:466-471), attribute change on kept identity (:269-273, :486), icon size clamp (:449: 8 gives 16, 512 gives 256), non-finite levels (:172-178), columns branch of `DataHash` (:188-195, see F-C09).
+  - **Why it matters (trace)**: Branches of the tray model with no test.
+  - **Suggested fix direction**: One test each; for edges `RECT{0,0,20,20}`: `{19,19}` true, `{20,10}` and `{10,20}` false.
+  - **How to verify**: `tests.exe tray_model`.
+  - **Source**: worker haiku (tray tests).
+  - **Confidence**: needs-verification
+- [x] T162 [Low] native/windows/Tests/tray_renderer_tests.cpp:378: `TRAY_GOLDEN(id)` calls `CheckGolden` only on a name match with no "found" check, so a misspelt id or a `GoldenCases` entry without a `TRAY_GOLDEN` line (:388-409) silently passes; goldens depend on (F-C63).
+  - **Problem**: `TRAY_GOLDEN(id)` calls `CheckGolden` only on a name match with no "found" check, so a misspelt id or a `GoldenCases` entry without a `TRAY_GOLDEN` line (:388-409) silently passes; goldens depend on the installed text family (TrayRenderer.cpp:112-125 Segoe UI Variable Text, else Segoe UI) with no hint on mismatch (header 1-8, :312-336).
+  - **Why it matters (trace)**: Golden soundness: a missing case gives green; a machine without the family fails with pixel diffs.
+  - **Suggested fix direction**: CHECK exactly one case matched; add a test that every `GoldenCases` name has a `TRAY_GOLDEN` line; print the chosen family on mismatch and state the Windows 11 requirement in the header.
+  - **How to verify**: `tests.exe tray_renderer_golden`.
+  - **Source**: worker haiku (tray tests).
+  - **Confidence**: needs-verification
+- [x] T163 [Low] native/windows/Tests/tray_renderer_tests.cpp:693: Several structural tests are weaker than the code: `keeps_the_bottom_margin_empty` checks only row size-1 (margin is `max(1, round(0.06*size))` rows, TrayRenderer.cpp:393); (F-C64).
+  - **Problem**: Several structural tests are weaker than the code: `keeps_the_bottom_margin_empty` checks only row size-1 (margin is `max(1, round(0.06*size))` rows, TrayRenderer.cpp:393); `bar_fill_width_follows_level` (:722) allows one column of error; `bar_fill_takes_the_state_color` (:558-562) passes for an all-warn bar; `normal_and_no_threshold_states_use_ink` (:543-546) never checks ink was drawn; `ArrowBox` (:840-854) lands on the D/U glyph if the arrow is missing; `CreateIcon` checked only for size and depth (no straight-alpha check, TrayRenderer.cpp:515-523); `Render` rejecting sizes 15 and 257 (:423) untested.
+  - **Why it matters (trace)**: These tests pass with off-by-one or missing drawing.
+  - **Suggested fix direction**: Loop from `layout.valueBaseline` to `size-1`; `CHECK_EQ(fullCoverage, fillWidth*rows)`; assert no warn pixel at `x >= inset+fill` and track pixels; assert ink > 0; locate the arrow from the layout rule; compare the DIB with unpremultiplied Render output; add size rejection cases.
+  - **How to verify**: `tests.exe tray_renderer`.
+  - **Source**: worker haiku (tray tests).
+  - **Confidence**: needs-verification
+- [x] T164 [Low] native/windows/Tests/pixel_master_tests.cpp:219: `pm_premultiply_argb` uses inputs where rounding and truncation agree (PixelMaster.cpp:17-19 rounds; PixelMaster.h:83 promises rounding); per-digit test (:125-146) takes expected cells from the table (F-C65).
+  - **Problem**: `pm_premultiply_argb` uses inputs where rounding and truncation agree (PixelMaster.cpp:17-19 rounds; PixelMaster.h:83 promises rounding); per-digit test (:125-146) takes expected cells from the table `DrawDigits` reads, so most glyphs are not hand-pinned.
+  - **Why it matters (trace)**: A truncating premultiply or wrong glyph passes.
+  - **Suggested fix direction**: Add `0xC80A0000` expecting `0xC8080000`; hand-write patterns for unpinned glyphs as `pm_net_number_25k` does.
+  - **How to verify**: `tests.exe pm_`.
+  - **Source**: worker haiku (tray tests).
+  - **Confidence**: needs-verification
+- [x] T165 [Low] native/windows/Tests/tray_menu_layout_tests.cpp:360: Placement tested for bottom, top, left only; `Edge::Right` (TrayMenuLayout.cpp:168-171), no-taskbar fallback (:48-49), empty item list, out-of-range focus index (:183-189, :225, :237, :245) and (F-C66).
+  - **Problem**: Placement tested for bottom, top, left only; `Edge::Right` (TrayMenuLayout.cpp:168-171), no-taskbar fallback (:48-49), empty item list, out-of-range focus index (:183-189, :225, :237, :245) and `MeasureLabels` (TrayMenuDraw.cpp:103-122) untested.
+  - **Why it matters (trace)**: `MeasureLabels` sizes the live menu (Vitalis/Host/TrayMenuWindow.cpp:227).
+  - **Suggested fix direction**: Monitor `{0,0,1920,1080}`, work `{0,0,1860,1080}`, anchor `(1900,500)`, 96 DPI expecting `{1636,384,1856,500}`; `Key(Down)` with no items gives None; `Focus(3)` on three items gives None; a MeasureLabels width test.
+  - **How to verify**: `tests.exe tray_menu`.
+  - **Source**: worker haiku (tray tests).
+  - **Confidence**: needs-verification
+- [x] T166 [Low] native/windows/Tests/tray_menu_render_tests.cpp:393: `tray_menu_target_is_configured_to_96_dpi` compares `GetDpi` with `kTrayMenuTargetDpi` (TrayMenuDraw.h:30) rather than 96; render test (:316-368) asserts only that Render and WritePng succeed (and (F-C67).
+  - **Problem**: `tray_menu_target_is_configured_to_96_dpi` compares `GetDpi` with `kTrayMenuTargetDpi` (TrayMenuDraw.h:30) rather than 96; render test (:316-368) asserts only that Render and WritePng succeed (and silently skips writing for a long `VITALIS_MENU_RENDER_DIR`, :330); the icon-centre check (:196-197, :470-500) depends on the font family chosen by `ChooseTrayMenuFont` (TrayMenuDraw.cpp:65-80).
+  - **Why it matters (trace)**: Weak assertions, font-dependent tolerance.
+  - **Suggested fix direction**: `CHECK_EQ(dpiX, 96.0f)`; assert a card-color pixel; report the skip; print the font family on mismatch.
+  - **How to verify**: `tests.exe tray_menu_render`.
+  - **Source**: worker haiku (tray tests).
+  - **Confidence**: needs-verification
+- [x] T167 [Low] native/windows/Tests/TestMain.cpp:19: A filter that matches nothing (for example `tests.exe tray_rendrer`) prints "0 tests run, 0 failed" and exits 0 (F-C68).
+  - **Problem**: A filter that matches nothing (for example `tests.exe tray_rendrer`) prints "0 tests run, 0 failed" and exits 0.
+  - **Why it matters (trace)**: TestMain.cpp:19-23 and TestHarness.h:91-92 return `failedChecks() == 0 ? 0 : 1`; validation records cite filtered runs, so a typo gives a false green.
+  - **Suggested fix direction**: Return non-zero when a filter was given and no test ran.
+  - **How to verify**: `tests.exe no_such_test` exits non-zero.
+  - **Source**: worker haiku (tray tests), confirmed by clone reading both files.
+  - **Confidence**: confirmed
+- [x] T168 [Low] native/windows/Tests/module_icon_tests.cpp:47: Key mapping checked only for tmp, mem, net; gpu, disk, cpu, clock, power, fan not; `kViewBoxSize > 0` and `PlatformVersion() > 0` (smoke_tests.cpp:8) check constants (F-C69).
+  - **Problem**: Key mapping checked only for tmp, mem, net; gpu, disk, cpu, clock, power, fan not; `kViewBoxSize > 0` and `PlatformVersion() > 0` (smoke_tests.cpp:8) check constants.
+  - **Why it matters (trace)**: A swapped entry passes.
+  - **Suggested fix direction**: Assert each key's icon name; drop or replace the constant checks.
+  - **How to verify**: `tests.exe module_icon`.
+  - **Source**: worker haiku (tray tests).
+  - **Confidence**: needs-verification
+- [x] T169 [Low] native/windows/Tests/strings_parity_tests.cpp:196: No test enforces the AGENTS.md tone rules (no exclamation marks, no emoji) over every key of both languages; about_page_model_tests.cpp:96-106 checks the exclamation rule on 9 of 20 keys (F-C70).
+  - **Problem**: No test enforces the AGENTS.md tone rules (no exclamation marks, no emoji) over every key of both languages; about_page_model_tests.cpp:96-106 checks the exclamation rule on 9 of 20 keys.
+  - **Why it matters (trace)**: Key parity, placeholders and blank values are tested (:211-278), tone is not. A scripted scan of all 294 keys found no `!` and no pictographic characters, so this is a guard gap, not a violation.
+  - **Suggested fix direction**: Add a test over `loadLanguage` entries of both languages rejecting `!`, surrogate-range characters and symbol blocks; drop the hand-picked list.
+  - **How to verify**: `tests.exe strings_`.
+  - **Source**: clone, solo (key scan), plus worker haiku (elevated tests).
+  - **Confidence**: confirmed
+- [x] T170 [Low] native/windows/Vitalis/Main.cpp:18: Comments still describe hover panels after the 2026-12-06 click-to-open decision (F-D09).
+  - **Problem**: Comments still describe hover panels after the 2026-12-06 click-to-open decision.
+  - **Why (trace)**: Main.cpp:18 ("PNG of a hover panel"), Host/PanelSnapshot.h:3, Panels/IPanelContent.h:60 ("the hover lifecycle"), Panels/PanelAccessibility.h:2, Host/TrayMenuWindow.cpp:184, Host/App.h:5 ("hover events"). Design component names such as HoverDetail belong to the design package and must not be touched.
+  - **Fix direction**: reword comments to "panel" / click lifecycle (PanelController). Comments only.
+  - **Verify**: read the diff.
+  - **Source**: clone, solo. **Confidence**: confirmed
+- [x] T171 [Low] crates/vitalis-core/tests/version_consistency.rs:62-85: Four more copies of the version are not checked (and comments name the wrong file): the test reads only native/windows/Vitalis/app.manifest and macOS Info.plist; (F-F13).
+  - Problem and trace: Four more copies of the version are not checked (and comments name the wrong file): the test reads only native/windows/Vitalis/app.manifest and macOS Info.plist; native/windows/Vitalis/Resources/Vitalis.rc:11-12 and native/windows/VitalisSettings/VitalisSettings.rc:6-7 hard-code `0,1,0,0` / "0.1.0.0" (FILEVERSION, PRODUCTVERSION, FileVersion, ProductVersion), native/windows/VitalisSettings/app.manifest:4 has its own assemblyIdentity version; comments in both .rc files and the settings app.manifest say "crates/vitalis-core/Cargo.toml" but the single source is root Cargo.toml [workspace.package] (AGENTS.md "Version"). All 0.1.0.0 today.
+  - Fix direction: extend the test with the three files (parse VITALIS_VERSION_TEXT and the manifest attribute) and add them to AGENTS.md's list of copies; fix the three comments. One task per file.
+  - Verify: `cargo test -p vitalis-core --test version_consistency` (and after a deliberate local mismatch, not committed).
+  - Confidence: confirmed
+- [x] T172 [Low] native/windows/Vitalis/Panels/PlaceholderPanelContent.h:2-4 (stale comments in Panels/): PlaceholderPanelContent.h:2-4 says layouts "PanelLayouts, T090 to T092" will replace it, but every module has a layout (PanelContentFactory.cpp:20-38) and PanelLayouts does not exist; (F-F16).
+  - Problem and trace: PlaceholderPanelContent.h:2-4 says layouts "PanelLayouts, T090 to T092" will replace it, but every module has a layout (PanelContentFactory.cpp:20-38) and PanelLayouts does not exist; IPanelContent.h:2-7 repeats it; PanelContentFactory.cpp:19 says "Disk, Network and GPU are added here as their layouts land" but those cases exist; PanelWording.h:1-4 says "Rules of the Temperature panel" though ModulePanelContent.cpp:149 and GpuPanelContent.cpp:373, 483 use it, and :6-7 says reason codes "1 to 8" while code 9 (needs_elevation) exists (include/vitalis_core.h:65, crates/vitalis-sensors/src/lib.rs:38; ReasonWordId has no case 9, falls to the generic word); ModulePanelContent.cpp:106 has a comment that describes nothing in the function below; PanelGeometry.h:22-26 lists the card height formula in an order that does not match its expression; DiskPanelContent.cpp:310 says "as it was". Hover wording is F-D09 (not repeated).
+  - Fix direction: reword per file; decide for reason 9 whether to add a word (both resw) or document why it cannot reach a hero.
+  - Verify: read the diff.
+  - Confidence: confirmed
+- [ ] T173 [Low] native/windows/VitalisSettings/GalleryWindow.cpp:4-5 (stale comments and claims in VitalisSettings/): GalleryWindow.cpp:4-5 cites an exemption "AGENTS.md" that does not exist (gallery code ships in the release exe); IconGeometry.h:11-13 records a dated run result (E_INVALIDARG, 2026-12-07) in a code (F-F17). Partly done: the E_INVALIDARG run result is not recorded in a validation record yet.
+  - Problem and trace: GalleryWindow.cpp:4-5 cites an exemption "AGENTS.md" that does not exist (gallery code ships in the release exe); IconGeometry.h:11-13 records a dated run result (E_INVALIDARG, 2026-12-07) in a code comment (AGENTS.md "Claims": run results belong in a validation record); IndicatorsModel.cpp:15-16 says every name is a resw string but tray labels in kPolicies (:18-31: "CPU", "DN", "UP", "SSD") and unit letters (:174, :176) are literals mirroring the core catalog icon labels (say so and record the exception); IndicatorsPage.xaml:33-36 says the page uses kPagePaddingDip while the ScrollViewer sets Padding "24,8,24,24" (:36); IndicatorsPage.xaml.cpp:457 says the core rejects unknown ids but the core drops them on load (settings.rs clamp) so the branch is dead; DisksPage.xaml.cpp:1062-1065 "unless an orphan row is already there" likewise unreachable (settings.rs:683-687); VitalisSettings.vcxproj:179-182 `Condition="Exists('Strings')"` resolves in VitalisSettings\ (folder absent; strings live in native\windows\Strings compiled to a STRINGTABLE) so the PRIResource block is dead and its comment wrong. (ModuleIcons.xaml:18-19 "not merged anywhere yet" is fixed through the generator, F-B30.)
+  - Fix direction: fix each comment; delete the dead vcxproj block; record the tray-label exception in AGENTS.md or an ADR; move the E_INVALIDARG result into a validation record and cite it.
+  - Verify: read the diff; build once.
+  - Confidence: confirmed
+- [x] T174 [Low] native/windows/Vitalis/Panels/PanelCommon.cpp:494-524 (also ModulePanelContent.cpp:52-144, RangeSelector.cpp:14-48): Pure rules live in the shell where tests.exe cannot reach them: StateWord and StateColor (PanelCommon.cpp:494-524), FindText, SubtitleText, HasValueText, BuildNumberRows, BuildProcessViews, (F-F20).
+  - Problem and trace: Pure rules live in the shell where tests.exe cannot reach them: StateWord and StateColor (PanelCommon.cpp:494-524), FindText, SubtitleText, HasValueText, BuildNumberRows, BuildProcessViews, LimitUnitText (ModulePanelContent.cpp:52-144, anonymous namespace), RangeSelector LabelId and SinceLabelId (grep of Tests/ and Platform/: no match). They decide the state word, the limits unit and the label of every panel.
+  - Fix direction: move those functions to Platform headers (as PanelWording.h and ComposeStateLine are) and add tests: state code to word id, LimitUnitText for percent (1), Celsius (4) and an unknown unit, number rows with missing keys, range label ids for each index.
+  - Verify: tests.exe.
+  - Confidence: confirmed
+- [x] T175 [Low] native/windows/Vitalis/Host/PanelSnapshotFixtures.h:3-5, 135-150: Fixture claims and data disagree with the real contract: gpu-idle has hero 34% (:138) while its only GPU is at 3% (:144) and busiest_slot is 0 (:142); the disk comment (:149-150) says the subtitle is (F-F21).
+  - Problem and trace: Fixture claims and data disagree with the real contract: gpu-idle has hero 34% (:138) while its only GPU is at 3% (:144) and busiest_slot is 0 (:142); the disk comment (:149-150) says the subtitle is the free space of both disks but it is "94,3 GiB" (:154, disk C only), the free total is in free_total_bytes (:160); header (:3-6) says values are the owner's hardware but only model names are, usages/temperatures/FPS are synthetic (AGENTS.md "Claims"). Related F-C44 (fixture texts differ from core output).
+  - Fix direction: hero 3.0 / "3%" with its state; fix the comment; state that readings are synthetic.
+  - Verify: Tests/panel_snapshot_tests.cpp; re-render the gpu-idle golden if the hero changes.
+  - Confidence: confirmed
+- [x] T176 [Low] packaging/windows/Test-InstallRoundTrip.ps1:435: Assertion "real HKCU Run key has no Vitalis value" fails on any PC where Vitalis is installed with start at login (F-E03).
+  - Problem and trace: Assertion "real HKCU Run key has no Vitalis value" fails on any PC where Vitalis is installed with start at login. 435 requires $realRunAfter -eq $null; 436-437 already assert "unchanged".
+  - Fix direction: delete line 435. Verify: run on a machine with a real Run value: all PASS.
+- [x] T177 [Low] packaging/windows/Test-InstallRoundTrip.ps1:97-101,399-423,455-457: If the scratch task cannot be registered, 7 task checks are skipped, Result line counts only PASS/FAIL, exit 0; /XML path passed unquoted (Invoke-Schtasks 97-101; 404 passes $scratchXml under $env:TEMP (264)) (F-E04).
+  - Problem and trace: If the scratch task cannot be registered, 7 task checks are skipped, Result line counts only PASS/FAIL, exit 0; /XML path passed unquoted (Invoke-Schtasks 97-101; 404 passes $scratchXml under $env:TEMP (264)). Profile path with space makes /Create fail and silently takes the else at 421-423.
+  - Fix direction: quote path and task name; count skips in Result line; add -RequireTaskChecks switch passed by the CI step that fails on skip.
+  - Verify: run with TEMP containing a space: checks run (or fail loudly); normal run prints 0 skipped.
+- [x] T178 [Low] packaging/windows/Test-InstallRoundTrip.ps1:75-80,373,390-397: (a) refusal checks pass on any non-zero exit because stderr is not captured (`$output = & powershell.exe` stdout only; scripts write ERROR to stderr Install:77, Uninstall:75), so 394/397 pass on a (F-E05).
+  - Problem and trace: (a) refusal checks pass on any non-zero exit because stderr is not captured (`$output = & powershell.exe` stdout only; scripts write ERROR to stderr Install:77, Uninstall:75), so 394/397 pass on a parse error; (b) uninstaller's stop of a running copy never exercised (stand-in stopped by install 2 at 348; Stop-AppFromDir Uninstall:106-122 no coverage); (c) no case for folder with Vitalis.exe plus foreign files.
+  - Fix direction: capture stderr and assert refusal text; start a stand-in ping.exe copy before uninstall 1 and assert it exited; add the F-E01 case.
+  - Verify: new checks PASS; breaking the refusal in a scratch copy makes them FAIL.
+- [ ] T179 [Low] .github/workflows/windows.yml:139-155: CI uploads the zip but never opens it; round trip runs on dist\Vitalis so zip entries unchecked (LICENSE, licenses\, two installer scripts, no .vitalis-dist marker, no fonts, .sha256) (F-E07). Partly done: the optional extract-and-run step is not added.
+  - Problem and trace: CI uploads the zip but never opens it; round trip runs on dist\Vitalis so zip entries unchecked (LICENSE, licenses\, two installer scripts, no .vitalis-dist marker, no fonts, .sha256). packaging/windows/README.md:65-70 says CI does not extract the zip. build-app.ps1:243-258 adds installer scripts only to the zip.
+  - Fix direction: add a step that opens dist\Vitalis-*-win-x64.zip with System.IO.Compression, asserts required/forbidden entries, recomputes SHA-256 against the .sha256 file; optionally extract and run Test-InstallRoundTrip.ps1 -PackageDir on it.
+  - Verify: step passes now and fails when LICENSE is removed from a scratch zip.
+- [x] T180 [Low] licenses/README.md:86-93,124-131: (a) native/windows/HybridCRT.props (Microsoft, MIT header, imported by Directory.Build.props:23) no entry; (b) native/windows/Vitalis/Resources/Vitalis.ico (generated from owner logo, in both exes) (F-E11).
+  - Problem and trace: (a) native/windows/HybridCRT.props (Microsoft, MIT header, imported by Directory.Build.props:23) no entry; (b) native/windows/Vitalis/Resources/Vitalis.ico (generated from owner logo, in both exes) no entry; (c) docs/assets/vitalis-app-1024.png and vitalis-app.svg (copies of the design logo) not listed; (d) "12 component folders" at 93 but design/vitalis-design-system/components has 13; (e) C++/WinRT entry names only the settings process while PackageReference is also in Vitalis, Platform and Tests projects.
+  - Fix direction: entries for (a)-(c) in the style of existing "derived from the design package" entries; fix (d), (e).
+  - Verify: grep each name in licenses/README.md; count component folders.
+- [x] T181 [Low] docs/user-guide.md:5,15,134,153-198,224: Line 5 promises "not verified yet" marks but unmarked statements have Not run records: totals "kept across restarts" (134; SC-010), Settings pages (153-198; SC-011), and "A disabled indicator is not (F-E15).
+  - Problem and trace: Line 5 promises "not verified yet" marks but unmarked statements have Not run records: totals "kept across restarts" (134; SC-010), Settings pages (153-198; SC-011), and "A disabled indicator is not sampled, has no timer, writes no history and makes no network request" (15, 224) implemented only by the planner, not verified by instrumented run (B1 measures CPU only, resource-baseline.md:127). AGENTS.md Claims keeps Intended/Implemented/Verified apart.
+  - Fix direction: add "(not verified yet)" or one status line per section citing its SC row; split line 15 into Implemented (planner) and the CPU-only B1 record.
+- [x] T182 [Low] adr/0003-shell-owned-clock.md:19-20,41: Says only extra threads are ICMP prober and ETW frame-rate consumer; a third (Vitalis-NET) exists while Network panel open and elevated; no Amendment (net_processes.rs:598-604; ADR 0009:26) (F-E18).
+  - Problem and trace: Says only extra threads are ICMP prober and ETW frame-rate consumer; a third (Vitalis-NET) exists while Network panel open and elevated; no Amendment (net_processes.rs:598-604; ADR 0009:26).
+  - Fix direction: append "## Amendment 2026-12-06: Network panel ETW consumer" pointing to ADR 0009; keep original text.
+- [x] T183 [Low] adr/0008-tray-context-menu-native.md:33-43,54,68,76: 2026-12-06 amendment replaces decisions 1-5 but Consequences/Constraints (33-36, 40-43) still describe HMENU, uxtheme ordinals, Host/TrayMenuStyle (gone); 54, 68, 76 say "hover panels" though panels (F-E19).
+  - Problem and trace: 2026-12-06 amendment replaces decisions 1-5 but Consequences/Constraints (33-36, 40-43) still describe HMENU, uxtheme ordinals, Host/TrayMenuStyle (gone); 54, 68, 76 say "hover panels" though panels open by click.
+  - Fix direction: one sentence in the amendment naming the superseded lines; use "panels".
+- [x] T184 [Low] adr/0002-rust-samplers-crate.md:9 and adr/0006-network-uses.md:10: Both contexts list battery as a sampled source; removed; no amendment (F-E20).
+  - Problem and trace: Both contexts list battery as a sampled source; removed; no amendment.
+  - Fix direction: one-line "## Amendment 2026-12-06: battery removed" in each; do not rewrite context.
+- [x] T185 [Low] adr/0007-macos-private-sensor-apis.md:3,32,44: Status "Accepted" but body says owner "has to confirm this trade-off" (32) and must accept before M1 (44) (F-E21).
+  - Problem and trace: Status "Accepted" but body says owner "has to confirm this trade-off" (32) and must accept before M1 (44).
+  - Fix direction: set status Proposed until accepted, or record acceptance as dated Amendment; keep ARCHITECTURE.md index consistent.
+  - Decision: change Status to Proposed with a dated note; the owner returns it to Accepted when the trade-off is confirmed. Keep the ARCHITECTURE.md index consistent.
+- [x] T186 [Low] specs/vitalis-system-monitor/contracts.md:58,294-298: Latency target is "gateway or a host name or IP" and ICMP section has no host-name note: probe resolves names with GetAddrInfoW (IPv4 only), caches address 5 minutes, no lookup for gateway or IPv4 (F-E25).
+  - Problem and trace: Latency target is "gateway or a host name or IP" and ICMP section has no host-name note: probe resolves names with GetAddrInfoW (IPv4 only), caches address 5 minutes, no lookup for gateway or IPv4 literal (adr/0006 Amendment 66-77; latency.rs:6-8,132-134).
+  - Fix direction: short note with ADR 0006 reference; state IPv6 outcome (settings accept colons, probe IPv4 only reports NotConfigured; decide: validation rejects IPv6 literal or note it).
+- [x] T187 [Low] specs/vitalis-system-monitor/validation/resource-baseline.md:87,127: 87 (SC-005 procedure) says panel "closes when the pointer leaves it", contradicting contracts.md:313-319; 127 says "all eleven catalog indicators hidden" but runs/settings/B1-all-hidden.json lists (F-E28).
+  - Problem and trace: 87 (SC-005 procedure) says panel "closes when the pointer leaves it", contradicting contracts.md:313-319; 127 says "all eleven catalog indicators hidden" but runs/settings/B1-all-hidden.json lists bat and weather (pre-removal catalog).
+  - Fix direction: rewrite procedure for click lifecycle; note B runs used pre-removal catalog and need re-measuring.
+- [x] T188 [Low] specs/vitalis-system-monitor/validation/runs/T096-gpu-panel-2026-12-06.md:101-102,111: UIA walk marked Pass on "state of the tree at commit a8a5968 with uncommitted changes", "Vitalis.exe SHA-256: not recorded"; output shows "12 horas" selected, not the 1 h default (F-E29).
+  - Problem and trace: UIA walk marked Pass on "state of the tree at commit a8a5968 with uncommitted changes", "Vitalis.exe SHA-256: not recorded"; output shows "12 horas" selected, not the 1 h default.
+  - Fix direction: record the SHA of a committed build and re-run the walk; keep this record as an earlier run.
+
+**Checkpoint**: ✋ Run the new tests (they must fail before the change where a code change goes with them), the Rust gates and `tests.exe`; for documents, re-read them against the cited code.
+
+## Needs Verification
+
+Owner-only runtime items stay open and are not findings: the real UAC flow of the elevated mode (the 8 steps), real click and Enter/Space on tray icons, Narrator and Accessibility Insights on panels and the Direct2D menu, display scales, 24 h runs, SC-001/002/004/005/009 re-measurement on an unlocked desktop, pktmon elevated capture (SC-014).
+
+- Display text in the core: AGENTS.md says the core returns codes and numbers, never display text, but the ABI carries `tray_text` and `long_text` (include/vitalis_core.h:79-80), the panel JSON carries formatted texts, unit symbols and an em dash (crates/vitalis-core/src/panel.rs:29, format.rs:13) and diagnostics are English sentences (engine.rs:225, 258, 398). contracts.md defines this, so the code follows the contract. Owner decision: whether AGENTS.md means "words, not formatted numbers" and wants an amendment.
+- Re-probe: the hardware re-probe runs every 60 s and on volume notices whatever the plan says (crates/vitalis-core/src/engine.rs:167-181, 314), so with everything hidden and history off the core still probes. The cost of `Sampler::probe` on Windows was not measured; record the trade-off in an ADR or measure.
+- History records have no per-record checksum and no sync (crates/vitalis-core/src/history/file.rs:175-179); a torn write that lands the new stamp but not the values reads as a wrong number although file.rs:13-14 and ADR 0005 say torn records read as gaps. Fixing it changes the file format (owner decision).
+- Settings load is all-or-nothing for typed members (unknown `gpu_tray_mode`, negative `schema` reset every setting, settings.rs:82-90, 481-484) and a stored `indicators` list is authoritative, so indicators added by a later version never reach existing files (settings.rs:93-95, 278, 673-699). Confirm both are intended.
+- The removed weather object (place, latitude, longitude) is kept in `extra` and rewritten forever (crates/vitalis-core/tests/settings_migration.rs:882-926): decide whether personal location data of a removed feature is dropped on load.
+- Per-IO disk handle open/close every tick (crates/vitalis-sensors/src/windows/disk.rs:6-7, 371-385): AGENTS.md asks for an ADR when a cheaper design exists; decide whether to keep one handle while DISK_IO is wanted.
+- Elevated mode on a machine where the installer runs non-elevated: `Stop-AppFromDir` skips a process whose path is unreadable (packaging/windows/Install-Vitalis.ps1:108-109, Uninstall-Vitalis.ps1:111-112); the uninstaller may remove the task and Run value and then fail at the folder delete. Check with elevated mode on.
+- Uninstall does not stop leftover ETW sessions `Vitalis-NET` and `Vitalis-FPS`; a stale session is stopped only at the next enable (see F-B08).
+- ICMP latency target: settings accept IPv6 literals (settings.rs:643-650, Platform/OptionalPageModel.cpp:252-254) while the probe is IPv4 only (latency.rs:132-134) and reports NotConfigured. Decide: reject IPv6 literals in validation or document the outcome (F-E25).
+- Proxy: native/windows/Platform/WinHttpGet.cpp:45 uses WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY; proxy auto-discovery may add lookups beyond "one HTTPS request" (ADR 0006:25).
+- native/windows/Vitalis/Resources/glyphs/*.png (54 files from gen-assets) are not referenced by any rc or project file found: remove or give them a licenses entry.
+- native/windows/Platform/PanelController.cpp:41-43: the Switch branch is reached only if the panel never received deactivation; with keyboard focus `Deactivate` closes first (Vitalis/Host/App.cpp:632) and `Select` then reopens (:824). Check the click flow on hardware.
+- Hard-coded glyph and unit text in Platform (em dash in ChartReadout.cpp:79, ChartGeometry.cpp:60, NetProcessCard.cpp:17, GpuPanelModel.h:34; unit words in DiskSubtitleText.cpp:15 while the memory line takes unit words from resw): owner decision whether these are an accepted design exception to "strings from resw".
+- native/windows/Platform/SettingsLauncher.cpp:99: `ShellExecuteW` with bare `explorer.exe` from an elevated resident whose working directory is the user-writable install folder; whether a planted explorer.exe is found cannot be confirmed from code.
+- UI details to check at runtime: SettingsWindow minimum size written before `DefSubclassProc` (SettingsWindow.xaml.cpp:278-296); RestoreButton automation name (IndicatorsPage.xaml:89); InfoBar live-region policy (Indicators/Optional versus Disks); Alt+Up/Down inside ComboBox/NumberBox; focus return after the elevated-mode busy state and after a rejected FPS write; CPU rings card disappearing without text when `cores_reason` is sent; four-GPU table column width; blank panel after D2DERR_RECREATE_TARGET until the next tick.
+- Fragments for the owner: README.md:12 repository slug and README.md:41 "Automated tests pass on the last run" (no record of a cargo test run); plan.md S1/S2 checkpoints (CI green, SC-013 on macOS) are marked done but have no record.
+- Design package contradictions (design/vitalis-design-system is the owner's and was not reviewed): its README still describes hover panels, 12 h default and battery; the owner will resend the new layout.
+
+## Diagnostics Coverage
+
+| Source | Status | Notes |
+|---|---|---|
+| SonarLint | ran on the two workflow files (clean); skipped everything else | No SonarLint language for Rust, C, C++, PowerShell, XAML, JSON, TOML, Swift |
+| TypeScript | not applicable | No TypeScript in the project |
+| IntelliJ | not available | `mcp__idea__get_file_problems` was not exposed in this session; run `/codeadvisor-dev:fix-idea-diagnostics` next (it reads the open IDE) |
+
+Files not covered by any source: every Rust, C, C++, header, XAML, PowerShell, resw, vcxproj and Swift file of the project (about 430 files). None is claimed clean. Rust lint and MSVC /W4 are covered by the project quality gates, which this review did not run.
+
+## Not Flagged
+
+- crates/vitalis-core ffi.rs: null and handle checks, `catch_unwind`, bounded text and body reads, buffer pairing, enums and layouts match the header; planner gating; settings merge, NaN and atomic write; history file CRCs and bounded reads; update.rs semver and repository validation; no thread started by the core; no unwrap on external input.
+- crates/vitalis-sensors: ICMP handle and buffer handling, ETW session layout and failure paths, handle closing and bounded retries in every sampler, saturating arithmetic, no unwrap in production code; each source read only when its flag is in `wanted`; tools gen-tokens deterministic.
+- native/windows: string parity of both languages (294 keys in 14 files, matching placeholders, no empty value, no exclamation mark, no emoji); Win32, COM and WinHTTP handle management in ElevatedMode, ElevatedTask, LoginItem, WinHttpGet; task XML escaping; CreateProcess quoting; window-message IPC; Log, AppPaths, UpdateChecker; MessageWindow lifetime, PowerEvents, App shutdown order, CoreBridge ABI usage, TrayMenuWindow and TrayHost resources; WinUI facts (no StreamGeometry, geometry copied through IconGeometryOf, brushes through ThemeResource styles); fresh core handle per operation in the Indicators, Disks and Optional pages; manifests (asInvoker, PerMonitorV2).
+- packaging and CI: PowerShell 5.1 compatibility, StrictMode and exit codes, install stage/verify/swap/rollback, deterministic zip, round trip never touches the real Run key, CI permissions `contents: read` and no secrets, gates identical to AGENTS.md, macos.yml makes no Pass claim.
+- docs: api.md function list, struct sizes and offsets, error codes and ABI version match the header; ADR 0001, 0004, 0005, 0006 and 0010 amendments match code; licenses crate table lists the 55 packages of Cargo.lock.
+
+## Dependencies & Execution Order
+
+- Phase 1 is independent of the other phases; inside it the DiskPanelContent task and the fixture task depend on the CoreJson task (write the failing test first).
+- F-D03 and F-D05 both append to ADR 0010 and F-C08, F-B20 and F-A02 append to ADR 0006: do the tasks of one ADR in one worker to avoid conflicting `## Amendment` edits.
+- F-A20 (header comments) and F-E17 (api.md, thread rule, paused tick) describe the same behaviour: the header text is the source, then api.md and contracts.md repeat it.
+- F-B30 (generator comment) must run before regenerating `native/windows/VitalisSettings/ModuleIcons.xaml` (`cargo run -p gen-assets`); F-F17 skips that file.
+- F-E22, F-E23, F-E24, F-E26 to F-E29 edit `specs/vitalis-system-monitor/*` and must be finished BEFORE `/codeadvisor-dev:finalize` archives the spec folder; later edits would have to follow the archive path.
+- F-A01 (per-indicator history gating) changes `KeptHistory` in frame.rs; F-A17 (close writes only kept series) uses the same set: one worker.
+- F-F03 (UIA focus) touches Platform/PanelA11yModel, PanelAccessibility.cpp, PanelWindow.cpp and ModulePanelContent.cpp, and F-F04, F-F05, F-F10, F-F15 touch the same files: run them in this order: F-F05, F-F03, F-F04, F-F10, F-F15 (one worker per file at a time).
+- F-C61 (pin all tray GUIDs) and F-C09/F-C62 (tray model tests) share tray_model_tests.cpp: one worker.
+- Tests first (AGENTS.md): each bug task starts with the failing test named in its Verify line.
+- Quality gates after each phase: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --all-targets --locked`, `scripts/build-windows.ps1` (MSVC /W4 -WX in Platform) and `tests.exe`; regenerate and re-check generated assets with `cargo run -p gen-assets -- --check` and `render-panels.ps1`/`render-settings-pages.ps1` when panels or pages change.
+
+## Progress Tracking
+
+| Phase | Tasks | Done |
+|---|---|---|
+| 1: Critical and High | 4 | 4 |
+| 2: Medium | 16 | 12 |
+| 3: Low and conventions | 63 | 55 |
+| 4: Tests and docs | 105 | 102 |
+| Total | 188 | 173 |
+
+---
+
+_Generated by /ks-codereview. Review is read-only; the fixes were applied afterwards (see the ticks). Next step: `/codeadvisor-dev:implement specs/codereview/codereview-vitalis-system-monitor.md`_
