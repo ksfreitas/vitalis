@@ -7,25 +7,21 @@
 
 #include "PanelGeometry.h"
 #include "Platform/CpuCoresLayout.h"
+#include "Platform/PanelWordIds.h"
 #include "Platform/Strings.h"
-#include "StringIds.h"
+#include "Platform/Utf8Text.h"
 
 #include <windows.h>
 
 #include <algorithm>
 #include <cstddef>
-#include <limits>
+#include <vector>
 
 #pragma comment(lib, "d2d1.lib")
 #pragma comment(lib, "dwrite.lib")
 
 namespace vitalis::panel {
 namespace {
-
-// Font families of the design. DirectWrite substitutes the system font when a family is missing.
-constexpr wchar_t kSansFamily[] = L"Segoe UI Variable Text";
-constexpr wchar_t kMonoFamily[] = L"Cascadia Mono";
-constexpr wchar_t kLocale[] = L"en-us";
 
 // Label style: 12 px, weight 400, sans. The tokens have no size for it, so it is set here.
 constexpr int kLabelFontSize = 12;
@@ -55,6 +51,31 @@ constexpr float kNumberValueSlack = 2.0f;
 constexpr std::int64_t kTicksPerMinute = 600000000;
 // Buffer count for the locale strings, with the terminator.
 constexpr int kLocaleBufferSize = 16;
+// Dash and gap of the dashed guide of a line chart, in DIP.
+constexpr float kChartDashes[] = {2.0f, 3.0f};
+
+// The drawing resources kept between paints (F-D07, F-F12). A brush belongs to the render target that made it, so the brushes
+// are kept for one target at a time. A stroke style belongs to its factory, and the tabular typography to its DirectWrite
+// factory. Each owner is held here, so the address the cache compares cannot be reused while its entry is kept.
+struct BrushEntry {
+    D2D1_COLOR_F color;
+    ComPtr<ID2D1SolidColorBrush> brush;
+};
+struct DrawingCache {
+    ComPtr<ID2D1RenderTarget> target;
+    std::vector<BrushEntry> brushes;
+    ComPtr<ID2D1Factory> factory;
+    ComPtr<ID2D1StrokeStyle> roundStroke;
+    ComPtr<ID2D1StrokeStyle> dashedStroke;
+    ComPtr<IDWriteFactory> dwrite;
+    ComPtr<IDWriteTypography> typography;
+};
+
+DrawingCache& Cache()
+{
+    static DrawingCache cache;
+    return cache;
+}
 
 // A text format of the design: family, size and weight, no wrap, leading alignment and character trimming
 // with an ellipsis. Null when DirectWrite fails.
@@ -64,7 +85,7 @@ ComPtr<IDWriteTextFormat> MakeStyle(IDWriteFactory* dwrite, const wchar_t* famil
     if (dwrite == nullptr ||
         FAILED(dwrite->CreateTextFormat(family, nullptr, static_cast<DWRITE_FONT_WEIGHT>(weight),
                                         DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
-                                        static_cast<float>(size), kLocale, format.ReleaseAndGetAddressOf()))) {
+                                        static_cast<float>(size), kStyleLocale, format.ReleaseAndGetAddressOf()))) {
         return nullptr;
     }
     format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
@@ -92,6 +113,21 @@ ComPtr<IDWriteTypography> MakeTabularTypography(IDWriteFactory* dwrite)
         return nullptr;
     }
     return typography;
+}
+
+// The tabular typography of a DirectWrite factory: created on first use for that factory and kept by the drawing cache.
+// Null when DirectWrite fails.
+ComPtr<IDWriteTypography> TabularTypography(IDWriteFactory* dwrite)
+{
+    if (dwrite == nullptr) {
+        return nullptr;
+    }
+    DrawingCache& cache = Cache();
+    if (cache.dwrite.Get() != dwrite || cache.typography.Get() == nullptr) {
+        cache.dwrite = dwrite;
+        cache.typography = MakeTabularTypography(dwrite);
+    }
+    return cache.typography;
 }
 
 // Height given to a one-line layout: at least one line, taken as twice the font size.
@@ -124,7 +160,7 @@ ComPtr<IDWriteTextLayout> MakeLayout(IDWriteFactory* dwrite, IDWriteTextFormat* 
         return nullptr;
     }
     layout->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
-    const ComPtr<IDWriteTypography> typography = MakeTabularTypography(dwrite);
+    const ComPtr<IDWriteTypography> typography = TabularTypography(dwrite);
     if (!typography) {
         return nullptr;
     }
@@ -169,11 +205,77 @@ D2D1_COLOR_F ToColor(const tokens::Rgba& color)
 
 ComPtr<ID2D1SolidColorBrush> MakeBrush(ID2D1RenderTarget* rt, const tokens::Rgba& color)
 {
-    ComPtr<ID2D1SolidColorBrush> brush;
-    if (rt == nullptr || FAILED(rt->CreateSolidColorBrush(ToColor(color), brush.ReleaseAndGetAddressOf()))) {
+    return MakeBrush(rt, ToColor(color));
+}
+
+ComPtr<ID2D1SolidColorBrush> MakeBrush(ID2D1RenderTarget* rt, const D2D1_COLOR_F& color)
+{
+    if (rt == nullptr) {
         return nullptr;
     }
+    DrawingCache& cache = Cache();
+    if (cache.target.Get() != rt) {
+        // The brushes of another target are not valid for this one.
+        cache.brushes.clear();
+        cache.target = rt;
+    }
+    for (const BrushEntry& entry : cache.brushes) {
+        if (entry.color.r == color.r && entry.color.g == color.g && entry.color.b == color.b && entry.color.a == color.a) {
+            return entry.brush;
+        }
+    }
+    ComPtr<ID2D1SolidColorBrush> brush;
+    if (FAILED(rt->CreateSolidColorBrush(color, brush.ReleaseAndGetAddressOf()))) {
+        return nullptr;
+    }
+    cache.brushes.push_back(BrushEntry{color, brush});
     return brush;
+}
+
+ID2D1StrokeStyle* ChartStrokeStyle(ID2D1RenderTarget* rt, bool dashed)
+{
+    if (rt == nullptr) {
+        return nullptr;
+    }
+    ComPtr<ID2D1Factory> factory;
+    rt->GetFactory(factory.ReleaseAndGetAddressOf());
+    if (factory.Get() == nullptr) {
+        return nullptr;
+    }
+    DrawingCache& cache = Cache();
+    if (cache.factory.Get() != factory.Get()) {
+        // The stroke styles of another factory are not valid for this one.
+        cache.roundStroke.Reset();
+        cache.dashedStroke.Reset();
+        cache.factory = factory;
+    }
+    ComPtr<ID2D1StrokeStyle>& style = dashed ? cache.dashedStroke : cache.roundStroke;
+    if (style.Get() == nullptr) {
+        const D2D1_STROKE_STYLE_PROPERTIES roundProps = D2D1::StrokeStyleProperties(
+            D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND);
+        const D2D1_STROKE_STYLE_PROPERTIES dashedProps = D2D1::StrokeStyleProperties(
+            D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_FLAT, D2D1_LINE_JOIN_MITER, 10.0f,
+            D2D1_DASH_STYLE_CUSTOM, 0.0f);
+        const HRESULT hr = dashed
+                               ? factory->CreateStrokeStyle(dashedProps, kChartDashes, 2, style.ReleaseAndGetAddressOf())
+                               : factory->CreateStrokeStyle(roundProps, nullptr, 0, style.ReleaseAndGetAddressOf());
+        if (FAILED(hr)) {
+            return nullptr;
+        }
+    }
+    return style.Get();
+}
+
+void ReleaseDrawingCache()
+{
+    DrawingCache& cache = Cache();
+    cache.brushes.clear();
+    cache.target.Reset();
+    cache.factory.Reset();
+    cache.roundStroke.Reset();
+    cache.dashedStroke.Reset();
+    cache.dwrite.Reset();
+    cache.typography.Reset();
 }
 
 tokens::Rgba SeriesColor(const tokens::ThemeColors& theme, int slot)
@@ -476,48 +578,24 @@ std::wstring Text(unsigned id)
 
 std::wstring Utf16(const std::string& text)
 {
-    if (text.empty() || text.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
-        return {};
-    }
-    const int length = static_cast<int>(text.size());
-    const int size = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), length, nullptr, 0);
-    if (size <= 0) {
-        return {};
-    }
-    std::wstring out(static_cast<std::size_t>(size), L'\0');
-    if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), length, out.data(), size) <= 0) {
-        return {};
-    }
-    return out;
+    return vitalis::Utf8ToUtf16(text);
 }
 
 std::wstring StateWord(std::uint8_t state)
 {
-    switch (state) {
-    case 0:
-        return Text(strings::IDS_STATE_NORMAL);
-    case 1:
-        return Text(strings::IDS_STATE_WARNING);
-    case 2:
-        return Text(strings::IDS_STATE_CRITICAL);
-    case 3:
-        return Text(strings::IDS_STATE_UNAVAILABLE);
-    case 4:
-        return Text(strings::IDS_STATE_NO_THRESHOLDS);
-    default:
-        return Text(strings::IDS_STATE_UNAVAILABLE);
-    }
+    return Text(StateWordId(state));
 }
 
 tokens::Rgba StateColor(const tokens::ThemeColors& theme, std::uint8_t state)
 {
-    switch (state) {
-    case 0:
+    switch (StateRoleOf(state)) {
+    case StateRole::Ok:
         return theme.kStatusOk;
-    case 1:
+    case StateRole::Warn:
         return theme.kStatusWarn;
-    case 2:
+    case StateRole::Crit:
         return theme.kStatusCrit;
+    case StateRole::Muted:
     default:
         return theme.kInkMuted;
     }

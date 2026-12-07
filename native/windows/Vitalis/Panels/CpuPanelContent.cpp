@@ -35,10 +35,6 @@ ModulePanelSpec MakeCpuSpec()
     return spec;
 }
 
-// The cores card spans the same edges as the other cards (12 and 328 DIP).
-constexpr float kCardLeft = panel::kPad;
-constexpr float kCardRight = panel::kWidth - panel::kPad;
-
 // The legend's swatch: 8 DIP square with radius 2, 3 DIP below the top of the line (as the chart's legend).
 constexpr float kSwatchSize = 8.0f;
 constexpr float kSwatchInset = 3.0f;

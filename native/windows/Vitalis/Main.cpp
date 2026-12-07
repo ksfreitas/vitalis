@@ -10,12 +10,12 @@
 //   --exit-after <s>    diagnostic for automated runs: the process exits after that many seconds.
 //   --debug-open-panel <module>  diagnostic: opens the panel of that module (cpu, gpu, mem, disk, net, tmp)
 //                       at start, anchored to the first tray icon, and keeps it open until
-//                       --exit-after or quit. Used to check the panel window without a hover.
+//                       --exit-after or quit. Used to check the panel window without a click on the tray icon.
 //   --debug-open-menu   diagnostic: opens the tray context menu at start, above the primary taskbar, until it
 //                       closes (Escape, a click outside, an item) or --exit-after ends the run.
 //   --render-panel <module> --out <file.png> [--dpi N] [--theme dark|light] [--fixture <name|file.json>]
 //                       [--range 0..4] [--locale pt-BR|en-US] [--lang pt-BR|en-US]  offscreen panel renderer: writes one
-//                       PNG of a hover panel and exits. It needs no window, display, core or data folder, and it runs
+//                       PNG of a panel and exits. It needs no window, display, core or data folder, and it runs
 //                       before the single-instance check. Options and exit codes: Host/PanelSnapshotOptions.h (3 for a
 //                       command line error, 1 when the render fails).
 //

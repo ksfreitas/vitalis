@@ -69,4 +69,23 @@ private:
     std::size_t pressed_ = kNone;
 };
 
+// Index of the segment of a row of count segments that holds (x, y), or count when none does. The row starts at left and is
+// width DIP wide, with RangeSelector::kGap between the segments, and it spans RangeSelector::kHeight DIP down from top. The
+// left and top edges belong to the segment; the right and bottom edges do not.
+inline std::size_t RangeSegmentAt(float x, float y, float left, float top, float width, std::size_t count)
+{
+    if (count == 0 || y < top || y >= top + RangeSelector::kHeight) {
+        return count;
+    }
+    const float countF = static_cast<float>(count);
+    const float segment = (width - (countF - 1.0f) * RangeSelector::kGap) / countF;
+    for (std::size_t i = 0; i < count; ++i) {
+        const float segmentLeft = left + static_cast<float>(i) * (segment + RangeSelector::kGap);
+        if (x >= segmentLeft && x < segmentLeft + segment) {
+            return i;
+        }
+    }
+    return count;
+}
+
 }  // namespace vitalis::panel

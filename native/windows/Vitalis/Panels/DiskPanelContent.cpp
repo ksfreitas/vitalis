@@ -259,6 +259,7 @@ void DiskPanelContent::AppendAccessibleCards(PanelA11yBuilder& builder, const A1
     }
     const float rowsTop = RowsTopOf(extraCard.top);
     const std::size_t selected = SelectedIndex();
+    const std::size_t focused = FocusedRow();  // the row with the keyboard focus, kNoRow when none has it (F-F03)
     for (std::size_t i = 0; i < raw_.disks.size(); ++i) {
         const PanelDisk& disk = raw_.disks[i];
         std::wstring state = panel::StateWord(disk.state);
@@ -269,7 +270,7 @@ void DiskPanelContent::AppendAccessibleCards(PanelA11yBuilder& builder, const A1
         // The accessible rectangle of a row is its selection pill, the same rectangle that is drawn and hit tested.
         const disk_rows::Rect pill = PillAt(disk_rows::RowTop(rowsTop, i));
         builder.AddRow(DiskName(disk), panel::Utf16(DiskUsedText(disk, CurrentNumberStyle())), state,
-                       i == selected, i, A11yRect{pill.left, pill.top, pill.right, pill.bottom});
+                       i == selected, i, A11yRect{pill.left, pill.top, pill.right, pill.bottom}, i == focused);
     }
 }
 
@@ -296,7 +297,7 @@ bool DiskPanelContent::SelectRow(std::size_t index)
 
 std::wstring DiskPanelContent::SubtitleFor(const PanelData& data, float maxWidth, const TextWidth& measure) const
 {
-    // Without the free total of the listed disks the subtitle is the selected disk's note, as it was.
+    // Without the free total of the listed disks the subtitle is the selected disk's note (the base subtitle).
     if (!raw_.freeTotalBytes) {
         return ModulePanelContent::SubtitleFor(data, maxWidth, measure);
     }

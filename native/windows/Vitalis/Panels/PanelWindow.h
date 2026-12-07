@@ -128,6 +128,10 @@ private:
     HWND hwnd_ = nullptr;
     // The UI Automation root of this panel. Created by the first client (WM_GETOBJECT); absent while no client asks.
     std::unique_ptr<PanelAccessibility> a11y_;
+    // Counts the changes the accessible items could show (F-F15). The provider keeps its last snapshot only for the count it was
+    // built at. Every window message that is dispatched counts, and so do Update, SetContent, SetHistory, MoveTo and an accessible
+    // action, so a stale snapshot cannot be served.
+    std::uint64_t contentGeneration_ = 0;
 };
 
 // Paints a panel's content into rt the way the window paints it: the surface color over the whole panel, the content in

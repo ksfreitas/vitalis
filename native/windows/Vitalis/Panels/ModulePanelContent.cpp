@@ -4,7 +4,6 @@
 #include "PanelWording.h"
 #include "Platform/NumberFormat.h"
 #include "Platform/ProcessEmptyText.h"
-#include "Platform/ProcessRows.h"
 #include "Platform/RangeSelection.h"
 #include "Platform/StateLineText.h"
 #include "StringIds.h"
@@ -48,73 +47,18 @@ constexpr float kReadoutTop = 272.0f;
 constexpr float kReadoutBottom = 288.0f;
 constexpr float kNumbersBottomPad = 10.0f;  // numbers card: 12 DIP top padding and 10 DIP bottom padding
 
-// The entry of a list with the given key, or nullptr when there is none.
-const PanelText* FindText(const std::vector<PanelText>& entries, const std::string& key)
-{
-    for (const PanelText& entry : entries) {
-        if (entry.key == key) {
-            return &entry;
-        }
-    }
-    return nullptr;
-}
-
 // A Direct2D rectangle as the DIP rectangle of the accessible model (the same units).
 A11yRect ToA11yRect(const D2D1_RECT_F& rect)
 {
     return A11yRect{rect.left, rect.top, rect.right, rect.bottom};
 }
 
-// The subtitle line: the non-empty texts of the subtitle entries, joined with a middle dot (U+00B7).
-std::wstring SubtitleText(const PanelData& data)
+// The process rows of the card (Platform BuildProcessViews): the spec's bar scale, the ranked processes, then empty rows up
+// to the rows the card reserves, so the card keeps its height.
+std::vector<panel::ProcessRowView> ProcessViewsOf(const ModulePanelSpec& spec, const PanelData& data)
 {
-    std::wstring text;
-    for (const PanelText& entry : data.subtitle) {
-        const std::wstring part = panel::Utf16(entry.text);
-        if (part.empty()) {
-            continue;
-        }
-        if (!text.empty()) {
-            text += L" ";
-            text += static_cast<wchar_t>(0x00B7);  // middle dot
-            text += L" ";
-        }
-        text += part;
-    }
-    return text;
-}
-
-// A live text that carries a value: not empty, and not the em dash the core and the tables use for a missing value.
-bool HasValueText(const std::wstring& text)
-{
-    return !text.empty() && text != L"\u2014";
-}
-
-// The numbers rows in the spec's order. A key the data does not have is skipped.
-std::vector<panel::NumberRow> BuildNumberRows(const ModulePanelSpec& spec, const PanelData& data)
-{
-    std::vector<panel::NumberRow> rows;
-    for (const NumberSpec& number : spec.numbers) {
-        const PanelText* entry = FindText(data.numbers, number.key);
-        if (entry != nullptr) {
-            rows.push_back(panel::NumberRow{panel::Text(number.labelId), panel::Utf16(entry->text)});
-        }
-    }
-    return rows;
-}
-
-// The first process rows of the data, with their bar lengths.
-// The process rows of the card: the ranked processes, then empty rows up to the reserved count (drawn empty).
-std::vector<panel::ProcessRowView> BuildProcessViews(const ModulePanelSpec& spec, const PanelData& data)
-{
-    std::vector<panel::ProcessRowView> views;
-    for (const ProcessRow& row : BuildProcessRows(data.processes, spec.percentProcessBars, panel::kProcessRows)) {
-        views.push_back(panel::ProcessRowView{panel::Utf16(row.name), panel::Utf16(row.text), row.fraction});
-    }
-    while (views.size() < panel::ProcessRowsReserved(data.processes.size())) {
-        views.emplace_back();
-    }
-    return views;
+    return BuildProcessViews(data.processes, spec.percentProcessBars, panel::kProcessRows,
+                             panel::ProcessRowsReserved(data.processes.size()));
 }
 
 // The words of the state line of a state, from the string table: the state word and the three limit templates.
@@ -126,21 +70,6 @@ StateLineWords StateWordsOf(std::uint8_t state)
     words.criticalFrom = panel::Text(strings::IDS_PANEL_STATE_CRITICAL_FROM);
     words.since = panel::Text(strings::IDS_PANEL_STATE_SINCE);
     return words;
-}
-
-// The unit that follows a limit of the hero: the percent sign (VtUnit 1) or the degree sign (VtUnit 4, Celsius). Empty for
-// any other unit, which has no limit text.
-std::wstring LimitUnitText(std::uint8_t unit)
-{
-    constexpr std::uint8_t kUnitPercent = 1;
-    constexpr std::uint8_t kUnitCelsius = 4;
-    if (unit == kUnitPercent) {
-        return L"%";
-    }
-    if (unit == kUnitCelsius) {
-        return L"\u00b0";
-    }
-    return {};
 }
 
 // The line of an empty process card, from the string table. Empty when the kind has no line.
@@ -240,7 +169,8 @@ void ModulePanelContent::Draw(ID2D1RenderTarget* rt, const D2D1_RECT_F&, const t
                         D2D1::RectF(kCardLeft, geometry.numbersTop, kCardRight,
                                     geometry.numbersTop + geometry.numbersHeight),
                         theme);
-        panel::DrawNumbersGrid(rt, dwrite_, styles_, theme, BuildNumberRows(spec_, *data_), kTextLeft, kTextRight,
+        panel::DrawNumbersGrid(rt, dwrite_, styles_, theme,
+                               BuildNumberRows(spec_.numbers, data_->numbers, panel::Text), kTextLeft, kTextRight,
                                geometry.numbersTop + panel::kPad);
     }
 
@@ -276,18 +206,21 @@ void ModulePanelContent::DrawProcessRows(ID2D1RenderTarget* rt, IDWriteFactory* 
         return;
     }
     const float rowsTop = blockTop + ProcessColumnsHeight();
-    panel::DrawProcessList(rt, dwrite, styles, theme, BuildProcessViews(spec_, *data_), kTextLeft, kTextRight, rowsTop);
+    panel::DrawProcessList(rt, dwrite, styles, theme, ProcessViewsOf(spec_, *data_), kTextLeft, kTextRight, rowsTop);
     // A list without any process shows its line in the first row, so the card is not blank.
     panel::DrawProcessEmptyLine(rt, dwrite, styles, theme,
                                 EmptyProcessLine(ProcessEmptyTextFor(spec_.module, data_->processes.size())), kTextLeft,
                                 kTextRight, rowsTop);
 }
 
-void ModulePanelContent::OnMouseMove(float x, float y)
+bool ModulePanelContent::OnMouseMove(float x, float y)
 {
+    // A pointer move takes the keyboard focus ring away, so that is a change too. Both parts are asked, so both hovers update.
+    const bool hadKeyboardFocus = keyboardFocus_;
     keyboardFocus_ = false;
-    range_.OnMouseMove(x, y);
-    chart_.OnMouseMove(x, y);
+    const bool rangeChanged = range_.OnMouseMove(x, y);
+    const bool chartChanged = chart_.OnMouseMove(x, y);
+    return hadKeyboardFocus || rangeChanged || chartChanged;
 }
 
 void ModulePanelContent::OnMouseLeave()
@@ -309,6 +242,8 @@ void ModulePanelContent::OnClick(float x, float y)
     if (geometry.extraHeight > 0.0f &&
         OnExtraClick(D2D1::RectF(kCardLeft, geometry.extraTop, kCardRight, geometry.extraTop + geometry.extraHeight), x,
                      y)) {
+        // The card took the click, so the press on a range button ends here too.
+        range_.OnMouseUp();
         return;
     }
     const std::size_t before = range_.Index();
@@ -449,6 +384,11 @@ PanelA11yBuilder ModulePanelContent::AccessibleModel(float widthDip, float heigh
     builder.AddHeader(panel::Text(spec_.titleId), hero, state,
                       A11yRect{kCardLeft, kTitleTop, kHeroRight, kSubtitleTop + panel::kCaptionHeight}, subtitle);
 
+    // The keyboard focus stop is marked while the keyboard is in the panel: the range button or the chart that has it (F-F03).
+    const std::size_t focus = range_.Selection().Focus();
+    const std::size_t focusedRange = (keyboardFocus_ && focus < kRangeCount) ? focus : kNoFocusedRange;
+    const bool chartFocused = keyboardFocus_ && focus == kChartStop;
+
     // History: the range buttons in order, then the chart with its summary (window length and peak).
     std::vector<std::wstring> labels;
     std::vector<A11yRect> rects;
@@ -456,7 +396,7 @@ PanelA11yBuilder ModulePanelContent::AccessibleModel(float widthDip, float heigh
         labels.push_back(panel::Text(panel::RangeSelector::LabelId(i)));
         rects.push_back(ToA11yRect(range_.Segment(i)));
     }
-    builder.AddRange(labels, range_.Index(), rects);
+    builder.AddRange(labels, range_.Index(), rects, focusedRange);
     // The latest values of the summary are the live texts of the header and the numbers, not the history's last bucket.
     std::vector<std::wstring> liveTexts;
     if (data_) {
@@ -466,7 +406,7 @@ PanelA11yBuilder ModulePanelContent::AccessibleModel(float widthDip, float heigh
         }
     }
     builder.AddChart(panel::Text(strings::IDS_PANEL_TITLE_HISTORY), chart_.Summary(liveTexts),
-                     A11yRect{kTextLeft, kChartTop, kTextRight, kChartTop + panel::ChartView::kPlotHeight});
+                     A11yRect{kTextLeft, kChartTop, kTextRight, kChartTop + panel::ChartView::kPlotHeight}, chartFocused);
 
     // The lead card of the subclass (the CPU cores) follows the chart, before the numbers.
     if (geometry.leadHeight > 0.0f) {
@@ -513,7 +453,7 @@ void ModulePanelContent::AppendAccessibleProcessRows(PanelA11yBuilder& builder, 
     // The rows below the card's column titles, if any (ProcessColumnsHeight).
     const float rowsTop = blockTop + ProcessColumnsHeight();
     std::size_t row = 0;
-    for (const panel::ProcessRowView& view : BuildProcessViews(spec_, *data_)) {
+    for (const panel::ProcessRowView& view : ProcessViewsOf(spec_, *data_)) {
         const float top = rowsTop + static_cast<float>(row) * panel::kProcessRowPitch;
         ++row;
         builder.AddText(view.name, view.value, L"", A11yRect{kTextLeft, top, kTextRight, top + panel::kProcessRowPitch});
@@ -555,6 +495,12 @@ bool ModulePanelContent::AccessibleSelectRow(std::size_t index)
 void ModulePanelContent::AccessibleFocusRow(std::size_t index)
 {
     range_.Selection().FocusRow(index);
+    keyboardFocus_ = true;
+}
+
+void ModulePanelContent::AccessibleFocusChart()
+{
+    range_.Selection().SetFocus(kChartStop);
     keyboardFocus_ = true;
 }
 
@@ -635,7 +581,6 @@ ModulePanelContent::Geometry ModulePanelContent::ComputeGeometry() const
     if (HasProcessCard()) {
         const std::size_t processCount = data_ ? data_->processes.size() : 0;
         geometry.processTop = bottom + panel::kGap;
-        geometry.processRows = panel::ProcessRowsReserved(processCount);
         geometry.processHeight = panel::ProcessCardHeight(processCount) + ProcessColumnsHeight();
         bottom = geometry.processTop + geometry.processHeight;
     }

@@ -4,7 +4,7 @@
 // The panel window draws the frame (its size, position, corners, backdrop and 1 px border) and asks the
 // content for the height it needs and for its painting. The content draws the module's numbers, charts and
 // process list with the design tokens. The placeholder content (PlaceholderPanelContent) shows only the module
-// name and the hero value until the module layouts of T090 to T092 exist.
+// name and the hero value, for a module code without a layout (PanelModules.h).
 //
 // Coordinates are DIPs, relative to the top-left corner of the content rectangle.
 // Threading: every call comes from the UI thread that owns the panel window.
@@ -42,8 +42,9 @@ public:
     // Paints the content into rectDip. Called on every paint, so it keeps no drawing state between calls.
     virtual void Draw(ID2D1RenderTarget* rt, const D2D1_RECT_F& rectDip, const tokens::ThemeColors& theme) = 0;
 
-    // Pointer events in DIPs relative to the content rectangle.
-    virtual void OnMouseMove(float x, float y) = 0;
+    // Pointer events in DIPs relative to the content rectangle. OnMouseMove returns true when the picture changed (a hover
+    // or a focus ring), so the window repaints only then.
+    virtual bool OnMouseMove(float x, float y) = 0;
     virtual void OnMouseLeave() = 0;
     virtual void OnClick(float x, float y) = 0;
     // The button went down at (x, y), relative to the content rectangle (pressed visuals). Default: nothing.
@@ -57,7 +58,7 @@ public:
     virtual void SetHistory(const HistoryResult&) {}
 
     // A key press (VK_*) in the panel. Returns true when the content used the key. Esc is not passed here:
-    // the window reports it to the hover lifecycle.
+    // the window reports it to the panel lifecycle (PanelController).
     virtual bool OnKey(unsigned int virtualKey) = 0;
 
     // The details of the open panel, from vt_panel_details on each core tick. Repaints happen through the window.
@@ -82,6 +83,8 @@ public:
     virtual bool AccessibleSelectRow(std::size_t) { return false; }
     // The keyboard focus moved to a list row through UI Automation.
     virtual void AccessibleFocusRow(std::size_t) {}
+    // The keyboard focus moved to the history chart through UI Automation (SetFocus on the chart item).
+    virtual void AccessibleFocusChart() {}
 };
 
 }  // namespace vitalis

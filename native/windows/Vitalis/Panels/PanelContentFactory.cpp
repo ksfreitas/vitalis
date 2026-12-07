@@ -16,7 +16,7 @@ namespace vitalis {
 std::unique_ptr<IPanelContent> CreatePanelContent(const std::string& module)
 {
     std::unique_ptr<IPanelContent> content;
-    // One case per layout (PanelModules.h). Disk, Network and GPU are added here as their layouts land.
+    // One case per layout (PanelModules.h).
     switch (panels::LayoutFor(module)) {
     case panels::ModuleLayout::Cpu:
         content = std::make_unique<CpuPanelContent>();

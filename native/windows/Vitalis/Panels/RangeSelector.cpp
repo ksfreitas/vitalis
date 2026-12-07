@@ -1,6 +1,6 @@
 #include "RangeSelector.h"
 
-#include "StringIds.h"
+#include "Platform/PanelWordIds.h"
 
 #include <utility>
 
@@ -13,38 +13,12 @@ RangeSelector::RangeSelector(std::string module)
 
 unsigned RangeSelector::LabelId(std::size_t index)
 {
-    switch (index) {
-    case 0:
-        return strings::IDS_PANEL_RANGE_H1;
-    case 1:
-        return strings::IDS_PANEL_RANGE_H6;
-    case 2:
-        return strings::IDS_PANEL_RANGE_H12;
-    case 3:
-        return strings::IDS_PANEL_RANGE_H24;
-    case 4:
-        return strings::IDS_PANEL_RANGE_D7;
-    default:
-        return strings::IDS_PANEL_RANGE_H12;
-    }
+    return RangeLabelId(index);
 }
 
 unsigned RangeSelector::SinceLabelId(std::size_t index)
 {
-    switch (index) {
-    case 0:
-        return strings::IDS_PANEL_AXIS_SINCE_H1;
-    case 1:
-        return strings::IDS_PANEL_AXIS_SINCE_H6;
-    case 2:
-        return strings::IDS_PANEL_AXIS_SINCE_H12;
-    case 3:
-        return strings::IDS_PANEL_AXIS_SINCE_H24;
-    case 4:
-        return strings::IDS_PANEL_AXIS_SINCE_D7;
-    default:
-        return strings::IDS_PANEL_AXIS_SINCE_H12;
-    }
+    return RangeSinceLabelId(index);
 }
 
 void RangeSelector::Layout(float x, float y, float width)
@@ -98,7 +72,9 @@ bool RangeSelector::OnMouseMove(float x, float y)
 
 void RangeSelector::OnMouseLeave()
 {
+    // No window capture: the release after a leave never arrives, so the press ends with the leave.
     hover_ = kNone;
+    pressed_ = kNone;
 }
 
 bool RangeSelector::OnMouseDown(float x, float y)
@@ -114,9 +90,11 @@ void RangeSelector::OnMouseUp()
 
 bool RangeSelector::OnClick(float x, float y)
 {
+    // A click selects only the segment the press began on: a press on one segment released on another selects nothing.
     const std::size_t index = HitIndex(x, y);
+    const bool matchesPress = index != kNone && index == pressed_;
     pressed_ = kNone;
-    if (index == kNone) {
+    if (!matchesPress) {
         return false;
     }
     const bool changed = selection_.Select(index);
@@ -146,16 +124,8 @@ bool RangeSelector::OnKey(unsigned int virtualKey)
 
 std::size_t RangeSelector::HitIndex(float x, float y) const
 {
-    if (y < y_ || y > y_ + kHeight) {
-        return kNone;
-    }
-    for (std::size_t i = 0; i < kRangeCount; ++i) {
-        const D2D1_RECT_F rect = SegmentRect(i);
-        if (x >= rect.left && x < rect.right) {
-            return i;
-        }
-    }
-    return kNone;
+    const std::size_t index = RangeSegmentAt(x, y, x_, y_, width_, kRangeCount);
+    return index < kRangeCount ? index : kNone;
 }
 
 D2D1_RECT_F RangeSelector::SegmentRect(std::size_t index) const

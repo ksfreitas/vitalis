@@ -448,6 +448,8 @@ bool RenderPanelPng(const PanelSnapshotOptions& options, const PanelData& data, 
     target->BeginDraw();
     DrawPanelContent(target.Get(), *content, heightDip, theme);
     const HRESULT ended = target->EndDraw();
+    // The drawing cache keeps the target and the factories. The snapshot draws once, so they are dropped here.
+    vitalis::panel::ReleaseDrawingCache();
     if (FAILED(ended)) {
         error = "the panel cannot be drawn: " + Hex(ended);
         return false;

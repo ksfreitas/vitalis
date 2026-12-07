@@ -106,3 +106,25 @@ TEST(panel_focus_ring_scales_with_dpi)
         CHECK(std::fabs(vitalis::DipsToPixels(outerDip, c.dpi) - c.outerPx) < 1e-4f);
     }
 }
+
+// A row of five range segments, 292 DIP wide at x = 24 and top = 104 (as ModulePanelContent lays them out): each segment is
+// 55.2 DIP wide and 4 DIP from the next. A point on the left or top edge is in the segment; a point on the right or bottom
+// edge is not. The gaps and the space around the row belong to no segment.
+TEST(range_segment_hit_test_is_half_open)
+{
+    const std::size_t count = vitalis::kRangeCount;
+    const float left = 24.0f;
+    const float top = 104.0f;
+    const float width = 292.0f;
+    const float bottom = top + vitalis::panel::RangeSelector::kHeight;
+    CHECK_EQ(vitalis::panel::RangeSegmentAt(30.0f, 110.0f, left, top, width, count), std::size_t{0});
+    CHECK_EQ(vitalis::panel::RangeSegmentAt(100.0f, 110.0f, left, top, width, count), std::size_t{1});
+    CHECK_EQ(vitalis::panel::RangeSegmentAt(290.0f, 110.0f, left, top, width, count), std::size_t{4});
+    CHECK_EQ(vitalis::panel::RangeSegmentAt(81.0f, 110.0f, left, top, width, count), count);
+    CHECK_EQ(vitalis::panel::RangeSegmentAt(23.5f, 110.0f, left, top, width, count), count);
+    CHECK_EQ(vitalis::panel::RangeSegmentAt(316.5f, 110.0f, left, top, width, count), count);
+    CHECK_EQ(vitalis::panel::RangeSegmentAt(30.0f, top, left, top, width, count), std::size_t{0});
+    CHECK_EQ(vitalis::panel::RangeSegmentAt(30.0f, top - 0.5f, left, top, width, count), count);
+    CHECK_EQ(vitalis::panel::RangeSegmentAt(30.0f, bottom - 0.5f, left, top, width, count), std::size_t{0});
+    CHECK_EQ(vitalis::panel::RangeSegmentAt(30.0f, bottom, left, top, width, count), count);
+}

@@ -181,7 +181,7 @@ UINT TrayMenuWindow::Run()
 
 bool TrayMenuWindow::Create()
 {
-    // The class is registered on first use. CS_DROPSHADOW draws the shadow of the frame, as the hover panels do.
+    // The class is registered on first use. CS_DROPSHADOW draws the shadow of the frame, as the panels do.
     static const bool classRegistered = [] {
         WNDCLASSEXW cls{};
         cls.cbSize = sizeof(cls);
@@ -355,19 +355,17 @@ void TrayMenuWindow::Close(UINT command)
 
 void TrayMenuWindow::ServeAccessibility(TrayMenuA11yRequest& request)
 {
-    if (hwnd_ == nullptr) {
+    // The provider stopped waiting (its call timed out): nothing is written into the request and the menu is not touched (F-F05).
+    if (hwnd_ == nullptr || request.cancelled.load()) {
         return;
     }
     switch (request.action) {
     case TrayMenuA11yRequest::Action::Capture: {
-        if (request.capture == nullptr) {
-            return;
-        }
-        GetWindowRect(hwnd_, &request.capture->windowRect);
-        const RECT window = request.capture->windowRect;
-        request.capture->rootName = rootName_;
-        request.capture->items.clear();
-        request.capture->items.reserve(layout_.items.size());
+        GetWindowRect(hwnd_, &request.capture.windowRect);
+        const RECT window = request.capture.windowRect;
+        request.capture.rootName = rootName_;
+        request.capture.items.clear();
+        request.capture.items.reserve(layout_.items.size());
         for (std::size_t i = 0; i < layout_.items.size(); ++i) {
             const TrayMenuItemLayout& item = layout_.items[i];
             TrayMenuA11yItem snapshot;
@@ -375,7 +373,7 @@ void TrayMenuWindow::ServeAccessibility(TrayMenuA11yRequest& request)
             snapshot.rect = RECT{window.left + item.row.left, window.top + item.row.top, window.left + item.row.right,
                                  window.top + item.row.bottom};
             snapshot.focused = model_.Focused() == std::optional<std::size_t>(i);
-            request.capture->items.push_back(std::move(snapshot));
+            request.capture.items.push_back(std::move(snapshot));
         }
         request.ok = true;
         return;
@@ -403,6 +401,20 @@ LRESULT CALLBACK TrayMenuWindow::WindowProc(HWND hwnd, UINT message, WPARAM wPar
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(create->lpCreateParams));
     }
     auto* self = reinterpret_cast<TrayMenuWindow*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (message == TrayMenuA11yMessage()) {
+        // A request of the UI Automation provider, from another thread. The message holds one reference to it, and this is the
+        // one place that releases it, also when the window is already gone (F-F05).
+        auto* request = reinterpret_cast<TrayMenuA11yRequest*>(lParam);
+        if (self != nullptr) {
+            try {
+                self->ServeAccessibility(*request);
+            } catch (...) {
+                // Not served: the provider reports the element as gone.
+            }
+        }
+        request->Release();
+        return 0;
+    }
     if (self == nullptr) {
         return DefWindowProcW(hwnd, message, wParam, lParam);
     }
@@ -417,11 +429,6 @@ LRESULT CALLBACK TrayMenuWindow::WindowProc(HWND hwnd, UINT message, WPARAM wPar
 LRESULT TrayMenuWindow::Dispatch(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
 {
     try {
-        if (message == TrayMenuA11yMessage()) {
-            // A request of the UI Automation provider, from another thread.
-            ServeAccessibility(*reinterpret_cast<TrayMenuA11yRequest*>(lParam));
-            return 0;
-        }
         switch (message) {
         case WM_PAINT: {
             PAINTSTRUCT ps{};
@@ -484,6 +491,12 @@ LRESULT TrayMenuWindow::Dispatch(HWND hwnd, UINT message, WPARAM wParam, LPARAM 
                     a11y_ = std::make_unique<TrayMenuAccessibility>(hwnd);
                 }
                 return a11y_->Return(wParam, lParam);
+            }
+            break;
+        case WM_DESTROY:
+            // The window leaves UI Automation while it still exists, so the references of the clients are released (F-F14).
+            if (a11y_) {
+                static_cast<void>(UiaReturnRawElementProvider(hwnd, 0, 0, nullptr));
             }
             break;
         case WM_NCDESTROY:

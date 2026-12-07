@@ -1,7 +1,6 @@
 #pragma once
 // Placeholder content of a panel (T088): the module name from the string table and the hero value from
-// vt_panel_details. The module layouts (PanelLayouts, T090 to T092) replace it; until then every module
-// shows this.
+// vt_panel_details. It serves a module code without a layout (PanelModules.h), such as a removed module.
 
 #include "IPanelContent.h"
 
@@ -25,7 +24,7 @@ public:
 
     float Measure(float widthDip, ID2D1RenderTarget* rt, IDWriteFactory* dwrite) override;
     void Draw(ID2D1RenderTarget* rt, const D2D1_RECT_F& rectDip, const tokens::ThemeColors& theme) override;
-    void OnMouseMove(float, float) override {}
+    bool OnMouseMove(float, float) override { return false; }
     void OnMouseLeave() override {}
     void OnClick(float, float) override {}
     bool OnKey(unsigned int) override { return false; }

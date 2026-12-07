@@ -1,9 +1,11 @@
 #pragma once
 // Built-in panel details of the offscreen panel renderer (Host/PanelSnapshot.cpp, Vitalis --render-panel). Each fixture is a
-// vt_panel_details document as the core returns it (contracts.md and crates/vitalis-core/src/panel.rs). Where a module has
-// hardware of the owner's machine, the values are that hardware: an AMD Ryzen 7 9800X3D at 5,15 GHz with 16 processors and
-// 64 GiB of DDR5 at 6000 MT/s. The GPU and disk names are examples, not measurements. The texts are the core's: pt-BR
-// numbers. Characters outside ASCII are JSON \u escapes, so this file stays ASCII.
+// vt_panel_details document as the core returns it (specs/vitalis-system-monitor/contracts.md and
+// crates/vitalis-core/src/panel.rs). The hardware model names are the owner's machine (the processor, an AMD Ryzen 7 9800X3D)
+// or examples (the GPU and disk names). The readings are synthetic, not measurements: usages, temperatures, clocks, frame
+// rates, rates, sizes, latency and the memory configuration (16 processors at 5,15 GHz, 64 GiB of DDR5 at 6000 MT/s) are
+// fixture values. The texts are the core's (format.rs), in pt-BR: a decimal comma and a dot as group separator from 1000 up.
+// Characters outside ASCII are JSON \u escapes, so this file stays ASCII.
 //
 // The state line of each hero follows its thresholds: cpu Normal (warn 70), cpu-hybrid Warning (warn 30, crit 60), mem Normal
 // (warn 70), gpu Critical (crit 30), disk Warning (warn 70, crit 90), net No alert (no thresholds), tmp Unavailable. The
@@ -24,7 +26,7 @@ struct BuiltInFixture {
 
 inline constexpr BuiltInFixture kBuiltInFixtures[] = {
     // cpu: the owner's processor, 16 processors of the performance class with varied usages. No temperature entry, so the
-    // subtitle is the model, then the clock, as the design shows it.
+    // subtitle has only the clock; the model is sent as its own field.
     {"cpu", "cpu", R"JSON({
  "module": "cpu",
  "hero": {"value": 45.6, "unit": 1, "text": "46%", "state": 0, "warn": 70, "crit": 90},
@@ -81,8 +83,8 @@ inline constexpr BuiltInFixture kBuiltInFixtures[] = {
  "core_groups": {"performance": 3.1},
  "model": "AMD Ryzen 7 9800X3D"})JSON"},
 
-    // mem: 64 GiB of DDR5 at 6000 MT/s in two modules; the numbers and the processes by memory. The physical total is the
-    // fallback size of the subtitle (it is not shown while the hardware gives the installed size).
+    // mem: 64 GiB of DDR5 at 6000 MT/s in two modules; the numbers and the processes by memory. The memory panel has no
+    // subtitle: total_bytes is the physical total of the tick, and the hardware block gives the installed size.
     {"mem", "mem", R"JSON({
  "module": "mem",
  "hero": {"value": 61.1, "unit": 1, "text": "61%", "state": 0, "warn": 70, "crit": 90},
@@ -90,11 +92,11 @@ inline constexpr BuiltInFixture kBuiltInFixtures[] = {
  "numbers": [
   {"key": "app", "text": "39,1 GiB"}, {"key": "cached", "text": "14,6 GiB"},
   {"key": "free", "text": "10,3 GiB"}, {"key": "commit", "text": "52,3 GiB / 80,1 GiB"},
-  {"key": "swap", "text": "1,1 GiB / 4,0 GiB"}],
+  {"key": "swap", "text": "1,1 GiB / 4 GiB"}],
  "processes": [
-  {"name": "Navegador", "value": 3221225472, "text": "3,0 GiB"},
+  {"name": "Navegador", "value": 3221225472, "text": "3 GiB"},
   {"name": "Code", "value": 1610612736, "text": "1,5 GiB"},
-  {"name": "Teams", "value": 1073741824, "text": "1,0 GiB"},
+  {"name": "Teams", "value": 1073741824, "text": "1 GiB"},
   {"name": "Steam", "value": 536870912, "text": "512 MiB"}],
  "total_bytes": 68610000000,
  "hardware": {"modules": 2, "installed_bytes": 68719476736, "type": "DDR5", "speed_mts": 6000}})JSON"},
@@ -117,7 +119,7 @@ inline constexpr BuiltInFixture kBuiltInFixtures[] = {
  "module": "gpu",
  "hero": {"value": 34.0, "unit": 1, "text": "34%", "state": 2, "warn": 20, "crit": 30},
  "subtitle": [],
- "numbers": [{"key": "fps", "text": "118"}],
+ "numbers": [{"key": "fps", "text": "118 fps"}],
  "processes": [
   {"name": "cs2.exe", "value": 31.2, "text": "31,2%", "gpu_slot": 0},
   {"name": "dwm.exe", "value": 2.1, "text": "2,1%", "gpu_slot": 1},
@@ -125,36 +127,38 @@ inline constexpr BuiltInFixture kBuiltInFixtures[] = {
  "busiest_slot": 0,
  "gpus": [
   {"slot": 0, "name": "NVIDIA GeForce RTX 4070", "kind": "discrete", "usage": 34.0, "usage_text": "34%",
-   "vram_used_text": "4,1 GiB", "vram_total_text": "12,0 GiB", "temperature_text": "52\u00b0C",
-   "clock_text": "2,5 GHz", "power_text": "118 W", "fan_text": "1.240 RPM",
+   "vram_used_text": "4,1 GiB", "vram_total_text": "12 GiB", "temperature_text": "52\u00b0",
+   "clock_text": "2,50 GHz", "power_text": "118 W", "fan_text": "1.240 rpm",
    "fields": ["usage", "vram", "temperature", "clock", "power", "fan"]},
   {"slot": 1, "name": "AMD Radeon(TM) Graphics", "kind": "integrated", "usage": 3.0, "usage_text": "3%",
-   "vram_used_text": "0,6 GiB", "vram_total_text": "2,0 GiB", "temperature_text": "48\u00b0C",
-   "clock_text": "2,2 GHz", "fields": ["usage", "vram", "temperature", "clock"]}]})JSON"},
+   "vram_used_text": "0,6 GiB", "vram_total_text": "2 GiB", "temperature_text": "48\u00b0",
+   "clock_text": "2,20 GHz", "fields": ["usage", "vram", "temperature", "clock"]}]})JSON"},
 
-    // gpu-idle: the discrete GPU with no process using it yet: the card shows its empty line.
+    // gpu-idle: the discrete GPU with no process using it yet: the card shows its empty line. The hero is the busiest GPU,
+    // which is this one at 3 %.
     {"gpu-idle", "gpu", R"JSON({
  "module": "gpu",
- "hero": {"value": 34.0, "unit": 1, "text": "34%", "state": 0, "warn": 70, "crit": 90},
+ "hero": {"value": 3.0, "unit": 1, "text": "3%", "state": 0, "warn": 70, "crit": 90},
  "subtitle": [],
- "numbers": [{"key": "fps", "text": "118"}],
+ "numbers": [{"key": "fps", "text": "118 fps"}],
  "processes": [],
  "busiest_slot": 0,
  "gpus": [
   {"slot": 0, "name": "NVIDIA GeForce RTX 4070", "kind": "discrete", "usage": 3.0, "usage_text": "3%",
-   "vram_used_text": "4,1 GiB", "vram_total_text": "12,0 GiB", "temperature_text": "52\u00b0C",
-   "clock_text": "2,5 GHz", "power_text": "18 W", "fan_text": "1.240 RPM",
+   "vram_used_text": "4,1 GiB", "vram_total_text": "12 GiB", "temperature_text": "52\u00b0",
+   "clock_text": "2,50 GHz", "power_text": "18 W", "fan_text": "1.240 rpm",
    "fields": ["usage", "vram", "temperature", "clock", "power", "fan"]}]})JSON"},
 
-    // disk: two monitored disks; the system disk has the empty setting id, and the hero is the first disk, whose limits
-    // (warn 70, crit 90) give Warning at 82,4 %. The subtitle is the free space of both disks, 1,2 TiB in all.
+    // disk: two monitored disks; the system disk (C:) has the empty setting id, and the hero is the first disk, whose limits
+    // (warn 70, crit 90) give Warning at 82,4 %. The subtitle is the free space of that first disk only, 94,3 GiB. The free
+    // space of both listed disks, 1,2 TiB in all, is free_total_bytes (94,3 GiB plus D: 1,1 TiB).
     {"disk", "disk", R"JSON({
  "module": "disk",
  "hero": {"value": 82.4, "unit": 1, "text": "82%", "state": 1, "warn": 70, "crit": 90},
  "subtitle": [{"key": "free", "text": "94,3 GiB"}],
  "numbers": [{"key": "read", "text": "3,2 MiB/s"}, {"key": "write", "text": "1,1 MiB/s"}],
  "processes": [
-  {"name": "SearchIndexer.exe", "value": 1048576.0, "text": "1,0 MiB/s"},
+  {"name": "SearchIndexer.exe", "value": 1048576.0, "text": "1 MiB/s"},
   {"name": "Code", "value": 524288.0, "text": "512 KiB/s"},
   {"name": "MsMpEng.exe", "value": 262144.0, "text": "256 KiB/s"}],
  "free_total_bytes": 1310716644557,

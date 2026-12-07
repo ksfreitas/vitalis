@@ -18,6 +18,7 @@
 #include <UIAutomation.h>
 #include <wrl/client.h>
 
+#include <atomic>
 #include <cstddef>
 #include <string>
 #include <vector>
@@ -38,20 +39,30 @@ struct TrayMenuA11yCapture {
     RECT windowRect{};
 };
 
-// One request from the provider to the window thread. The window sets ok when it served the request.
+// One request from the provider to the window thread (F-F05). It lives on the heap and is reference counted: the call holds
+// one reference until it returns, and the window message holds the other until the window thread has finished with it. The
+// last release deletes it, so a call that timed out leaves nothing on its own stack for the window thread to write into.
 struct TrayMenuA11yRequest {
     enum class Action { Capture, Invoke, Focus };
     Action action = Action::Capture;
     std::size_t index = 0;                // Invoke and Focus: the item
-    TrayMenuA11yCapture* capture = nullptr;  // Capture: receives the snapshot
+    TrayMenuA11yCapture capture;          // Capture: the snapshot, filled by the window thread
     bool ok = false;                      // set by the window thread
+    std::atomic<bool> cancelled{false};   // set by the call when it stops waiting; the window thread then serves nothing
+
+    void AddRef() { refs_.fetch_add(1); }
+    void Release();  // deletes the request when the last reference goes
+
+private:
+    std::atomic<unsigned> refs_{1};
 };
 
 // The registered window message that carries a TrayMenuA11yRequest in lParam.
 UINT TrayMenuA11yMessage();
 
-// Sends a request to the menu window and waits for the window thread. True when the window served it.
-bool TrayMenuA11yCall(HWND window, TrayMenuA11yRequest& request);
+// Sends one request to the menu window and waits for the window thread. True when the window served it. For a Capture, the
+// snapshot is moved into snapshot when that is not null. The window thread releases the message's reference.
+bool TrayMenuA11yCall(HWND window, TrayMenuA11yRequest::Action action, std::size_t index, TrayMenuA11yCapture* snapshot = nullptr);
 
 // The root element of one menu window. Created by the window at the first WM_GETOBJECT for UiaRootObjectId.
 class TrayMenuAccessibility {

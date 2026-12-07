@@ -3,6 +3,7 @@
 #include "PanelWording.h"
 #include "Platform/GpuPanelModel.h"
 #include "Platform/NumberFormat.h"
+#include "Platform/PanelDetailViews.h"
 #include "Platform/ProcessEmptyText.h"
 #include "StringIds.h"
 
@@ -143,22 +144,6 @@ const PanelGpu* FindGpu(const PanelData& data, unsigned slot)
     return nullptr;
 }
 
-// UTF-8 of a wide string. Empty for empty input.
-std::string ToUtf8(const std::wstring& text)
-{
-    if (text.empty()) {
-        return {};
-    }
-    const int length = static_cast<int>(text.size());
-    const int size = WideCharToMultiByte(CP_UTF8, 0, text.data(), length, nullptr, 0, nullptr, nullptr);
-    if (size <= 0) {
-        return {};
-    }
-    std::string out(static_cast<std::size_t>(size), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, text.data(), length, out.data(), size, nullptr, nullptr);
-    return out;
-}
-
 // The header subtitle of the GPU panel, which the core does not send: the GPU count, then the GPU with the highest
 // use. The base joins the entries with a middle dot.
 std::vector<PanelText> SubtitleOf(const PanelData& data, std::size_t gpuCount)
@@ -202,14 +187,10 @@ GpuPanelContent::GpuPanelContent()
 
 float GpuPanelContent::Measure(float widthDip, ID2D1RenderTarget* rt, IDWriteFactory* dwrite)
 {
-    if (dwrite != nullptr) {
-        dwrite_ = dwrite;
-        if (!cardStyles_.Valid()) {
-            cardStyles_ = panel::MakeTextStyles(dwrite);
-        }
-    }
     // The base height ends with the bottom padding. The process card starts one gap below the last card above it.
-    const float height = ModulePanelContent::Measure(widthDip, rt, dwrite) + panel::kGap + ProcessCardHeight();
+    const float cardsHeight = ModulePanelContent::Measure(widthDip, rt, dwrite);
+    const float height = cardsHeight + panel::kGap + ProcessCardHeight();
+    processCardTop_ = cardsHeight - panel::kPad + panel::kGap;
     // The window asks again on every tick. The height only grows while the panel is open, so a tick never makes the
     // window jump. This content lives as long as the panel (App::OpenPanel, App::SwitchPanel), so the maximum resets
     // on close.
@@ -220,11 +201,10 @@ float GpuPanelContent::Measure(float widthDip, ID2D1RenderTarget* rt, IDWriteFac
 void GpuPanelContent::Draw(ID2D1RenderTarget* rt, const D2D1_RECT_F& rectDip, const tokens::ThemeColors& theme)
 {
     ModulePanelContent::Draw(rt, rectDip, theme);
-    if (rt == nullptr || dwrite_ == nullptr || !cardStyles_.Valid()) {
+    if (rt == nullptr || Factory() == nullptr || !Styles().Valid()) {
         return;
     }
-    const float top = ModulePanelContent::Measure(panel::kWidth, nullptr, nullptr) - panel::kPad + panel::kGap;
-    DrawProcessCard(rt, theme, top);
+    DrawProcessCard(rt, theme, ProcessCardTop());
 }
 
 void GpuPanelContent::Update(const PanelData& data)
@@ -359,17 +339,19 @@ float GpuPanelContent::ProcessCardHeight() const
 
 void GpuPanelContent::DrawProcessCard(ID2D1RenderTarget* rt, const tokens::ThemeColors& theme, float top)
 {
+    IDWriteFactory* dwrite = Factory();
+    const panel::TextStyles& styles = Styles();
     panel::DrawCard(rt, D2D1::RectF(kCardLeft, top, kCardRight, top + ProcessCardHeight()), theme);
-    panel::DrawSectionTitle(rt, dwrite_, cardStyles_, theme, panel::Text(strings::IDS_PANEL_TITLE_PROCESSES), kTextLeft,
+    panel::DrawSectionTitle(rt, dwrite, styles, theme, panel::Text(strings::IDS_PANEL_TITLE_PROCESSES), kTextLeft,
                             top + panel::kPad);
     // Every reserved row keeps its place; a row without a process is empty. The name and the value share a baseline.
     const float rowsTop = top + panel::kPad + panel::kTitleHeight + panel::kGap;
-    const float nameBaseline = panel::LineBaseline(dwrite_, cardStyles_.body.Get());
-    const float valueBaseline = panel::LineBaseline(dwrite_, cardStyles_.readout.Get());
+    const float nameBaseline = panel::LineBaseline(dwrite, styles.body.Get());
+    const float valueBaseline = panel::LineBaseline(dwrite, styles.readout.Get());
     const float commonBaseline = std::max(nameBaseline, valueBaseline);
     // A card without any process shows its line in the first row.
     if (CountRowsWithData(gpuRows_) == 0) {
-        panel::DrawProcessEmptyLine(rt, dwrite_, cardStyles_, theme,
+        panel::DrawProcessEmptyLine(rt, dwrite, styles, theme,
                                     panel::Text(panels::ProcessEmptyWordId(ProcessEmptyTextFor("gpu", 0))), kTextLeft,
                                     kTextRight, rowsTop);
     }
@@ -381,7 +363,7 @@ void GpuPanelContent::DrawProcessCard(ID2D1RenderTarget* rt, const tokens::Theme
         const float rowTop = rowsTop + static_cast<float>(i) * panel::kProcessRowPitch;
         const float nameTop = rowTop + commonBaseline - nameBaseline;
         const float valueTop = rowTop + commonBaseline - valueBaseline;
-        panel::DrawLine(rt, dwrite_, cardStyles_.body.Get(), panel::Utf16(process.name),
+        panel::DrawLine(rt, dwrite, styles.body.Get(), panel::Utf16(process.name),
                         D2D1::RectF(kTextLeft, nameTop, kProcessNameRight, nameTop + panel::kTitleHeight), theme.kInk);
 
         // The badge names the GPU of the process, in a box outlined in the GPU's series color.
@@ -392,12 +374,12 @@ void GpuPanelContent::DrawProcessCard(ID2D1RenderTarget* rt, const tokens::Theme
             const D2D1_RECT_F outline =
                 D2D1::RectF(badge.left + 0.5f, badge.top + 0.5f, badge.right - 0.5f, badge.bottom - 0.5f);
             panel::StrokeRect(rt, outline, panel::SeriesColor(theme, GpuSeriesSlot(slot)), panel::kSmallRadius, 1.0f);
-            panel::DrawLine(rt, dwrite_, cardStyles_.caption.Get(), panel::Text(SlotLabelId(slot)),
+            panel::DrawLine(rt, dwrite, styles.caption.Get(), panel::Text(SlotLabelId(slot)),
                             D2D1::RectF(kBadgeLeft, rowTop + kBadgeTextTop, kBadgeRight, rowTop + kBadgeBottom),
                             theme.kInkMuted, panel::Align::Center);
         }
 
-        panel::DrawLine(rt, dwrite_, cardStyles_.readout.Get(), panel::Utf16(process.text),
+        panel::DrawLine(rt, dwrite, styles.readout.Get(), panel::Utf16(process.text),
                         D2D1::RectF(kProcessValueLeft, valueTop, kTextRight, valueTop + panel::kReadoutHeight),
                         theme.kInk, panel::Align::Right);
     }
@@ -417,7 +399,7 @@ std::wstring GpuPanelContent::SeriesLiveText(std::size_t index, const PanelData&
     return {};
 }
 
-void GpuPanelContent::AppendAccessibleCards(PanelA11yBuilder& builder, const A11yRect& extraCard, float cardsBottom) const
+void GpuPanelContent::AppendAccessibleCards(PanelA11yBuilder& builder, const A11yRect& extraCard, float) const
 {
     // The GPU table: per GPU, its header (slot, device name and kind), its usage and its text rows. Each name has the
     // GPU in front, so that the rows of different GPUs stay apart.
@@ -462,9 +444,9 @@ void GpuPanelContent::AppendAccessibleCards(PanelA11yBuilder& builder, const A11
                         A11yRect{kTextLeft, top, kTextRight, top + panel::kCaptionHeight});
     }
 
-    // The process card: the processes that have a process, with the GPU they use. The card starts one gap below the
-    // cards above it, and its rows start below its title, as DrawProcessCard lays them out.
-    const float rowsTop = cardsBottom + panel::kGap + panel::kPad + panel::kTitleHeight + panel::kGap;
+    // The process card: the processes that have a process, with the GPU they use. Its rows start below its title, as
+    // DrawProcessCard lays them out, from the same top (ProcessCardTop).
+    const float rowsTop = ProcessCardTop() + panel::kPad + panel::kTitleHeight + panel::kGap;
     for (std::size_t i = 0; i < gpuRows_.size(); ++i) {
         if (!gpuRows_[i]) {
             continue;

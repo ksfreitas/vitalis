@@ -62,6 +62,28 @@ std::optional<PanelData> Fixture(std::string_view name)
     return vitalis::ParsePanelDetails(fixture->json);
 }
 
+// The formatted text of the entry with `key` in a subtitle or numbers list, or empty when there is no such entry.
+std::string TextOf(const std::vector<vitalis::PanelText>& entries, std::string_view key)
+{
+    for (const vitalis::PanelText& entry : entries) {
+        if (entry.key == key) {
+            return entry.text;
+        }
+    }
+    return std::string();
+}
+
+// The formatted text of the process called `name`, or empty when the list has no such process.
+std::string ProcessText(const std::vector<vitalis::PanelProcess>& processes, std::string_view name)
+{
+    for (const vitalis::PanelProcess& process : processes) {
+        if (process.name == name) {
+            return process.text;
+        }
+    }
+    return std::string();
+}
+
 }  // namespace
 
 // Without --render-panel the command line is not a request, so the normal start goes on.
@@ -270,6 +292,51 @@ TEST(panel_snapshot_fixtures_parse_for_their_module)
         CHECK_EQ(data->module, std::string(fixture.module));
         CHECK(!data->hero.text.empty());
     }
+}
+
+// The texts of the fixtures are the core's: the strings that format.rs gives for the same values, as the core tests in
+// crates/vitalis-core/tests/panel_details.rs pin them. A fixture text that drifts from them shows text the product never
+// produces. The degree sign is UTF-8 (C2 B0), the bytes that the parser returns.
+TEST(panel_snapshot_fixture_texts_are_the_core_format)
+{
+    const std::optional<PanelData> gpu = Fixture("gpu");
+    const std::optional<PanelData> gpuIdle = Fixture("gpu-idle");
+    const std::optional<PanelData> mem = Fixture("mem");
+    const std::optional<PanelData> disk = Fixture("disk");
+    if (!gpu || !gpuIdle || !mem || !disk || gpu->gpus.size() < 2 || gpuIdle->gpus.empty()) {
+        CHECK(false);
+        return;
+    }
+    // format_fps: a whole number and " fps". Both GPU fixtures show the frame rate.
+    CHECK_EQ(TextOf(gpu->numbers, "fps"), std::string("118 fps"));
+    CHECK_EQ(TextOf(gpuIdle->numbers, "fps"), std::string("118 fps"));
+    // The busiest GPU of the idle fixture is its only GPU at 3 %, so the hero is 3 with the text "3%" (format_percent).
+    CHECK_EQ(gpuIdle->hero.text, std::string("3%"));
+    CHECK_EQ(gpuIdle->hero.value.value_or(-1.0), 3.0);
+    CHECK_EQ(gpuIdle->gpus[0].usageText, std::string("3%"));
+    // format_celsius: a whole number and the degree sign, with no unit letter.
+    CHECK_EQ(gpu->gpus[0].temperatureText, std::string("52\xC2\xB0"));
+    CHECK_EQ(gpu->gpus[1].temperatureText, std::string("48\xC2\xB0"));
+    CHECK_EQ(gpuIdle->gpus[0].temperatureText, std::string("52\xC2\xB0"));
+    // format_frequency_hz: GHz with two decimals, so 2.5 GHz is "2,50 GHz" and 2.2 GHz is "2,20 GHz".
+    CHECK_EQ(gpu->gpus[0].clockText, std::string("2,50 GHz"));
+    CHECK_EQ(gpu->gpus[1].clockText, std::string("2,20 GHz"));
+    CHECK_EQ(gpuIdle->gpus[0].clockText, std::string("2,50 GHz"));
+    // format_rpm: the unit is the lower-case "rpm", and 1240 has the pt-BR group dot.
+    CHECK_EQ(gpu->gpus[0].fanText, std::string("1.240 rpm"));
+    CHECK_EQ(gpuIdle->gpus[0].fanText, std::string("1.240 rpm"));
+    // format_bytes drops a zero fraction, so a whole size has no decimal part: "12 GiB" and "2 GiB".
+    CHECK_EQ(gpu->gpus[0].vramTotalText, std::string("12 GiB"));
+    CHECK_EQ(gpu->gpus[1].vramTotalText, std::string("2 GiB"));
+    CHECK_EQ(gpuIdle->gpus[0].vramTotalText, std::string("12 GiB"));
+    // The memory numbers and processes use the same byte formatter: a whole 4 GiB swap total is "4 GiB".
+    CHECK_EQ(TextOf(mem->numbers, "swap"), std::string("1,1 GiB / 4 GiB"));
+    CHECK_EQ(ProcessText(mem->processes, "Navegador"), std::string("3 GiB"));
+    CHECK_EQ(ProcessText(mem->processes, "Teams"), std::string("1 GiB"));
+    // format_rate: a whole rate has no decimal part, so 1 MiB/s is "1 MiB/s". The subtitle is the free space of disk C.
+    CHECK_EQ(ProcessText(disk->processes, "SearchIndexer.exe"), std::string("1 MiB/s"));
+    CHECK_EQ(ProcessText(disk->processes, "Code"), std::string("512 KiB/s"));
+    CHECK_EQ(TextOf(disk->subtitle, "free"), std::string("94,3 GiB"));
 }
 
 // The CPU fixture is the owner's processor: the name, a 5.15 GHz clock in the subtitle, 16 processors of the performance class

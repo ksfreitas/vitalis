@@ -1,4 +1,4 @@
-// Accessible model of the hover panels (T094, FR-036): the items, their names, their roles, their order and their
+// Accessible model of the panels (T094, FR-036): the items, their names, their roles, their order and their
 // rectangles. The UI Automation provider (Vitalis/Panels/PanelAccessibility) exposes only what this model builds.
 // Non-ASCII text is written with \u escapes, because the projects do not compile sources as UTF-8.
 #include "TestHarness.h"
@@ -118,12 +118,13 @@ TEST(a11y_range_buttons_mark_only_the_selected_range)
     CHECK(selectedCount == 1);
 }
 
-TEST(a11y_range_buttons_are_the_only_keyboard_focus_stops)
+TEST(a11y_range_buttons_and_chart_are_the_keyboard_focus_stops)
 {
+    // The chart is a focus stop too: Tab reaches it between the range buttons and the list rows, and UI Automation can focus it.
     PanelA11yBuilder b(kWidth, kHeight);
     BuildSamplePanel(b);
     for (const A11yItem& item : b.Items()) {
-        CHECK(item.focusable == (item.role == A11yRole::RadioButton));
+        CHECK(item.focusable == (item.role == A11yRole::RadioButton || item.role == A11yRole::Image));
     }
 }
 
@@ -482,4 +483,70 @@ TEST(a11y_list_row_structure_differs_from_text)
     CHECK(row.Items().size() == 1);
     CHECK(vitalis::FingerprintOf(text.RootName(), text.Items()).structure !=
           vitalis::FingerprintOf(row.RootName(), row.Items()).structure);
+}
+
+TEST(a11y_focus_flag_is_off_by_default)
+{
+    PanelA11yBuilder b(kWidth, kHeight);
+    BuildSamplePanel(b);
+    for (const A11yItem& item : b.Items()) {
+        CHECK(!item.focused);
+    }
+}
+
+TEST(a11y_focused_range_is_the_only_focused_button)
+{
+    PanelA11yBuilder b(kWidth, kHeight);
+    b.AddRange(RangeLabels(), 2, RangeRects(), 3);
+    CHECK(b.Items().size() == 5);
+    for (std::size_t i = 0; i < b.Items().size(); ++i) {
+        CHECK(b.Items()[i].focused == (i == 3));
+    }
+}
+
+TEST(a11y_focused_range_out_of_range_marks_nothing)
+{
+    PanelA11yBuilder b(kWidth, kHeight);
+    b.AddRange(RangeLabels(), 2, RangeRects(), 9);
+    CHECK(b.Items().size() == 5);
+    for (const A11yItem& item : b.Items()) {
+        CHECK(!item.focused);
+    }
+}
+
+TEST(a11y_focused_chart_is_marked_and_focusable)
+{
+    PanelA11yBuilder b(kWidth, kHeight);
+    b.AddChart(L"History", L"Time window: 12 h.", Box(24, 154, 316, 250), true);
+    CHECK(b.Items().size() == 1);
+    CHECK(b.Items()[0].focused);
+    CHECK(b.Items()[0].focusable);
+}
+
+TEST(a11y_unfocused_chart_is_focusable_but_not_focused)
+{
+    PanelA11yBuilder b(kWidth, kHeight);
+    b.AddChart(L"History", L"Time window: 12 h.", Box(24, 154, 316, 250));
+    CHECK(b.Items().size() == 1);
+    CHECK(b.Items()[0].focusable);
+    CHECK(!b.Items()[0].focused);
+}
+
+TEST(a11y_focused_row_is_marked)
+{
+    PanelA11yBuilder b(340, 600);
+    b.AddRow(L"Disk C", L"42%", L"Normal", false, 1, Box(24, 100, 316, 120), true);
+    CHECK(b.Items().size() == 1);
+    CHECK(b.Items()[0].focused);
+    CHECK(b.Items()[0].focusable);
+}
+
+TEST(a11y_focus_move_is_not_a_structure_or_text_change)
+{
+    // The focus is announced by its own event, so a move of the focus alone leaves the fingerprint as it was.
+    const std::wstring root = L"CPU, Normal";
+    const std::vector<A11yItem> before = SampleItems();
+    std::vector<A11yItem> after = before;
+    after[3].focused = true;
+    CHECK(vitalis::FingerprintOf(root, after) == vitalis::FingerprintOf(root, before));
 }

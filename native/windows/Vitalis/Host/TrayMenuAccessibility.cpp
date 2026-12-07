@@ -5,7 +5,9 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <new>
 #include <string>
+#include <utility>
 
 #pragma comment(lib, "UIAutomationCore.lib")
 #pragma comment(lib, "oleaut32.lib")
@@ -277,10 +279,7 @@ public:
         if (index_ == kRootIndex) {
             return S_OK;
         }
-        TrayMenuA11yRequest request;
-        request.action = TrayMenuA11yRequest::Action::Focus;
-        request.index = static_cast<std::size_t>(index_);
-        return TrayMenuA11yCall(window_, request) ? S_OK : kElementGone;
+        return TrayMenuA11yCall(window_, TrayMenuA11yRequest::Action::Focus, static_cast<std::size_t>(index_)) ? S_OK : kElementGone;
     }
 
     HRESULT STDMETHODCALLTYPE get_FragmentRoot(IRawElementProviderFragmentRoot** pRetVal) override
@@ -348,13 +347,10 @@ public:
     // IInvokeProvider: the same as a click on the item.
     HRESULT STDMETHODCALLTYPE Invoke() override
     {
-        TrayMenuA11yRequest request;
-        request.action = TrayMenuA11yRequest::Action::Invoke;
-        request.index = static_cast<std::size_t>(index_);
         if (index_ < 0) {
             return kInvalidOperation;
         }
-        return TrayMenuA11yCall(window_, request) ? S_OK : kElementGone;
+        return TrayMenuA11yCall(window_, TrayMenuA11yRequest::Action::Invoke, static_cast<std::size_t>(index_)) ? S_OK : kElementGone;
     }
 
 private:
@@ -363,10 +359,9 @@ private:
     HRESULT Resolve(TrayMenuA11yCapture& capture, const TrayMenuA11yItem*& item) const
     {
         item = nullptr;
-        TrayMenuA11yRequest request;
-        request.action = TrayMenuA11yRequest::Action::Capture;
-        request.capture = &capture;
-        if (!TrayMenuA11yCall(window_, request)) {
+        // The window thread fills the snapshot in the request, which the call moves into capture after the window has returned.
+        // The request never holds the address of capture, so a timed-out call leaves nothing for the window thread to write.
+        if (!TrayMenuA11yCall(window_, TrayMenuA11yRequest::Action::Capture, 0, &capture)) {
             return kElementGone;
         }
         if (index_ == kRootIndex) {
@@ -393,15 +388,42 @@ UINT TrayMenuA11yMessage()
     return message;
 }
 
-bool TrayMenuA11yCall(HWND window, TrayMenuA11yRequest& request)
+void TrayMenuA11yRequest::Release()
+{
+    if (refs_.fetch_sub(1) == 1) {
+        delete this;
+    }
+}
+
+bool TrayMenuA11yCall(HWND window, TrayMenuA11yRequest::Action action, std::size_t index, TrayMenuA11yCapture* snapshot)
 {
     if (window == nullptr) {
         return false;
     }
+    // One reference for this call; the message gets the second one, released by the window thread (WindowProc).
+    TrayMenuA11yRequest* request = new (std::nothrow) TrayMenuA11yRequest();
+    if (request == nullptr) {
+        return false;
+    }
+    request->action = action;
+    request->index = index;
+    request->AddRef();
     DWORD_PTR result = 0;
-    const LRESULT sent = SendMessageTimeoutW(window, TrayMenuA11yMessage(), 0, reinterpret_cast<LPARAM>(&request),
+    const LRESULT sent = SendMessageTimeoutW(window, TrayMenuA11yMessage(), 0, reinterpret_cast<LPARAM>(request),
                                              SMTO_ABORTIFHUNG, kCallTimeoutMs, &result);
-    return sent != 0 && request.ok;
+    bool served = false;
+    if (sent != 0) {
+        // The window thread has finished with the request, so its fields may be read.
+        served = request->ok;
+        if (served && snapshot != nullptr) {
+            *snapshot = std::move(request->capture);
+        }
+    } else {
+        // Timed out or hung: the window thread may still reach the request later. It is marked cancelled and nothing is read.
+        request->cancelled.store(true);
+    }
+    request->Release();
+    return served;
 }
 
 TrayMenuAccessibility::TrayMenuAccessibility(HWND window)

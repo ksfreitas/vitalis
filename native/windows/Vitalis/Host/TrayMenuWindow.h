@@ -74,7 +74,8 @@ private:
     void NotifyFocus();
     // Closes the menu. command is the chosen item, or 0 for a dismissal. The window is destroyed here.
     void Close(UINT command);
-    // Serves a request of the UI Automation provider on the window thread.
+    // Serves a request of the UI Automation provider on the window thread, unless the provider has stopped waiting for it (F-F05).
+    // The caller (WindowProc) releases the request's message reference afterwards.
     void ServeAccessibility(TrayMenuA11yRequest& request);
 
     std::vector<TrayMenuEntry> entries_;

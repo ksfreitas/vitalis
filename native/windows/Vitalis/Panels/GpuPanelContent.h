@@ -29,12 +29,15 @@ protected:
     float ExtraCardHeight() const override;
     void DrawExtraCard(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const panel::TextStyles& styles,
                        const tokens::ThemeColors& theme, const D2D1_RECT_F& rect) override;
-    void AppendAccessibleCards(PanelA11yBuilder& builder, const A11yRect& extraCard, float cardsBottom) const override;
+    void AppendAccessibleCards(PanelA11yBuilder& builder, const A11yRect& extraCard, float) const override;
     // The usage text of the GPU of series index, the same text as its table column.
     std::wstring SeriesLiveText(std::size_t index, const PanelData& data) const override;
 
 private:
     float ProcessCardHeight() const;
+    // The top of the process card: one gap below the cards above it. It comes from the base's height, which never shrinks while
+    // the panel is open, so the card does not move up when a card above goes away. Draw and the accessible rows both use it.
+    float ProcessCardTop() const { return processCardTop_; }
     void DrawProcessCard(ID2D1RenderTarget* rt, const tokens::ThemeColors& theme, float top);
     void DrawGpuTable(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const panel::TextStyles& styles,
                       const tokens::ThemeColors& theme, const D2D1_RECT_F& rect);
@@ -43,8 +46,7 @@ private:
     std::vector<unsigned> gpuSlots_;     // GPU slots of the data in the core's order: chart series and table columns
     FpsNote fpsNote_ = FpsNote::None;    // the frame rate note of the last details; None while the frame rate is fine
     std::vector<std::optional<PanelProcess>> gpuRows_;  // the process rows, always kGpuProcessRows, in a stable order
-    panel::TextStyles cardStyles_;       // text of the process card; the base keeps its own styles private
-    IDWriteFactory* dwrite_ = nullptr;
+    float processCardTop_ = 0.0f;        // the top of the process card, from the last Measure (see ProcessCardTop)
     float maxHeightDip_ = 0.0f;          // the largest height measured since the panel opened (this content's life)
 };
 

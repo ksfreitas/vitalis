@@ -7,7 +7,9 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <new>
 #include <string>
+#include <utility>
 
 #pragma comment(lib, "UIAutomationCore.lib")
 #pragma comment(lib, "oleaut32.lib")
@@ -56,6 +58,23 @@ long ControlTypeOf(const A11yItem* item)
 bool HasSelectionPatterns(const A11yItem* item)
 {
     return item != nullptr && (item->role == A11yRole::RadioButton || item->role == A11yRole::ListItem);
+}
+
+// The HRESULT of a call: S_OK when the window thread served it, the element-gone error when it did not.
+HRESULT ResultOf(bool served)
+{
+    return served ? S_OK : kElementGone;
+}
+
+// The index of the item that has the keyboard focus in a snapshot, or -1 when no item has it (the focus is outside the panel).
+int FocusedIndexOf(const std::vector<A11yItem>& items)
+{
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        if (items[i].focused) {
+            return static_cast<int>(i);
+        }
+    }
+    return -1;
 }
 
 HRESULT SetString(VARIANT* out, const std::wstring& text)
@@ -194,6 +213,9 @@ public:
             SetBool(pRetVal, item != nullptr && item->focusable);
             return S_OK;
         case UIA_HasKeyboardFocusPropertyId:
+            // The keyboard focus is on this item (the root never has it; its child does).
+            SetBool(pRetVal, item != nullptr && item->focused);
+            return S_OK;
         case UIA_IsOffscreenPropertyId:
             SetBool(pRetVal, false);
             return S_OK;
@@ -340,18 +362,18 @@ public:
         if (FAILED(hr)) {
             return hr;
         }
-        // Focus moves to a range button or a list row: the focus stop, which then shows its focus ring.
-        if (item != nullptr && item->role == A11yRole::RadioButton) {
-            PanelA11yRequest request;
-            request.action = PanelA11yRequest::Action::FocusRange;
-            request.index = item->rangeIndex;
-            return PanelA11yCall(window_, request) ? S_OK : kElementGone;
+        // Focus moves to a range button, the chart or a list row: the focus stop, which then shows its focus ring.
+        if (item == nullptr || !item->focusable) {
+            return S_OK;
         }
-        if (item != nullptr && item->role == A11yRole::ListItem && item->focusable) {
-            PanelA11yRequest request;
-            request.action = PanelA11yRequest::Action::FocusRow;
-            request.index = item->rowIndex;
-            return PanelA11yCall(window_, request) ? S_OK : kElementGone;
+        if (item->role == A11yRole::RadioButton) {
+            return ResultOf(PanelA11yCall(window_, PanelA11yRequest::Action::FocusRange, item->rangeIndex));
+        }
+        if (item->role == A11yRole::Image) {
+            return ResultOf(PanelA11yCall(window_, PanelA11yRequest::Action::FocusChart, 0));
+        }
+        if (item->role == A11yRole::ListItem) {
+            return ResultOf(PanelA11yCall(window_, PanelA11yRequest::Action::FocusRow, item->rowIndex));
         }
         return S_OK;
     }
@@ -404,8 +426,18 @@ public:
         if (pRetVal == nullptr) {
             return E_POINTER;
         }
-        // The panel does not report which element has the keyboard focus: no element is returned.
         *pRetVal = nullptr;
+        PanelA11yCapture capture;
+        const A11yItem* item = nullptr;
+        const HRESULT hr = Resolve(capture, item);
+        if (FAILED(hr)) {
+            return hr;
+        }
+        // The item that has the keyboard focus in this snapshot; none when the focus is outside the panel.
+        const int focused = FocusedIndexOf(capture.items);
+        if (focused >= 0) {
+            *pRetVal = static_cast<IRawElementProviderFragment*>(new PanelElement(window_, focused, instance_));
+        }
         return S_OK;
     }
 
@@ -453,10 +485,7 @@ private:
     HRESULT Resolve(PanelA11yCapture& capture, const A11yItem*& item) const
     {
         item = nullptr;
-        PanelA11yRequest request;
-        request.action = PanelA11yRequest::Action::Capture;
-        request.capture = &capture;
-        if (!PanelA11yCall(window_, request)) {
+        if (!PanelA11yCall(window_, PanelA11yRequest::Action::Capture, 0, &capture)) {
             return kElementGone;
         }
         if (index_ == kRootIndex) {
@@ -478,17 +507,13 @@ private:
         if (FAILED(hr)) {
             return hr;
         }
-        PanelA11yRequest request;
         if (item != nullptr && item->role == A11yRole::RadioButton) {
-            request.action = PanelA11yRequest::Action::SelectRange;
-            request.index = item->rangeIndex;
-        } else if (item != nullptr && item->role == A11yRole::ListItem) {
-            request.action = PanelA11yRequest::Action::SelectRow;
-            request.index = item->rowIndex;
-        } else {
-            return kInvalidOperation;
+            return ResultOf(PanelA11yCall(window_, PanelA11yRequest::Action::SelectRange, item->rangeIndex));
         }
-        return PanelA11yCall(window_, request) ? S_OK : kElementGone;
+        if (item != nullptr && item->role == A11yRole::ListItem) {
+            return ResultOf(PanelA11yCall(window_, PanelA11yRequest::Action::SelectRow, item->rowIndex));
+        }
+        return kInvalidOperation;
     }
 
     HWND window_;
@@ -499,21 +524,48 @@ private:
 
 }  // namespace
 
+void PanelA11yRequest::Release()
+{
+    if (refs_.fetch_sub(1) == 1) {
+        delete this;
+    }
+}
+
 UINT PanelA11yMessage()
 {
     static const UINT message = RegisterWindowMessageW(L"Vitalis.PanelA11yRequest");
     return message;
 }
 
-bool PanelA11yCall(HWND window, PanelA11yRequest& request)
+bool PanelA11yCall(HWND window, PanelA11yRequest::Action action, std::size_t index, PanelA11yCapture* snapshot)
 {
     if (window == nullptr) {
         return false;
     }
+    // One reference for this call; the message gets the second one, released by the window thread (WindowProc).
+    PanelA11yRequest* request = new (std::nothrow) PanelA11yRequest();
+    if (request == nullptr) {
+        return false;
+    }
+    request->action = action;
+    request->index = index;
+    request->AddRef();
     DWORD_PTR result = 0;
-    const LRESULT sent = SendMessageTimeoutW(window, PanelA11yMessage(), 0, reinterpret_cast<LPARAM>(&request),
+    const LRESULT sent = SendMessageTimeoutW(window, PanelA11yMessage(), 0, reinterpret_cast<LPARAM>(request),
                                              SMTO_ABORTIFHUNG, kCallTimeoutMs, &result);
-    return sent != 0 && request.ok;
+    bool served = false;
+    if (sent != 0) {
+        // The window thread has finished with the request, so its fields may be read.
+        served = request->ok;
+        if (served && snapshot != nullptr) {
+            *snapshot = std::move(request->capture);
+        }
+    } else {
+        // Timed out or hung: the window thread may still reach the request later. It is marked cancelled and nothing is read.
+        request->cancelled.store(true);
+    }
+    request->Release();
+    return served;
 }
 
 PanelAccessibility::PanelAccessibility(HWND window)
@@ -531,17 +583,54 @@ LRESULT PanelAccessibility::Return(WPARAM wParam, LPARAM lParam)
     return UiaReturnRawElementProvider(window_, wParam, lParam, root_.Get());
 }
 
+void PanelAccessibility::Disconnect()
+{
+    // A null provider for this window disconnects it: UI Automation releases the references it holds (F-F14).
+    if (root_) {
+        static_cast<void>(UiaReturnRawElementProvider(window_, 0, 0, nullptr));
+    }
+}
+
+bool PanelAccessibility::CopyCached(std::uint64_t generation, PanelA11yCapture& capture) const
+{
+    if (!cachedValid_ || cachedGeneration_ != generation) {
+        return false;
+    }
+    capture.items = cachedItems_;
+    capture.rootName = cachedRootName_;
+    return true;
+}
+
+void PanelAccessibility::StoreCached(std::uint64_t generation, const PanelA11yCapture& capture)
+{
+    cachedItems_ = capture.items;
+    cachedRootName_ = capture.rootName;
+    cachedGeneration_ = generation;
+    cachedValid_ = true;
+}
+
 void PanelAccessibility::RaiseIfChanged(const PanelA11yCapture& capture)
 {
     if (!root_ || !UiaClientsAreListening()) {
         return;
     }
+    const int focused = FocusedIndexOf(capture.items);
     const A11yFingerprint current = FingerprintOf(capture.rootName, capture.items);
     if (!baselined_) {
         // The first state seen is the baseline: the client read the text it asked for, so nothing is announced.
         baselined_ = true;
         raised_ = current;
+        focusRaised_ = focused;
         return;
+    }
+    if (focused != focusRaised_) {
+        // The keyboard focus moved. A focus that left the panel has no element to name, so it raises nothing.
+        focusRaised_ = focused;
+        if (focused >= 0) {
+            ComPtr<IRawElementProviderSimple> element;
+            element.Attach(static_cast<IRawElementProviderSimple*>(new PanelElement(window_, focused, instance_)));
+            static_cast<void>(UiaRaiseAutomationEvent(element.Get(), UIA_AutomationFocusChangedEventId));
+        }
     }
     const std::uint64_t nowMs = GetTickCount64();
     if (ShouldRaiseA11yEvent(raised_, current, lastRaiseMs_, nowMs) == A11yEventKind::None) {

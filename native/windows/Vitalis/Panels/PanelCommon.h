@@ -6,6 +6,7 @@
 // Direct2D and DirectWrite, with the design tokens of Platform/Tokens.h. Coordinates are DIPs from the top-left
 // corner of the panel content (the content rectangle is always 340 wide and starts at 0,0).
 
+#include "Platform/PanelRules.h"
 #include "Platform/Tokens.h"
 
 #include <d2d1.h>
@@ -21,11 +22,9 @@ namespace vitalis::panel {
 // Layout constants (DIPs). space-3 = 12, space-2 = 8, radius-md = 8, radius-sm = 4.
 inline constexpr float kWidth = 340.0f;
 inline constexpr float kPad = 12.0f;
-inline constexpr float kInnerWidth = 316.0f;          // kWidth - 2 * kPad
 inline constexpr float kGap = 8.0f;
 inline constexpr float kCardRadius = 8.0f;
 inline constexpr float kSmallRadius = 4.0f;
-inline constexpr float kHeaderHeight = 48.0f;         // hero row (32) + gap (2) + state line (14)
 inline constexpr float kHeroHeight = 32.0f;
 inline constexpr float kTitleHeight = 18.0f;
 inline constexpr float kCaptionHeight = 14.0f;
@@ -43,6 +42,12 @@ inline constexpr float kProcessValueWidth = 96.0f;
 inline constexpr float kStateLineRoom = 304.0f;
 
 using Microsoft::WRL::ComPtr;
+
+// Font families of the design and the locale of the text formats. DirectWrite substitutes the system font when a family is
+// missing.
+inline constexpr wchar_t kSansFamily[] = L"Segoe UI Variable Text";
+inline constexpr wchar_t kMonoFamily[] = L"Cascadia Mono";
+inline constexpr wchar_t kStyleLocale[] = L"en-us";
 
 // Text formats of the design type styles. Each format has no word wrap and is trimmed with an ellipsis.
 // A member is null when DirectWrite fails; Valid() is true when all are created.
@@ -62,7 +67,16 @@ TextStyles MakeTextStyles(IDWriteFactory* dwrite);
 enum class Align { Left, Center, Right };
 
 D2D1_COLOR_F ToColor(const tokens::Rgba& color);
+// Solid brush of a color for rt, kept by the drawing cache: the same color gives the same brush until ReleaseDrawingCache.
+// Null when rt is null or the brush cannot be created.
 ComPtr<ID2D1SolidColorBrush> MakeBrush(ID2D1RenderTarget* rt, const tokens::Rgba& color);
+ComPtr<ID2D1SolidColorBrush> MakeBrush(ID2D1RenderTarget* rt, const D2D1_COLOR_F& color);
+// Stroke style of the chart drawer, kept by the drawing cache: round caps and joins, or the dashed flat guide. Null when
+// rt is null or the style cannot be created. The pointer stays valid until ReleaseDrawingCache.
+ID2D1StrokeStyle* ChartStrokeStyle(ID2D1RenderTarget* rt, bool dashed);
+// Drops the brushes, stroke styles and tabular typography kept between paints. A brush belongs to the render target that
+// made it, so the panel window calls this whenever it releases its target (also on D2DERR_RECREATE_TARGET).
+void ReleaseDrawingCache();
 // Series color by slot: 0 .. 5 are series-a .. series-f; other values give series-a.
 tokens::Rgba SeriesColor(const tokens::ThemeColors& theme, int slot);
 
@@ -108,12 +122,9 @@ void DrawHero(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const TextStyles& s
 void DrawSubtitle(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const TextStyles& styles,
                   const tokens::ThemeColors& theme, const std::wstring& text, float left, float top, float maxWidth);
 
-// Numbers grid: one row per item, row i at top + i * kNumberRowPitch. The label (label style, ink-muted) starts at
-// left; the value (readout style, ink) is right aligned to right. The label is trimmed before the value.
-struct NumberRow {
-    std::wstring label;
-    std::wstring value;
-};
+// Numbers grid: one row per item (panel::NumberRow, Platform/PanelRules.h), row i at top + i * kNumberRowPitch. The label
+// (label style, ink-muted) starts at left; the value (readout style, ink) is right aligned to right. The label is trimmed
+// before the value.
 void DrawNumbersGrid(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const TextStyles& styles,
                      const tokens::ThemeColors& theme, const std::vector<NumberRow>& rows, float left, float right,
                      float top);
@@ -121,12 +132,8 @@ void DrawNumbersGrid(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const TextSt
 // Process list: row i at top + i * kProcessRowPitch. Columns from left: name (body, ink, kProcessNameWidth), gap,
 // bar (kProcessBarWidth x kProcessBarHeight, track surface-sunken with radius-sm, fill series-a with length
 // fraction * width, fraction clamped to 0..1), gap, value (readout, ink, right aligned, kProcessValueWidth).
-// The value column ends at right, so right - left must equal kProcessNameWidth + gap + bar + gap + value.
-struct ProcessRowView {
-    std::wstring name;
-    std::wstring value;
-    float fraction = 0.0f;
-};
+// The value column ends at right, so right - left must equal kProcessNameWidth + gap + bar + gap + value. The rows are
+// panel::ProcessRowView (Platform/PanelRules.h).
 void DrawProcessList(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const TextStyles& styles,
                      const tokens::ThemeColors& theme, const std::vector<ProcessRowView>& rows, float left, float right,
                      float top);
@@ -141,8 +148,10 @@ std::wstring Text(unsigned id);
 // UTF-8 to UTF-16. Empty for empty or invalid input.
 std::wstring Utf16(const std::string& text);
 // State word and color (VtState: 0 normal, 1 warning, 2 critical, 3 unavailable, 4 no thresholds).
-// Words: state.normal, state.warning, state.critical, state.unavailable, state.no_thresholds (strings::IDS_STATE_*).
+// Words: state.normal, state.warning, state.critical, state.unavailable, state.no_thresholds (strings::IDS_STATE_*), chosen
+// by panel::StateWordId (Platform/PanelWordIds.h) and read from the string table.
 // Colors: status-ok, status-warn, status-crit; unavailable and no thresholds use ink-muted. Unknown states: unavailable.
+// The color role of a state is panel::StateRoleOf (Platform/PanelRules.h); this maps the role to the theme's color.
 std::wstring StateWord(std::uint8_t state);
 tokens::Rgba StateColor(const tokens::ThemeColors& theme, std::uint8_t state);
 

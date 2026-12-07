@@ -1,5 +1,7 @@
 #include "ChartRenderer.h"
 
+#include "PanelCommon.h"
+
 #include <wrl/client.h>
 
 #include <algorithm>
@@ -17,36 +19,18 @@ using Microsoft::WRL::ComPtr;
 constexpr float kLineFillAlpha = 0.14f;   // opacity of the fill under each line (design: 0.14)
 constexpr float kHairline = 1.0f;         // zero line, guide, crosshair and outlines
 constexpr float kHoverDotRadius = 3.0f;   // marker on each line at the hovered bucket
-constexpr float kDashes[] = {2.0f, 3.0f};  // dashed 50% guide of line charts
 
 int ClampSlot(int slot)
 {
     return std::clamp(slot, 0, kSeriesSlotCount - 1);
 }
 
-D2D1_COLOR_F ToColor(const tokens::Rgba& color, float alphaScale)
+// The color of a theme entry with its opacity multiplied by alphaScale (1 keeps it).
+D2D1_COLOR_F Scaled(const tokens::Rgba& color, float alphaScale)
 {
-    return D2D1::ColorF(static_cast<float>(color.r) / 255.0f, static_cast<float>(color.g) / 255.0f,
-                        static_cast<float>(color.b) / 255.0f, static_cast<float>(color.a) / 255.0f * alphaScale);
-}
-
-// series-a .. series-f of a theme, by slot.
-const tokens::Rgba& SeriesColor(const tokens::ThemeColors& theme, int slot)
-{
-    switch (ClampSlot(slot)) {
-    case 1:
-        return theme.kSeriesB;
-    case 2:
-        return theme.kSeriesC;
-    case 3:
-        return theme.kSeriesD;
-    case 4:
-        return theme.kSeriesE;
-    case 5:
-        return theme.kSeriesF;
-    default:
-        return theme.kSeriesA;
-    }
+    D2D1_COLOR_F scaled = panel::ToColor(color);
+    scaled.a *= alphaScale;
+    return scaled;
 }
 
 struct Brushes {
@@ -59,46 +43,24 @@ struct Brushes {
     ComPtr<ID2D1SolidColorBrush> fill[kSeriesSlotCount];  // series color at kLineFillAlpha
 };
 
-struct Strokes {
-    ComPtr<ID2D1StrokeStyle> round;
-    ComPtr<ID2D1StrokeStyle> dashed;
-};
-
-bool MakeBrush(ID2D1RenderTarget* rt, const D2D1_COLOR_F& color, ComPtr<ID2D1SolidColorBrush>& brush)
-{
-    return SUCCEEDED(rt->CreateSolidColorBrush(color, D2D1::BrushProperties(), brush.ReleaseAndGetAddressOf()));
-}
-
+// The brushes of the theme for rt, from the drawing cache. False when one of them cannot be created.
 bool MakeBrushes(ID2D1RenderTarget* rt, const tokens::ThemeColors& theme, Brushes& brushes)
 {
-    if (!MakeBrush(rt, ToColor(theme.kSurfaceSunken, 1.0f), brushes.track) ||
-        !MakeBrush(rt, ToColor(theme.kBorder, 1.0f), brushes.border) ||
-        !MakeBrush(rt, ToColor(theme.kBorderStrong, 1.0f), brushes.borderStrong) ||
-        !MakeBrush(rt, ToColor(theme.kInk, 1.0f), brushes.ink) ||
-        !MakeBrush(rt, ToColor(theme.kSurfaceRaised, 1.0f), brushes.surfaceRaised)) {
-        return false;
-    }
+    brushes.track = panel::MakeBrush(rt, Scaled(theme.kSurfaceSunken, 1.0f));
+    brushes.border = panel::MakeBrush(rt, Scaled(theme.kBorder, 1.0f));
+    brushes.borderStrong = panel::MakeBrush(rt, Scaled(theme.kBorderStrong, 1.0f));
+    brushes.ink = panel::MakeBrush(rt, Scaled(theme.kInk, 1.0f));
+    brushes.surfaceRaised = panel::MakeBrush(rt, Scaled(theme.kSurfaceRaised, 1.0f));
+    bool complete = brushes.track.Get() != nullptr && brushes.border.Get() != nullptr &&
+                    brushes.borderStrong.Get() != nullptr && brushes.ink.Get() != nullptr &&
+                    brushes.surfaceRaised.Get() != nullptr;
     for (int slot = 0; slot < kSeriesSlotCount; ++slot) {
-        const tokens::Rgba& color = SeriesColor(theme, slot);
-        if (!MakeBrush(rt, ToColor(color, 1.0f), brushes.series[slot]) ||
-            !MakeBrush(rt, ToColor(color, kLineFillAlpha), brushes.fill[slot])) {
-            return false;
-        }
+        const tokens::Rgba color = panel::SeriesColor(theme, slot);
+        brushes.series[slot] = panel::MakeBrush(rt, Scaled(color, 1.0f));
+        brushes.fill[slot] = panel::MakeBrush(rt, Scaled(color, kLineFillAlpha));
+        complete = complete && brushes.series[slot].Get() != nullptr && brushes.fill[slot].Get() != nullptr;
     }
-    return true;
-}
-
-bool MakeStrokes(ID2D1Factory* factory, Strokes& strokes)
-{
-    const D2D1_STROKE_STYLE_PROPERTIES round = D2D1::StrokeStyleProperties(
-        D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND);
-    if (FAILED(factory->CreateStrokeStyle(round, nullptr, 0, strokes.round.ReleaseAndGetAddressOf()))) {
-        return false;
-    }
-    const D2D1_STROKE_STYLE_PROPERTIES dashed = D2D1::StrokeStyleProperties(
-        D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_FLAT, D2D1_LINE_JOIN_MITER, 10.0f,
-        D2D1_DASH_STYLE_CUSTOM, 0.0f);
-    return SUCCEEDED(factory->CreateStrokeStyle(dashed, kDashes, 2, strokes.dashed.ReleaseAndGetAddressOf()));
+    return complete;
 }
 
 // Open polyline through the points. The filled variant closes it down to the plot bottom, for the
@@ -141,11 +103,17 @@ bool DrawChart(ID2D1RenderTarget* rt, const ChartGeometry& geometry, const token
     ComPtr<ID2D1Factory> factory;
     rt->GetFactory(factory.ReleaseAndGetAddressOf());
     Brushes brushes;
-    Strokes strokes;
-    if (factory.Get() == nullptr || !MakeBrushes(rt, theme, brushes) || !MakeStrokes(factory.Get(), strokes)) {
+    if (factory.Get() == nullptr || !MakeBrushes(rt, theme, brushes)) {
+        return false;
+    }
+    ID2D1StrokeStyle* roundStroke = panel::ChartStrokeStyle(rt, false);
+    ID2D1StrokeStyle* dashedStroke = panel::ChartStrokeStyle(rt, true);
+    if (roundStroke == nullptr || dashedStroke == nullptr) {
         return false;
     }
 
+    // Turns false when a line's geometry cannot be built: that line is left out, and the result says so.
+    bool complete = true;
     const ChartRect& plot = geometry.input.plot;
     const bool hovering = hoverIndex >= 0 && static_cast<std::size_t>(hoverIndex) < geometry.sampleCount;
     const std::size_t hovered = hovering ? static_cast<std::size_t>(hoverIndex) : 0;
@@ -160,7 +128,7 @@ bool DrawChart(ID2D1RenderTarget* rt, const ChartGeometry& geometry, const token
     // 50% guide of a line chart sits under the lines.
     if (lines && geometry.hasReference) {
         rt->DrawLine(D2D1::Point2F(plot.left, geometry.referenceY), D2D1::Point2F(plot.right, geometry.referenceY),
-                     brushes.border.Get(), kHairline, strokes.dashed.Get());
+                     brushes.border.Get(), kHairline, dashedStroke);
     }
 
     // Bars: square ends, in stack or mirror order.
@@ -181,10 +149,14 @@ bool DrawChart(ID2D1RenderTarget* rt, const ChartGeometry& geometry, const token
         const ComPtr<ID2D1PathGeometry> area = BuildPath(factory.Get(), line.points, plot.bottom, true);
         if (area.Get() != nullptr) {
             rt->FillGeometry(area.Get(), brushes.fill[slot].Get());
+        } else {
+            complete = false;
         }
         const ComPtr<ID2D1PathGeometry> path = BuildPath(factory.Get(), line.points, plot.bottom, false);
         if (path.Get() != nullptr) {
-            rt->DrawGeometry(path.Get(), brushes.series[slot].Get(), kLineWidthDip, strokes.round.Get());
+            rt->DrawGeometry(path.Get(), brushes.series[slot].Get(), kLineWidthDip, roundStroke);
+        } else {
+            complete = false;
         }
     }
 
@@ -195,7 +167,7 @@ bool DrawChart(ID2D1RenderTarget* rt, const ChartGeometry& geometry, const token
     }
 
     if (!hovering) {
-        return true;
+        return complete;
     }
 
     // Hover: the bars of the hovered bucket are outlined, a crosshair marks its center, and each line
@@ -218,7 +190,7 @@ bool DrawChart(ID2D1RenderTarget* rt, const ChartGeometry& geometry, const token
         rt->FillEllipse(dot, brushes.series[ClampSlot(line.colorSlot)].Get());
         rt->DrawEllipse(dot, brushes.surfaceRaised.Get(), kHairline);
     }
-    return true;
+    return complete;
 }
 
 }  // namespace vitalis

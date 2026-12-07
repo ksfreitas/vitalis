@@ -3,17 +3,8 @@
 #include "PanelWording.h"
 #include "StringIds.h"
 
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-
-#include <cstddef>
-#include <limits>
+#include <cstdint>
 #include <optional>
-#include <string>
-#include <utility>
-#include <vector>
 
 namespace vitalis {
 namespace {
@@ -31,23 +22,6 @@ constexpr float kReasonCardBottom = kReasonCardTop + panel::kPad + panel::kTitle
 
 }  // namespace
 
-std::string WideToUtf8(const std::wstring& text)
-{
-    if (text.empty() || text.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
-        return {};
-    }
-    const int length = static_cast<int>(text.size());
-    const int size = WideCharToMultiByte(CP_UTF8, 0, text.data(), length, nullptr, 0, nullptr, nullptr);
-    if (size <= 0) {
-        return {};
-    }
-    std::string out(static_cast<std::size_t>(size), '\0');
-    if (WideCharToMultiByte(CP_UTF8, 0, text.data(), length, out.data(), size, nullptr, nullptr) <= 0) {
-        return {};
-    }
-    return out;
-}
-
 CodedPanelContent::CodedPanelContent(ModulePanelSpec spec)
     : ModulePanelContent(spec), titleId_(spec.titleId)
 {
@@ -55,12 +29,11 @@ CodedPanelContent::CodedPanelContent(ModulePanelSpec spec)
 
 float CodedPanelContent::Measure(float widthDip, ID2D1RenderTarget* rt, IDWriteFactory* dwrite)
 {
-    // The base always measures, so that its own text styles exist when the module becomes available again.
+    // The base always measures, so that its text styles exist for the unavailable view and when the module is available again.
     const float detailsHeight = ModulePanelContent::Measure(widthDip, rt, dwrite);
     if (!Unavailable()) {
         return detailsHeight;
     }
-    EnsureStyles(dwrite);
     return UnavailableHeight();
 }
 
@@ -95,8 +68,7 @@ bool CodedPanelContent::OnKey(unsigned int virtualKey)
 void CodedPanelContent::Update(const PanelData& data)
 {
     current_ = data;
-    AddEntries(current_);
-    ModulePanelContent::Update(current_);
+    ModulePanelContent::Update(data);
 }
 
 std::optional<PanelHistoryRequest> CodedPanelContent::HistoryDue(std::uint64_t monoMs)
@@ -108,32 +80,56 @@ std::optional<PanelHistoryRequest> CodedPanelContent::HistoryDue(std::uint64_t m
     return ModulePanelContent::HistoryDue(monoMs);
 }
 
-void CodedPanelContent::AddEntries(PanelData&)
+PanelA11yBuilder CodedPanelContent::AccessibleModel(float widthDip, float heightDip) const
 {
+    if (!Unavailable()) {
+        return ModulePanelContent::AccessibleModel(widthDip, heightDip);
+    }
+    // The unavailable view draws the header and the reason card only. The items are those two, in reading order: the title,
+    // the hero with the state word, then the reason in words (the same string the card draws). No range, chart or process.
+    PanelA11yBuilder builder(widthDip, heightDip);
+    builder.AddHeader(panel::Text(titleId_), panel::Utf16(current_.hero.text), panel::StateWord(current_.hero.state),
+                      A11yRect{kCardLeft, kTitleTop, kCardRight, kReasonCardTop});
+    const float reasonTop = kReasonCardTop + panel::kPad;
+    builder.AddText(panel::Text(panels::ReasonWordId(current_.hero.reason)), std::wstring(), std::wstring(),
+                    A11yRect{kTextLeft, reasonTop, kTextRight, reasonTop + panel::kTitleHeight});
+    return builder;
 }
 
-PanelText CodedPanelContent::TextEntry(std::string key, std::string text)
+bool CodedPanelContent::AccessibleSelectRange(std::size_t index)
 {
-    PanelText entry;
-    entry.key = std::move(key);
-    entry.text = std::move(text);
-    return entry;
+    return !Unavailable() && ModulePanelContent::AccessibleSelectRange(index);
+}
+
+void CodedPanelContent::AccessibleFocusRange(std::size_t index)
+{
+    if (!Unavailable()) {
+        ModulePanelContent::AccessibleFocusRange(index);
+    }
+}
+
+bool CodedPanelContent::AccessibleSelectRow(std::size_t index)
+{
+    return !Unavailable() && ModulePanelContent::AccessibleSelectRow(index);
+}
+
+void CodedPanelContent::AccessibleFocusRow(std::size_t index)
+{
+    if (!Unavailable()) {
+        ModulePanelContent::AccessibleFocusRow(index);
+    }
+}
+
+void CodedPanelContent::AccessibleFocusChart()
+{
+    if (!Unavailable()) {
+        ModulePanelContent::AccessibleFocusChart();
+    }
 }
 
 bool CodedPanelContent::Unavailable() const
 {
     return panels::ViewFor(current_.hero.state) == panels::PanelView::Unavailable;
-}
-
-void CodedPanelContent::EnsureStyles(IDWriteFactory* dwrite)
-{
-    if (dwrite == nullptr) {
-        return;
-    }
-    dwrite_ = dwrite;
-    if (!styles_.Valid()) {
-        styles_ = panel::MakeTextStyles(dwrite);
-    }
 }
 
 float CodedPanelContent::UnavailableHeight() const
@@ -143,25 +139,26 @@ float CodedPanelContent::UnavailableHeight() const
 
 void CodedPanelContent::DrawUnavailable(ID2D1RenderTarget* rt, const tokens::ThemeColors& theme)
 {
-    if (rt == nullptr || dwrite_ == nullptr || !styles_.Valid()) {
+    IDWriteFactory* dwrite = Factory();
+    const panel::TextStyles& styles = Styles();
+    if (rt == nullptr || dwrite == nullptr || !styles.Valid()) {
         return;
     }
 
     // Header: the module name on the left, and the hero (the em dash from the core) with its state word on the right.
     const std::wstring heroText = panel::Utf16(current_.hero.text);
-    const float heroWidth = panel::MeasureLine(dwrite_, styles_.hero.Get(), heroText);
+    const float heroWidth = panel::MeasureLine(dwrite, styles.hero.Get(), heroText);
     const float heroLeft = kCardRight - heroWidth;
-    panel::DrawLine(rt, dwrite_, styles_.title.Get(), panel::Text(titleId_),
-                    D2D1::RectF(kCardLeft, kTitleTop, heroLeft - panel::kGap, kTitleTop + panel::kTitleHeight),
-                    theme.kInk);
+    panel::DrawLine(rt, dwrite, styles.title.Get(), panel::Text(titleId_),
+                    D2D1::RectF(kCardLeft, kTitleTop, heroLeft - panel::kGap, kTitleTop + panel::kTitleHeight), theme.kInk);
     // An unavailable hero has no limits, so its state line is the state word alone.
-    panel::DrawHero(rt, dwrite_, styles_, theme, heroText, current_.hero.state, panel::StateWord(current_.hero.state),
+    panel::DrawHero(rt, dwrite, styles, theme, heroText, current_.hero.state, panel::StateWord(current_.hero.state),
                     kCardRight, kHeroTop);
 
     // Reason card: the reason of the core in words. A module without a reason gets the generic unavailable word.
     panel::DrawCard(rt, D2D1::RectF(kCardLeft, kReasonCardTop, kCardRight, kReasonCardBottom), theme);
     const float reasonTop = kReasonCardTop + panel::kPad;
-    panel::DrawLine(rt, dwrite_, styles_.body.Get(), panel::Text(panels::ReasonWordId(current_.hero.reason)),
+    panel::DrawLine(rt, dwrite, styles.body.Get(), panel::Text(panels::ReasonWordId(current_.hero.reason)),
                     D2D1::RectF(kTextLeft, reasonTop, kTextRight, reasonTop + panel::kTitleHeight), theme.kInk);
 }
 

@@ -1,6 +1,7 @@
 #include "PanelWindow.h"
 
 #include "PanelAccessibility.h"
+#include "PanelCommon.h"
 #include "Platform/ForegroundWindow.h"
 #include "Platform/PanelA11yModel.h"
 #include "Platform/PanelSizing.h"
@@ -97,12 +98,6 @@ UINT AtLeastOne(LONG value)
     return value < 1 ? 1u : static_cast<UINT>(value);
 }
 
-D2D1_COLOR_F ToColor(const tokens::Rgba& color)
-{
-    return D2D1::ColorF(static_cast<float>(color.r) / 255.0f, static_cast<float>(color.g) / 255.0f,
-                        static_cast<float>(color.b) / 255.0f, static_cast<float>(color.a) / 255.0f);
-}
-
 }  // namespace
 
 PanelWindow::PanelWindow(IPanelWindowDelegate& delegate, std::unique_ptr<IPanelContent> content, const RECT& anchorRect)
@@ -169,6 +164,7 @@ void PanelWindow::Destroy()
 void PanelWindow::Update(const PanelData& data)
 {
     content_->Update(data);
+    ++contentGeneration_;
     if (hwnd_ == nullptr) {
         return;
     }
@@ -183,6 +179,7 @@ void PanelWindow::SetContent(std::unique_ptr<IPanelContent> content)
         return;
     }
     content_ = std::move(content);
+    ++contentGeneration_;
     if (hwnd_ != nullptr) {
         Relayout();
         InvalidateRect(hwnd_, nullptr, FALSE);
@@ -199,6 +196,7 @@ void PanelWindow::SetHistory(const HistoryResult& result)
     if (content_) {
         content_->SetHistory(result);
     }
+    ++contentGeneration_;
     if (hwnd_ != nullptr) {
         InvalidateRect(hwnd_, nullptr, FALSE);
         NotifyAccessibility();
@@ -208,6 +206,7 @@ void PanelWindow::SetHistory(const HistoryResult& result)
 void PanelWindow::MoveTo(const RECT& anchorRect)
 {
     anchor_ = anchorRect;
+    ++contentGeneration_;  // the height and the clamping of the items follow the placement (Relayout)
     if (hwnd_ == nullptr) {
         return;
     }
@@ -327,6 +326,8 @@ bool PanelWindow::EnsureTarget()
 
 void PanelWindow::ReleaseTarget()
 {
+    // The cached brushes belong to this target, so they go with it (also when the device is lost, see Paint).
+    panel::ReleaseDrawingCache();
     target_.Reset();
 }
 
@@ -339,13 +340,13 @@ void PanelWindow::ReleaseDeviceResources()
 
 void DrawPanelContent(ID2D1RenderTarget* rt, IPanelContent& content, float heightDip, const tokens::ThemeColors& theme)
 {
-    const D2D1_COLOR_F surface = ToColor(theme.kSurface);
+    const D2D1_COLOR_F surface = panel::ToColor(theme.kSurface);
     rt->Clear(&surface);
     content.Draw(rt, D2D1::RectF(0.0f, 0.0f, kPanelWidthDipF, heightDip), theme);
 
     // The 1 px border is inside the edge, so it is fully visible.
-    ComPtr<ID2D1SolidColorBrush> border;
-    if (SUCCEEDED(rt->CreateSolidColorBrush(ToColor(theme.kBorder), border.ReleaseAndGetAddressOf()))) {
+    const ComPtr<ID2D1SolidColorBrush> border = panel::MakeBrush(rt, theme.kBorder);
+    if (border.Get() != nullptr) {
         rt->DrawRectangle(D2D1::RectF(0.5f, 0.5f, kPanelWidthDipF - 0.5f, heightDip - 0.5f), border.Get(), 1.0f);
     }
 }
@@ -369,19 +370,28 @@ void PanelWindow::Paint()
 
 void PanelWindow::ServeAccessibility(PanelA11yRequest& request)
 {
-    if (!content_ || hwnd_ == nullptr) {
+    // The provider stopped waiting (its call timed out): nothing is written into the request and the content is not touched.
+    if (!content_ || hwnd_ == nullptr || request.cancelled.load()) {
         return;
+    }
+    if (request.action != PanelA11yRequest::Action::Capture) {
+        // An action changes the content (the range, the row, the focus), so the snapshot kept for the old state is stale (F-F15).
+        ++contentGeneration_;
     }
     switch (request.action) {
     case PanelA11yRequest::Action::Capture: {
-        if (request.capture == nullptr) {
-            return;
+        // The snapshot is built again only when the content changed since the last one (F-F15). The window rectangle and the DPI
+        // are read at every request: they are not part of the cache.
+        if (!a11y_ || !a11y_->CopyCached(contentGeneration_, request.capture)) {
+            const PanelA11yBuilder model = content_->AccessibleModel(kPanelWidthDipF, heightDip_);
+            request.capture.items = model.Items();
+            request.capture.rootName = model.RootName();
+            if (a11y_) {
+                a11y_->StoreCached(contentGeneration_, request.capture);
+            }
         }
-        const PanelA11yBuilder model = content_->AccessibleModel(kPanelWidthDipF, heightDip_);
-        request.capture->items = model.Items();
-        request.capture->rootName = model.RootName();
-        GetWindowRect(hwnd_, &request.capture->windowRect);
-        request.capture->dpi = dpi_;
+        GetWindowRect(hwnd_, &request.capture.windowRect);
+        request.capture.dpi = dpi_;
         request.ok = true;
         return;
     }
@@ -392,11 +402,19 @@ void PanelWindow::ServeAccessibility(PanelA11yRequest& request)
             delegate_.OnPanelInteraction();
         }
         request.ok = true;
+        NotifyAccessibility();  // the selected item changed: the client is told (F-F03)
         return;
     case PanelA11yRequest::Action::FocusRange:
         content_->AccessibleFocusRange(request.index);
         InvalidateRect(hwnd_, nullptr, FALSE);
         request.ok = true;
+        NotifyAccessibility();  // the focus event names the range button
+        return;
+    case PanelA11yRequest::Action::FocusChart:
+        content_->AccessibleFocusChart();
+        InvalidateRect(hwnd_, nullptr, FALSE);
+        request.ok = true;
+        NotifyAccessibility();  // the focus event names the chart
         return;
     case PanelA11yRequest::Action::SelectRow:
         // The same change as a click on the list row, so the history is asked again as after a click.
@@ -405,11 +423,13 @@ void PanelWindow::ServeAccessibility(PanelA11yRequest& request)
             delegate_.OnPanelInteraction();
         }
         request.ok = true;
+        NotifyAccessibility();  // the selected row changed: the client is told (F-F03)
         return;
     case PanelA11yRequest::Action::FocusRow:
         content_->AccessibleFocusRow(request.index);
         InvalidateRect(hwnd_, nullptr, FALSE);
         request.ok = true;
+        NotifyAccessibility();  // the focus event names the list row
         return;
     }
 }
@@ -420,13 +440,12 @@ void PanelWindow::NotifyAccessibility()
     if (!a11y_ || !UiaClientsAreListening()) {
         return;
     }
-    PanelA11yCapture capture;
+    // A request of this thread only (no call waits for it), so it lives on the stack.
     PanelA11yRequest request;
     request.action = PanelA11yRequest::Action::Capture;
-    request.capture = &capture;
     ServeAccessibility(request);
     if (request.ok) {
-        a11y_->RaiseIfChanged(capture);
+        a11y_->RaiseIfChanged(request.capture);
     }
 }
 
@@ -438,6 +457,20 @@ LRESULT CALLBACK PanelWindow::WindowProc(HWND hwnd, UINT message, WPARAM wParam,
     }
 
     auto* self = reinterpret_cast<PanelWindow*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (message == PanelA11yMessage()) {
+        // A request of the UI Automation provider, from another thread (T094). The message holds one reference to it, and this
+        // is the one place that releases it, also when the window is already gone (F-F05).
+        auto* request = reinterpret_cast<PanelA11yRequest*>(lParam);
+        if (self != nullptr) {
+            try {
+                self->ServeAccessibility(*request);
+            } catch (...) {
+                // Not served: the provider reports the element as gone.
+            }
+        }
+        request->Release();
+        return 0;
+    }
     if (self == nullptr) {
         return DefWindowProcW(hwnd, message, wParam, lParam);
     }
@@ -453,11 +486,9 @@ LRESULT CALLBACK PanelWindow::WindowProc(HWND hwnd, UINT message, WPARAM wParam,
 LRESULT PanelWindow::Dispatch(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
 {
     try {
-        if (message == PanelA11yMessage()) {
-            // A request of the UI Automation provider, from another thread (T094).
-            ServeAccessibility(*reinterpret_cast<PanelA11yRequest*>(lParam));
-            return 0;
-        }
+        // A message may change what the panel shows (a click, a key, a size), so the accessible snapshot kept before it is stale.
+        // Counted for every message (correctness first), so a paint or a move counts too (F-F15).
+        ++contentGeneration_;
         switch (message) {
         case WM_PAINT: {
             PAINTSTRUCT ps{};
@@ -476,9 +507,17 @@ LRESULT PanelWindow::Dispatch(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPa
         case WM_MOUSEMOVE: {
             const float x = PixelsToDips(GET_X_LPARAM(lParam));
             const float y = PixelsToDips(GET_Y_LPARAM(lParam));
-            content_->OnMouseMove(x, y);
-            InvalidateRect(hwnd, nullptr, FALSE);
-            if (!pointerInside_) {
+            // Repaint when the picture changed, and on the first move of an enter (the tracking state changes).
+            const bool entering = !pointerInside_;
+            const bool changed = content_->OnMouseMove(x, y);
+            if (changed || entering) {
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
+            if (changed) {
+                // A pointer move takes the keyboard focus ring away, and the accessible focus follows it (F-F03).
+                NotifyAccessibility();
+            }
+            if (entering) {
                 // WM_MOUSELEAVE comes once per TrackMouseEvent, so it is requested again on every enter.
                 pointerInside_ = true;
                 TRACKMOUSEEVENT track{};
@@ -497,6 +536,7 @@ LRESULT PanelWindow::Dispatch(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPa
         case WM_LBUTTONDOWN:
             content_->OnMouseDown(PixelsToDips(GET_X_LPARAM(lParam)), PixelsToDips(GET_Y_LPARAM(lParam)));
             InvalidateRect(hwnd, nullptr, FALSE);
+            NotifyAccessibility();  // a press takes the keyboard focus ring away (F-F03)
             return 0;
         case WM_LBUTTONUP:
             content_->OnClick(PixelsToDips(GET_X_LPARAM(lParam)), PixelsToDips(GET_Y_LPARAM(lParam)));
@@ -522,6 +562,7 @@ LRESULT PanelWindow::Dispatch(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPa
         case WM_KILLFOCUS:
             content_->OnKeyboardFocus(false);
             InvalidateRect(hwnd, nullptr, FALSE);
+            NotifyAccessibility();  // the keyboard left the panel: the focus stops lose their focus (F-F03)
             break;
         case WM_ACTIVATE:
             // The panel lost the keyboard to another window: a click outside it, the taskbar or a menu. The owner's rule
@@ -549,6 +590,12 @@ LRESULT PanelWindow::Dispatch(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPa
                     a11y_ = std::make_unique<PanelAccessibility>(hwnd);
                 }
                 return a11y_->Return(wParam, lParam);
+            }
+            break;
+        case WM_DESTROY:
+            // The window leaves UI Automation while it still exists, so the references of the clients are released (F-F14).
+            if (a11y_) {
+                a11y_->Disconnect();
             }
             break;
         case WM_NCDESTROY:

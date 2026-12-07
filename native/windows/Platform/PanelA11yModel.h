@@ -1,5 +1,5 @@
 #pragma once
-// Accessible items of a hover panel (T094, FR-036) as plain data: the header, the range buttons, the chart summary, the
+// Accessible items of a panel (T094, FR-036) as plain data: the header, the range buttons, the chart summary, the
 // numbers, the cards, the process rows and the list rows (the disk list), in reading order, with their names and their
 // rectangles in DIP. The UI Automation provider in Vitalis/Panels/PanelAccessibility exposes these items, and the panel
 // contents fill the builder from their data. No window and no Direct2D, so tests.exe checks the rules. Names are built
@@ -27,12 +27,16 @@ struct A11yRect {
 // a selectable row of a list, such as the disk list.
 enum class A11yRole { Text, RadioButton, Image, ListItem };
 
+// The range index of AddRange that has no keyboard focus.
+inline constexpr std::size_t kNoFocusedRange = static_cast<std::size_t>(-1);
+
 struct A11yItem {
     A11yRole role = A11yRole::Text;
     std::wstring name;           // accessible name: label and value, with the state word when the row has one
     A11yRect rect;               // inside the panel
     bool selected = false;       // RadioButton: this is the selected range; ListItem: this is the selected row
-    bool focusable = false;      // a keyboard focus stop: the range buttons and the list rows
+    bool focusable = false;      // a keyboard focus stop: the range buttons, the chart and the list rows
+    bool focused = false;        // the keyboard focus is on this stop now (the panel holds the keyboard and the stop has it)
     std::size_t rangeIndex = 0;  // RadioButton: the range it selects (Invoke and Select)
     std::size_t rowIndex = 0;    // ListItem: the row it selects (Invoke, Select) and focuses.
 };
@@ -73,17 +77,21 @@ public:
     // word, e.g. "CPU, Normal". Empty parts are left out.
     void AddHeader(const std::wstring& title, const std::wstring& hero, const std::wstring& state, const A11yRect& rect,
                    const std::wstring& subtitle = std::wstring());
-    // The range buttons in order. selected is the index of the selected range; rects pair with labels by index.
-    void AddRange(const std::vector<std::wstring>& labels, std::size_t selected, const std::vector<A11yRect>& rects);
-    // The history chart: its name is the title and the summary, e.g. "History. Time window: 12 h. ...".
-    void AddChart(const std::wstring& title, const std::wstring& summary, const A11yRect& rect);
+    // The range buttons in order. selected is the index of the selected range; rects pair with labels by index. focused is the
+    // range button that has the keyboard focus (kNoFocusedRange for none).
+    void AddRange(const std::vector<std::wstring>& labels, std::size_t selected, const std::vector<A11yRect>& rects,
+                  std::size_t focused = kNoFocusedRange);
+    // The history chart: its name is the title and the summary, e.g. "History. Time window: 12 h. ...". The chart is a focus
+    // stop; focused says that the keyboard focus is on it.
+    void AddChart(const std::wstring& title, const std::wstring& summary, const A11yRect& rect, bool focused = false);
     // One value row, e.g. "User: 16%", with ", " and the state word when one is given. A row with neither a label nor a
     // value is not exposed (a process row without a process, for example).
     void AddText(const std::wstring& label, const std::wstring& value, const std::wstring& state, const A11yRect& rect);
     // One selectable row of a list, such as a disk. Its name is built as the name of a text row, and it is a focus stop.
-    // selected marks the selected row; rowIndex is the row it selects (Invoke, Select) and focuses.
+    // selected marks the selected row; rowIndex is the row it selects (Invoke, Select) and focuses; focused says that the
+    // keyboard focus is on this row.
     void AddRow(const std::wstring& label, const std::wstring& value, const std::wstring& state, bool selected,
-                std::size_t rowIndex, const A11yRect& rect);
+                std::size_t rowIndex, const A11yRect& rect, bool focused = false);
 
     const std::vector<A11yItem>& Items() const { return items_; }
     const std::wstring& RootName() const { return rootName_; }

@@ -1,9 +1,9 @@
 #pragma once
-// Pure rules of the Temperature panel: the string ids of the codes the core sends, the labels of the numbers
+// Pure rules of the module panels: the string ids of the codes the core sends, the labels of the numbers
 // the shell adds, and the view an unavailable module shows. Header only, with no window and no Direct2D, so
 // tests.exe can compile it (Tests/panel_wording_tests.cpp). It needs only the generated string ids.
 //
-// The code tables are in crates/vitalis-core/src/panel.rs and contracts.md: reason codes 1 to 8
+// The code tables are in crates/vitalis-core/src/panel.rs and contracts.md: reason codes 1 to 9
 // (vitalis_sensors::Reason) and VtState 3 for an unavailable module.
 
 #include "Platform/ProcessEmptyText.h"

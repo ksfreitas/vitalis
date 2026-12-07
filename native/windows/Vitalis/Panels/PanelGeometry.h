@@ -19,7 +19,8 @@ inline constexpr std::size_t ProcessRowsReserved(std::size_t /*processCount*/)
     return kProcessRows;
 }
 
-// Height of the process card: top padding, the section title, a gap and the reserved rows, then the bottom padding.
+// Height of the process card: top padding, the section title, the bottom padding, a gap and the reserved rows. The drawing
+// order is different (the bottom padding follows the rows); the sum is the same.
 inline constexpr float ProcessCardHeight(std::size_t processCount)
 {
     return kPad + kTitleHeight + kPad + kGap + kProcessRowPitch * static_cast<float>(ProcessRowsReserved(processCount));

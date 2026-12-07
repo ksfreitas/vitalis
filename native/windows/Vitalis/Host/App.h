@@ -2,7 +2,7 @@
 // The resident application object of Vitalis.exe (T080). It runs the startup sequence, owns the core,
 // the message window, the tray host and the power events, turns each tick into a frame, and reacts to
 // the shell and the session. It is the delegate of both MessageWindow and TrayHost.
-// Hooks for later phases are marked "W3:" (panels, hover events) and "W4:" (settings window).
+// Hooks for later phases are marked "W3:" (panels, tray events) and "W4:" (settings window).
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif

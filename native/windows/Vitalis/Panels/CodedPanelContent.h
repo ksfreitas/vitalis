@@ -8,12 +8,8 @@
 
 #include <cstdint>
 #include <optional>
-#include <string>
 
 namespace vitalis {
-
-// UTF-8 of a wide string. Empty for empty or invalid input.
-std::string WideToUtf8(const std::wstring& text);
 
 class CodedPanelContent : public ModulePanelContent {
 public:
@@ -26,26 +22,23 @@ public:
     bool OnKey(unsigned int virtualKey) override;
     void Update(const PanelData& data) override;
     std::optional<PanelHistoryRequest> HistoryDue(std::uint64_t monoMs) override;
-
-protected:
-    // Adds the rows the core does not send, on the copy the layout reads.
-    virtual void AddEntries(PanelData& data);
-
-    // A subtitle or numbers entry with text (UTF-8).
-    static PanelText TextEntry(std::string key, std::string text);
+    // UI Automation (F-F04): while the module is unavailable only the drawn items are exposed (the header and the reason), and
+    // the actions on the hidden range buttons, rows and chart do nothing.
+    PanelA11yBuilder AccessibleModel(float widthDip, float heightDip) const override;
+    bool AccessibleSelectRange(std::size_t index) override;
+    void AccessibleFocusRange(std::size_t index) override;
+    bool AccessibleSelectRow(std::size_t index) override;
+    void AccessibleFocusRow(std::size_t index) override;
+    void AccessibleFocusChart() override;
 
 private:
     // True when the module is unavailable (hero state 3): the unavailable view is shown instead of the details.
     bool Unavailable() const;
-    // Creates the text styles of the unavailable view once, from the factory of the window.
-    void EnsureStyles(IDWriteFactory* dwrite);
     float UnavailableHeight() const;
     void DrawUnavailable(ID2D1RenderTarget* rt, const tokens::ThemeColors& theme);
 
     unsigned titleId_ = 0;
-    PanelData current_;  // the data plus the rows of AddEntries
-    panel::TextStyles styles_;
-    IDWriteFactory* dwrite_ = nullptr;
+    PanelData current_;  // the data of the last Update: the unavailable view reads its hero and its reason
 };
 
 }  // namespace vitalis

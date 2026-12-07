@@ -9,6 +9,7 @@
 #include "ChartView.h"
 #include "RangeSelector.h"
 #include "Platform/CpuSubtitleText.h"
+#include "Platform/PanelRules.h"
 
 #include <cstdint>
 #include <optional>
@@ -17,11 +18,7 @@
 
 namespace vitalis {
 
-struct NumberSpec {
-    std::string key;       // core "numbers" key, e.g. "user"
-    unsigned labelId = 0;  // label string id, e.g. strings::IDS_PANEL_NUMBER_USER
-};
-
+// NumberSpec (one number of the numbers card) is in Platform/PanelRules.h.
 struct ModulePanelSpec {
     std::string module;                  // module code, e.g. "cpu"
     unsigned titleId = 0;                // module name string id, e.g. strings::IDS_MODULE_CPU_NAME
@@ -37,7 +34,7 @@ public:
 
     float Measure(float widthDip, ID2D1RenderTarget* rt, IDWriteFactory* dwrite) override;
     void Draw(ID2D1RenderTarget* rt, const D2D1_RECT_F& rectDip, const tokens::ThemeColors& theme) override;
-    void OnMouseMove(float x, float y) override;
+    bool OnMouseMove(float x, float y) override;
     void OnMouseLeave() override;
     void OnMouseDown(float x, float y) override;
     void OnClick(float x, float y) override;
@@ -52,6 +49,7 @@ public:
     void AccessibleFocusRange(std::size_t index) override;
     bool AccessibleSelectRow(std::size_t index) override;
     void AccessibleFocusRow(std::size_t index) override;
+    void AccessibleFocusChart() override;
 
 protected:
     // A layout card with rows of its own, placed between the numbers card and the process card (the disk list, the
@@ -105,6 +103,11 @@ protected:
     // The focused row of the list while the keyboard is on it; kNoRow otherwise.
     std::size_t FocusedRow() const;
 
+    // The text styles and the DirectWrite factory that Measure took for this content. A subclass that draws its own text uses
+    // them, so it creates no second set (the styles exist once Measure has run with a factory).
+    const panel::TextStyles& Styles() const { return styles_; }
+    IDWriteFactory* Factory() const { return dwrite_; }
+
 private:
     // The history is asked again at most this often while the panel is open (GetTickCount64 milliseconds).
     static constexpr std::uint64_t kHistoryPeriodMs = 10000;
@@ -121,7 +124,6 @@ private:
         float processHeight = 0.0f;
         float height = 0.0f;         // total panel height
         std::size_t numberRows = 0;
-        std::size_t processRows = 0;
     };
     Geometry ComputeGeometry() const;  // uses the current data
     // The width of a subtitle text in the subtitle style, for the subclass's cut.

@@ -154,7 +154,7 @@ void PanelA11yBuilder::AddHeader(const std::wstring& title, const std::wstring& 
 }
 
 void PanelA11yBuilder::AddRange(const std::vector<std::wstring>& labels, std::size_t selected,
-                                const std::vector<A11yRect>& rects)
+                                const std::vector<A11yRect>& rects, std::size_t focused)
 {
     const std::size_t count = std::min(labels.size(), rects.size());
     for (std::size_t i = 0; i < count; ++i) {
@@ -167,17 +167,20 @@ void PanelA11yBuilder::AddRange(const std::vector<std::wstring>& labels, std::si
         item.rect = Clamp(rects[i]);
         item.selected = i == selected;
         item.focusable = true;
+        item.focused = i == focused;
         item.rangeIndex = i;
         items_.push_back(item);
     }
 }
 
-void PanelA11yBuilder::AddChart(const std::wstring& title, const std::wstring& summary, const A11yRect& rect)
+void PanelA11yBuilder::AddChart(const std::wstring& title, const std::wstring& summary, const A11yRect& rect, bool focused)
 {
     A11yItem item;
     item.role = A11yRole::Image;
     item.name = Join({title, summary}, L". ");
     item.rect = Clamp(rect);
+    item.focusable = true;
+    item.focused = focused;
     if (!item.name.empty()) {
         items_.push_back(item);
     }
@@ -197,7 +200,7 @@ void PanelA11yBuilder::AddText(const std::wstring& label, const std::wstring& va
 }
 
 void PanelA11yBuilder::AddRow(const std::wstring& label, const std::wstring& value, const std::wstring& state,
-                              bool selected, std::size_t rowIndex, const A11yRect& rect)
+                              bool selected, std::size_t rowIndex, const A11yRect& rect, bool focused)
 {
     if (label.empty() && value.empty()) {
         return;
@@ -208,6 +211,7 @@ void PanelA11yBuilder::AddRow(const std::wstring& label, const std::wstring& val
     item.rect = Clamp(rect);
     item.selected = selected;
     item.focusable = true;
+    item.focused = focused;
     item.rowIndex = rowIndex;
     items_.push_back(item);
 }
