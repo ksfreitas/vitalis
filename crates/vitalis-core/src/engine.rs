@@ -8,11 +8,13 @@
 //!
 //! Two roles share the type. The resident role samples, keeps the history and writes `state.json`
 //! and `capabilities.json`. The settings role reads and writes `settings.json` and reads
-//! `capabilities.json`; it never samples and never writes history or state, so each file has one
-//! writer (architecture Decision 8).
+//! `capabilities.json`; it never samples and never writes history or state (architecture
+//! Decision 8). `settings_update` has no role check, so both roles can write `settings.json`;
+//! `settings_reload` takes in a change that the other handle wrote.
 //!
 //! The core reads the system clock only where no time is passed in: when it starts (history file
-//! stamp) and for diagnostics raised outside a tick. Every other time comes from the shell.
+//! stamp), when it answers the capabilities from its own probe, and for diagnostics raised outside
+//! a tick. Every other time comes from the shell.
 
 use std::fmt;
 use std::fs;
@@ -319,8 +321,8 @@ impl Core {
     /// and rebuilds the layout. Recorded series go to the history file and network deltas to the
     /// day totals; the history and `state.json` are written when they are due.
     ///
-    /// While paused the call returns the last frame and samples nothing, as documented in the
-    /// header. The settings role returns [`CoreError::Unsupported`]. The frame stays valid until the
+    /// While paused the call returns the last frame and samples nothing, as documented for
+    /// `vt_tick` in `include/vitalis_core.h`. The settings role returns [`CoreError::Unsupported`]. The frame stays valid until the
     /// next call.
     pub fn tick(
         &mut self,
@@ -424,8 +426,9 @@ impl Core {
         }
         rt.panel.observe(&sample);
 
-        // A failed start of the per-process network session is logged once, when it begins (ADR 0009). The list
-        // shows nothing for it, so the log is the only trace. `NeedsElevation` is the normal case and is not logged.
+        // A session that fails with `UnsupportedOs` is logged once, when the failure begins (ADR 0009).
+        // The list shows nothing for it, so the log is the only trace. Only that reason is logged here:
+        // `NeedsElevation` is the normal case and is not logged, and no other reason is matched.
         let net_processes_failed = matches!(
             sample.net_processes,
             Some(Err(vitalis_sensors::Reason::UnsupportedOs))

@@ -15,7 +15,9 @@
  * - Handles: vt_create returns a VtCore that the caller owns. vt_destroy releases it and
  *   flushes history and state.
  * - Buffers: a VtBuffer written by the core is owned by the caller and must be released exactly
- *   once with vt_buffer_free. Do not read its data after it is freed.
+ *   once with vt_buffer_free. Do not read its data after it is freed. The core overwrites an
+ *   output buffer when a call starts, without freeing what it held: pass an empty buffer (data
+ *   NULL, len 0) or free the old one first. A failed call leaves the output buffer empty.
  * - Frame validity: the VtFrame returned by vt_tick, and the readings it points to, are owned by
  *   the core. They stay valid until the next vt_tick or vt_destroy on the same handle. Copy what
  *   you need before then.
@@ -69,7 +71,7 @@ typedef struct VtReading {
   uint16_t slot;          /* index into the layout from vt_layout */
   uint8_t  state;         /* VtState */
   uint8_t  unit;          /* VtUnit */
-  uint8_t  changed;       /* 1 if text, state or columns changed since the previous frame */
+  uint8_t  changed;       /* 1 if the tray text, long text, state, unit letter or columns changed since the previous frame */
   uint8_t  unit_letter;   /* 'K','M','G' for network readings, shown with the number; 0 otherwise */
   uint8_t  reason;        /* unavailable reason code, 0 if available */
   uint8_t  reserved;
@@ -77,7 +79,7 @@ typedef struct VtReading {
   float    level;         /* 0..1 for the bar style */
   float    columns[5];    /* last five samples, 0..1, oldest first */
   char     tray_text[8];  /* NUL-terminated, e.g. "53", "100", "25" */
-  char     long_text[20]; /* NUL-terminated, 19 characters at most, e.g. "14,4 GiB", "25 KiB/s" */
+  char     long_text[20]; /* NUL-terminated, 19 bytes at most (cut at a character boundary), e.g. "14,4 GiB", "25 KiB/s" */
 } VtReading;               /* 64 bytes, checked by the header contract test */
 #ifdef __cplusplus
 static_assert(sizeof(VtReading) == 64, "VtReading must be 64 bytes");
@@ -126,6 +128,9 @@ void      vt_destroy(VtCore* core);
 /*
  * Samples once and writes the frame to *out. The frame and its readings are owned by the core
  * and stay valid until the next vt_tick or vt_destroy (see the header comment).
+ * While the activity is VT_PAUSED the call returns VT_OK with the previous frame and takes no
+ * sample. Before the first frame, *out has readings NULL and count 0.
+ * The settings role returns VT_ERR_UNSUPPORTED.
  */
 VtStatus  vt_tick(VtCore* core, uint64_t mono_ms, int64_t wall_ms, int32_t utc_offset_min, const VtFrame** out);
 
@@ -170,9 +175,12 @@ VtStatus  vt_capabilities(VtCore* core, VtBuffer* out);
 VtStatus  vt_settings_get(VtCore* core, VtBuffer* out);
 
 /*
- * Applies a JSON patch to the settings. On failure it returns VT_ERR_VALIDATION and, when
+ * Applies a JSON patch to the settings. A rejected patch returns VT_ERR_VALIDATION and, when
  * out_error_or_null is not NULL, writes an error object to it (free with vt_buffer_free), e.g.
- * {"field": "indicators[2].warn", "code": "out_of_range", "min": 0, "max": 100}.
+ * {"field": "indicators[2].warn", "code": "out_of_range", "min": 0, "max": 100}. out_error_or_null
+ * is overwritten on every call. A settings.json that cannot be read or written returns VT_ERR_IO and
+ * leaves the settings in memory unchanged. A NULL or non-UTF-8 patch, or one longer than 64 KiB,
+ * returns VT_ERR_INVALID_ARGUMENT.
  */
 VtStatus  vt_settings_update(VtCore* core, const char* patch_json, VtBuffer* out_error_or_null);
 
@@ -182,7 +190,11 @@ VtStatus  vt_settings_reload(VtCore* core);
 /* Writes the update check URL to out_url (free with vt_buffer_free). Empty while the build has no repository: "not configured", no request. */
 VtStatus  vt_update_request(VtCore* core, VtBuffer* out_url);
 
-/* Passes the HTTP answer for the update check back and writes the UpdateOutcome JSON to out_json. */
+/*
+ * Passes the HTTP answer for the update check back and writes the UpdateOutcome JSON to out_json.
+ * VT_ERR_INVALID_ARGUMENT when body is NULL with len above 0, when len is above 1 MiB, or when the
+ * running version cannot be evaluated (not a strict version, or longer than 64 bytes).
+ */
 VtStatus  vt_update_evaluate(VtCore* core, uint16_t http_status, const uint8_t* body, size_t len, int64_t now_ms, VtBuffer* out_json);
 
 /* Writes 1 to *out_show once per install, then 0. The flag is persisted in state.json. */

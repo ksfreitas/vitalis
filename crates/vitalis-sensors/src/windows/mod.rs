@@ -60,6 +60,9 @@ pub struct WindowsSampler {
     fps: FpsSampler,
     /// True while the frame-rate session is requested and started. A tick without the source makes no call.
     fps_running: bool,
+    /// True when the last start of the frame-rate session succeeded and its consumer has not ended on its own
+    /// since. A consumer that ended is started again; a start that failed is not retried on each tick.
+    fps_started: bool,
     /// The frame-rate permission, checked on first need and kept until the next `probe`.
     permission: Option<Sampled<()>>,
     /// The latency host set by the shell, kept for [`WindowsSampler::latency_target`].
@@ -95,6 +98,7 @@ impl WindowsSampler {
             latency_running: false,
             fps: FpsSampler::new(),
             fps_running: false,
+            fps_started: false,
             permission: None,
             latency_target: None,
             fps_enabled: false,
@@ -147,11 +151,14 @@ impl WindowsSampler {
     /// Starts or stops the frame-rate session so that it runs while `requested` is true, and only with the
     /// permission. Without the permission no session is started and the reason is kept for the reading.
     /// A failed start is not retried on each tick: the session is retried only after a stop and a new start.
+    /// A session whose consumer thread ended on its own is started again, because `is_running` is then false.
     fn set_frame_rate_running(&mut self, requested: bool) {
         let on = requested && self.frame_rate_permission().is_ok();
-        if on != self.fps_running {
+        let stopped_on_its_own = self.fps_started && !self.fps.is_running();
+        if on != self.fps_running || (on && stopped_on_its_own) {
             self.fps_running = on;
             self.fps.set_enabled(on);
+            self.fps_started = on && self.fps.is_running();
         }
     }
 

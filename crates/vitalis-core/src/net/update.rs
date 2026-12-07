@@ -1,13 +1,13 @@
-//! Update check: evaluation of a GitHub `releases/latest` answer, the request URL, the
-//! User-Agent and the cache policy (contracts.md, "GitHub releases (update check)"; ADR 0006).
+//! Update check: evaluation of a GitHub `releases/latest` answer, the request URL and the cache
+//! record that the shell stores as `update_cache` (contracts.md, "GitHub releases (update check)";
+//! ADR 0006).
 //!
-//! Pure: no I/O and no state. The shell asks `is_due` before it makes the HTTPS request, sends
-//! `user_agent()` with it, and hands the status and body back to `evaluate`.
+//! Pure: no I/O and no state. The shell makes the HTTPS request to `request_url` with its own
+//! User-Agent and hands the status and body back to `evaluate`. The core keeps no cache window:
+//! every user-initiated check is sent, and the returned cache record is only stored.
 
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
-
-use crate::version::VERSION;
 
 /// `owner/repo` of the GitHub repository whose releases are checked. A build constant: while it
 /// is empty, the update check is "not configured" and no request is made.
@@ -15,13 +15,8 @@ pub const UPDATE_REPOSITORY: &str = "";
 
 /// Largest response body the core accepts.
 pub const MAX_BODY_BYTES: usize = 1024 * 1024;
-/// Largest running version the core accepts.
+/// Largest running version and largest release tag (after trimming) the core accepts.
 pub const MAX_VERSION_BYTES: usize = 64;
-
-/// A successful check is reused for six hours.
-pub const SUCCESS_CACHE_MS: i64 = 6 * 60 * 60 * 1000;
-/// A failed check is retried after 30 seconds.
-pub const FAILURE_CACHE_MS: i64 = 30 * 1000;
 
 /// Reasons the check cannot be evaluated at all. Every other answer, including an HTTP failure
 /// or an unusable body, is an `Outcome` with a status such as `error` or `rate_limited`.
@@ -202,30 +197,6 @@ pub fn request_url(repository: &str) -> Option<String> {
         .then(|| format!("https://api.github.com/repos/{repository}/releases/latest"))
 }
 
-/// Value of the `User-Agent` header of every HTTPS request: `Vitalis/<version>`.
-pub fn user_agent() -> String {
-    format!("Vitalis/{VERSION}")
-}
-
-/// Whether a check is due now: there is no cache, the cache is older than its window (six
-/// hours after a success, 30 seconds after a failure), or it is stamped in the future, which
-/// means the clock moved back.
-pub fn is_due(cache: Option<&UpdateCache>, now_ms: i64) -> bool {
-    let Some(cache) = cache else {
-        return true;
-    };
-    let elapsed = now_ms.saturating_sub(cache.checked_at_ms);
-    if elapsed < 0 {
-        return true;
-    }
-    let window = if cache.ok {
-        SUCCESS_CACHE_MS
-    } else {
-        FAILURE_CACHE_MS
-    };
-    elapsed >= window
-}
-
 /// Evaluates the answer of the releases endpoint for `repository`.
 ///
 /// `http_status` and `body` are what the shell received, and `now_ms` is the wall-clock time of
@@ -261,7 +232,7 @@ pub fn evaluate(
     })
 }
 
-/// Outcome of a failed check: nothing is known as latest, and the cache uses the short window.
+/// Outcome of a failed check: nothing is known as latest, and the cache record is marked not ok.
 fn failed(status: Status, now_ms: i64) -> Outcome {
     Outcome {
         status,
@@ -284,6 +255,9 @@ fn evaluate_release(repository: &str, running: &Version, body: &[u8], now_ms: i6
         return failed(Status::NotFound, now_ms);
     }
     let tag = release.tag_name.trim();
+    if tag.len() > MAX_VERSION_BYTES {
+        return failed(Status::Error, now_ms);
+    }
     if !tag_chars_valid(tag) {
         return failed(Status::Error, now_ms);
     }
@@ -325,6 +299,7 @@ pub fn outcome_to_json(outcome: &Outcome) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::version::VERSION;
     use serde_json::{json, Value};
 
     const REPO: &str = "owner/vitalis";
@@ -492,6 +467,19 @@ mod tests {
     }
 
     #[test]
+    fn tag_longer_than_the_version_cap_is_error() {
+        // The cap is MAX_VERSION_BYTES, the same as the running version: "v1.0.0+" is 7 bytes.
+        let at_cap = format!("v1.0.0+{}", "a".repeat(MAX_VERSION_BYTES - 7));
+        assert_eq!(at_cap.len(), MAX_VERSION_BYTES);
+        assert_eq!(
+            status_of("0.1.0", 200, &tag_body(&at_cap)),
+            Status::UpdateAvailable
+        );
+        let over_cap = format!("v1.0.0+{}", "a".repeat(MAX_VERSION_BYTES - 6));
+        assert_eq!(status_of("0.1.0", 200, &tag_body(&over_cap)), Status::Error);
+    }
+
+    #[test]
     fn unusable_200_bodies_are_error() {
         assert_eq!(status_of("1.0.0", 200, "{}"), Status::Error);
         assert_eq!(
@@ -630,14 +618,9 @@ mod tests {
     }
 
     #[test]
-    fn user_agent_names_the_running_version() {
-        assert_eq!(user_agent(), format!("Vitalis/{VERSION}"));
-    }
-
-    #[test]
-    fn successful_check_is_cached_for_six_hours() {
+    fn successful_check_is_recorded_as_ok() {
         let outcome = run("0.1.0", 200, &tag_body("v0.2.0"));
-        let cache = outcome.cache.expect("a completed check is cached");
+        let cache = outcome.cache.expect("a completed check is recorded");
         assert_eq!(
             cache,
             UpdateCache {
@@ -646,15 +629,13 @@ mod tests {
                 ok: true,
             }
         );
-        assert!(!is_due(Some(&cache), NOW + 6 * 60 * 60 * 1000 - 1));
-        assert!(is_due(Some(&cache), NOW + 6 * 60 * 60 * 1000));
 
         let current = run("0.2.0", 200, &tag_body("v0.2.0"));
         assert_eq!(current.cache.map(|cache| cache.ok), Some(true));
     }
 
     #[test]
-    fn failed_check_is_cached_for_thirty_seconds() {
+    fn failed_check_is_recorded_as_not_ok() {
         for (status, expected) in [
             (404, Status::NotFound),
             (403, Status::RateLimited),
@@ -663,7 +644,7 @@ mod tests {
         ] {
             let outcome = run("0.1.0", status, "");
             assert_eq!(outcome.status, expected);
-            let cache = outcome.cache.expect("a failed check is cached");
+            let cache = outcome.cache.expect("a failed check is recorded");
             assert_eq!(
                 cache,
                 UpdateCache {
@@ -672,29 +653,15 @@ mod tests {
                     ok: false,
                 }
             );
-            assert!(!is_due(Some(&cache), NOW + 29_999));
-            assert!(is_due(Some(&cache), NOW + 30_000));
         }
     }
 
     #[test]
-    fn invalid_body_is_cached_as_failure() {
+    fn invalid_body_is_recorded_as_failure() {
         let cache = run("0.1.0", 200, "{}")
             .cache
-            .expect("a failed check is cached");
+            .expect("a failed check is recorded");
         assert!(!cache.ok);
-        assert!(is_due(Some(&cache), NOW + 30_000));
-    }
-
-    #[test]
-    fn missing_cache_is_due_and_a_cache_from_the_future_is_due() {
-        assert!(is_due(None, NOW));
-        let cache = UpdateCache {
-            checked_at_ms: NOW + 60_000,
-            latest: None,
-            ok: true,
-        };
-        assert!(is_due(Some(&cache), NOW));
     }
 
     #[test]

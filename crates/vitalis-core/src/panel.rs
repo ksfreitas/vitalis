@@ -350,8 +350,9 @@ fn cpu_panel(core: &Core) -> Value {
 }
 
 /// Adds the rings of the CPU panel: `cores` in processor order, each with its usage and class, and
-/// `core_groups` with the mean usage of each class that has cores. An unavailable reading sends
-/// `cores_reason` with its code instead of the rings. Before the first reading nothing is added.
+/// `core_groups` with the mean usage of each class that has cores. A processor whose usage is not a
+/// number has no ring, the same rule as the class means. An unavailable reading sends `cores_reason`
+/// with its code instead of the rings. Before the first reading nothing is added.
 fn cpu_ring_fields(panel: &mut Value, reading: Option<&Sampled<CoreReadings>>) {
     match reading {
         None => {}
@@ -361,6 +362,7 @@ fn cpu_ring_fields(panel: &mut Value, reading: Option<&Sampled<CoreReadings>>) {
         Some(Ok(cores)) => {
             let rings: Vec<Value> = cores
                 .iter()
+                .filter(|core| core.usage_percent.is_finite())
                 .map(|core| {
                     json!({
                         "usage": round1(f64::from(core.usage_percent)),
@@ -1018,5 +1020,21 @@ mod tests {
             logical(30.0, PERFORMANCE),
         ];
         assert_eq!(class_mean(&cores, PERFORMANCE), Some(20.0));
+    }
+
+    #[test]
+    fn cpu_rings_skip_a_value_that_is_not_a_number() {
+        let reading: Sampled<CoreReadings> = Ok(vec![
+            logical(10.0, PERFORMANCE),
+            logical(f32::NAN, PERFORMANCE),
+            logical(30.0, EFFICIENCY),
+        ]);
+        let mut panel = json!({});
+        cpu_ring_fields(&mut panel, Some(&reading));
+        let rings = panel["cores"].as_array().expect("the rings are a list");
+        assert_eq!(rings.len(), 2);
+        assert!(rings.iter().all(|ring| ring["usage"].is_number()));
+        assert_eq!(panel["core_groups"]["performance"], json!(10.0));
+        assert_eq!(panel["core_groups"]["efficiency"], json!(30.0));
     }
 }

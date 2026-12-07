@@ -497,3 +497,68 @@ fn a_history_file_that_cannot_be_read_is_an_io_error_of_the_query() {
         "a read error is reported, not turned into gaps: {result:?}"
     );
 }
+
+#[test]
+fn a_second_close_writes_nothing_and_a_closed_core_refuses_ticks_and_updates() {
+    let dir = TempDir::new("close-twice");
+    let fake = SharedFake::new();
+    fake.with(|sampler| {
+        sampler
+            .script_cpu((0..=5).map(cpu).collect())
+            .script_memory(vec![memory_half_used()]);
+    });
+    let mut core = Core::new(resident_options(dir.path()), fake.handle()).expect("resident core");
+    for second in 0..=5 {
+        tick(&mut core, second);
+    }
+    core.close();
+    core.close();
+
+    let diagnostics = String::from_utf8(core.diagnostics_drain()).expect("UTF-8 lines");
+    assert_eq!(
+        diagnostics.matches("core_closed").count(),
+        1,
+        "the close is recorded once: {diagnostics}"
+    );
+    assert!(
+        matches!(
+            core.tick(mono(6), wall(6), 0),
+            Err(CoreError::InvalidArgument(_))
+        ),
+        "a closed handle refuses ticks"
+    );
+    assert!(
+        matches!(
+            core.settings_update(r#"{"update_interval_s": 2}"#),
+            Err(CoreError::InvalidArgument(_))
+        ),
+        "a closed handle refuses updates"
+    );
+}
+
+#[test]
+fn dropping_a_core_without_closing_it_writes_its_open_buckets() {
+    let dir = TempDir::new("drop-flush");
+    let fake = SharedFake::new();
+    fake.with(|sampler| {
+        sampler
+            .script_cpu((0..=5).map(cpu).collect())
+            .script_memory(vec![memory_half_used()]);
+    });
+    {
+        let mut core =
+            Core::new(resident_options(dir.path()), fake.handle()).expect("resident core");
+        for second in 0..=5 {
+            tick(&mut core, second);
+        }
+        // Bucket 0 is still open: no sample of bucket 10 has arrived, and no close was called.
+    }
+
+    let core =
+        Core::new(resident_options(dir.path()), SharedFake::new().handle()).expect("resident core");
+    let row = history_row(&core, "cpu.user", 8);
+    assert!(
+        row.iter().any(|value| !value.is_nan()),
+        "the drop writes the open bucket of the kept series: {row:?}"
+    );
+}

@@ -725,4 +725,40 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    fn a_failed_flush_keeps_the_pending_buckets_and_the_next_flush_writes_them() {
+        let dir = TempDir::new("flush-retry");
+        let key = catalog::SERIES_CPU_USER;
+        let mut store = open(&dir, 1_000);
+        // The first flush writes bucket 1000 and lists the series in the file.
+        store.record(key, 1_000, 1.0);
+        store.record(key, 1_010, 1.0);
+        store.flush(1_020).expect("first flush");
+        // The sample at 1020 completes bucket 1010 and the minute bucket 960 (1020 is a minute
+        // boundary), which wait for the next flush.
+        store.record(key, 1_020, 2.0);
+        let pending_before = store.pending_len();
+        assert!(pending_before >= 1, "at least bucket 1010 is pending");
+        let saved = history_bytes(&dir);
+
+        // A folder in place of the file makes the write fail.
+        let path = dir.path().join(HISTORY_FILE);
+        fs::remove_file(&path).expect("remove the file");
+        fs::create_dir(&path).expect("create a folder in its place");
+        assert!(store.flush(1_030).is_err(), "the write fails");
+        assert_eq!(
+            store.pending_len(),
+            pending_before,
+            "the pending buckets are kept"
+        );
+
+        fs::remove_dir(&path).expect("remove the folder");
+        fs::write(&path, &saved).expect("restore the file");
+        store
+            .flush(1_040)
+            .expect("the next flush writes the kept bucket");
+        assert_eq!(store.pending_len(), 0);
+        assert_eq!(stored(&store, key, 0, 1_010), Some((1.0, 1.0)));
+    }
 }

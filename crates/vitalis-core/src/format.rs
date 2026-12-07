@@ -12,7 +12,10 @@ use crate::settings::NetUnit;
 /// Text of an unavailable value.
 const UNAVAILABLE: &str = "\u{2014}";
 
-/// Longest `VtReading.long_text` in characters: `char long_text[20]` less the NUL.
+/// Longest long text in characters, the limit applied by `long_text`. The buffer
+/// `VtReading.long_text` is `char long_text[20]`, so `frame.rs` copies at most 19 bytes of it
+/// (`copy_to_fixed`). The degree sign and the em dash take more than one byte, so for those texts
+/// the byte limit can be the stricter one.
 const LONG_TEXT_MAX_CHARS: usize = 19;
 
 /// Binary size and rate units, in ascending order.
@@ -118,8 +121,9 @@ pub fn net_tray_in(bytes_per_s: f64, unit: NetUnit) -> (String, u8) {
     ((number as u32).to_string(), letter)
 }
 
-/// Long text of a reading, at most 19 characters, for example `14,4 GiB`, `25 KiB/s`, `53%`,
-/// `79°`, `3,82 GHz` or `1.513 rpm`. NaN gives `—`.
+/// Long text of a reading, at most 19 characters (the copy into `VtReading.long_text` keeps at
+/// most 19 bytes), for example `14,4 GiB`, `25 KiB/s`, `53%`, `79°`, `3,82 GHz` or `1.513 rpm`.
+/// NaN gives `—`.
 pub fn long_text(unit: Unit, value: f32, locale: &Locale) -> String {
     let value = f64::from(value);
     let text = match unit {

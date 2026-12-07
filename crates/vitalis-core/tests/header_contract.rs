@@ -2,8 +2,8 @@
 //!
 //! Each exported `vt_*` function is pinned by an explicitly typed function-pointer binding, so a
 //! signature change in `ffi.rs` fails to compile here. The header is read as text and compared with
-//! that table, and `ffi.rs` is scanned so that an exported function without a table entry also
-//! fails. The structs are checked field by field (C type, name, Rust type, `offset_of!`), and every
+//! that table, and `ffi.rs` is scanned so that an exported function without a table entry, or
+//! without `#[no_mangle]`, also fails. The structs are checked field by field (C type, name, Rust type, `offset_of!`), and every
 //! enum and `#define` constant is compared with its Rust counterpart. Only the public `vitalis_core`
 //! surface is used.
 
@@ -455,6 +455,27 @@ fn exported_names(source: &str) -> BTreeSet<String> {
         .collect()
 }
 
+/// The text that starts an exported function declaration in a Rust source file.
+const EXTERN_FN: &str = "extern \"C\" fn ";
+
+/// Names of the `vt_*` functions of a Rust source file that do not have `#[no_mangle]` on the line
+/// before them. Without the attribute the symbol is mangled in the static library.
+fn exports_without_no_mangle(source: &str) -> Vec<String> {
+    let lines: Vec<&str> = source.lines().collect();
+    let mut missing = Vec::new();
+    for (index, &line) in lines.iter().enumerate() {
+        let Some(at) = line.find(EXTERN_FN) else {
+            continue;
+        };
+        let name = identifier_at(&line[at + EXTERN_FN.len()..]);
+        let attributed = index > 0 && lines[index - 1].trim() == "#[no_mangle]";
+        if name.starts_with("vt_") && !attributed {
+            missing.push(name.to_string());
+        }
+    }
+    missing
+}
+
 /// Returns the identifier at the start of `text` (empty when `text` does not start with one).
 fn identifier_at(text: &str) -> &str {
     let end = text
@@ -523,6 +544,19 @@ fn rust_source_exports_exactly_the_tabled_functions() {
             "{name} is in the export table but ffi.rs no longer exports it"
         );
     }
+}
+
+#[test]
+fn an_export_without_no_mangle_is_reported() {
+    // Without the attribute the symbol is mangled in the static library, and the name check above
+    // would still pass. The detector must flag such a function, and ffi.rs must have none.
+    let source =
+        "#[no_mangle]\npub extern \"C\" fn vt_kept() {}\n\npub extern \"C\" fn vt_dropped() {}\n";
+    assert_eq!(exports_without_no_mangle(source), ["vt_dropped"]);
+    assert!(
+        exports_without_no_mangle(FFI_SOURCE).is_empty(),
+        "every extern \"C\" fn vt_ in ffi.rs has #[no_mangle] on the line before"
+    );
 }
 
 #[test]

@@ -902,4 +902,29 @@ mod tests {
         assert_eq!(StateFile::read(dir.path()), StateRead::Loaded(expected));
         assert!(!dir.path().join("state.json.corrupt").exists());
     }
+
+    #[test]
+    fn a_state_file_of_exactly_the_limit_is_read_and_one_byte_more_is_corrupt() {
+        let dir = TempDir::new("limit");
+        let path = dir.path().join(STATE_FILE);
+        // Valid JSON, padded to the limit with a string member.
+        let tail: &[u8] = b"\"}";
+        let mut text = br#"{"schema": 1, "padding": ""#.to_vec();
+        text.resize(MAX_STATE_BYTES - tail.len(), b'a');
+        text.extend_from_slice(tail);
+        assert_eq!(text.len(), MAX_STATE_BYTES);
+        fs::write(&path, &text).unwrap();
+        assert!(
+            matches!(StateFile::read(dir.path()), StateRead::Loaded(_)),
+            "the limit itself is allowed"
+        );
+
+        text.insert(text.len() - tail.len(), b'a');
+        fs::write(&path, &text).unwrap();
+        assert_eq!(
+            StateFile::read(dir.path()),
+            StateRead::Corrupt { moved: true }
+        );
+        assert!(!path.exists());
+    }
 }

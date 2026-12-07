@@ -705,4 +705,20 @@ mod tests {
         assert_eq!(r.avg[0][0], 1.0);
         assert!(r.avg[0][1..].iter().all(|v| v.is_nan()));
     }
+
+    #[test]
+    fn a_window_that_starts_before_the_epoch_reads_only_the_buckets_after_it() {
+        let dir = TempDir::new("before-epoch");
+        let mut store = open(&dir);
+        // Buckets at 0, 10 and 20 seconds after the epoch. The hour that ends at 30 s starts at
+        // -3 570 s, so its first 357 buckets lie before the epoch and read as gaps.
+        record_buckets(&mut store, CPU, 0, 10, &[1.0, 2.0, 3.0]);
+        store
+            .flush(30)
+            .expect("flush the first two buckets into the file");
+        let r = decode_ok(&query(&store, &[CPU], 3_600, 360, 30));
+        assert_eq!(r.start_wall_ms, -3_570_000);
+        assert!(r.avg[0][..357].iter().all(|v| v.is_nan()));
+        assert_eq!(r.avg[0][357..].to_vec(), vec![1.0, 2.0, 3.0]);
+    }
 }

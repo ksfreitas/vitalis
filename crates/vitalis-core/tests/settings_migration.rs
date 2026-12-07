@@ -1446,3 +1446,57 @@ fn a_disk_id_longer_than_the_limit_is_cut_on_load() {
     let loaded = load_value(&scratch, &value);
     assert_eq!(loaded.disks[0].id.chars().count(), 128);
 }
+
+#[test]
+fn a_reload_of_a_damaged_file_moves_it_aside_takes_the_defaults_and_writes_resume() {
+    let scratch = Scratch::new("reload-corrupt");
+    let stored = Settings {
+        update_interval_s: 4,
+        ..Default::default()
+    };
+    settings::store(scratch.path(), &stored).expect("store");
+    let mut core = Core::new(settings_core_options(scratch.path()), None).expect("settings core");
+    assert_eq!(held(&core).update_interval_s, 4);
+
+    write_text(&scratch, "{ not json");
+    core.settings_reload();
+
+    assert_eq!(held(&core), Settings::default(), "the defaults are in use");
+    assert!(
+        scratch.corrupt_file().exists(),
+        "the damaged file is moved aside"
+    );
+    assert!(!scratch.file().exists(), "the settings file is gone");
+    let diagnostics = String::from_utf8(core.diagnostics_drain()).expect("UTF-8 lines");
+    assert!(diagnostics.contains("settings_corrupt"), "{diagnostics}");
+
+    core.settings_update(r#"{"update_interval_s": 2}"#)
+        .expect("writes resume after the damaged file was moved aside");
+    assert_eq!(settings::load(scratch.path()).settings.update_interval_s, 2);
+}
+
+#[test]
+fn a_reload_after_the_file_is_deleted_takes_the_defaults_and_creates_nothing() {
+    let scratch = Scratch::new("reload-missing");
+    let stored = Settings {
+        update_interval_s: 4,
+        ..Default::default()
+    };
+    settings::store(scratch.path(), &stored).expect("store");
+    let mut core = Core::new(settings_core_options(scratch.path()), None).expect("settings core");
+    fs::remove_file(scratch.file()).expect("remove the file");
+
+    core.settings_reload();
+
+    assert_eq!(
+        held(&core),
+        Settings::default(),
+        "a missing file is a first run: the defaults"
+    );
+    assert!(!scratch.file().exists(), "a reload creates no file");
+    let diagnostics = String::from_utf8(core.diagnostics_drain()).expect("UTF-8 lines");
+    assert!(
+        !diagnostics.contains("settings_"),
+        "a missing file is not reported: {diagnostics}"
+    );
+}

@@ -1,7 +1,9 @@
 //! C ABI exports consumed by the native shells through `include/vitalis_core.h`.
 //!
-//! Every export is `extern "C"` and runs inside `guarded`, so that a panic becomes `VT_ERR_PANIC`
-//! and never unwinds into the caller. Every handle argument is resolved before it is used. Handles
+//! Every export is `extern "C"` and runs inside `guarded` (or `guarded_void` when it returns
+//! nothing), so that a panic becomes `VT_ERR_PANIC` (or is dropped) and never unwinds into the
+//! caller. `vt_abi_version` and `vt_core_version` only return constants and are not guarded.
+//! Every handle argument is resolved before it is used. Handles
 //! are registered in a process-wide set when `vt_create` makes them and removed by `vt_destroy`: a
 //! pointer that is not in the set is reported as `VT_ERR_INVALID_HANDLE` without being read, so a
 //! second destroy or a call after destroy is detected, for as long as the address has not been
@@ -275,7 +277,13 @@ fn parse_options(text: &str) -> Result<CoreOptions, VtStatus> {
 fn platform_sampler(role: Role) -> Result<Option<Box<dyn Sampler>>, VtStatus> {
     match role {
         Role::Settings => Ok(None),
-        Role::Resident => Ok(Some(Box::new(WindowsSampler::new()))),
+        Role::Resident => {
+            // A session left behind by an earlier resident process that crashed is stopped once, at
+            // resident start, before this process creates its sampler.
+            vitalis_sensors::windows::fps_etw::stop_stale_session();
+            vitalis_sensors::windows::net_processes::stop_stale_session();
+            Ok(Some(Box::new(WindowsSampler::new())))
+        }
     }
 }
 
@@ -644,7 +652,8 @@ pub unsafe extern "C" fn vt_diagnostics_drain(core: *mut VtCore, out: *mut VtBuf
 }
 
 /// Releases a buffer written by the core and clears its fields, so a second call does nothing. A
-/// NULL pointer or an empty buffer is ignored.
+/// NULL pointer, or a buffer whose data is NULL, is ignored. Any other buffer is released, also one
+/// with `len` 0: the empty result of a call still has a non-null pointer.
 ///
 /// # Safety
 /// `buffer` must be NULL or point to a `VtBuffer` that the core wrote and that is not freed yet.

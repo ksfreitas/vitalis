@@ -93,6 +93,14 @@ fn resident(dir: &DataDir) -> *mut VtCore {
         .expect("the resident handle is created")
 }
 
+/// A fake sampler whose network counters grow by 1,536 bytes a second from the second tick on, so
+/// that the network reading has a fraction in its text.
+fn network_sampler() -> Box<dyn Sampler> {
+    let mut fake = FakeSampler::new();
+    fake.script_network_counters(1, &[(1_000, 0), (2_536, 0), (4_072, 0)]);
+    Box::new(fake)
+}
+
 /// A fake sampler whose probe reports no thermal sensor and one discrete GPU. Its document differs
 /// from the default one, so a test can tell which of them a call returned.
 fn probed_sampler() -> Box<dyn Sampler> {
@@ -247,6 +255,25 @@ fn set_panel(core: *mut VtCore, module: Option<&str>) -> VtStatus {
 fn set_locale(core: *mut VtCore, decimal_sep: *const c_char, group_sep: *const c_char) -> VtStatus {
     // SAFETY: the test handle is live; the separators are NULL or NUL-terminated for the call.
     unsafe { ffi::vt_set_locale(core, decimal_sep, group_sep) }
+}
+
+/// The long text of the reading of the indicator `indicator` in `frame`, the frame of the last tick.
+fn long_text_of(core: *mut VtCore, frame: *const VtFrame, indicator: &str) -> String {
+    let layout = layout_of(core);
+    let slot = layout["slots"]
+        .as_array()
+        .expect("the layout has slots")
+        .iter()
+        .position(|slot| slot["indicator"] == indicator)
+        .expect("the indicator is in the layout");
+    // SAFETY: `frame` is the frame of the last tick, and no tick or destroy has happened since.
+    let frame = unsafe { &*frame };
+    // SAFETY: the frame holds `count` readings, valid until the next tick or destroy.
+    let readings: &[VtReading] =
+        unsafe { slice::from_raw_parts(frame.readings, frame.count as usize) };
+    let text =
+        CStr::from_bytes_until_nul(&readings[slot].long_text).expect("the text is NUL-terminated");
+    text.to_str().expect("the text is UTF-8").to_owned()
 }
 
 /// Feeds `count` ticks, one per second from `start_wall_ms`, and asserts that each succeeds.
@@ -842,5 +869,194 @@ fn a_panic_inside_an_export_is_reported_as_vt_err_panic() {
         VT_OK,
         "the handle is still usable"
     );
+    unsafe { ffi::vt_destroy(core) };
+}
+
+#[test]
+fn diagnostics_drain_returns_the_pending_events_once() {
+    let _serial = serial();
+    let dir = DataDir::new("diagnostics");
+    std::fs::create_dir_all(&dir.path).expect("the folder exists");
+    // Damaged settings are moved aside when the handle starts, and that is recorded as a diagnostic.
+    std::fs::write(dir.path.join("settings.json"), "{ not json").expect("write the damaged file");
+    let (status, core) = create_from_c(&options(&dir.path, "settings"));
+    assert_eq!(status, VT_OK);
+
+    let (status, bytes) = read_buffer(|out| unsafe { ffi::vt_diagnostics_drain(core, out) });
+    assert_eq!(status, VT_OK);
+    let lines = String::from_utf8(bytes).expect("the diagnostic lines are UTF-8");
+    let found = lines.lines().any(|line| {
+        let event: Value = serde_json::from_str(line).expect("each line is one JSON object");
+        event["code"] == "settings_corrupt"
+    });
+    assert!(found, "{lines}");
+
+    let (status, again) = read_buffer(|out| unsafe { ffi::vt_diagnostics_drain(core, out) });
+    assert_eq!(status, VT_OK);
+    assert!(again.is_empty(), "a drain empties the queue");
+    unsafe { ffi::vt_destroy(core) };
+}
+
+#[test]
+fn set_locale_changes_the_separators_of_the_reading_text() {
+    let _serial = serial();
+    let dir = DataDir::new("locale");
+    let core = ffi::create_with_sampler(&options(&dir.path, "resident"), network_sampler())
+        .expect("the resident handle is created");
+    assert_eq!(tick(core, 1_000, now_ms()).0, VT_OK);
+    let (status, frame) = tick(core, 2_000, now_ms());
+    assert_eq!(status, VT_OK);
+    assert_eq!(
+        long_text_of(core, frame, "net.down"),
+        "1,5 KiB/s",
+        "the options name the Portuguese separators"
+    );
+
+    assert_eq!(set_locale(core, c".".as_ptr(), c",".as_ptr()), VT_OK);
+    let (status, frame) = tick(core, 3_000, now_ms());
+    assert_eq!(status, VT_OK);
+    assert_eq!(long_text_of(core, frame, "net.down"), "1.5 KiB/s");
+    unsafe { ffi::vt_destroy(core) };
+}
+
+#[test]
+fn a_history_query_without_series_or_with_a_zero_range_is_an_invalid_argument() {
+    let _serial = serial();
+    let dir = DataDir::new("query-empty");
+    let core = resident(&dir);
+    assert_eq!(
+        history_query(core, "", 3_600, 6).0,
+        VT_ERR_INVALID_ARGUMENT,
+        "no series"
+    );
+    assert_eq!(
+        history_query(core, " , ", 3_600, 6).0,
+        VT_ERR_INVALID_ARGUMENT,
+        "only separators name no series"
+    );
+    assert_eq!(
+        history_query(core, "cpu.user", 0, 6).0,
+        VT_ERR_INVALID_ARGUMENT,
+        "the range is at least one second"
+    );
+    unsafe { ffi::vt_destroy(core) };
+}
+
+#[test]
+fn a_history_query_whose_text_is_too_long_or_not_utf8_is_an_invalid_argument() {
+    let _serial = serial();
+    let dir = DataDir::new("query-text");
+    let core = resident(&dir);
+    // One byte more than the 64 KiB limit of a text argument.
+    let too_long = "a".repeat(64 * 1024 + 1);
+    assert_eq!(
+        history_query(core, &too_long, 3_600, 6).0,
+        VT_ERR_INVALID_ARGUMENT
+    );
+
+    // The bytes are not UTF-8; the text still ends with the NUL of every C string.
+    let text = CString::new(vec![b'c', b'p', b'u', 0xff]).expect("no NUL byte inside");
+    let (status, _) =
+        read_buffer(|out| unsafe { ffi::vt_history_query(core, text.as_ptr(), 3_600, 6, out) });
+    assert_eq!(status, VT_ERR_INVALID_ARGUMENT);
+    unsafe { ffi::vt_destroy(core) };
+}
+
+#[test]
+fn update_evaluate_refuses_a_missing_body_and_a_body_over_one_mib() {
+    let _serial = serial();
+    let dir = DataDir::new("update-body");
+    let core = resident(&dir);
+    let body = br#"{"tag_name": "v9.9.9"}"#;
+
+    // The header allows a NULL body only with length 0. The core refuses this case without reading.
+    let (status, _) = read_buffer(|out| unsafe {
+        ffi::vt_update_evaluate(core, 200, ptr::null(), body.len(), now_ms(), out)
+    });
+    assert_eq!(status, VT_ERR_INVALID_ARGUMENT, "a NULL body with a length");
+
+    let oversized = vec![b' '; 1024 * 1024 + 1];
+    let (status, _) = read_buffer(|out| unsafe {
+        ffi::vt_update_evaluate(
+            core,
+            200,
+            oversized.as_ptr(),
+            oversized.len(),
+            now_ms(),
+            out,
+        )
+    });
+    assert_eq!(status, VT_ERR_INVALID_ARGUMENT, "a body over 1 MiB");
+    unsafe { ffi::vt_destroy(core) };
+}
+
+#[test]
+fn create_refuses_an_empty_folder_or_separator_and_an_unknown_os() {
+    let _serial = serial();
+    let dir = DataDir::new("options-values");
+    let valid: Value = serde_json::from_str(&options(&dir.path, "settings")).expect("valid JSON");
+    for (key, value) in [
+        ("data_dir", json!("")),
+        ("decimal_sep", json!("")),
+        ("group_sep", json!("")),
+        ("os", json!("linux")),
+    ] {
+        let mut changed = valid.clone();
+        changed[key] = value;
+        let (status, handle) = create_from_c(&changed.to_string());
+        assert_eq!(status, VT_ERR_INVALID_ARGUMENT, "{key} is refused");
+        assert!(handle.is_null(), "{key}: no handle is made");
+    }
+}
+
+#[test]
+fn a_settings_patch_that_cannot_be_stored_is_an_io_error_without_an_error_object() {
+    let _serial = serial();
+    let dir = DataDir::new("settings-io");
+    std::fs::create_dir_all(&dir.path).expect("the folder exists");
+    // A folder in place of settings.json: the file cannot be read, so nothing is written over it.
+    std::fs::create_dir(dir.path.join("settings.json")).expect("create the folder");
+    let (status, core) = create_from_c(&options(&dir.path, "settings"));
+    assert_eq!(status, VT_OK);
+
+    let (status, error) = settings_update(core, r#"{"update_interval_s": 2}"#);
+    assert_eq!(status, VT_ERR_IO, "an unreadable file is not written over");
+    assert!(
+        error.is_empty(),
+        "only a validation error has an error object"
+    );
+    assert!(
+        dir.path.join("settings.json").is_dir(),
+        "the entry is not replaced"
+    );
+    unsafe { ffi::vt_destroy(core) };
+}
+
+#[test]
+fn a_tick_while_paused_returns_the_last_frame_without_a_new_one() {
+    let _serial = serial();
+    let dir = DataDir::new("tick-paused");
+    let core = resident(&dir);
+    let (status, first) = tick(core, 1_000, now_ms());
+    assert_eq!(status, VT_OK);
+    // SAFETY: `first` is the frame of the last tick, and no tick or destroy has happened since.
+    let revision = unsafe { (*first).revision };
+
+    assert_eq!(unsafe { ffi::vt_set_activity(core, VT_PAUSED) }, VT_OK);
+    let (status, paused) = tick(core, 2_000, now_ms());
+    assert_eq!(status, VT_OK, "a tick while paused succeeds");
+    assert!(!paused.is_null(), "the last frame is returned");
+    // SAFETY: `paused` is the frame of the last tick, and no tick or destroy has happened since.
+    assert_eq!(
+        unsafe { (*paused).revision },
+        revision,
+        "nothing is computed while paused"
+    );
+
+    assert_eq!(unsafe { ffi::vt_set_activity(core, VT_ACTIVE) }, VT_OK);
+    let (status, resumed) = tick(core, 3_000, now_ms());
+    assert_eq!(status, VT_OK);
+    // SAFETY: `resumed` is the frame of the last tick, and no tick or destroy has happened since.
+    assert_eq!(unsafe { (*resumed).revision }, revision + 1);
     unsafe { ffi::vt_destroy(core) };
 }

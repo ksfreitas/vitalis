@@ -1061,4 +1061,15 @@ mod tests {
             .is_err());
         assert!(file.read_buckets("a", 3, 1_000, 1).is_err());
     }
+
+    #[test]
+    fn a_valid_header_with_another_tier_table_moves_the_file_aside() {
+        let dir = TempDir::new("tier-table");
+        let mut bytes = two_series_bytes(&dir);
+        // The step of tier 1 is 61 s, not 60 s. The header CRC is recomputed, so only the table is wrong.
+        bytes[28..32].copy_from_slice(&61u32.to_le_bytes());
+        let crc = crc32(&bytes[..HEADER_CRC_AT]);
+        bytes[HEADER_CRC_AT..HEADER_LEN].copy_from_slice(&crc.to_le_bytes());
+        reopen_after_damage(&dir, &bytes);
+    }
 }

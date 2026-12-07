@@ -11,8 +11,8 @@ use vitalis_core::capabilities;
 use vitalis_core::catalog::Module;
 use vitalis_core::frame::VT_FRAME_CAPABILITIES_CHANGED;
 use vitalis_core::settings::{self, Settings};
-use vitalis_core::{Core, CoreError};
-use vitalis_sensors::{FpsReading, LatencyReading, SourceSet};
+use vitalis_core::{Activity, Core, CoreError};
+use vitalis_sensors::{FpsReading, LatencyReading, Reason, SourceSet};
 
 /// Monotonic milliseconds of test second `second`.
 fn mono(second: u64) -> u64 {
@@ -77,6 +77,12 @@ fn slot_of(core: &Core, indicator: &str) -> Option<usize> {
 fn slot_count(core: &Core) -> usize {
     let layout: Value = serde_json::from_str(&core.layout_json()).expect("layout JSON");
     layout["slots"].as_array().expect("slots array").len()
+}
+
+/// The value of the `net.down` reading after the last tick.
+fn net_down_value(core: &Core) -> f32 {
+    let slot = slot_of(core, "net.down").expect("net.down is shown by default");
+    core.readings()[slot].value
 }
 
 /// Sets `keep_history_hidden` of the indicator `id`. The indicators array is replaced whole by the patch.
@@ -491,4 +497,173 @@ fn an_unreadable_state_file_is_kept_and_its_content_is_merged_once_it_reads_agai
             .expect("the state file is JSON");
     assert_eq!(stored["first_run_hint_shown"], json!(true));
     assert_eq!(stored["kept_by_a_newer_writer"], json!(7));
+}
+
+#[test]
+fn a_paused_tick_returns_the_last_frame_without_computing_a_new_one() {
+    let dir = TempDir::new("paused-frame");
+    let fake = SharedFake::new();
+    fake.with(|sampler| {
+        sampler
+            .script_cpu((0..=2).map(cpu).collect())
+            .script_memory(vec![memory_half_used()]);
+    });
+    let mut core = resident(&dir, &fake);
+    let revision = core
+        .tick(mono(0), wall(0), 0)
+        .expect("tick of a resident core")
+        .revision;
+
+    core.set_activity(Activity::Paused);
+    let frame = core
+        .tick(mono(1), wall(1), 0)
+        .expect("a paused tick returns the last frame");
+    assert_eq!(
+        frame.revision, revision,
+        "no frame is computed while paused"
+    );
+
+    core.set_activity(Activity::Active);
+    let frame = core.tick(mono(2), wall(2), 0).expect("tick after resume");
+    assert_eq!(frame.revision, revision + 1, "one frame per active tick");
+}
+
+#[test]
+fn resuming_drops_the_network_counters_so_the_first_tick_shows_no_rate_spike() {
+    let dir = TempDir::new("resume-rate");
+    let fake = SharedFake::new();
+    fake.with(|sampler| {
+        // The third sample is read after the pause, and its counter is far ahead of the second.
+        sampler.script_network_counters(1, &[(1_000, 0), (2_000, 0), (1_000_000, 0)]);
+    });
+    let mut core = resident(&dir, &fake);
+    tick(&mut core, 0);
+    tick(&mut core, 1);
+    assert!((net_down_value(&core) - 1_000.0).abs() < 0.01);
+
+    core.set_activity(Activity::Paused);
+    core.set_activity(Activity::Active);
+    tick(&mut core, 10);
+    assert!(
+        (net_down_value(&core) - 1_000.0).abs() < 0.01,
+        "the first tick after a pause keeps the last rate instead of a rate over the pause: {}",
+        net_down_value(&core)
+    );
+}
+
+#[test]
+fn resuming_a_core_that_was_not_paused_keeps_the_network_counters() {
+    let dir = TempDir::new("resume-active");
+    let fake = SharedFake::new();
+    fake.with(|sampler| {
+        sampler.script_network_counters(1, &[(1_000, 0), (2_000, 0), (4_000, 0)]);
+    });
+    let mut core = resident(&dir, &fake);
+    tick(&mut core, 0);
+    tick(&mut core, 1);
+
+    core.set_activity(Activity::Active);
+    tick(&mut core, 2);
+    assert!(
+        (net_down_value(&core) - 2_000.0).abs() < 0.01,
+        "nothing was paused, so the rate is taken from the previous tick: {}",
+        net_down_value(&core)
+    );
+}
+
+#[test]
+fn the_hardware_is_probed_again_only_after_a_full_minute_of_monotonic_time() {
+    let dir = TempDir::new("probe-interval");
+    let fake = SharedFake::new();
+    let mut core = resident(&dir, &fake);
+    tick(&mut core, 0);
+    fake.with(|sampler| {
+        sampler.add_gpu(gpu(0, "Late GPU"));
+    });
+
+    let (flags, _) = tick(&mut core, 59);
+    assert_eq!(
+        flags & VT_FRAME_CAPABILITIES_CHANGED,
+        0,
+        "59 s: the interval has not passed"
+    );
+    let (flags, _) = tick(&mut core, 60);
+    assert_ne!(
+        flags & VT_FRAME_CAPABILITIES_CHANGED,
+        0,
+        "60 s: the hardware is probed"
+    );
+}
+
+#[test]
+fn a_monotonic_clock_that_goes_back_probes_the_hardware_at_once() {
+    let dir = TempDir::new("probe-clock-back");
+    let fake = SharedFake::new();
+    let mut core = resident(&dir, &fake);
+    tick(&mut core, 0);
+    // A timed probe at 120 s finds nothing new.
+    tick(&mut core, 120);
+    fake.with(|sampler| {
+        sampler.add_gpu(gpu(0, "Late GPU"));
+    });
+
+    // The clock is back at 30 s: the interval counted from 120 s no longer holds.
+    let (flags, _) = tick(&mut core, 30);
+    assert_ne!(
+        flags & VT_FRAME_CAPABILITIES_CHANGED,
+        0,
+        "the probe runs at once"
+    );
+    let (flags, _) = tick(&mut core, 31);
+    assert_eq!(
+        flags & VT_FRAME_CAPABILITIES_CHANGED,
+        0,
+        "the probe at 30 s starts a new interval"
+    );
+}
+
+#[test]
+fn a_failed_per_process_network_session_is_logged_again_only_after_it_recovers() {
+    let dir = TempDir::new("net-processes-recover");
+    let fake = SharedFake::new();
+    fake.with(|sampler| {
+        sampler.script_net_processes(vec![
+            Err(Reason::UnsupportedOs),
+            Err(Reason::UnsupportedOs),
+            Ok(Vec::new()),
+            Err(Reason::UnsupportedOs),
+        ]);
+    });
+    let mut core = resident(&dir, &fake);
+    core.set_panel(Some(Module::Net));
+    for second in 0..4 {
+        tick(&mut core, second);
+    }
+
+    let diagnostics = String::from_utf8(core.diagnostics_drain()).expect("UTF-8 lines");
+    assert_eq!(
+        diagnostics.matches("net_processes_failed").count(),
+        2,
+        "logged when the failure begins, and again after the list recovered: {diagnostics}"
+    );
+}
+
+#[test]
+fn a_per_process_network_list_that_needs_elevation_is_not_logged() {
+    let dir = TempDir::new("net-processes-elevation");
+    let fake = SharedFake::new();
+    fake.with(|sampler| {
+        sampler.script_net_processes(vec![Err(Reason::NeedsElevation)]);
+    });
+    let mut core = resident(&dir, &fake);
+    core.set_panel(Some(Module::Net));
+    for second in 0..3 {
+        tick(&mut core, second);
+    }
+
+    let diagnostics = String::from_utf8(core.diagnostics_drain()).expect("UTF-8 lines");
+    assert!(
+        !diagnostics.contains("net_processes_failed"),
+        "the normal case is not logged: {diagnostics}"
+    );
 }
