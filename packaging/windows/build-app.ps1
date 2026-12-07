@@ -8,8 +8,8 @@ does not run MSBuild, so it packages whatever the last build produced.
 
 Output, under OutputRoot (default dist at the repository root):
   Vitalis\                                 app folder
-  Vitalis-<version>-win-x64.zip            release zip
-  Vitalis-<version>-win-x64.zip.sha256     "<sha256>  <zip file name>", lower case
+  Vitalis-<version>-win-x64.zip            release zip, skipped with -NoZip
+  Vitalis-<version>-win-x64.zip.sha256     "<sha256>  <zip file name>", lower case, skipped with -NoZip
 
 App folder layout:
   Vitalis.exe            resident app: plain Win32, the Rust core is linked in, no runtime files
@@ -45,6 +45,9 @@ The MSBuild output root that scripts\build-windows.ps1 used. Empty means native\
 .PARAMETER KeepAllComponents
 Keep the Windows App SDK files that the pruning step would otherwise remove.
 
+.PARAMETER NoZip
+Write the app folder only, without the release zip and its .sha256 file.
+
 .EXAMPLE
 powershell -NoProfile -ExecutionPolicy Bypass -File packaging\windows\build-app.ps1
 #>
@@ -58,7 +61,10 @@ param(
     [string]$VitalisBuildRoot = '',
 
     # A switch, not [bool]: powershell.exe -File passes -Name:$false as the string '$false', which a [bool] rejects.
-    [switch]$KeepAllComponents
+    [switch]$KeepAllComponents,
+
+    # Writes the app folder only. Steps 5 and 6 (zip and .sha256 file) are skipped.
+    [switch]$NoZip
 )
 
 Set-StrictMode -Version Latest
@@ -250,6 +256,9 @@ Write-Host ''
 Write-Host ('Pruned:   {0} files, {1:N1} MB ({2:N0} bytes)' -f $removedCount, ($removedBytes / 1MB), $removedBytes)
 Write-Host ('Unpruned: {0:N1} MB ({1:N0} bytes) before pruning' -f ($beforeBytes / 1MB), $beforeBytes)
 Write-Host ('App folder: {0} files, {1:N1} MB ({2:N0} bytes): {3}' -f $afterFiles.Count, ($afterBytes / 1MB), $afterBytes, $distDir)
+
+# With -NoZip the app folder is the whole output, so the script ends after the summary above.
+if ($NoZip) { exit 0 }
 
 # Step 5: Release zip. Entries sit at the zip root, sorted ordinally with forward slashes and a fixed timestamp.
 $entryMap = @{}

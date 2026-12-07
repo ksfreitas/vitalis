@@ -4,9 +4,10 @@
 # - cargo fmt --check, cargo clippy with -D warnings, and cargo test over the whole workspace
 #
 # What the native job covers:
-# - scripts\build-windows.ps1 -Configuration Release: MSBuild of Vitalis, VitalisSettings and Tests, then tests.exe
-# - packaging\windows\build-app.ps1: dist\Vitalis and the release zip with its .sha256 file, uploaded as an artifact
+# - scripts\build-windows.ps1 -Configuration Release: MSBuild of Vitalis, VitalisSettings and Tests, then the package
+#   (dist\Vitalis and the release zip with its .sha256 file, made by packaging\windows\build-app.ps1), then tests.exe
 # - the zip check step: the zip entries, the files that must not ship and the SHA-256 against the .sha256 file
+# - the upload of the zip and its .sha256 file as an artifact
 # - packaging\windows\Test-InstallRoundTrip.ps1: install and uninstall round trip, with a fake package and then with dist\Vitalis
 #
 # What this workflow does NOT cover:
@@ -114,21 +115,14 @@ jobs:
           key: windows-2022-nuget-${{ hashFiles('native/windows/*/*.vcxproj', 'native/windows/*/*.props', 'native/windows/*/*.targets', 'native/windows/*/packages.config', 'native/windows/*.props', 'native/windows/*.targets', 'native/windows/nuget.config') }}
 
       # The scripts are Windows PowerShell 5.1 and run in their own powershell.exe process, so $LASTEXITCODE is the
-      # script's exit code. build-windows.ps1 also runs tests.exe and exits 1 when a test fails.
-      - name: Build native solution and run tests.exe
+      # script's exit code. build-windows.ps1 builds, packages (dist\Vitalis and the zip with its .sha256 file) and runs
+      # tests.exe, and it exits 1 when a step fails.
+      - name: Build, package and run tests.exe
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\build-windows.ps1 -Configuration Release
           if ($LASTEXITCODE -ne 0) { throw "build-windows.ps1 failed with exit code $LASTEXITCODE" }
-
-      # Packages the output of the build step above: dist\Vitalis and dist\Vitalis-<version>-win-x64.zip with its .sha256.
-      - name: Build release package and zip
-        shell: powershell
-        run: |
-          $ErrorActionPreference = 'Stop'
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File packaging\windows\build-app.ps1 -Configuration Release
-          if ($LASTEXITCODE -ne 0) { throw "build-app.ps1 failed with exit code $LASTEXITCODE" }
 
       # The round trips below run on the folder, so the release zip itself is checked here: the required entries, the files
       # that must not ship (markers, .sha256 files and font files) and the SHA-256 against the .sha256 file. Entry names use

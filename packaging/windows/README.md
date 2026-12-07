@@ -2,23 +2,23 @@
 
 This folder builds the Windows app folder and the release zip from the native build output.
 
-- `build-app.ps1` writes `dist\Vitalis\` and `dist\Vitalis-<version>-win-x64.zip`, with its `.sha256` file.
+- `build-app.ps1` writes `dist\Vitalis\` and `dist\Vitalis-<version>-win-x64.zip`, with its `.sha256` file. `-NoZip` writes the app folder only. `scripts\build-windows.ps1` runs it after MSBuild.
 - `Install-Vitalis.ps1` and `Uninstall-Vitalis.ps1` go to the zip root when they exist in this folder.
 
 ## Build
 
-Run from the repository root, in this order:
+Run from the repository root:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-windows.ps1
-powershell -NoProfile -ExecutionPolicy Bypass -File packaging\windows\build-app.ps1
 ```
 
-`build-windows.ps1` checks the toolchain, builds `native\windows\Vitalis.sln` and runs `tests.exe`. It does
-not package anything. `build-app.ps1` does not run MSBuild: it packages the output of the last build.
+`build-windows.ps1` checks the toolchain, builds `native\windows\Vitalis.sln`, packages the app with `build-app.ps1`
+and runs `tests.exe`. `dist\` and the zip are kept when a test fails. `build-app.ps1` can still be run alone: it does
+not run MSBuild, and it packages the output of the last build.
 
-Both scripts accept `-VitalisBuildRoot <folder>` for a build output other than `native\windows\build`, and
-`-Configuration Release|Debug`. Pass the same values to both.
+Both scripts accept `-VitalisBuildRoot <folder>` for a build output other than `native\windows\build`,
+`-Configuration Release|Debug` and `-NoZip`, which writes the app folder only. Pass the same values to both.
 
 Prerequisites:
 
@@ -43,6 +43,18 @@ The scripts never install components. Missing items are reported with the step t
 
 The version comes from `crates\vitalis-core\Cargo.toml`. That crate inherits the version from `[workspace.package]`
 in the root `Cargo.toml`.
+
+## Install
+
+The installer scripts are in the zip root only, not in `dist\Vitalis\`. Extract the zip to a folder, then run the
+installer from that folder:
+
+```powershell
+Expand-Archive <zip> -DestinationPath <folder>
+powershell -NoProfile -ExecutionPolicy Bypass -File .\Install-Vitalis.ps1
+```
+
+The second command runs from `<folder>`.
 
 ## Runtime pruning
 
@@ -92,7 +104,7 @@ current folder. The test never writes the real HKCU Run key and never creates `%
 
 ## Continuous integration
 
-The native job in `.github/workflows/windows.yml` runs `build-windows.ps1` and `build-app.ps1`. Then it checks the release
+The native job in `.github/workflows/windows.yml` runs `build-windows.ps1` (build, package and tests). Then it checks the release
 zip: the required entries (`LICENSE`, `licenses/`, `Vitalis.exe`, `VitalisSettings.exe` and the two installer scripts),
 no marker, `.sha256` or font entry, and the SHA-256 of the zip against its `.sha256` file. Then
 `Test-InstallRoundTrip.ps1 -RequireTaskChecks` runs twice: without a parameter, and with `-PackageDir dist\Vitalis`.

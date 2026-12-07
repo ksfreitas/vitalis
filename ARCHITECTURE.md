@@ -114,10 +114,10 @@ The optional elevated mode (ADR 0010) makes Vitalis run elevated only when the u
 
 ### Packaging and CI (Windows)
 
-- `scripts/build-windows.ps1` runs MSBuild on `native/windows/Vitalis.sln` (targets `Vitalis`, `VitalisSettings` and `Tests`), then `tests.exe`. The `BuildRustCore` target runs `tools/windows/build-rust.ps1`, so cargo builds the core inside MSBuild.
-- `packaging/windows/build-app.ps1` packages the last build without running MSBuild. It writes `dist/Vitalis`, removes the Windows App SDK files that the settings process never loads (an explicit list), and writes the release zip with its `.sha256` file. The zip is deterministic: entries are sorted ordinally, the timestamps are fixed, and `Install-Vitalis.ps1` and `Uninstall-Vitalis.ps1` sit at its root.
+- `scripts/build-windows.ps1` runs MSBuild on `native/windows/Vitalis.sln` (targets `Vitalis`, `VitalisSettings` and `Tests`), then `packaging/windows/build-app.ps1`, then `tests.exe`. The `BuildRustCore` target runs `tools/windows/build-rust.ps1`, so cargo builds the core inside MSBuild.
+- `packaging/windows/build-app.ps1` packages the last build without running MSBuild. It writes `dist/Vitalis`, removes the Windows App SDK files that the settings process never loads (an explicit list), and writes the release zip with its `.sha256` file; `-NoZip` skips both. `scripts/build-windows.ps1` runs it after MSBuild, so one command writes the package and runs the tests. The zip is deterministic: entries are sorted ordinally, the timestamps are fixed, and `Install-Vitalis.ps1` and `Uninstall-Vitalis.ps1` sit at its root.
 - `Install-Vitalis.ps1` and `Uninstall-Vitalis.ps1` install per user. `Test-InstallRoundTrip.ps1` runs the install and the uninstall in scratch folders and a scratch registry key.
-- `.github/workflows/windows.yml` (windows-2022) has two jobs. `rust` runs the format check, clippy with `-D warnings` and the workspace tests. `native` runs `build-windows.ps1`, `build-app.ps1`, two round trips of `Test-InstallRoundTrip.ps1`, and uploads the zip and its `.sha256`. `.github/workflows/macos.yml` runs the Rust job on macos-14.
+- `.github/workflows/windows.yml` (windows-2022) has two jobs. `rust` runs the format check, clippy with `-D warnings` and the workspace tests. `native` runs `build-windows.ps1` (build, package and tests), two round trips of `Test-InstallRoundTrip.ps1`, and uploads the zip and its `.sha256`. `.github/workflows/macos.yml` runs the Rust job on macos-14.
 
 ### Generators and tools
 

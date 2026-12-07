@@ -1,12 +1,13 @@
 <#
 .SYNOPSIS
-Checks the Windows toolchain, builds the Vitalis native shells and runs the native tests.
+Checks the Windows toolchain, builds the Vitalis native shells, packages the app folder and the release zip, and runs the native tests.
 
 .DESCRIPTION
-Builds native\windows\Vitalis.sln for x64 (projects Vitalis, VitalisSettings and Tests) with MSBuild, then runs
-tests.exe from the build output. Each native project runs tools\windows\build-rust.ps1 in its BuildRustCore target,
-so cargo builds the vitalis-core static library inside the MSBuild run. This script does not call cargo itself. After
-the first call, the later calls in the same run find nothing to compile.
+Builds native\windows\Vitalis.sln for x64 (projects Vitalis, VitalisSettings and Tests) with MSBuild, then packages the
+app folder and the release zip with packaging\windows\build-app.ps1, then runs tests.exe from the build output. Each
+native project runs tools\windows\build-rust.ps1 in its BuildRustCore target, so cargo builds the vitalis-core static
+library inside the MSBuild run. This script does not call cargo itself. After the first call, the later calls in the
+same run find nothing to compile.
 
 Output, for the build root (native\windows\build by default, or -VitalisBuildRoot):
   <root>\<Configuration>\x64\Vitalis.exe
@@ -17,7 +18,12 @@ Output, for the build root (native\windows\build by default, or -VitalisBuildRoo
 Run with Windows PowerShell 5.1:
   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-windows.ps1
 
-Packaging is a separate step: packaging\windows\build-app.ps1 reads the same build root.
+Package, under dist at the repository root, written by packaging\windows\build-app.ps1:
+  dist\Vitalis\                               app folder
+  dist\Vitalis-<version>-win-x64.zip          release zip, not written with -NoZip
+  dist\Vitalis-<version>-win-x64.zip.sha256   SHA-256 file, not written with -NoZip
+
+The package step reads the same build root. The dist folder and zip are kept when the tests fail.
 
 .PARAMETER Configuration
 Release (default) or Debug.
@@ -25,12 +31,22 @@ Release (default) or Debug.
 .PARAMETER SkipTests
 Do not run tests.exe after the build. tests.exe is still built.
 
+.PARAMETER NoZip
+Package the app folder only, without the release zip and its .sha256 file. build-app.ps1 gets -NoZip too.
+
 .PARAMETER VitalisBuildRoot
-MSBuild output root, passed to MSBuild as /p:VitalisBuildRoot. Empty means native\windows\build. Relative paths
-resolve from the repository root. Use a private folder to keep the default output untouched.
+MSBuild output root, passed to MSBuild as /p:VitalisBuildRoot and to build-app.ps1. Empty means native\windows\build.
+Relative paths resolve from the repository root. Use a private folder to keep the default output untouched.
 
 .EXAMPLE
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-windows.ps1 -SkipTests -VitalisBuildRoot native\windows\build-pack
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-windows.ps1
+
+Builds, packages dist\Vitalis and dist\Vitalis-<version>-win-x64.zip, and runs the tests.
+
+.EXAMPLE
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-windows.ps1 -SkipTests -NoZip -VitalisBuildRoot native\windows\build-pack
+
+Builds into a private folder, packages the app folder only, and skips the tests.
 #>
 [CmdletBinding()]
 param(
@@ -40,7 +56,10 @@ param(
     # A switch, not [bool]: powershell.exe -File passes -Name:$false as the string '$false', which a [bool] rejects.
     [switch]$SkipTests,
 
-    [string]$VitalisBuildRoot = ''
+    [string]$VitalisBuildRoot = '',
+
+    # Passed to build-app.ps1, which then writes the app folder only, without the zip and its .sha256 file.
+    [switch]$NoZip
 )
 
 Set-StrictMode -Version Latest
@@ -214,6 +233,38 @@ if ($Configuration -eq 'Release') { $profileDir = 'release' }
 $coreLib = Join-Path $repoRoot "target\${profileDir}\vitalis_core.lib"
 if (-not (Test-Path -LiteralPath $coreLib -PathType Leaf)) { Fail "The Rust core library is missing: ${coreLib}." }
 
+# Package. build-app.ps1 runs as a child process, so its exit code stays separate from this script's. It reads the same
+# build root and writes the app folder and, unless -NoZip, the release zip and its .sha256 file under dist.
+# The version comes from [workspace.package] in the root Cargo.toml, the value build-app.ps1 uses for the zip name.
+$version = Read-TomlValue -Path $workspaceManifest -Table 'workspace.package' -Key 'version'
+if ([string]::IsNullOrEmpty($version)) { Fail "No version key under [workspace.package] in ${workspaceManifest}." }
+$distDir = Join-Path $repoRoot 'dist\Vitalis'
+$zipPath = Join-Path $repoRoot "dist\Vitalis-${version}-win-x64.zip"
+
+$buildScript = Join-Path $repoRoot 'packaging\windows\build-app.ps1'
+if (-not (Test-Path -LiteralPath $buildScript -PathType Leaf)) { Fail "Build script is missing: ${buildScript}." }
+$packageArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $buildScript, '-Configuration', $Configuration)
+$packageNote = ''
+if (-not [string]::IsNullOrEmpty($msbuildRootArg)) {
+    $packageArgs += @('-VitalisBuildRoot', $buildRoot)
+    $packageNote += " -VitalisBuildRoot ${buildRoot}"
+}
+if ($NoZip) {
+    $packageArgs += '-NoZip'
+    $packageNote += ' -NoZip'
+}
+Write-Host "> build-app.ps1 -Configuration ${Configuration}${packageNote}"
+& powershell.exe @packageArgs
+if ($LASTEXITCODE -ne 0) { Fail "build-app.ps1 failed with exit code ${LASTEXITCODE}." }
+
+if (-not $NoZip -and -not (Test-Path -LiteralPath $zipPath -PathType Leaf)) {
+    Fail "build-app.ps1 finished but the zip is missing: ${zipPath}."
+}
+
+# Tests run after packaging, so a failing test leaves the package in place for inspection.
+$produced = "The dist folder ${distDir} was produced"
+if (-not $NoZip) { $produced = "The dist folder ${distDir} and the zip ${zipPath} were produced" }
+
 # Tests. tests.exe prints one summary line last: "<n> tests run, <n> failed, <n> failed checks".
 $testsExe = Join-Path $outDir 'tests.exe'
 if ($SkipTests) {
@@ -226,10 +277,18 @@ else {
     $lastLine = ''
     if ($testLines.Count -gt 0) { $lastLine = [string]$testLines[-1] }
     Write-Host "Tests: ${lastLine}"
-    if ($testsExitCode -ne 0) { Fail "tests.exe failed with exit code ${testsExitCode}." }
+    if ($testsExitCode -ne 0) { Fail "tests.exe failed with exit code ${testsExitCode}. ${produced}, and nothing was removed. The build output is still usable for inspection; fix the tests before release." }
 }
 
 Write-Host ''
+Write-Host "Folder:  ${distDir}"
+if (-not $NoZip) {
+    $zipItem = Get-Item -LiteralPath $zipPath
+    $zipHash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash
+    Write-Host "Zip:     ${zipPath}"
+    Write-Host ('Size:    {0:N1} MB ({1:N0} bytes)' -f ($zipItem.Length / 1MB), $zipItem.Length)
+    Write-Host "SHA-256: ${zipHash}"
+}
 Write-Host "Build output: ${outDir}"
 Write-Host "Rust core:    ${coreLib}"
 Write-Host 'Done.'

@@ -75,17 +75,16 @@ The scripts never install components. When one is missing, the script names it a
 
 ### Commands
 
-Run these from the repository root:
+Run this from the repository root:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-windows.ps1
-powershell -NoProfile -ExecutionPolicy Bypass -File packaging\windows\build-app.ps1
 ```
 
-- `scripts\build-windows.ps1` builds `native\windows\Vitalis.sln` for x64 and runs the native tests (`tests.exe`). The outputs are in `native\windows\build\<Configuration>\x64\`: `Vitalis.exe`, `VitalisSettings.exe` and `tests.exe`. The Rust core is built in the same MSBuild run.
-- `packaging\windows\build-app.ps1` packages the last build. It writes `dist\Vitalis\` and `dist\Vitalis-<version>-win-x64.zip`, with a `.sha256` file next to the zip. It does not run MSBuild.
+- `scripts\build-windows.ps1` builds `native\windows\Vitalis.sln` for x64, packages the app and runs the native tests (`tests.exe`). The outputs are in `native\windows\build\<Configuration>\x64\`: `Vitalis.exe`, `VitalisSettings.exe` and `tests.exe`. The Rust core is built in the same MSBuild run. After MSBuild the script runs `packaging\windows\build-app.ps1`, which writes `dist\Vitalis\` and `dist\Vitalis-<version>-win-x64.zip`, with a `.sha256` file next to the zip. `dist\` and the zip are kept when a test fails.
+- `packaging\windows\build-app.ps1` packages the last build on its own. It does not run MSBuild.
 
-Both scripts accept `-Configuration` and `-VitalisBuildRoot <folder>`. Pass the same values to both.
+Both scripts accept `-Configuration`, `-VitalisBuildRoot <folder>` and `-NoZip`, which writes the app folder only, without the zip and its `.sha256` file. Pass the same values to both.
 
 ### Tests and quality gates
 

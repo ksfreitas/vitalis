@@ -20,7 +20,7 @@ The feature is specified in `specs/archived/vitalis-system-monitor/` and built i
 - `docs/user-guide.md`: the user guide.
 - `licenses/`: licenses and provenance of dependencies and assets.
 - `packaging/windows/`: `build-app.ps1` (app folder and release zip), `Install-Vitalis.ps1`, `Uninstall-Vitalis.ps1` and `Test-InstallRoundTrip.ps1`. `packaging/macos/` comes with the macOS phases.
-- `scripts/build-windows.ps1`: MSBuild of the native solution and `tests.exe`.
+- `scripts/build-windows.ps1`: MSBuild of the native solution, the package and `tests.exe`.
 - `tools/`: the generators `gen-tokens` and `gen-assets` (build-time, not shipped), and `tools/windows/` with the build and validation scripts, including `tools/windows/validate/`.
 - `.github/workflows/`: `windows.yml` and `macos.yml`.
 

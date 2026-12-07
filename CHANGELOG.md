@@ -30,6 +30,10 @@ All notable changes to this project are documented in this file. The format foll
 - Restore defaults on the General and Indicators pages.
 - Keep history while hidden is on for every indicator by default.
 
+### Changed
+
+- `build-windows.ps1` also writes the app folder and the release zip; `-NoZip` skips the zip.
+
 ### Fixed
 
 - Settings window: the page content follows the window width instead of stopping at 1000 DIP.
