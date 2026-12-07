@@ -57,3 +57,13 @@ The owner decided (2026-12-06) on an optional elevated mode (ADR 0010): Vitalis 
 - Not verified: the real NIC attribution (the list does not split traffic by adapter, and the events come from the transport layer), the attribution of traffic through VPN and virtual adapters (the same bytes may be counted once per socket and once per tunnel), QUIC (UDP bytes of its owner), and the behavior after a process ID is reused within one request. Names are cached until the request ends, so a reused ID can show the old name until then.
 - Loopback is skipped by destination. A receive from loopback is skipped by the same rule, since its destination is loopback too.
 - If a reading fails after elevation, the core writes one diagnostic line. The Win32 code of the failed start is shown by the self-check only, because the core does not carry it.
+
+## Amendment 2026-12-07: stale ETW sessions stopped at resident start
+
+The resident stops the ETW sessions that an earlier crash may have left running. It does this once, when its core handle is created. Before this, a stale session was stopped only when the same reading was enabled again (review item F-B08).
+
+- `platform_sampler` (`crates/vitalis-core/src/ffi.rs:280-285`) runs for the resident role when `vt_create` builds the handle (`ffi.rs:352`), before the sampler is made. It calls `fps_etw::stop_stale_session()` (`crates/vitalis-sensors/src/windows/fps_etw.rs:634-636`), which stops `Vitalis-FPS` by name. It also calls `net_processes::stop_stale_session()` (`crates/vitalis-sensors/src/windows/net_processes.rs:371-375`), which stops `Vitalis-NET` by name only when the process is elevated.
+- `Vitalis-FPS` is the session of the frame-rate reading (`fps_etw.rs:63`). The settings role runs neither call (`ffi.rs:279`).
+- The resident creates its handle only after the single-instance check. A second start that loses the check returns first (`native/windows/Vitalis/Main.cpp:153-157`; `native/windows/Vitalis/Host/App.cpp:243`). So it does not stop a session that the running copy uses.
+
+The stop is by session name. The code does not check which process created the session. Decision 3 is unchanged: `Vitalis-NET` still runs only while the Network panel is open. The original text above is kept unchanged.

@@ -1,6 +1,6 @@
 # ADR-0007: Use private IOReport and IOHIDEventSystemClient APIs for macOS GPU and temperature readings
 
-**Status:** Accepted
+**Status:** Proposed (set 2026-12-07: the owner has to confirm the trade-off, see the amendment below)
 **Date:** 2026-12-05
 **Feature:** vitalis-system-monitor
 **Spec:** [spec](../specs/vitalis-system-monitor/spec.md)
@@ -43,4 +43,8 @@ Sampling follows architecture Decision 11: only readings that are visible are sa
 
 - FR-007 says Temperature uses "public platform sources only". The macOS processor and GPU temperatures come from a private API, which contradicts FR-007 as written. This ADR records the exception as Decision 13 states it. The owner must accept the exception, or FR-007 must be amended, before the macOS sampler phase (M1) is built.
 - Per-process GPU usage on macOS is unavailable with a reason (plan T124). Frame rate on macOS is unavailable (F3).
+
+## Amendment 2026-12-07: status set to Proposed
+
+The status changed from Accepted to Proposed on 2026-12-07. The owner has not yet confirmed the trade-off this ADR records: private macOS interfaces, against FR-007, which allows public platform sources only. The Non-Obvious Constraints above say that the owner must accept the exception, or FR-007 must be amended, before the macOS sampler phase (M1) is built. Until the owner confirms, this ADR is a proposal. The readings it covers stay unverified, as Decision 4 says. The owner's confirmation is recorded in a new amendment, and the status then returns to Accepted. The original text above is kept unchanged.
 </content>

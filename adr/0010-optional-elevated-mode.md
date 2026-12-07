@@ -77,3 +77,29 @@ The decision "No elevation, drivers or services" (FR-032, and the AGENTS.md rule
 - **Unelevated start after disable** uses explorer.exe as well. The child of explorer runs with the shell's token. This is the usual way to start a program without the administrator token from an elevated process; it is not observed on this machine.
 - **Same user assumed.** The helper takes the user name of its own elevated token for the task, the Run value and the quit. The UAC prompt must be accepted for the logged-on user. An administrator account other than the logged-on user would get the task for itself. No guard against that exists in this increment; the Request functions pass no user name.
 - **Names and messages in the log** never hold a command line or a user name, as before.
+
+## Amendment 2026-12-07: TaskbarCreated through the UIPI filter
+
+Decision 7 (line 39) lists three messages that the elevated resident allows from lower integrity levels. The code allows four. `TaskbarCreated` is added (`native/windows/Vitalis/Host/App.cpp:294`; the other three are at `:291-293`). The code comment says why (`App.cpp:289-290`): explorer.exe is not elevated, and it sends `TaskbarCreated` when it restarts. Without the filter, the elevated resident would not receive it, and its tray icons would not be added again (`native/windows/Vitalis/Host/TrayHost.cpp:392`). The filter is set only when the process is elevated (`App.cpp:288`), and the result is logged (`App.cpp:295-298`). This change has not been run on hardware. The original text above is kept unchanged.
+
+## Amendment 2026-12-07: accepted risk, the task runs the install-folder copy
+
+The logon task and the UAC helper register the copy of `Vitalis.exe` that sits beside the helper. They do not use a copy in a protected location:
+
+- The task action is `ResidentPath()`, which is `ResidentPathBeside` of the helper's own module (`native/windows/Platform/ElevatedTask.cpp:84`, `native/windows/Vitalis/Host/ElevatedTaskCli.cpp:81`, `native/windows/Platform/ElevatedMode.cpp:281-288`). The XML registers the logon type `InteractiveToken` and the run level `HighestAvailable` (`ElevatedTask.cpp:197-198`), and it runs that path as the `Command` of the action (`ElevatedTask.cpp:213-214`).
+- The installer's default install folder is per-user: `%LOCALAPPDATA%\Programs\Vitalis` (`packaging/windows/Install-Vitalis.ps1:51`). The installer requires a folder inside the user profile (`Install-Vitalis.ps1:25`). It sets no ACL on that folder, so the file keeps the permissions of the profile.
+
+The risk: any process of the same user that can write to that folder can replace `Vitalis.exe`. The next logon then runs the replacement elevated, with the elevated token that the mode gives the user.
+
+Status: accepted risk, recorded on 2026-12-07. The mode is optional and off by default (decision 1 and Consequences). This amendment changes no code. The ways to close the gap later are:
+
+- install under Program Files, which needs an administrator to write. The installer does not support that path today (`Install-Vitalis.ps1:25`);
+- check the DACL of the install folder in the enable command (`RunEnable`, `native/windows/Platform/ElevatedTask.cpp:82`), and refuse when non-administrators can write to it.
+
+The original text above is kept unchanged.
+
+## Amendment 2026-12-07: direct start when start at login is off
+
+Decision 4 says that when start at login is off, the helper starts `Vitalis.exe` elevated and directly. The code does that. `native/windows/Platform/ElevatedTask.cpp:103-115` reads the setting, quits the running copy (`:105`), and then starts the copy with `StartElevatedDirect` (`:114-115`). `native/windows/Vitalis/Host/ElevatedTaskCli.cpp:130-134` starts the executable without `--background`. The helper exits after the start. The header comment of `native/windows/Platform/ElevatedMode.h:2-6` describes this path.
+
+The rejected option in Alternatives Considered (an elevated child process started on demand) is not reintroduced. That option would keep an administrator child running beside the resident. Here the unelevated copy has quit first, so the elevated copy is the only resident. The helper creates no window and no tray icon (`native/windows/Vitalis/Main.cpp:131-132`), and it exits after the start. The original text above is kept unchanged.

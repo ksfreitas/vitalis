@@ -39,3 +39,7 @@ The efficiency-mode parts of Decision 10 (EcoQoS, the priority class and the mac
 - Pausing leaves a gap in history, shown as a gap and never interpolated (FR-030). Resume does not replay missed ticks, so there is no burst of catch-up work.
 - The single-thread rule is the shell's obligation. The header documents it and debug builds check it.
 - The optional threads are the only exception to "the core starts no thread". They exist only while their reading is enabled (FR-029).
+
+## Amendment 2026-12-07: third extra thread, the Network panel ETW consumer
+
+The Decision (line 19) names two extra threads. There is a third. While the Network panel is open in an elevated process, the consumer of the ETW session `Vitalis-NET` runs on its own thread (`crates/vitalis-sensors/src/windows/net_processes.rs:644-646`). It starts with the first request and stops when the request ends (ADR 0009, decision 3). Without elevation, that reading starts no thread and opens no session (ADR 0009, decision 2). The rule that the optional readings own the extra threads, and only while they are enabled, still holds. The original text above is kept unchanged.

@@ -70,6 +70,15 @@ The documented Win32 API has no call that opts a process's popup menus into dark
 - The pill uses `surface-sunken` in both themes. In the dark theme that is darker than the card, while the reference's dark hover is lighter. `border` is lighter, but its usage note limits it to dividers, so it was not used. This is a choice for the owner to review by eye.
 - The look is not verified yet. The owner checks it on Windows 11. The renders that `tests.exe` writes when `VITALIS_MENU_RENDER_DIR` is set are inputs to that check, not validation records.
 
+## Amendment 2026-12-07: panels open by click, and the superseded lines
+
+- The module panels open by click, not by hover. Entering an indicator with the pointer opens nothing (`native/windows/Vitalis/Host/TrayHost.h:27`). A click or tap on an indicator, or Enter or Space on a focused one, opens the panel (`native/windows/Vitalis/Host/App.cpp:821-823`).
+- In the 2026-12-06 amendment, the words "hover panels" at its lines 54, 68 and 76 mean the module panels, which open by click. Read them that way. Those lines are kept unchanged.
+- The 2026-12-06 amendment replaces decisions 1 to 5, and its own Consequences say that the ordinals are no longer used and `Host/TrayMenuStyle` is deleted. It does not mark the original Consequences and Constraints as superseded. So this amendment does. Consequences lines 33 to 35 and Non-Obvious Constraints lines 40 and 41 describe the HMENU, `Host/TrayMenuStyle` and the uxtheme ordinals 135 and 136, which are gone or unused. Line 36 ("the look is not verified yet") still holds.
+- Constraints line 42 (the basic-plane rule for glyph code points) belonged to the icon renderer of decision 4. Only that rule may still apply to the glyphs drawn by `Platform/TrayMenuDraw`. This amendment does not check it.
+- Constraints line 43 (the anchor at the cursor of the tray callback, and placement at the taskbar) describes the HMENU. The 2026-12-06 amendment, Constraints, says that the menu computes its own placement, so line 43 no longer describes it.
+- The original text above is kept unchanged.
+
 **Constraints.**
 
 - The layout, the keyboard model and the placement are pure (`Platform/TrayMenuLayout`, no Win32), and the drawing takes an `ID2D1RenderTarget` at 96 DPI (`Platform/TrayMenuDraw`), so the tests draw into a WIC bitmap without a window.

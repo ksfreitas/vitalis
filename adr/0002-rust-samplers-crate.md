@@ -33,3 +33,17 @@ Samplers live in Rust, one crate per concern.
 - The ABI carries computed readings rather than raw counters, so each tick is one call that returns ready values (ADR 0004).
 - `windows-sys` and the IOKit bindings are unsafe code. They must be reviewed with care.
 - This is a deliberate deviation from telaviva-oled. Work that copies telaviva-oled's shell-side observation pattern into Vitalis contradicts this record.
+
+## Amendment 2026-12-07: battery source removed
+
+The battery source was removed by owner decision on 2026-12-06. Line 9 lists battery among the sampled sources. It is not a source any more. Its bit stays reserved (`crates/vitalis-sensors/src/lib.rs:95`). The original text above is kept unchanged.
+
+## Amendment 2026-12-07: history gate per indicator, disk sampling per module
+
+The planner decision above holds for the value sources of each indicator. The disk sources are an exception, and the history gate is per indicator:
+
+- Value sources: the planner adds the sources of each visible indicator, and of each hidden indicator that keeps its history (`crates/vitalis-core/src/planner.rs:45-47`).
+- Disk sources: `value_sources` maps the disk module to `DISK_SPACE` and `DISK_IO` for all volumes (`planner.rs:130`). The Windows disk sampler reads the free space of all volumes and the counters of all connected disks when those flags are set (`crates/vitalis-sensors/src/windows/disk.rs:101-103`). So when any disk indicator is visible or kept, a hidden volume is read too.
+- History gate: `KeptHistory::keeps` records a series only when its indicator is visible or keeps its history while hidden (`crates/vitalis-core/src/frame.rs:422-432`). A disk series is recorded only when the indicator of its own volume is kept (`frame.rs:453-458`, `frame.rs:486-493`). A hidden volume is therefore read but not recorded.
+
+This is a partial gap against "disabled means free" at the volume grain. This amendment does not change the disk flags to one per volume. The original text above is kept unchanged.

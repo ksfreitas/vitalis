@@ -79,4 +79,34 @@ Item 4 names the ICMP echoes as the latency probe's traffic. When the latency ta
 ## Amendment 2026-12-06: end state
 
 Two network uses remain: the update check (item 1) and the ICMP latency probe (item 4), with the DNS lookup of a host name described above. Weather and geocoding (items 2 and 3) were removed before any release, so they never shipped.
+
+## Amendment 2026-12-07: battery source removed
+
+The battery source was removed by owner decision on 2026-12-06. Line 10 lists battery among the core readings. It is not one now (`crates/vitalis-sensors/src/lib.rs:95`). The original text above is kept unchanged.
+
+## Amendment 2026-12-07: update check cache not enforced
+
+The 6-hour success cache and the 30-second failure cache in item 1 are not enforced. The core never uses the cache to decide whether a request is due, and every check that the user starts is sent.
+
+- `crates/vitalis-core/src/net/update.rs:5-7` says that the core keeps no cache window. No helper that read a cache window (`is_due`, `user_agent`) remains in that file.
+- The core stores the outcome as `update_cache` in `state.json` when its handle has a sampler, which is the resident role (`crates/vitalis-core/src/engine.rs:765-769`, `engine.rs:227-235`). Nothing reads that record to limit a request. So line 43 ("Persisting the update result: not done") no longer holds, but the stored record limits nothing.
+- The About page makes the request when it loads and on "Check now" (`native/windows/VitalisSettings/AboutPage.xaml.cpp:383`, `:397-424`, `:451`). The worker calls `UpdateChecker::Check` (`native/windows/Platform/UpdateChecker.cpp:33-53`), which sends the GET without any cache check.
+
+The server-side limit still applies: HTTP 403 and 429 map to `rate_limited` (`update.rs:227-232`). The original text above is kept unchanged.
+
+## Amendment 2026-12-07: redirects of the update check
+
+Item 1 describes the update check as one HTTPS request. It is one request chain: the request and the redirects that WinHTTP follows. The transport sets the redirect policy to `WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP` (`native/windows/Platform/WinHttpGet.cpp:74-78`, `DefaultRequestPolicy` at `:118-122`). Under that policy:
+
+- a redirect from https to http is refused;
+- a redirect to another https host is followed. The code does not check that the target is `api.github.com`, and it sets no limit on the number of redirects;
+- cookies are off (`WinHttpGet.cpp:68-73`), and certificate validation stays on (`:67`).
+
+The About page uses this transport (`native/windows/VitalisSettings/AboutPage.xaml.cpp:421`, `native/windows/Platform/UpdateChecker.cpp:23-26`, `native/windows/Platform/WinHttpGet.cpp:224-233`). The SC-014 capture has to show which hosts the chain reaches. It is `Not run - needs owner` (`specs/vitalis-system-monitor/validation/windows-checklist.md`, SC-014). This amendment records the code. It does not restrict the redirects. The original text above is kept unchanged.
+
+## Amendment 2026-12-07: single-label host names in the latency probe
+
+A host name with one label, such as `router`, passes the target check (`crates/vitalis-sensors/src/windows/latency.rs:135-151`). The probe resolves it with `GetAddrInfoW` and an IPv4 hint (`latency.rs:278-294`). The code does not reject single-label names, and it does not turn off the name services that Windows may use for them.
+
+For a single-label name, the Windows resolver can send LLMNR or NetBIOS name queries on the local link as well as DNS queries. The DNS amendment above, which says that only the configured name goes to the DNS servers, does not cover those queries. Single-label names stay allowed, because the specification allows a host name. Whether the local-link queries reach the wire is for the SC-014 capture to show. That capture is `Not run - needs owner` (`specs/vitalis-system-monitor/validation/windows-checklist.md`, SC-014), so no traffic is recorded here. The original text above is kept unchanged.
 </content>

@@ -32,6 +32,15 @@ Source: [architecture.md](../specs/vitalis-system-monitor/architecture.md), Tech
 - The shells must read the frame before the next call, because the pointer is valid only until then.
 - The cold path keeps the flexibility and versioning of JSON where the cost does not matter.
 
+## Amendment 2026-12-07: panel details on the tick path
+
+`vt_panel_details` is not only a cold call. While a panel is open, the shell calls it on every core tick:
+
+- The shell runs `RefreshPanel` after each tick (`native/windows/Vitalis/Host/App.cpp:485-486`), and that calls `CoreBridge::PanelDetails` (`native/windows/Vitalis/Host/App.cpp:751-758`, `native/windows/Vitalis/Host/CoreBridge.cpp:327-336`).
+- The core builds the answer as JSON (`crates/vitalis-core/src/panel.rs:129-139`), and the shell parses it (`native/windows/Platform/CoreJson.cpp:601`).
+
+So a JSON document is built and parsed on every tick while a panel is open. AGENTS.md says that the per-tick path passes binary data only, and this call does not. This amendment records the fact. It does not choose between a binary panel call and a change to that rule. The original text above is kept unchanged.
+
 ## Amendment 2026-12-05
 
 - `VtReading.long_text` is 20 bytes (`char long_text[20]`, 19 characters plus NUL), not 24. The original 24 made the struct 68 bytes instead of the intended 64, because the listed fields sum to 68. The longest expected text is about 13 characters. The header checks the size at compile time.
