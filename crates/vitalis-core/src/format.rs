@@ -213,6 +213,20 @@ pub fn format_duration_s(seconds: u64) -> String {
     format!("{}:{:02}", minutes / 60, minutes % 60)
 }
 
+/// System uptime as `d:hh:mm:ss`, for example `1:22:15:20` for 166520 seconds. The days have no
+/// padding and the hours, minutes and seconds have two digits. The digits are plain ASCII, without
+/// the locale separators.
+pub fn format_uptime(seconds: u64) -> String {
+    const DAY: u64 = 86_400;
+    const HOUR: u64 = 3_600;
+    const MINUTE: u64 = 60;
+    let days = seconds / DAY;
+    let hours = (seconds % DAY) / HOUR;
+    let minutes = (seconds % HOUR) / MINUTE;
+    let secs = seconds % MINUTE;
+    format!("{days}:{hours:02}:{minutes:02}:{secs:02}")
+}
+
 /// Copies `text` into a NUL-terminated fixed buffer of `N` bytes.
 ///
 /// At most `N - 1` bytes of `text` are copied, cut back to a UTF-8 character boundary, so the
@@ -488,6 +502,21 @@ mod tests {
         assert_eq!(format_duration_s(7500), "2:05");
         assert_eq!(format_duration_s(90_000), "25:00");
         assert_eq!(long_text(Unit::Seconds, 7500.0, &pt()), "2:05");
+    }
+
+    #[test]
+    fn uptime_is_days_then_hours_minutes_and_seconds() {
+        assert_eq!(format_uptime(166_520), "1:22:15:20");
+        assert_eq!(format_uptime(0), "0:00:00:00");
+        assert_eq!(format_uptime(59), "0:00:00:59");
+        assert_eq!(format_uptime(86_400), "1:00:00:00");
+        assert_eq!(format_uptime(8_640_000), "100:00:00:00");
+    }
+
+    #[test]
+    fn uptime_pads_hours_minutes_and_seconds_to_two_digits() {
+        assert_eq!(format_uptime(3_600), "0:01:00:00");
+        assert_eq!(format_uptime(90_061), "1:01:01:01");
     }
 
     #[test]

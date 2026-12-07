@@ -591,6 +591,97 @@ fn cpu_model_is_requested_only_while_the_cpu_panel_is_open() {
     assert_eq!(details(&core)["model"], json!("AMD Ryzen 7 9800X3D"));
 }
 
+/// Scripts the system uptime of `UPTIME` in seconds: one entry that repeats.
+fn script_uptime(fake: &SharedFake, uptime: Sampled<u64>) {
+    fake.with(|f| {
+        f.script_uptime(vec![uptime]);
+    });
+}
+
+#[test]
+fn uptime_number_is_the_formatted_uptime_when_readable() {
+    let dir = TempDir::new("panel-cpu-uptime");
+    let fake = SharedFake::new();
+    script_cpu(&fake);
+    script_uptime(&fake, Ok(166_520));
+    let mut core = core_in(&dir, &fake, ",", ".");
+    let details = details_after(&mut core, Module::Cpu, 2);
+
+    assert_eq!(
+        text_of(&details["numbers"], "uptime").as_deref(),
+        Some("1:22:15:20")
+    );
+}
+
+#[test]
+fn uptime_number_is_omitted_when_unreadable_or_not_scripted() {
+    // No placeholder text: an unreadable uptime leaves the number out, and so does one that is never scripted.
+    let dir = TempDir::new("panel-cpu-uptime-unreadable");
+    let fake = SharedFake::new();
+    script_cpu(&fake);
+    script_uptime(&fake, Err(Reason::NoSensor));
+    let mut core = core_in(&dir, &fake, ",", ".");
+    let details = details_after(&mut core, Module::Cpu, 2);
+
+    assert!(
+        text_of(&details["numbers"], "uptime").is_none(),
+        "an unreadable uptime"
+    );
+    assert_eq!(
+        details["hero"]["state"],
+        json!(0),
+        "the rest is still there"
+    );
+
+    let dir = TempDir::new("panel-cpu-uptime-unscripted");
+    let fake = SharedFake::new();
+    script_cpu(&fake);
+    let mut core = core_in(&dir, &fake, ",", ".");
+    let details = details_after(&mut core, Module::Cpu, 2);
+
+    assert!(
+        text_of(&details["numbers"], "uptime").is_none(),
+        "an unscripted uptime"
+    );
+}
+
+#[test]
+fn uptime_is_requested_only_while_the_cpu_panel_is_open() {
+    let dir = TempDir::new("panel-cpu-uptime-open-only");
+    let fake = SharedFake::new();
+    script_cpu(&fake);
+    script_uptime(&fake, Ok(166_520));
+    let mut core = core_in(&dir, &fake, ",", ".");
+
+    details_after(&mut core, Module::Mem, 1);
+    assert!(
+        fake.requests()
+            .iter()
+            .all(|sources| !sources.contains(SourceSet::UPTIME)),
+        "no request while another panel is open"
+    );
+    core.set_panel(Some(Module::Cpu));
+    tick_at(&mut core, 2);
+    assert!(
+        fake.requests()
+            .last()
+            .is_some_and(|sources| sources.contains(SourceSet::UPTIME)),
+        "the CPU panel requests the uptime"
+    );
+    assert_eq!(
+        text_of(&details(&core)["numbers"], "uptime").as_deref(),
+        Some("1:22:15:20")
+    );
+    core.set_panel(None);
+    tick_at(&mut core, 3);
+    assert!(
+        fake.requests()
+            .last()
+            .is_some_and(|sources| !sources.contains(SourceSet::UPTIME)),
+        "the panel is closed again"
+    );
+}
+
 #[test]
 fn memory_panel_numbers_without_commit_and_swap_when_the_platform_has_none() {
     let dir = TempDir::new("panel-mem");

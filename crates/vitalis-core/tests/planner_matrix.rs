@@ -75,6 +75,7 @@ fn expected_panel(module: Module) -> SourceSet {
             SourceSet::CPU_DETAIL,
             SourceSet::CPU_CORES,
             SourceSet::CPU_MODEL,
+            SourceSet::UPTIME,
             SourceSet::PROCESSES,
             SourceSet::THERMAL,
         ]),
@@ -184,6 +185,7 @@ fn keep_history_hidden_keeps_value_sources_only() {
             !plan.contains(SourceSet::CPU_MODEL),
             "processor model of {id}"
         );
+        assert!(!plan.contains(SourceSet::UPTIME), "uptime of {id}");
     }
 }
 
@@ -243,6 +245,7 @@ fn open_panel_adds_to_visible_sources_and_leaves_them_when_closed() {
             SourceSet::CPU_DETAIL,
             SourceSet::CPU_CORES,
             SourceSet::CPU_MODEL,
+            SourceSet::UPTIME,
             SourceSet::PROCESSES,
             SourceSet::THERMAL
         ])
@@ -264,6 +267,7 @@ fn sources_for_indicator_adds_panel_sources_only_with_detail() {
             SourceSet::CPU_DETAIL,
             SourceSet::CPU_CORES,
             SourceSet::CPU_MODEL,
+            SourceSet::UPTIME,
             SourceSet::PROCESSES,
             SourceSet::THERMAL
         ])
@@ -477,6 +481,7 @@ fn default_settings_keep_the_history_of_every_indicator_in_the_plan() {
         SourceSet::CPU_DETAIL,
         SourceSet::CPU_CORES,
         SourceSet::CPU_MODEL,
+        SourceSet::UPTIME,
         SourceSet::GPU_DETAIL,
         SourceSet::PROCESSES,
     ] {
@@ -708,6 +713,45 @@ fn cpu_model_is_requested_only_while_the_cpu_panel_is_open() {
         );
     }
     assert!(!sources_for_indicator("cpu", false).contains(SourceSet::CPU_MODEL));
+}
+
+#[test]
+fn uptime_is_requested_only_while_the_cpu_panel_is_open() {
+    // The system uptime is panel-only (FR-021): read while the CPU panel is open, and not for another panel,
+    // for a visible CPU indicator or with no panel.
+    let hidden = settings_with(&[], &[]);
+    let mut planner = Planner::new();
+    assert!(
+        !planner.plan(&hidden, None, 0).contains(SourceSet::UPTIME),
+        "no panel"
+    );
+    assert!(
+        planner
+            .plan(&hidden, Some(Module::Cpu), 1_000)
+            .contains(SourceSet::UPTIME),
+        "the CPU panel is open"
+    );
+    assert!(
+        !planner
+            .plan(&hidden, None, 2_000)
+            .contains(SourceSet::UPTIME),
+        "the panel is closed again"
+    );
+    for module in ALL_MODULES
+        .into_iter()
+        .filter(|module| *module != Module::Cpu)
+    {
+        assert!(
+            !first_tick(&hidden, Some(module)).contains(SourceSet::UPTIME),
+            "panel {module:?}"
+        );
+    }
+    let visible_cpu = settings_with(&["cpu"], &[]);
+    assert!(
+        !first_tick(&visible_cpu, None).contains(SourceSet::UPTIME),
+        "a visible cpu indicator needs the usage only"
+    );
+    assert!(!sources_for_indicator("cpu", false).contains(SourceSet::UPTIME));
 }
 
 #[test]

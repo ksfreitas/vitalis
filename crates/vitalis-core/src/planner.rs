@@ -135,14 +135,16 @@ fn value_sources(id: &str, module: Module) -> SourceSet {
 
 /// The sources that the open panel of `module` adds. Each panel lists the value source it shows,
 /// except memory, which the commit charge needs even when the memory indicator is hidden, and which also
-/// lists the installed modules (`MEMORY_INFO`). The CPU
-/// panel also lists the thermal source for its temperature subtitle (FR-002), even when Tmp is hidden,
-/// the usage of each logical processor for its ring card (`CPU_CORES`) and the processor model (`CPU_MODEL`).
+/// lists the installed modules (`MEMORY_INFO`). The CPU panel also lists the thermal source for its
+/// temperature subtitle (FR-002), even when Tmp is hidden, the usage of each logical processor for its
+/// ring card (`CPU_CORES`), the processor model (`CPU_MODEL`) and the system uptime for its uptime
+/// number (`UPTIME`).
 fn panel_sources(module: Module) -> SourceSet {
     match module {
         Module::Cpu => SourceSet::CPU_DETAIL
             .union(SourceSet::CPU_CORES)
             .union(SourceSet::CPU_MODEL)
+            .union(SourceSet::UPTIME)
             .union(SourceSet::PROCESSES)
             .union(SourceSet::THERMAL),
         Module::Gpu => SourceSet::GPU

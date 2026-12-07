@@ -263,8 +263,8 @@ fn finite(value: Option<f32>) -> Option<f32> {
     value.filter(|value| value.is_finite())
 }
 
-/// The CPU panel: total usage, user and system, the kinds of core, the ring of each logical processor,
-/// frequency and temperature.
+/// The CPU panel: total usage, user and system, the kinds of core, the system uptime as the `uptime`
+/// number when it is readable, the ring of each logical processor, frequency and temperature.
 fn cpu_panel(core: &Core) -> Value {
     let settings = core.current_settings();
     let locale = core.current_locale();
@@ -323,6 +323,11 @@ fn cpu_panel(core: &Core) -> Value {
                 format::format_percent(performance, 0, locale),
             ));
         }
+    }
+    // The system uptime is requested only while this panel is open. An unreadable or absent uptime
+    // leaves the number out.
+    if let Some(Ok(seconds)) = sample.and_then(|sample| sample.uptime_seconds.as_ref()) {
+        numbers.push(text_entry("uptime", format::format_uptime(*seconds)));
     }
 
     let processes = top_processes(sample, |process| Some(f64::from(process.cpu_pct)))
