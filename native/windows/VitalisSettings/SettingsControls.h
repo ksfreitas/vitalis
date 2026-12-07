@@ -77,7 +77,8 @@ xc::TextBlock MakeSectionTitle(winrt::hstring const& text);
 xc::ScrollViewer MakeSettingsPage(std::vector<xaml::UIElement> const& children);
 
 // A 40 x 40 square with 6 DIP corners, filled with the background brush the caller passes (the taskbar colour for a tray
-// icon row). The content is centered in it.
+// icon row). The content is centered in it. A null brush takes the theme fill of SettingsChipFillStyle, which follows the
+// theme of the element.
 xc::Border MakeChip(xaml::UIElement const& content, xaml::Media::Brush const& background);
 
 }  // namespace vitalis::settings::ui

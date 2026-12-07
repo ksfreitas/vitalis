@@ -3,6 +3,7 @@
 #include "pch.h"
 
 #include "AboutPage.xaml.h"
+#include "IconGeometry.h"
 #include "SettingsControls.h"
 #include "StringIds.h"
 #include "Strings.h"
@@ -65,9 +66,10 @@ namespace winrt::VitalisSettings::implementation
             return winrt::hstring{ vitalis::settings::Str(id) };
         }
 
-        xaml::Media::Brush ThemeBrush(std::wstring_view key)
+        // A style of SettingsStyles.xaml by key. Its colours are theme resources, so they follow the theme of the element.
+        xaml::Style ThemeStyle(std::wstring_view key)
         {
-            return xaml::Application::Current().Resources().Lookup(winrt::box_value(winrt::hstring{ key })).as<xaml::Media::Brush>();
+            return xaml::Application::Current().Resources().Lookup(winrt::box_value(winrt::hstring{ key })).as<xaml::Style>();
         }
 
         // A card's header glyph: a fill-only UI icon of the UiIcon.* key (UiIcons.xaml) in a Viewbox. The Viewbox takes the
@@ -75,8 +77,9 @@ namespace winrt::VitalisSettings::implementation
         xaml::UIElement UiGlyph(std::wstring_view key)
         {
             xaml::Shapes::Path path;
-            path.Data(xaml::Application::Current().Resources().Lookup(winrt::box_value(winrt::hstring{ key })).as<xaml::Media::Geometry>());
-            path.Fill(ThemeBrush(L"TextFillColorSecondaryBrush"));
+            // A copy of the geometry: the resource itself cannot be set as Data (IconGeometry.h).
+            path.Data(ui::IconGeometryOf(key));
+            path.Style(ThemeStyle(L"SettingsIconFillStyle"));
             // The icons are drawn in a 16 by 16 view box (UiIcon.ViewBox); the Viewbox scales it to the card's icon size.
             xc::Canvas canvas;
             canvas.Width(16);

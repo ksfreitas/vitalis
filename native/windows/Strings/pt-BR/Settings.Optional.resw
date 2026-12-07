@@ -32,7 +32,7 @@
     <value>Taxa de quadros</value>
   </data>
   <data name="settings.optional.fps.description" xml:space="preserve">
-    <value>Mostra os quadros por segundo do aplicativo em primeiro plano que está desenhando, como um jogo. Fica em 0 quando ele não desenha. Custa um pouco de CPU e exige o grupo Usuários do Log de Desempenho.</value>
+    <value>Mostra os quadros por segundo do aplicativo em primeiro plano, como um jogo. Fica em 0 quando ele não desenha.</value>
   </data>
   <data name="settings.optional.fps.toggle" xml:space="preserve">
     <value>Medir a taxa de quadros</value>

@@ -17,12 +17,8 @@ namespace vitalis::settings::ui {
 
 namespace {
 
-// The application resources resolve theme keys for the active theme. Looked up at each use, so a theme change is seen.
-xaml::Media::Brush ThemeBrush(std::wstring_view key)
-{
-    return xaml::Application::Current().Resources().Lookup(winrt::box_value(winrt::hstring{ key })).as<xaml::Media::Brush>();
-}
-
+// A style of SettingsStyles.xaml by key. The colours are ThemeResource setters there, so they follow the theme of the
+// element. A brush looked up in code would keep the theme it had when it was read.
 xaml::Style ThemeStyle(std::wstring_view key)
 {
     return xaml::Application::Current().Resources().Lookup(winrt::box_value(winrt::hstring{ key })).as<xaml::Style>();
@@ -114,8 +110,7 @@ xc::Grid BuildRow(xaml::UIElement const& icon, int iconDip, winrt::hstring const
     xc::StackPanel text;
     text.VerticalAlignment(xaml::VerticalAlignment::Center);
     text.Children().Append(MakeTextBlock(header, L"BodyTextBlockStyle"));
-    xc::TextBlock caption = MakeTextBlock(description, L"CaptionTextBlockStyle");
-    caption.Foreground(ThemeBrush(L"TextFillColorSecondaryBrush"));
+    xc::TextBlock caption = MakeTextBlock(description, L"SettingsCaptionStyle");
     caption.Visibility(description.empty() ? xaml::Visibility::Collapsed : xaml::Visibility::Visible);
     text.Children().Append(caption);
     xc::Grid::SetRow(text, 0);
@@ -147,11 +142,10 @@ void AttachWrap(xaml::FrameworkElement const& root, xaml::UIElement const& contr
     });
 }
 
-// The card frame: theme background, 1 DIP border in the card stroke, 8 DIP corners.
+// The card frame: the theme background and card stroke (SettingsCardStyle), 1 DIP border, 8 DIP corners.
 void ApplyCardFrame(xc::Border const& frame)
 {
-    frame.Background(ThemeBrush(L"CardBackgroundFillColorDefaultBrush"));
-    frame.BorderBrush(ThemeBrush(L"CardStrokeColorDefaultBrush"));
+    frame.Style(ThemeStyle(L"SettingsCardStyle"));
     frame.BorderThickness(xaml::Thickness{ 1, 1, 1, 1 });
     frame.CornerRadius(Corners(kCardRadiusDip));
 }
@@ -164,15 +158,15 @@ void SetAutomation(xaml::DependencyObject const& element, winrt::hstring const& 
     }
 }
 
-// A clickable card takes the subtle fill on hover. The brush is looked up at each event. The hand cursor is not set:
-// UIElement.ProtectedCursor belongs to the protected interface, so application code cannot reach it.
+// A clickable card takes the subtle fill on hover: its style is swapped for SettingsCardHoverStyle and back. The hand cursor
+// is not set: UIElement.ProtectedCursor belongs to the protected interface, so application code cannot reach it.
 void EnableClickFeedback(xc::Border const& card)
 {
     card.PointerEntered([](auto const& sender, xaml::Input::PointerRoutedEventArgs const&) {
-        sender.as<xc::Border>().Background(ThemeBrush(L"SubtleFillColorSecondaryBrush"));
+        sender.as<xc::Border>().Style(ThemeStyle(L"SettingsCardHoverStyle"));
     });
     card.PointerExited([](auto const& sender, xaml::Input::PointerRoutedEventArgs const&) {
-        sender.as<xc::Border>().Background(ThemeBrush(L"CardBackgroundFillColorDefaultBrush"));
+        sender.as<xc::Border>().Style(ThemeStyle(L"SettingsCardStyle"));
     });
 }
 
@@ -180,8 +174,8 @@ void EnableClickFeedback(xc::Border const& card)
 xc::Border ExpanderRowFrame(xaml::UIElement const& item, int indentDip)
 {
     xc::Border frame;
+    frame.Style(ThemeStyle(L"SettingsDividerStyle"));
     frame.BorderThickness(xaml::Thickness{ 0, 1, 0, 0 });
-    frame.BorderBrush(ThemeBrush(L"DividerStrokeColorDefaultBrush"));
     frame.Padding(Edges(indentDip, kCardPaddingYDip, kCardPaddingXDip, kCardPaddingYDip));
     frame.MinHeight(kNestedRowMinHeightDip);
     frame.Child(item);
@@ -299,7 +293,11 @@ xc::Border MakeChip(xaml::UIElement const& content, xaml::Media::Brush const& ba
     chip.Width(kChipDip);
     chip.Height(kChipDip);
     chip.CornerRadius(Corners(kChipRadiusDip));
-    chip.Background(background);
+    if (background) {
+        chip.Background(background);
+    } else {
+        chip.Style(ThemeStyle(L"SettingsChipFillStyle"));
+    }
     if (content) {
         const auto element = content.as<xaml::FrameworkElement>();
         element.HorizontalAlignment(xaml::HorizontalAlignment::Center);

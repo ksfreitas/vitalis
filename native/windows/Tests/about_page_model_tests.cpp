@@ -115,3 +115,36 @@ TEST(optional_and_about_texts_have_no_exclamation_marks)
         }
     }
 }
+
+// The frame rate card says what the reading shows. The permission and the cost are said once each: the group in the reason
+// line, which shows only when the group is missing, and the cost in the section line above the cards. The search words are
+// ASCII, so the check reads the same in both languages.
+TEST(fps_description_leaves_the_group_and_the_cost_to_the_reason_and_the_section)
+{
+    struct Expected {
+        const char* locale;
+        const wchar_t* groupInReason;
+        const wchar_t* costInSection;
+    };
+    const Expected expected[] = {
+        { "pt-BR", L"Log de Desempenho", L"custam" },
+        { "en-US", L"Performance Log Users", L"cost" },
+    };
+    for (const Expected& language : expected) {
+        const std::wstring description =
+            vitalis_test::ReswValue(language.locale, "Settings.Optional.resw", "settings.optional.fps.description");
+        const std::wstring reason =
+            vitalis_test::ReswValue(language.locale, "Settings.Optional.resw", "settings.optional.fps.reason_needs_perf_log_users");
+        const std::wstring section =
+            vitalis_test::ReswValue(language.locale, "Settings.Optional.resw", "settings.optional.section.description");
+        CHECK(!description.empty());
+        CHECK(description.find(L"Log") == std::wstring::npos);
+        CHECK(description.find(L"Performance") == std::wstring::npos);
+        CHECK(description.find(L"Desempenho") == std::wstring::npos);
+        CHECK(description.find(L"CPU") == std::wstring::npos);
+        CHECK(description.find(L"Custa") == std::wstring::npos);
+        CHECK(description.find(L"Costs") == std::wstring::npos);
+        CHECK(reason.find(language.groupInReason) != std::wstring::npos);
+        CHECK(section.find(language.costInSection) != std::wstring::npos);
+    }
+}

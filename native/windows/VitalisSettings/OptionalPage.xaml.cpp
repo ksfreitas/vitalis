@@ -6,6 +6,7 @@
 
 #include "OptionalPage.xaml.h"
 #include "CoreSettings.h"
+#include "IconGeometry.h"
 #include "SettingsControls.h"
 #include "StringIds.h"
 #include "Strings.h"
@@ -58,12 +59,7 @@ std::wstring ToWide(winrt::hstring const& text)
     return std::wstring{ text.c_str(), text.size() };
 }
 
-// The application resources resolve theme keys for the active theme, looked up at each use so a theme change is seen.
-xaml::Media::Brush ThemeBrush(std::wstring_view key)
-{
-    return xaml::Application::Current().Resources().Lookup(winrt::box_value(winrt::hstring{ key })).as<xaml::Media::Brush>();
-}
-
+// A style of SettingsStyles.xaml by key. Its colours are theme resources, so they follow the theme of the element.
 xaml::Style ThemeStyle(std::wstring_view key)
 {
     return xaml::Application::Current().Resources().Lookup(winrt::box_value(winrt::hstring{ key })).as<xaml::Style>();
@@ -74,8 +70,9 @@ xaml::Style ThemeStyle(std::wstring_view key)
 xaml::UIElement UiGlyph(std::wstring_view key)
 {
     xaml::Shapes::Path path;
-    path.Data(xaml::Application::Current().Resources().Lookup(winrt::box_value(winrt::hstring{ key })).as<xaml::Media::Geometry>());
-    path.Fill(ThemeBrush(L"TextFillColorSecondaryBrush"));
+    // A copy of the geometry: the resource itself cannot be set as Data (IconGeometry.h).
+    path.Data(ui::IconGeometryOf(key));
+    path.Style(ThemeStyle(L"SettingsIconFillStyle"));
     // The icons are drawn in a 16 by 16 view box (UiIcon.ViewBox); the Viewbox scales it to the card's icon size.
     xc::Canvas canvas;
     canvas.Width(16);
@@ -93,8 +90,7 @@ xc::Border CardFrame()
     const double padX = vitalis::kCardPaddingXDip;
     const double padY = vitalis::kCardPaddingYDip;
     xc::Border frame;
-    frame.Background(ThemeBrush(L"CardBackgroundFillColorDefaultBrush"));
-    frame.BorderBrush(ThemeBrush(L"CardStrokeColorDefaultBrush"));
+    frame.Style(ThemeStyle(L"SettingsCardStyle"));
     frame.BorderThickness(xaml::Thickness{ 1, 1, 1, 1 });
     frame.CornerRadius(xaml::CornerRadius{ radius, radius, radius, radius });
     frame.Padding(xaml::Thickness{ padX, padY, padX, padY });
@@ -248,8 +244,7 @@ namespace winrt::VitalisSettings::implementation
         // The section line under the section title. The text is a caption, as the descriptions of the cards.
         xc::TextBlock sectionText;
         sectionText.Text(LocalText(ids::IDS_SETTINGS_OPTIONAL_SECTION_DESCRIPTION));
-        sectionText.Style(ThemeStyle(L"CaptionTextBlockStyle"));
-        sectionText.Foreground(ThemeBrush(L"TextFillColorSecondaryBrush"));
+        sectionText.Style(ThemeStyle(L"SettingsCaptionStyle"));
         sectionText.TextWrapping(xaml::TextWrapping::Wrap);
 
         // Latency: the switch in the header; the destination and the address in the expanded rows.
@@ -309,7 +304,7 @@ namespace winrt::VitalisSettings::implementation
         });
 
         addressError_ = xc::TextBlock();
-        addressError_.Foreground(ThemeBrush(L"SystemFillColorCriticalBrush"));
+        addressError_.Style(ThemeStyle(L"SettingsErrorTextStyle"));
         addressError_.TextWrapping(xaml::TextWrapping::Wrap);
         addressError_.Visibility(UiVisibility::Collapsed);
 

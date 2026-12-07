@@ -22,12 +22,6 @@ namespace {
 // The window stays alive here until its Closed handler releases it on the dispatcher, before the framework shuts down.
 xaml::Window galleryWindow{ nullptr };
 
-xaml::Media::Brush ChipBrush()
-{
-    return xaml::Application::Current().Resources().Lookup(winrt::box_value(winrt::hstring{ L"ControlFillColorSecondaryBrush" }))
-        .as<xaml::Media::Brush>();
-}
-
 // A Segoe Fluent glyph, drawn at the icon size of the card by the card factory.
 xaml::UIElement Glyph()
 {
@@ -37,13 +31,13 @@ xaml::UIElement Glyph()
     return icon;
 }
 
-// A chip with a short label, standing in for a tray icon row.
+// A chip with a short label, standing in for a tray icon row. A null brush gives the theme fill of the chip style.
 xaml::UIElement Chip(winrt::hstring const& label)
 {
     xc::TextBlock text;
     text.Text(label);
     text.FontSize(12);
-    return MakeChip(text, ChipBrush());
+    return MakeChip(text, nullptr);
 }
 
 xc::ToggleSwitch Toggle(bool on)

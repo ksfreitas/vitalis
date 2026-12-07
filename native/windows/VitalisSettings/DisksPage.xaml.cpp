@@ -22,6 +22,7 @@
 #include "Platform/Strings.h"
 #include "Platform/Tokens.h"
 #include "Platform/VolumeUsageReader.h"
+#include "IconGeometry.h"
 #include "SettingsControls.h"
 #include "StringIds.h"
 #include "Strings.h"
@@ -139,20 +140,10 @@ namespace winrt::VitalisSettings::implementation
             return result;
         }
 
-        // Resources of the application: a style, a brush or a geometry of the theme or of UiIcons.xaml.
+        // A style of the theme or of SettingsStyles.xaml. The colours of a style follow the theme of the element.
         xaml::Style ThemeStyleOf(std::wstring_view key)
         {
             return xaml::Application::Current().Resources().Lookup(winrt::box_value(winrt::hstring{ key })).as<xaml::Style>();
-        }
-
-        xaml::Media::Brush ThemeBrushOf(std::wstring_view key)
-        {
-            return xaml::Application::Current().Resources().Lookup(winrt::box_value(winrt::hstring{ key })).as<xaml::Media::Brush>();
-        }
-
-        xaml::Media::Geometry ThemeGeometryOf(std::wstring_view key)
-        {
-            return xaml::Application::Current().Resources().Lookup(winrt::box_value(winrt::hstring{ key })).as<xaml::Media::Geometry>();
         }
 
         // The colors of a chip are the Vitalis taskbar swatches (Tokens.h), chosen by the taskbar theme.
@@ -522,8 +513,7 @@ namespace winrt::VitalisSettings::implementation
         xc::TextBlock note;
         note.Text(Localized(ids::IDS_SETTINGS_DISKS_NOTE));
         note.TextWrapping(xaml::TextWrapping::Wrap);
-        note.Style(ThemeStyleOf(L"CaptionTextBlockStyle"));
-        note.Foreground(ThemeBrushOf(L"TextFillColorSecondaryBrush"));
+        note.Style(ThemeStyleOf(L"SettingsCaptionStyle"));
 
         // The section title and the Add button share a row. The row carries the section gap; the title has no margin of its own.
         xc::TextBlock section = settingsui::MakeSectionTitle(Localized(ids::IDS_SETTINGS_DISKS_SECTION));
@@ -543,7 +533,8 @@ namespace winrt::VitalisSettings::implementation
         addButton_ = xc::Button();
         addButton_.Style(ThemeStyleOf(L"AccentButtonStyle"));
         xc::PathIcon plusIcon;
-        plusIcon.Data(ThemeGeometryOf(L"UiIcon.ui.plus"));
+        // A copy of the geometry: the resource itself cannot be set as Data (IconGeometry.h).
+        plusIcon.Data(settingsui::IconGeometryOf(L"UiIcon.ui.plus"));
         xc::TextBlock addText;
         addText.Text(Localized(ids::IDS_SETTINGS_DISKS_ADD));
         xc::StackPanel addContent;

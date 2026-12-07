@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Styles of the settings window controls (SettingsControls.cpp). Merged into App.xaml. The layout is built in code;
-     only the frame of the Expander is styled here. The card look (background, 1 DIP stroke, 8 DIP corners) is the Border
-     around the Expander, so the Expander itself has no frame. -->
+<!-- Styles of the settings window controls (SettingsControls.cpp and the pages). Merged into App.xaml. The layout is built in
+     code; the styles set the colours. Every colour is a ThemeResource setter: a brush read in code keeps the theme it had
+     when it was read, while a ThemeResource in a style follows a change of theme (RequestedTheme) on the element.
+     The card look (background, 1 DIP stroke, 8 DIP corners) is the Border around the Expander, so the Expander itself has
+     no frame. The styles are applied by key in code (Application.Resources().Lookup), see SettingsControls.h. -->
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                     xmlns:controls="using:Microsoft.UI.Xaml.Controls">
@@ -12,6 +14,43 @@
         <Setter Property="Padding" Value="0" />
         <Setter Property="HorizontalAlignment" Value="Stretch" />
         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    </Style>
+
+    <!-- The secondary text: the description of a card, the section line and the page note. -->
+    <Style x:Key="SettingsCaptionStyle" TargetType="TextBlock" BasedOn="{StaticResource CaptionTextBlockStyle}">
+        <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+    </Style>
+
+    <!-- A validation message under a field. -->
+    <Style x:Key="SettingsErrorTextStyle" TargetType="TextBlock" BasedOn="{StaticResource BodyTextBlockStyle}">
+        <Setter Property="Foreground" Value="{ThemeResource SystemFillColorCriticalBrush}" />
+    </Style>
+
+    <!-- The card frame: the card background and its 1 DIP stroke. The radius and the padding are set in code. -->
+    <Style x:Key="SettingsCardStyle" TargetType="Border">
+        <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+    </Style>
+
+    <!-- A clickable card while the pointer is over it: the subtle fill. The stroke is the card stroke, as in the card style. -->
+    <Style x:Key="SettingsCardHoverStyle" TargetType="Border">
+        <Setter Property="Background" Value="{ThemeResource SubtleFillColorSecondaryBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+    </Style>
+
+    <!-- The divider above a row of an expander. The thickness is set in code. -->
+    <Style x:Key="SettingsDividerStyle" TargetType="Border">
+        <Setter Property="BorderBrush" Value="{ThemeResource DividerStrokeColorDefaultBrush}" />
+    </Style>
+
+    <!-- The fill of a chip that has no fixed colour (the developer gallery). Tray icon rows pass their taskbar colour in code. -->
+    <Style x:Key="SettingsChipFillStyle" TargetType="Border">
+        <Setter Property="Background" Value="{ThemeResource ControlFillColorSecondaryBrush}" />
+    </Style>
+
+    <!-- The fill of a UI icon of a card header or a page (a Path of a UiIcon.* geometry). -->
+    <Style x:Key="SettingsIconFillStyle" TargetType="Path">
+        <Setter Property="Fill" Value="{ThemeResource TextFillColorSecondaryBrush}" />
     </Style>
 
 </ResourceDictionary>

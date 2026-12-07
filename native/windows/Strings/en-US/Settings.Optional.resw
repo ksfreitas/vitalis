@@ -32,7 +32,7 @@
     <value>Frame rate</value>
   </data>
   <data name="settings.optional.fps.description" xml:space="preserve">
-    <value>Shows the frames per second of the foreground app that is drawing, such as a game. It stays at 0 when the app does not draw. Costs a little CPU and needs the Performance Log Users group.</value>
+    <value>Shows the frames per second of the foreground app while it draws, such as a game. Reads 0 when it draws nothing.</value>
   </data>
   <data name="settings.optional.fps.toggle" xml:space="preserve">
     <value>Measure frame rate</value>
