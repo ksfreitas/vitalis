@@ -104,5 +104,11 @@
           Outputs="$(IntDir)Generated\StringIds.h;$(IntDir)Generated\Strings.rc">
     <MakeDir Directories="$(IntDir)Generated" />
     <Exec Command="powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(SolutionDir)..\..\tools\windows\resw-to-rc.ps1&quot; -StringsDir &quot;$(SolutionDir)Strings&quot; -OutputDir &quot;$(IntDir)Generated&quot;" />
+    <!-- The ids changed, so every object that includes StringIds.h is stale. MSBuild does not track the generated header: delete them (and the precompiled header) so the next compile builds them all again. -->
+    <ItemGroup>
+      <StaleStringObject Include="$(IntDir)*.obj" />
+      <StaleStringObject Include="$(IntDir)*.pch" />
+    </ItemGroup>
+    <Delete Files="@(StaleStringObject)" />
   </Target>
 </Project>

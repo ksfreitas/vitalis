@@ -12,9 +12,14 @@ namespace {
 
 // The identity of an indicator. Every key the tests use has one, so a missing GUID fails the check instead of
 // becoming the zero GUID.
-GUID Id(const char* indicator, std::optional<std::uint8_t> gpu = std::nullopt)
+GUID Id(const char* indicator, std::optional<int> gpu = std::nullopt)
 {
-    const std::optional<GUID> guid = vitalis::TrayGuidFor(indicator, gpu);
+    // The slot is an int so call sites pass plain literals; the narrowing to the slot type is explicit here.
+    std::optional<std::uint8_t> slot;
+    if (gpu.has_value()) {
+        slot = static_cast<std::uint8_t>(gpu.value());
+    }
+    const std::optional<GUID> guid = vitalis::TrayGuidFor(indicator, slot);
     CHECK(guid.has_value());
     return guid.value_or(GUID{});
 }
