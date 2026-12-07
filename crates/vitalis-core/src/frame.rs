@@ -27,6 +27,8 @@ use vitalis_sensors::{
 pub const VT_FRAME_CAPABILITIES_CHANGED: u32 = 2;
 /// `VtFrame.flags`: the state file has changes that are not written yet.
 pub const VT_FRAME_STATE_DIRTY: u32 = 4;
+/// The `VtFrame.flags` bits that the core sets or passes through. Bit 1 is reserved and never set.
+const FRAME_FLAGS_MASK: u32 = VT_FRAME_CAPABILITIES_CHANGED | VT_FRAME_STATE_DIRTY;
 
 /// One reading of a frame. This is the C ABI struct `VtReading` of `include/vitalis_core.h`: 64
 /// bytes, no padding.
@@ -71,7 +73,7 @@ pub struct VtFrame {
     pub revision: u32,
     /// `Layout::revision` of the layout the readings follow.
     pub layout_revision: u32,
-    /// The caller's flags (`VT_FRAME_*`), passed through.
+    /// The caller's flags (`VT_FRAME_*`) that are defined; reserved bit 1 is dropped.
     pub flags: u32,
     /// Number of readings.
     pub count: u32,
@@ -332,7 +334,7 @@ impl FrameEngine {
             self.readings.push(reading);
         }
         self.frame.layout_revision = input.layout.revision;
-        self.frame.flags = input.flags;
+        self.frame.flags = input.flags & FRAME_FLAGS_MASK;
         self.frame.count = self.readings.len() as u32;
         self.frame.readings = self.readings.as_ptr();
         &self.frame
@@ -365,7 +367,7 @@ impl FrameEngine {
     /// Adds `flags` (`VT_FRAME_*`) to the flags of the last frame. The core uses it for the state
     /// flag, which is known only after the tick's writes.
     pub fn add_flags(&mut self, flags: u32) {
-        self.frame.flags |= flags;
+        self.frame.flags |= flags & FRAME_FLAGS_MASK;
     }
 
     /// Received and sent bytes between the last two network samples, summed over the interfaces
@@ -381,65 +383,127 @@ impl Default for FrameEngine {
     }
 }
 
-/// The modules whose history a tick keeps (FR-022d), with the optional readings that are enabled.
+/// The history series that a tick records (FR-022d), decided per indicator.
 ///
 /// A panel-only source can be sampled while its indicator is hidden, and then the frame publishes
-/// series values that no shown indicator needs. A series is recorded only when some indicator of its
-/// module is visible or has `keep_history_hidden`. `gpu.fps` and `net.latency` also need their
-/// optional reading to be enabled (FR-029).
-#[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct KeptHistory {
-    /// One bit per module, at position `module as u8`: set when an indicator of it is kept.
-    modules: u8,
-    fps: bool,
-    latency: bool,
+/// series values that no shown indicator needs. A series is recorded only when the indicator that
+/// shows it is visible or has `keep_history_hidden`: `cpu.*` by `cpu`, `mem.*` by `mem`, `tmp.max`
+/// by `tmp`, `net.rx` by `net.down`, `net.tx` by `net.up`, `gpu.<n>.usage` by `gpu`,
+/// `gpu.<n>.vram` by `vram`, `gpu.<n>.temp` by `gtp`, and `disk.<id>.*` by the `disk:<slot>` of
+/// the disk setting that names the volume `<id>`. No indicator shows `gpu.fps` or `net.latency`:
+/// they are recorded while their optional reading is enabled and a GPU or network indicator is
+/// kept (FR-029).
+#[derive(Clone, Copy)]
+pub(crate) struct KeptHistory<'a> {
+    settings: &'a Settings,
+    probe: &'a ProbeResult,
+    /// The volumes that name the disk series, as `disk_step` names them.
+    volumes: &'a [VolumeInfo],
 }
 
-impl KeptHistory {
-    /// The kept modules and optional readings of `settings`.
-    pub(crate) fn of(settings: &Settings) -> Self {
-        let mut kept = KeptHistory {
-            modules: 0,
-            fps: settings.fps.enabled,
-            latency: settings.latency.enabled,
-        };
-        for item in &settings.indicators {
-            if !(item.visible || item.keep_history_hidden) {
-                continue;
-            }
-            if let Some(def) = catalog::indicator(&item.id) {
-                kept.modules |= 1_u8 << (def.module as u8);
-            }
+impl<'a> KeptHistory<'a> {
+    /// The kept indicators of `settings`. `volumes` names the disk series: the volumes of the
+    /// tick's disk reading, which are listed only on ticks that read the space, or the probe's
+    /// volumes at exit.
+    pub(crate) fn of(
+        settings: &'a Settings,
+        probe: &'a ProbeResult,
+        volumes: &'a [VolumeInfo],
+    ) -> Self {
+        KeptHistory {
+            settings,
+            probe,
+            volumes,
         }
-        kept
     }
 
     /// True when the history of series `key`, such as `tmp.max`, is recorded on this tick. A key
-    /// whose module is unknown is not recorded.
+    /// that names no known series is not recorded.
     pub(crate) fn keeps(&self, key: &str) -> bool {
-        let Some(module) = series_module(key) else {
-            return false;
-        };
-        let module_kept = (self.modules & (1_u8 << (module as u8))) != 0;
         match key {
-            SERIES_GPU_FPS => self.fps && module_kept,
-            SERIES_NET_LATENCY => self.latency && module_kept,
-            _ => module_kept,
+            SERIES_CPU_USER | SERIES_CPU_SYSTEM => self.indicator_kept("cpu"),
+            SERIES_TMP_MAX => self.indicator_kept("tmp"),
+            SERIES_NET_RX => self.indicator_kept("net.down"),
+            SERIES_NET_TX => self.indicator_kept("net.up"),
+            SERIES_GPU_FPS => self.settings.fps.enabled && self.gpu_kept(),
+            SERIES_NET_LATENCY => self.settings.latency.enabled && self.network_kept(),
+            _ => self.keeps_by_prefix(key),
         }
     }
-}
 
-/// The module of a history series key: the part before the first dot, so `tmp` for `tmp.max`.
-/// `None` when that part is no module.
-fn series_module(key: &str) -> Option<Module> {
-    match key.split('.').next()? {
-        "cpu" => Some(Module::Cpu),
-        "gpu" => Some(Module::Gpu),
-        "mem" => Some(Module::Mem),
-        "disk" => Some(Module::Disk),
-        "net" => Some(Module::Net),
-        "tmp" => Some(Module::Tmp),
-        _ => None,
+    /// Series with a family prefix: `mem.*`, `gpu.<n>.<field>` and `disk.<id>.<field>`.
+    fn keeps_by_prefix(&self, key: &str) -> bool {
+        if key.starts_with("mem.") {
+            return self.indicator_kept("mem");
+        }
+        if let Some(rest) = key.strip_prefix("gpu.") {
+            let Some((slot, field)) = rest.split_once('.') else {
+                return false;
+            };
+            if slot.is_empty() || !slot.bytes().all(|byte| byte.is_ascii_digit()) {
+                return false;
+            }
+            return match field {
+                "usage" => self.indicator_kept("gpu"),
+                "vram" => self.indicator_kept("vram"),
+                "temp" => self.indicator_kept("gtp"),
+                _ => false,
+            };
+        }
+        if let Some(rest) = key.strip_prefix("disk.") {
+            // The volume id may hold dots, so the field is the part after the last one.
+            let Some((id, field)) = rest.rsplit_once('.') else {
+                return false;
+            };
+            return matches!(field, "used" | "read" | "write") && self.disk_kept(id);
+        }
+        false
+    }
+
+    /// True when the indicator `id` is visible or keeps its history while hidden.
+    fn indicator_kept(&self, id: &str) -> bool {
+        self.settings
+            .indicators
+            .iter()
+            .any(|item| item.id == id && (item.visible || item.keep_history_hidden))
+    }
+
+    /// True when a GPU indicator is kept: usage, video memory or temperature.
+    fn gpu_kept(&self) -> bool {
+        ["gpu", "vram", "gtp"]
+            .iter()
+            .any(|id| self.indicator_kept(id))
+    }
+
+    /// True when a network indicator is kept.
+    fn network_kept(&self) -> bool {
+        self.indicator_kept("net.down") || self.indicator_kept("net.up")
+    }
+
+    /// True when a disk setting that names the volume `volume_id` has its indicator kept. The
+    /// volume of a setting is resolved as `disk_step` resolves it: the probe's id for the setting,
+    /// then the sampled volume with that id.
+    fn disk_kept(&self, volume_id: &str) -> bool {
+        self.settings.disks.iter().any(|setting| {
+            let probed = find_volume(&self.probe.volumes, &setting.id)
+                .map_or(setting.id.as_str(), |volume| volume.id.as_str());
+            let sampled = find_volume(self.volumes, probed).map(|volume| volume.id.as_str());
+            sampled == Some(volume_id) && self.disk_indicator_kept(setting.slot)
+        })
+    }
+
+    /// True when the indicator `disk:<slot>` is visible or keeps its history while hidden. A disk
+    /// setting without an indicator entry has no hidden indicator to honor, so its history follows
+    /// the default of `keep_history_hidden`, which is on.
+    fn disk_indicator_kept(&self, slot: u8) -> bool {
+        let entry = self.settings.indicators.iter().find(|item| {
+            let digits = item.id.strip_prefix("disk:");
+            digits.and_then(|text| text.parse::<u8>().ok()) == Some(slot)
+        });
+        match entry {
+            Some(item) => item.visible || item.keep_history_hidden,
+            None => true,
+        }
     }
 }
 
@@ -1070,9 +1134,11 @@ fn columns_of(unit: Unit, history: &VecDeque<f32>) -> [f32; COLUMN_COUNT] {
     columns
 }
 
-/// Whether the text, state, unit letter or columns of two readings of one slot differ.
+/// Whether the tray text, long text, state, unit letter or columns of two readings of one slot
+/// differ.
 fn differs(previous: &VtReading, current: &VtReading) -> bool {
     previous.tray_text != current.tray_text
+        || previous.long_text != current.long_text
         || previous.state != current.state
         || previous.unit_letter != current.unit_letter
         || previous
@@ -1457,6 +1523,56 @@ mod tests {
     fn frame_flag_constants_match_the_header() {
         assert_eq!(VT_FRAME_CAPABILITIES_CHANGED, 2);
         assert_eq!(VT_FRAME_STATE_DIRTY, 4);
+    }
+
+    #[test]
+    fn the_reserved_flag_bit_one_is_never_set() {
+        let layout = layout_of(vec![slot("cpu", Module::Cpu, "CPU")]);
+        let settings = Settings::default();
+        let probe = ProbeResult::default();
+        let sample = cpu_sample(1000, 2000, 1000);
+        let locale = Locale::default();
+        let input = FrameInput {
+            settings: &settings,
+            layout: &layout,
+            sample: &sample,
+            probe: &probe,
+            mono_ms: 0,
+            locale: &locale,
+            flags: u32::MAX,
+        };
+        let mut engine = FrameEngine::new();
+        engine.compute(&input);
+        let expected = VT_FRAME_CAPABILITIES_CHANGED | VT_FRAME_STATE_DIRTY;
+        assert_eq!(
+            engine.frame().flags,
+            expected,
+            "the caller's flags keep only the defined bits"
+        );
+        engine.add_flags(u32::MAX);
+        assert_eq!(
+            engine.frame().flags,
+            expected,
+            "add_flags keeps only the defined bits"
+        );
+    }
+
+    #[test]
+    fn a_change_of_the_long_text_alone_counts_as_a_change() {
+        let layout = layout_of(vec![slot("cpu", Module::Cpu, "CPU")]);
+        let mut engine = FrameEngine::new();
+        let previous = run(&mut engine, &layout, &cpu_sample(1000, 2000, 1000), 0)[0];
+        assert!(
+            !differs(&previous, &previous),
+            "a reading does not differ from itself"
+        );
+        let mut current = previous;
+        current.long_text = [0_u8; 20];
+        current.long_text[..3].copy_from_slice(b"zzz");
+        assert!(
+            differs(&previous, &current),
+            "the long text is part of the changed flag"
+        );
     }
 
     #[test]

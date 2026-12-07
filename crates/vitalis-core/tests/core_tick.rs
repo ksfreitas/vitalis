@@ -461,3 +461,34 @@ fn settings_reload_applies_a_change_from_the_settings_role_and_bumps_the_revisio
         "nothing changed since"
     );
 }
+
+#[test]
+fn an_unreadable_state_file_is_kept_and_its_content_is_merged_once_it_reads_again() {
+    let dir = TempDir::new("state-unreadable");
+    // A directory named state.json cannot be read as a file.
+    let state_path = dir.path().join("state.json");
+    fs::create_dir(&state_path).expect("create the directory");
+    let fake = SharedFake::new();
+    let mut core = resident(&dir, &fake);
+    let diagnostics = String::from_utf8(core.diagnostics_drain()).expect("UTF-8 lines");
+    assert!(diagnostics.contains("state_unreadable"), "{diagnostics}");
+
+    // The hint is a change: the write it asks for is refused while the file cannot be read.
+    assert!(core.take_first_run_hint());
+    assert!(state_path.is_dir(), "the entry is not replaced");
+
+    // Once the file reads, the next write keeps its members and the hint given in memory.
+    fs::remove_dir(&state_path).expect("remove the directory");
+    fs::write(
+        &state_path,
+        r#"{"schema": 1, "first_run_hint_shown": false, "kept_by_a_newer_writer": 7}"#,
+    )
+    .expect("write the state file");
+    core.close();
+
+    let stored: Value =
+        serde_json::from_str(&fs::read_to_string(&state_path).expect("read the state file"))
+            .expect("the state file is JSON");
+    assert_eq!(stored["first_run_hint_shown"], json!(true));
+    assert_eq!(stored["kept_by_a_newer_writer"], json!(7));
+}

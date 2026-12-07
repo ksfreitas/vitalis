@@ -32,6 +32,8 @@ const MAX_DISKS: usize = 8;
 const MAX_DISK_SLOT: u8 = 7;
 /// Longest disk label, in characters.
 const MAX_DISK_LABEL_CHARS: usize = 4;
+/// Longest disk id, in characters. A volume GUID path has 49.
+const MAX_DISK_ID_CHARS: usize = 128;
 /// Longest latency target, in characters.
 const MAX_TARGET_CHARS: usize = 253;
 /// Latency target used when the stored one is unusable.
@@ -42,6 +44,9 @@ const DEFAULT_DISK_LABEL: &str = "SSD";
 const MAX_PERCENT_THRESHOLD: f32 = 100.0;
 /// Highest warning or critical threshold for temperatures in degrees Celsius.
 const MAX_TEMPERATURE_THRESHOLD: f32 = 120.0;
+
+/// The UTF-8 byte order mark, which PowerShell 5.1 writes with `-Encoding utf8`.
+const UTF8_BOM: &[u8] = &[0xEF, 0xBB, 0xBF];
 
 /// Distinguishes the temporary files of concurrent stores in one process.
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -167,7 +172,7 @@ pub struct DiskSetting {
     #[serde(deserialize_with = "saturating_slot")]
     pub slot: u8,
     /// Volume id: a volume GUID path on Windows, a volume UUID on macOS. The empty string is the
-    /// system volume, resolved at runtime.
+    /// system volume, resolved at runtime. At most 128 characters.
     pub id: String,
     /// Tray label, 1 to 4 characters.
     pub label: String,
@@ -250,8 +255,14 @@ impl std::error::Error for ValidationError {}
 pub struct LoadOutcome {
     /// The settings to use: the stored ones after clamping, or the defaults.
     pub settings: Settings,
-    /// `true` when an unreadable file was moved to `settings.json.corrupt`.
+    /// `true` when an invalid file was moved to `settings.json.corrupt`.
     pub corrupt_backup: bool,
+    /// `true` when an invalid file could not be moved aside, so it stays in place. Never set
+    /// together with `corrupt_backup`.
+    pub corrupt_not_moved: bool,
+    /// `true` when `settings.json` exists but cannot be read. The settings are the defaults, and
+    /// the handle must not store over the file until a read succeeds.
+    pub unreadable: bool,
 }
 
 impl Default for Settings {
@@ -312,9 +323,9 @@ impl Default for LatencySettings {
 /// Clamps stored values into their ranges. Used on load; [`apply_patch`] does not call it.
 ///
 /// Changes made here: the schema becomes 1; the interval goes into 1 to 10; disks with a slot
-/// outside 0 to 7 or a repeated slot are dropped, and labels are cut to 4 characters (an empty
-/// label becomes `SSD`); indicators with an unknown id, a repeated id or a `disk:<slot>` without a
-/// matching disk are dropped; styles outside the allowed set take the default; thresholds are
+/// outside 0 to 7 or a repeated slot are dropped, labels are cut to 4 characters (an empty
+/// label becomes `SSD`) and ids to 128 characters; indicators with an unknown id, a repeated id or a
+/// `disk:<slot>` without a matching disk are dropped; styles outside the allowed set take the default; thresholds are
 /// clamped (0 to 100, or 0 to 120 for temperatures), a missing one takes the default, and a pair in
 /// the wrong order is swapped; latency targets that are empty or contain disallowed characters
 /// become `gateway`; a `unit` other than `kib` or `mib`, or any `unit` on an indicator without one,
@@ -327,7 +338,8 @@ pub fn clamp(settings: &mut Settings) {
     clamp_latency(&mut settings.latency);
 }
 
-/// Checks every rule of contracts.md. Returns the first failure, with its field path.
+/// Checks every rule of contracts.md and the size limit of the file. Returns the first failure, with
+/// its field path.
 pub fn validate(settings: &Settings) -> Result<(), ValidationError> {
     if settings.schema != SCHEMA_VERSION {
         return Err(out_of_range("schema", 1.0, 1.0));
@@ -337,36 +349,46 @@ pub fn validate(settings: &Settings) -> Result<(), ValidationError> {
     }
     validate_disks(&settings.disks)?;
     validate_indicators(&settings.indicators, &settings.disks)?;
-    validate_latency(&settings.latency)
+    validate_latency(&settings.latency)?;
+    validate_file_size(settings)
 }
 
 /// Reads `settings.json` from `dir`.
 ///
 /// A missing file gives the defaults and creates nothing. Invalid JSON moves the file to
-/// `settings.json.corrupt` (overwriting an older one) and gives the defaults. Stored values out of
-/// range are clamped.
+/// `settings.json.corrupt` (overwriting an older one) and gives the defaults; when the move fails,
+/// the file stays and `corrupt_not_moved` is set. A file that exists but cannot be read (a sharing
+/// violation, access denied, a directory in its place) gives the defaults, is left alone and sets
+/// `unreadable`. Stored values out of range are clamped.
 pub fn load(dir: &Path) -> LoadOutcome {
     let path = dir.join(SETTINGS_FILE);
-    let Ok(bytes) = fs::read(&path) else {
-        // A missing file is a first run. An unreadable one gives the defaults too, and is left alone.
-        return LoadOutcome {
-            settings: Settings::default(),
-            corrupt_backup: false,
-        };
+    let mut outcome = LoadOutcome {
+        settings: Settings::default(),
+        corrupt_backup: false,
+        corrupt_not_moved: false,
+        unreadable: false,
+    };
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        // A missing file is a first run and nothing is created.
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return outcome,
+        Err(_) => {
+            outcome.unreadable = true;
+            return outcome;
+        }
     };
     match parse_settings(&bytes) {
         Some(mut settings) => {
             clamp(&mut settings);
-            LoadOutcome {
-                settings,
-                corrupt_backup: false,
-            }
+            outcome.settings = settings;
         }
-        None => LoadOutcome {
-            settings: Settings::default(),
-            corrupt_backup: move_aside(&path),
-        },
+        None => {
+            let moved = move_aside(&path);
+            outcome.corrupt_backup = moved;
+            outcome.corrupt_not_moved = !moved;
+        }
     }
+    outcome
 }
 
 /// Validates `settings` and writes them to `dir/settings.json`.
@@ -398,9 +420,12 @@ pub fn store(dir: &Path, settings: &Settings) -> Result<(), io::Error> {
 /// sets the member to `null` (contracts.md, "Reset a section"). A reset of `indicators` or `disks`
 /// also drops the `disk:<slot>` indicators whose disk is no longer listed; no other patch drops
 /// anything. A network `unit` of `auto` is stored as absent. Out-of-range values are not clamped:
-/// they return the [`ValidationError`] that names the field. Nothing is written.
+/// they return the [`ValidationError`] that names the field. A fraction in `update_interval_s` or
+/// in a disk `slot` is `invalid_value`, and a result above the file limit is `too_long`. Nothing
+/// is written.
 pub fn apply_patch(current: &Settings, patch_json: &str) -> Result<Settings, ValidationError> {
     let patch = parse_patch(patch_json.as_bytes())?;
+    reject_fractions(&patch)?;
     let mut merged = serde_json::to_value(current).map_err(|_| invalid_value("settings"))?;
     merge_patch(&mut merged, &patch);
     let mut settings: Settings = match serde_json::from_value(merged.clone()) {
@@ -467,9 +492,36 @@ fn merge_patch(target: &mut Value, patch: &Value) {
     }
 }
 
+/// Refuses a fraction in the members that must be whole numbers. On load a fraction is truncated
+/// (see [`saturating_u32`] and [`saturating_slot`]); a patch must not change a value silently.
+fn reject_fractions(patch: &Value) -> Result<(), ValidationError> {
+    if patch.get("update_interval_s").is_some_and(is_fraction) {
+        return Err(invalid_value("update_interval_s"));
+    }
+    if let Some(Value::Array(disks)) = patch.get("disks") {
+        for (index, disk) in disks.iter().enumerate() {
+            if disk.get("slot").is_some_and(is_fraction) {
+                return Err(invalid_value(format!("disks[{index}].slot")));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `true` for a JSON number with a fraction part.
+fn is_fraction(value: &Value) -> bool {
+    value.as_f64().is_some_and(|number| number.fract() != 0.0)
+}
+
+/// Drops a leading UTF-8 byte order mark, which the strict parser would refuse.
+pub(crate) fn without_bom(bytes: &[u8]) -> &[u8] {
+    bytes.strip_prefix(UTF8_BOM).unwrap_or(bytes)
+}
+
 /// Parses a patch as one strict JSON object. Repeated keys, trailing data and oversize input are
 /// refused, so a merge never depends on which duplicate won.
 fn parse_patch(bytes: &[u8]) -> Result<Value, ValidationError> {
+    let bytes = without_bom(bytes);
     strict_json::parse_object(bytes, MAX_JSON_BYTES).map_err(|error| match error {
         strict_json::JsonError::InputTooLarge { .. } => too_long("patch", MAX_JSON_BYTES as f64),
         _ => coded("patch", "invalid_json", None, None),
@@ -479,11 +531,13 @@ fn parse_patch(bytes: &[u8]) -> Result<Value, ValidationError> {
 
 /// Parses a settings file as strict JSON. Any failure makes the file corrupt.
 fn parse_settings(bytes: &[u8]) -> Option<Settings> {
+    let bytes = without_bom(bytes);
     strict_json::parse_object(bytes, MAX_JSON_BYTES).ok()?;
     serde_json::from_slice(bytes).ok()
 }
 
-/// Moves `path` to `path.corrupt`, replacing an older backup. Returns `true` when it moved.
+/// Moves `path` to `path.corrupt`, replacing an older backup. Returns `true` when it moved. A
+/// failed rename leaves the file in place.
 fn move_aside(path: &Path) -> bool {
     let mut backup = path.as_os_str().to_os_string();
     backup.push(".corrupt");
@@ -656,6 +710,9 @@ fn clamp_disks(settings: &mut Settings) {
             continue;
         }
         disk.label = clamp_disk_label(&disk.label);
+        if disk.id.chars().count() > MAX_DISK_ID_CHARS {
+            disk.id = disk.id.chars().take(MAX_DISK_ID_CHARS).collect();
+        }
         kept.push(disk);
     }
     settings.disks = kept;
@@ -774,6 +831,12 @@ fn validate_disks(disks: &[DiskSetting]) -> Result<(), ValidationError> {
                 MAX_DISK_LABEL_CHARS as f64,
             ));
         }
+        if disk.id.chars().count() > MAX_DISK_ID_CHARS {
+            return Err(too_long(
+                format!("disks[{index}].id"),
+                MAX_DISK_ID_CHARS as f64,
+            ));
+        }
     }
     Ok(())
 }
@@ -874,6 +937,16 @@ fn validate_latency(latency: &LatencySettings) -> Result<(), ValidationError> {
     }
     if !is_valid_target(&latency.target) {
         return Err(invalid_value("latency.target"));
+    }
+    Ok(())
+}
+
+/// The file limit on the write side: the bytes `store` writes are the bytes `load` reads back, and
+/// `load` refuses anything above [`MAX_JSON_BYTES`], so a larger file is never written.
+fn validate_file_size(settings: &Settings) -> Result<(), ValidationError> {
+    let bytes = serde_json::to_vec_pretty(settings).map_err(|_| invalid_value("settings"))?;
+    if bytes.len() > MAX_JSON_BYTES {
+        return Err(too_long("settings", MAX_JSON_BYTES as f64));
     }
     Ok(())
 }

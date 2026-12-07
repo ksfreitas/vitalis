@@ -227,16 +227,14 @@ pub fn read_file(dir: &Path) -> Option<Capabilities> {
     parse(&text).ok()
 }
 
-/// True when the availability of a module or of the frame-rate feature differs between `a` and `b`,
-/// or when the GPU set or the volume set differs. The resident process uses it to decide whether to
-/// rewrite `capabilities.json` and raise `VT_FRAME_CAPABILITIES_CHANGED`.
+/// True when the availability or the reason of a module or of the frame-rate feature differs
+/// between `a` and `b`, or when the GPU set or the volume set differs. The resident process uses it
+/// to decide whether to rewrite `capabilities.json` and raise `VT_FRAME_CAPABILITIES_CHANGED`.
 pub fn changed(a: &ProbeResult, b: &ProbeResult) -> bool {
-    let modules_a = module_statuses(a).map(|status| status.is_ok());
-    let modules_b = module_statuses(b).map(|status| status.is_ok());
-    modules_a != modules_b
+    module_statuses(a) != module_statuses(b)
         || gpu_rows(a) != gpu_rows(b)
         || volume_rows(a) != volume_rows(b)
-        || fps_status(a).is_ok() != fps_status(b).is_ok()
+        || fps_status(a) != fps_status(b)
 }
 
 /// Availability of the six modules, in the order of contracts.md.
@@ -676,5 +674,34 @@ mod tests {
         let mut reversed = contract_probe();
         reversed.gpus.reverse();
         assert!(!changed(&first, &reversed));
+    }
+
+    #[test]
+    fn changed_when_only_the_reason_of_an_unavailable_module_differs() {
+        // The module stays unavailable, but the file names the reason, so the reason is a change.
+        let no_sensor = ProbeResult {
+            thermal: Err(Reason::NoSensor),
+            ..ProbeResult::default()
+        };
+        let needs_users = ProbeResult {
+            thermal: Err(Reason::NeedsPerfLogUsers),
+            ..ProbeResult::default()
+        };
+        assert!(changed(&no_sensor, &needs_users));
+        assert!(changed(&needs_users, &no_sensor));
+        assert!(!changed(&no_sensor, &no_sensor));
+    }
+
+    #[test]
+    fn changed_when_only_the_reason_of_the_frame_rate_permission_differs() {
+        let needs_users = ProbeResult {
+            frame_rate_permission: Err(Reason::NeedsPerfLogUsers),
+            ..ProbeResult::default()
+        };
+        let needs_elevation = ProbeResult {
+            frame_rate_permission: Err(Reason::NeedsElevation),
+            ..ProbeResult::default()
+        };
+        assert!(changed(&needs_users, &needs_elevation));
     }
 }

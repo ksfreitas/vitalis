@@ -15,6 +15,8 @@
 //! series. With at least as many source buckets as bars, each source bucket belongs to
 //! exactly one bar; with fewer, each bar takes the source bucket at its start.
 
+use std::io;
+
 use super::file::{TIER_SLOTS, TIER_STEPS_S};
 use super::store::HistoryStore;
 
@@ -48,7 +50,9 @@ pub fn choose_tier(range_s: u32) -> usize {
 
 /// Binary response of a query over `series` for the `range_s` seconds that end at
 /// `now_wall_s` (rounded up to the tier step), downsampled to `bars` bars (clamped to
-/// 1 to 2000). Unknown series and unavailable data read as gaps.
+/// 1 to 2000). Unknown series and unavailable data read as gaps. A history file that cannot
+/// be read gives gaps for the part on disk, while the buckets still in memory are shown;
+/// [`query_checked`] returns the read error instead.
 pub fn query(
     store: &HistoryStore,
     series: &[&str],
@@ -56,41 +60,110 @@ pub fn query(
     bars: u32,
     now_wall_s: i64,
 ) -> Vec<u8> {
-    let tier = choose_tier(range_s);
-    let step_s = TIER_STEPS_S[tier];
-    // The window is a whole number of tier buckets that covers the range, and it ends at
-    // the bucket boundary at or after `now`.
-    let count = range_s.clamp(1, MAX_RANGE_S).div_ceil(step_s);
-    let window_s = count * step_s;
-    let first =
-        ceil_to_step(now_wall_s.max(0), i64::from(step_s)).saturating_sub(i64::from(window_s));
-    let bars = bars.clamp(1, MAX_BARS);
+    let window = Window::new(range_s, bars, now_wall_s);
+    // Lenient reads never fail. The gap fallback only keeps the function total.
+    let rows = series_rows(store, series, &window, false)
+        .unwrap_or_else(|_| gap_rows(series.len(), &window));
+    encode(&window, &rows)
+}
 
-    let rows: Vec<Vec<(f32, f32)>> = series
-        .iter()
-        .map(|key| {
-            let source = source_buckets(store, key, tier, first, step_s, count as usize);
-            downsample(&source, bars as usize)
-        })
-        .collect();
-    let peaks: Vec<f32> = rows
-        .iter()
-        .map(|row| row.iter().map(|&(_, max)| max).fold(f32::NAN, f32::max))
-        .collect();
+/// Like [`query`], but a read error of the history file is returned instead of being turned
+/// into gaps.
+pub fn query_checked(
+    store: &HistoryStore,
+    series: &[&str],
+    range_s: u32,
+    bars: u32,
+    now_wall_s: i64,
+) -> io::Result<Vec<u8>> {
+    let window = Window::new(range_s, bars, now_wall_s);
+    let rows = series_rows(store, series, &window, true)?;
+    Ok(encode(&window, &rows))
+}
+
+/// The time window of a query and the bar count of its response.
+struct Window {
+    tier: usize,
+    step_s: u32,
+    /// Number of source buckets in the window.
+    count: u32,
+    /// Length of the window in seconds: a whole number of buckets.
+    window_s: u32,
+    /// Start of the window in Unix seconds, a multiple of the tier step (possibly before
+    /// the epoch).
+    first: i64,
+    bars: u32,
+}
+
+impl Window {
+    fn new(range_s: u32, bars: u32, now_wall_s: i64) -> Self {
+        let tier = choose_tier(range_s);
+        let step_s = TIER_STEPS_S[tier];
+        // The window is a whole number of tier buckets that covers the range, and it ends at
+        // the bucket boundary at or after `now`.
+        let count = range_s.clamp(1, MAX_RANGE_S).div_ceil(step_s);
+        let window_s = count * step_s;
+        let first =
+            ceil_to_step(now_wall_s.max(0), i64::from(step_s)).saturating_sub(i64::from(window_s));
+        Self {
+            tier,
+            step_s,
+            count,
+            window_s,
+            first,
+            bars: bars.clamp(1, MAX_BARS),
+        }
+    }
+}
+
+/// Downsampled rows, one per series in request order. With `strict` unset, a read error of
+/// the file part leaves that part as gaps; with it set, the error is returned.
+fn series_rows(
+    store: &HistoryStore,
+    series: &[&str],
+    window: &Window,
+    strict: bool,
+) -> io::Result<Vec<Vec<(f32, f32)>>> {
+    let mut rows = Vec::with_capacity(series.len());
+    for &key in series {
+        let mut source = match file_buckets(store, key, window) {
+            Ok(source) => source,
+            Err(err) if strict => return Err(err),
+            Err(_) => vec![(f32::NAN, f32::NAN); window.count as usize],
+        };
+        overlay_memory(store, key, window, &mut source);
+        rows.push(downsample(&source, window.bars as usize));
+    }
+    Ok(rows)
+}
+
+/// Rows of gaps for `series_count` series.
+fn gap_rows(series_count: usize, window: &Window) -> Vec<Vec<(f32, f32)>> {
+    vec![vec![(f32::NAN, f32::NAN); window.bars as usize]; series_count]
+}
+
+/// Encodes the response for `rows` (one row of bars per series) in the layout of the module
+/// documentation.
+fn encode(window: &Window, rows: &[Vec<(f32, f32)>]) -> Vec<u8> {
+    let bars = window.bars;
     let step_ms = u32::try_from(
-        u64::from(window_s)
+        u64::from(window.window_s)
             .saturating_mul(1_000)
             .div_ceil(u64::from(bars)),
     )
     .unwrap_or(u32::MAX);
+    let peaks: Vec<f32> = rows
+        .iter()
+        .map(|row| row.iter().map(|&(_, max)| max).fold(f32::NAN, f32::max))
+        .collect();
 
     let mut out = Vec::with_capacity(HEADER_LEN + rows.len() * (bars as usize * 8 + 4));
     out.extend_from_slice(&bars.to_le_bytes());
-    out.extend_from_slice(&(series.len() as u32).to_le_bytes());
-    out.extend_from_slice(&first.saturating_mul(1_000).to_le_bytes());
+    out.extend_from_slice(&(rows.len() as u32).to_le_bytes());
+    out.extend_from_slice(&window.first.saturating_mul(1_000).to_le_bytes());
     out.extend_from_slice(&step_ms.to_le_bytes());
     out.extend_from_slice(&0u32.to_le_bytes());
-    for row in &rows {
+    for row in rows {
         for &(avg, max) in row {
             out.extend_from_slice(&avg.to_le_bytes());
             out.extend_from_slice(&max.to_le_bytes());
@@ -168,48 +241,51 @@ fn ceil_to_step(now_s: i64, step: i64) -> i64 {
     }
 }
 
-/// Source buckets of one series and tier, oldest first, as `(avg, max)` pairs. The first
-/// bucket starts at `first` (a multiple of `step`, possibly before the epoch). A gap, an
-/// unavailable bucket or a bucket before the epoch is `(NaN, NaN)`.
-fn source_buckets(
+/// Source buckets of one series and tier as the history file holds them, oldest first, as
+/// `(avg, max)` pairs. The first bucket starts at `window.first`. A gap or a bucket before
+/// the epoch is `(NaN, NaN)`. A read error is returned, never turned into values.
+fn file_buckets(
     store: &HistoryStore,
     series: &str,
-    tier: usize,
-    first: i64,
-    step: u32,
-    count: usize,
-) -> Vec<(f32, f32)> {
-    let step = i64::from(step);
+    window: &Window,
+) -> io::Result<Vec<(f32, f32)>> {
+    let step = i64::from(window.step_s);
+    let count = window.count as usize;
     let mut out = vec![(f32::NAN, f32::NAN); count];
 
-    // Buckets before the epoch do not exist. Read the rest from the file; a read error
-    // leaves the whole file part as gaps, never wrong values.
-    let lead = usize::try_from((-first).max(0) / step)
+    // Buckets before the epoch do not exist, so only the rest is read from the file.
+    let lead = usize::try_from((-window.first).max(0) / step)
         .unwrap_or(count)
         .min(count);
     if lead < count {
-        let start = (first + lead as i64 * step) as u64;
-        if let Ok(read) = store.file().read_buckets(series, tier, start, count - lead) {
-            for (slot, value) in out[lead..].iter_mut().zip(read) {
-                if let Some(pair) = value {
-                    *slot = pair;
-                }
+        let start = (window.first + lead as i64 * step) as u64;
+        let read = store
+            .file()
+            .read_buckets(series, window.tier, start, count - lead)?;
+        for (slot, value) in out[lead..].iter_mut().zip(read) {
+            if let Some(pair) = value {
+                *slot = pair;
             }
         }
     }
+    Ok(out)
+}
 
-    // Unflushed buckets are newer than the file, and the open bucket is the newest of all.
-    for (start, avg, max) in store.peek_pending(series, tier) {
-        if let Some(index) = slot_of(start, first, step, count) {
-            out[index] = (avg, max);
+/// Lays the buckets still in memory over the file buckets: first the completed buckets
+/// that wait for a flush, then the open bucket, which is the newest of all.
+fn overlay_memory(store: &HistoryStore, series: &str, window: &Window, source: &mut [(f32, f32)]) {
+    let step = i64::from(window.step_s);
+    let count = window.count as usize;
+    for (start, avg, max) in store.peek_pending(series, window.tier) {
+        if let Some(index) = slot_of(start, window.first, step, count) {
+            source[index] = (avg, max);
         }
     }
-    if let Some((start, avg, max)) = store.current_partial(series, tier) {
-        if let Some(index) = slot_of(start, first, step, count) {
-            out[index] = (avg, max);
+    if let Some((start, avg, max)) = store.current_partial(series, window.tier) {
+        if let Some(index) = slot_of(start, window.first, step, count) {
+            source[index] = (avg, max);
         }
     }
-    out
 }
 
 /// Index of the source bucket that starts at `start_s`, if it lies in the window.
@@ -594,5 +670,39 @@ mod tests {
         let mut longer = bytes.clone();
         longer.push(0);
         assert!(decode(&longer).is_err());
+    }
+
+    /// Records two samples of CPU, so that its first bucket is completed and written at the
+    /// flush, and replaces the history file by a folder. Every read of the file then fails.
+    fn store_with_unreadable_file(dir: &TempDir) -> HistoryStore {
+        let mut store = open(dir);
+        record_buckets(&mut store, CPU, BASE, 10, &[1.0, 1.0]);
+        store
+            .flush(BASE + 10)
+            .expect("flush, so that CPU is in the file");
+        let path = dir.path().join(crate::history::file::HISTORY_FILE);
+        fs::remove_file(&path).expect("remove the history file");
+        fs::create_dir(&path).expect("create a folder in its place");
+        store
+    }
+
+    #[test]
+    fn history_read_error_is_reported_by_query_checked() {
+        let dir = TempDir::new("read-error");
+        let store = store_with_unreadable_file(&dir);
+        assert!(query_checked(&store, &[CPU], 3_600, 4, BASE + 3_600).is_err());
+    }
+
+    #[test]
+    fn query_reads_an_unreadable_file_part_as_gaps_and_keeps_the_memory_part() {
+        let dir = TempDir::new("read-gaps");
+        let store = store_with_unreadable_file(&dir);
+        // The bucket of BASE is on disk and cannot be read, so it is a gap. The open bucket
+        // of BASE + 10 is still in memory, so it shows.
+        let bytes = query(&store, &[CPU], 3_600, 4, BASE + 3_600);
+        assert_eq!(bytes.len(), HEADER_LEN + 4 * 8 + 4);
+        let r = decode_ok(&bytes);
+        assert_eq!(r.avg[0][0], 1.0);
+        assert!(r.avg[0][1..].iter().all(|v| v.is_nan()));
     }
 }

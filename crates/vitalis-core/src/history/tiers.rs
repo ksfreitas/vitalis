@@ -12,7 +12,8 @@
 //!   so the completed bucket written later replaces the snapshot;
 //! - a sample earlier than the open 10 s bucket is ignored, because the wall clock went
 //!   backward, and so is a sample that is not finite or has a negative time. Ignored
-//!   samples change no state, so nothing is corrupted;
+//!   samples change no state, so nothing is corrupted. A step back of more than ten
+//!   minutes is handled by the store, which starts the series again (see `store.rs`);
 //! - a bucket skipped by a forward jump is not written. It reads as a gap, never as zero;
 //! - [`Aggregator::mark_gap`] records a pause. The next accepted sample writes NaN gap
 //!   buckets for the paused slots of each tier, at most one ring of each tier, so a long

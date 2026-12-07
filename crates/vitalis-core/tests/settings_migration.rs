@@ -12,6 +12,7 @@ use vitalis_core::catalog::{
 use vitalis_core::settings::{
     self, DiskSetting, GpuTrayMode, IndicatorSetting, Settings, ValidationError, SETTINGS_FILE,
 };
+use vitalis_core::{Core, CoreError, CoreOptions, Os, Role};
 
 /// Positions of some indicators in the default list (catalog order).
 const CPU: usize = 0;
@@ -1226,4 +1227,222 @@ fn a_file_without_the_unit_member_loads_unchanged() {
     let scratch = Scratch::new("net-unit-missing");
     let loaded = load_value(&scratch, &default_value());
     assert_eq!(loaded, Settings::default());
+}
+
+// Unreadable, damaged and oversized files, byte order marks and whole-number fields
+
+/// Options of a settings-role core on `dir`.
+fn settings_core_options(dir: &Path) -> CoreOptions {
+    CoreOptions {
+        data_dir: dir.to_path_buf(),
+        role: Role::Settings,
+        decimal_sep: ",".to_string(),
+        group_sep: ".".to_string(),
+        os: Os::Windows,
+    }
+}
+
+/// The settings a handle holds, read back from its JSON.
+fn held(core: &Core) -> Settings {
+    serde_json::from_str(&core.settings_json()).expect("the settings JSON reads back")
+}
+
+/// Replaces the settings file with a directory, which no read can open as a file.
+fn directory_in_place_of_the_file(scratch: &Scratch) {
+    fs::remove_file(scratch.file()).expect("remove the file");
+    fs::create_dir(scratch.file()).expect("create the directory");
+}
+
+#[test]
+fn an_unreadable_settings_file_gives_the_defaults_and_is_left_alone() {
+    let scratch = Scratch::new("unreadable");
+    let stored = Settings {
+        update_interval_s: 4,
+        ..Default::default()
+    };
+    settings::store(scratch.path(), &stored).expect("store");
+    directory_in_place_of_the_file(&scratch);
+
+    let outcome = settings::load(scratch.path());
+    assert_eq!(outcome.settings, Settings::default());
+    assert!(outcome.unreadable);
+    assert!(!outcome.corrupt_backup);
+    assert!(!outcome.corrupt_not_moved);
+    assert!(scratch.file().is_dir(), "the entry is left in place");
+}
+
+#[test]
+fn a_handle_keeps_its_settings_when_the_file_becomes_unreadable_and_writes_after_a_read() {
+    let scratch = Scratch::new("handle-unreadable");
+    let stored = Settings {
+        update_interval_s: 4,
+        ..Default::default()
+    };
+    settings::store(scratch.path(), &stored).expect("store");
+    let mut core = Core::new(settings_core_options(scratch.path()), None).expect("settings core");
+
+    directory_in_place_of_the_file(&scratch);
+    core.settings_reload();
+    assert_eq!(
+        held(&core).update_interval_s,
+        4,
+        "the settings in use are kept"
+    );
+    let refused = core
+        .settings_update(r#"{"update_interval_s": 2}"#)
+        .expect_err("an unreadable file is not written over");
+    assert!(matches!(refused, CoreError::Io(_)), "{refused:?}");
+    assert!(scratch.file().is_dir(), "the entry is not replaced");
+    let diagnostics = String::from_utf8(core.diagnostics_drain()).expect("UTF-8 lines");
+    assert!(diagnostics.contains("settings_unreadable"), "{diagnostics}");
+
+    // A read that succeeds again lifts the refusal.
+    fs::remove_dir(scratch.file()).expect("remove the directory");
+    let back = Settings {
+        update_interval_s: 6,
+        ..Default::default()
+    };
+    settings::store(scratch.path(), &back).expect("store");
+    core.settings_reload();
+    assert_eq!(held(&core).update_interval_s, 6);
+    core.settings_update(r#"{"update_interval_s": 2}"#)
+        .expect("writes resume");
+    assert_eq!(settings::load(scratch.path()).settings.update_interval_s, 2);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_settings_file_held_open_exclusively_is_not_written_over() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let scratch = Scratch::new("locked");
+    let stored = Settings {
+        update_interval_s: 4,
+        ..Default::default()
+    };
+    settings::store(scratch.path(), &stored).expect("store");
+    let before = fs::read(scratch.file()).expect("read the file");
+    // A share mode of zero refuses every other open of the file while the lock is held.
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(scratch.file())
+        .expect("lock the file");
+
+    let mut core = Core::new(settings_core_options(scratch.path()), None).expect("settings core");
+    assert_eq!(held(&core), Settings::default(), "the file cannot be read");
+    assert!(core.settings_update(r#"{"update_interval_s": 2}"#).is_err());
+    drop(lock);
+    assert_eq!(fs::read(scratch.file()).expect("read the file"), before);
+}
+
+#[test]
+fn a_damaged_settings_file_that_cannot_be_moved_aside_is_reported_and_kept() {
+    let scratch = Scratch::new("corrupt-not-moved");
+    write_text(&scratch, "not json");
+    // A directory at the backup name makes the rename fail, as a locked backup would.
+    fs::create_dir(scratch.corrupt_file()).expect("create the directory");
+
+    let outcome = settings::load(scratch.path());
+    assert!(!outcome.corrupt_backup);
+    assert!(outcome.corrupt_not_moved);
+    assert!(!outcome.unreadable);
+
+    let mut core = Core::new(settings_core_options(scratch.path()), None).expect("settings core");
+    assert_eq!(held(&core), Settings::default());
+    assert_eq!(
+        fs::read_to_string(scratch.file()).expect("the file stays"),
+        "not json"
+    );
+    let diagnostics = String::from_utf8(core.diagnostics_drain()).expect("UTF-8 lines");
+    assert!(
+        diagnostics.contains("settings_corrupt_not_moved"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
+fn a_byte_order_mark_does_not_make_a_settings_file_corrupt() {
+    let scratch = Scratch::new("bom-file");
+    let text = format!("\u{feff}{}", json!({"update_interval_s": 3}));
+    fs::write(scratch.file(), text).expect("write the settings file");
+
+    let outcome = settings::load(scratch.path());
+    assert_eq!(outcome.settings.update_interval_s, 3);
+    assert!(!outcome.corrupt_backup);
+    assert!(!outcome.corrupt_not_moved);
+    assert!(!outcome.unreadable);
+    assert!(!scratch.corrupt_file().exists());
+}
+
+#[test]
+fn a_byte_order_mark_does_not_make_a_patch_invalid() {
+    let patched = settings::apply_patch(&Settings::default(), "\u{feff}{\"update_interval_s\": 3}")
+        .expect("the patch is valid");
+    assert_eq!(patched.update_interval_s, 3);
+}
+
+#[test]
+fn fractions_are_rejected_on_update_for_the_interval_and_the_disk_slot() {
+    let defaults = Settings::default();
+    assert_eq!(
+        rejected(&defaults, &json!({"update_interval_s": 2.9})),
+        error("update_interval_s", "invalid_value", None, None)
+    );
+    assert_eq!(
+        rejected(
+            &defaults,
+            &json!({"disks": [{"slot": 7.5, "id": "", "label": "SSD"}]})
+        ),
+        error("disks[0].slot", "invalid_value", None, None)
+    );
+    // A whole number written with a fraction part is whole.
+    assert_eq!(
+        accepted(&defaults, &json!({"update_interval_s": 2.0})).update_interval_s,
+        2
+    );
+}
+
+#[test]
+fn a_patch_that_would_push_the_file_over_the_limit_is_rejected_and_the_file_is_unchanged() {
+    let scratch = Scratch::new("size-cap");
+    settings::store(scratch.path(), &Settings::default()).expect("store the defaults");
+    let loaded = settings::load(scratch.path()).settings;
+    // Unknown members are kept, so each patch can add to the file: the first 200 KiB fit.
+    let first = accepted(&loaded, &json!({"future_a": "a".repeat(200 * 1024)}));
+    settings::store(scratch.path(), &first).expect("the first growth fits");
+    let before = fs::read(scratch.file()).expect("read the file");
+
+    let refused = rejected(&first, &json!({"future_b": "b".repeat(200 * 1024)}));
+    assert_eq!(
+        refused,
+        error("settings", "too_long", None, Some(262_144.0))
+    );
+    assert_eq!(fs::read(scratch.file()).expect("read the file"), before);
+    assert_eq!(settings::load(scratch.path()).settings, first);
+}
+
+#[test]
+fn disk_ids_are_at_most_128_characters_on_update() {
+    let defaults = Settings::default();
+    assert_eq!(
+        rejected(
+            &defaults,
+            &json!({"disks": [{"slot": 0, "id": "a".repeat(129), "label": "SSD"}]})
+        ),
+        error("disks[0].id", "too_long", None, Some(128.0))
+    );
+    accepted(
+        &defaults,
+        &json!({"disks": [{"slot": 0, "id": "a".repeat(128), "label": "SSD"}]}),
+    );
+}
+
+#[test]
+fn a_disk_id_longer_than_the_limit_is_cut_on_load() {
+    let scratch = Scratch::new("disk-id-load");
+    let mut value = default_value();
+    value["disks"][0]["id"] = json!("a".repeat(300));
+    let loaded = load_value(&scratch, &value);
+    assert_eq!(loaded.disks[0].id.chars().count(), 128);
 }

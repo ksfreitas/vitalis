@@ -566,6 +566,17 @@ fn history_query_decodes_the_recorded_samples() {
 }
 
 #[test]
+fn a_history_query_naming_1000_series_is_an_invalid_argument() {
+    let _serial = serial();
+    let dir = DataDir::new("query-many");
+    let core = resident(&dir);
+    let names = vec!["cpu.user"; 1_000].join(",");
+    let (status, _) = history_query(core, &names, 3_600, 6);
+    assert_eq!(status, VT_ERR_INVALID_ARGUMENT);
+    unsafe { ffi::vt_destroy(core) };
+}
+
+#[test]
 fn history_survives_destroy_and_a_restart() {
     let _serial = serial();
     let dir = DataDir::new("restart");

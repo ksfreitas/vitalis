@@ -4,8 +4,10 @@
 //! Samples go to memory only, and a series reaches the file when it is first flushed.
 //! [`HistoryStore::flush`] writes every completed bucket in one batch. It runs every five
 //! minutes and on demand, such as a pause. [`HistoryStore::close`] also writes the open
-//! buckets, for exit. A series not seen for seven days is dropped the next time the index
-//! is rewritten.
+//! buckets, for exit; [`HistoryStore::close_kept`] writes them only for the series that are
+//! still kept. A series not seen for seven days is dropped the next time the index
+//! is rewritten. A clock that steps back by more than ten minutes starts the series again,
+//! and a bucket stamped after the current time is never written.
 
 use std::collections::BTreeMap;
 use std::io;
@@ -18,6 +20,9 @@ use super::tiers::{Aggregator, Bucket, TIER_COUNT};
 pub const FLUSH_INTERVAL_S: i64 = 5 * 60;
 /// A series not seen for this long is dropped when the index is rewritten, in seconds.
 pub const SERIES_IDLE_LIMIT_S: i64 = 7 * 24 * 60 * 60;
+/// A backward clock step larger than this, in seconds, starts a series again. A smaller step
+/// only drops the samples until the clock catches up.
+const CLOCK_STEP_TOLERANCE_S: i64 = 10 * 60;
 
 /// Memory of one series: its aggregator, the completed buckets not yet written and the
 /// newest sample time.
@@ -71,20 +76,31 @@ impl HistoryStore {
     /// Writes every completed bucket in one batch, after adding the series that are new
     /// to the file. Pending buckets are kept if the write fails.
     pub fn flush(&mut self, wall_s: i64) -> io::Result<()> {
-        self.write_pending(wall_s, false)
+        self.write_pending(wall_s, None)
     }
 
     /// Exit path: writes the open buckets as snapshots as well, then flushes. An open
     /// bucket written here is replaced when its bucket completes in a later session.
     pub fn close(&mut self, wall_s: i64) -> io::Result<()> {
-        self.write_pending(wall_s, true)
+        self.close_kept(wall_s, &|_: &str| true)
     }
 
-    /// Writes the pending buckets, and the open ones when `with_open` is set, in one batch.
-    /// Clears the pending buckets on success; on failure it trims them to one ring per tier.
-    fn write_pending(&mut self, wall_s: i64, with_open: bool) -> io::Result<()> {
+    /// Exit path like [`HistoryStore::close`], but the open buckets are written only for the
+    /// series that `keeps` allows. A series hidden during the session gets no write at exit
+    /// (FR-022d, AGENTS.md: disabled means no history write).
+    pub fn close_kept(&mut self, wall_s: i64, keeps: &dyn Fn(&str) -> bool) -> io::Result<()> {
+        self.write_pending(wall_s, Some(keeps))
+    }
+
+    /// Writes the pending buckets, and the open buckets of the series that `open` allows, in one
+    /// batch. Clears the pending buckets on success; on failure it trims them to one ring per tier.
+    fn write_pending(
+        &mut self,
+        wall_s: i64,
+        open: Option<&dyn Fn(&str) -> bool>,
+    ) -> io::Result<()> {
         self.last_flush_s = wall_s;
-        match self.write_batch(wall_s, with_open) {
+        match self.write_batch(wall_s, open) {
             Ok(()) => {
                 for state in self.series.values_mut() {
                     state.pending.clear();
@@ -100,36 +116,51 @@ impl HistoryStore {
         }
     }
 
-    fn write_batch(&mut self, wall_s: i64, with_open: bool) -> io::Result<()> {
+    fn write_batch(&mut self, wall_s: i64, open: Option<&dyn Fn(&str) -> bool>) -> io::Result<()> {
+        // A bucket stamped after the current time comes from a clock that went back. It is
+        // not written, because its ring slot may hold a valid bucket of the earlier time.
+        let now = u64::try_from(wall_s).unwrap_or(0);
+        // A series takes part in this write when it has a completed bucket stamped at or before
+        // `now`, or when `open` allows its open buckets. A series with nothing to write gets no
+        // index entry, so a series that is not kept at exit leaves no trace in the file.
+        let carries = |key: &str, state: &SeriesState| {
+            state.pending.iter().any(|bucket| bucket.start_s <= now)
+                || open.is_some_and(|keeps| keeps(key))
+        };
+        // Series that the file does not list yet are added first. Only here, when the index
+        // is rewritten anyway, are idle series dropped. The batch is built afterwards, so it
+        // never names a series that was dropped.
+        let new_series: Vec<String> = self
+            .series
+            .iter()
+            .filter(|(key, state)| {
+                !self.file.has_series(key.as_str()) && carries(key.as_str(), state)
+            })
+            .map(|(key, _)| key.clone())
+            .collect();
+        if !new_series.is_empty() {
+            self.drop_idle_series(wall_s)?;
+            for key in &new_series {
+                self.file.ensure_series(key)?;
+            }
+        }
+
         let mut batch = Vec::new();
         for (key, state) in &self.series {
             batch.extend(
                 state
                     .pending
                     .iter()
+                    .filter(|bucket| bucket.start_s <= now)
                     .map(|bucket| bucket_write(key, *bucket)),
             );
-            if with_open {
+            if open.is_some_and(|keeps| keeps(key.as_str())) {
                 batch.extend(
                     (0..TIER_COUNT)
                         .filter_map(|tier| state.aggregator.partial(tier))
+                        .filter(|bucket| bucket.start_s <= now)
                         .map(|bucket| bucket_write(key, bucket)),
                 );
-            }
-        }
-
-        // Series that the file does not list yet are added first. Only here, when the index
-        // is rewritten anyway, are idle series dropped.
-        let new_series: Vec<String> = self
-            .series
-            .keys()
-            .filter(|key| !self.file.has_series(key.as_str()))
-            .cloned()
-            .collect();
-        if !new_series.is_empty() {
-            self.drop_idle_series(wall_s)?;
-            for key in &new_series {
-                self.file.ensure_series(key)?;
             }
         }
         if !batch.is_empty() {
@@ -210,8 +241,24 @@ impl HistoryStore {
 
 impl SeriesState {
     fn record(&mut self, wall_s: i64, value: f32) {
+        // A value that is not finite is not a sample, so it cannot start the series again.
+        let stepped_back = self.last_seen_s.saturating_sub(wall_s) > CLOCK_STEP_TOLERANCE_S;
+        if stepped_back && wall_s >= 0 && value.is_finite() {
+            self.rebase(wall_s);
+        }
         self.last_seen_s = self.last_seen_s.max(wall_s);
         self.aggregator.record(wall_s, value, &mut self.pending);
+    }
+
+    /// Starts the series again at `wall_s` after the clock went back by more than the
+    /// tolerance. The open buckets and the completed ones stamped after `wall_s` belong to the
+    /// clock before the step. They are dropped, so they read as gaps, and recording resumes
+    /// at once instead of stalling until the clock catches up.
+    fn rebase(&mut self, wall_s: i64) {
+        self.aggregator = Aggregator::new();
+        let now = u64::try_from(wall_s).unwrap_or(0);
+        self.pending.retain(|bucket| bucket.start_s <= now);
+        self.last_seen_s = wall_s;
     }
 }
 
@@ -471,6 +518,115 @@ mod tests {
         let mut keys = store.file().series_keys();
         keys.sort();
         assert_eq!(keys, vec!["fresh.series", "recent.series"]);
+    }
+
+    #[test]
+    fn idle_series_in_memory_does_not_block_the_close_of_the_other_series() {
+        let dir = TempDir::new("idle-close");
+        let t0: i64 = 1_000_000;
+        let old = "old.series";
+        let mut store = open(&dir, t0 as u64);
+        // old.series is written once, so the file lists it. It then stays in memory with an
+        // open bucket.
+        store.record(old, t0, 1.0);
+        store.record(old, t0 + 10, 1.0);
+        store.flush(t0 + 20).expect("flush old");
+
+        // Eight days later a new series joins the file. That rewrites the index and drops
+        // old.series, which has been idle for seven days, while its open bucket is in memory.
+        let now = t0 + 8 * DAY_S;
+        store.record("fresh.series", now, 2.0);
+        store.record("fresh.series", now + 10, 2.0);
+        store
+            .close(now + 20)
+            .expect("close with an idle series in memory");
+
+        assert!(!store.file().has_series(old), "the idle series is dropped");
+        assert_eq!(
+            stored(&store, "fresh.series", 0, now as u64),
+            Some((2.0, 2.0))
+        );
+    }
+
+    #[test]
+    fn a_close_that_does_not_keep_a_series_writes_neither_its_open_bucket_nor_its_index_entry() {
+        let dir = TempDir::new("close-not-kept");
+        let key = catalog::SERIES_CPU_USER;
+        let mut store = open(&dir, 1_000);
+        // Bucket 1000 stays open: no sample of bucket 1010 has arrived.
+        store.record(key, 1_000, 1.0);
+        store.record(key, 1_005, 1.0);
+        store
+            .close_kept(1_010, &|_: &str| false)
+            .expect("close without the series");
+        assert!(
+            !store.file().has_series(key),
+            "a series that is not kept gets no index entry at exit"
+        );
+        assert_eq!(stored(&store, key, 0, 1_000), None);
+    }
+
+    #[test]
+    fn clock_step_back_by_a_day_keeps_the_earlier_buckets_and_refuses_the_future_ones() {
+        let dir = TempDir::new("clock-back");
+        let key = catalog::SERIES_CPU_USER;
+        let t: i64 = 1_800_000_000;
+        let future = t + DAY_S;
+        let mut store = open(&dir, t as u64);
+        store.record(key, t, 1.0);
+        store.record(key, t + 10, 1.0);
+        store.flush(t + 10).expect("flush the earlier era");
+
+        // The clock jumps a day forward and completes one bucket there, which is still pending.
+        store.record(key, future, 9.0);
+        store.record(key, future + 10, 9.0);
+
+        // The clock steps back to t + 60, a day behind the newest sample.
+        store.record(key, t + 60, 2.0);
+        store.record(key, t + 70, 2.0);
+        store.flush(t + 70).expect("flush after the step back");
+
+        assert_eq!(
+            stored(&store, key, 0, t as u64),
+            Some((1.0, 1.0)),
+            "the earlier bucket is kept"
+        );
+        assert_eq!(
+            stored(&store, key, 0, (t + 60) as u64),
+            Some((2.0, 2.0)),
+            "recording resumes at once"
+        );
+        assert_eq!(
+            stored(&store, key, 0, future as u64),
+            None,
+            "no future bucket is written over the ring slot of the earlier one"
+        );
+    }
+
+    #[test]
+    fn flush_does_not_write_a_bucket_stamped_after_the_current_time() {
+        let dir = TempDir::new("future-flush");
+        let t: i64 = 1_800_000_000;
+        let future = t + DAY_S;
+        let mut store = open(&dir, t as u64);
+        // The memory series completes a bucket in the future and is not recorded again, so no
+        // step back rebases it. Its bucket must still not reach the file at this flush.
+        store.record(catalog::SERIES_MEM_USED, future, 9.0);
+        store.record(catalog::SERIES_MEM_USED, future + 10, 9.0);
+        store.record(catalog::SERIES_CPU_USER, t, 1.0);
+        store.record(catalog::SERIES_CPU_USER, t + 10, 1.0);
+        store
+            .flush(t + 20)
+            .expect("flush with a bucket from the future");
+
+        assert_eq!(
+            stored(&store, catalog::SERIES_CPU_USER, 0, t as u64),
+            Some((1.0, 1.0))
+        );
+        assert_eq!(
+            stored(&store, catalog::SERIES_MEM_USED, 0, future as u64),
+            None
+        );
     }
 
     #[test]

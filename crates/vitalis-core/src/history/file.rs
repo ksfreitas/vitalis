@@ -11,7 +11,8 @@
 //!   (bucket start divided by the step, low 32 bits), `f32` avg, `f32` max.
 //!
 //! A record is valid only when its stamp matches its slot, so stale, torn or
-//! never-written records read as gaps, and a NaN average is an explicit gap.
+//! never-written records read as gaps, and a NaN or infinite average or maximum is an
+//! explicit gap.
 //! A file with a bad magic, an unknown version, a bad CRC or an unreadable index
 //! is moved to `history.vtr.corrupt` and a new empty file takes its place.
 
@@ -182,8 +183,8 @@ impl HistoryFile {
 
     /// Reads `count` consecutive buckets of `tier` starting at `first_bucket_start_s`
     /// (a multiple of the tier step). `None` is a gap: a stale or unwritten
-    /// record, a NaN average, or data cut off by a truncated file. An unknown
-    /// series reads as all gaps.
+    /// record, a NaN or infinite average or maximum, or data cut off by a truncated
+    /// file. An unknown series reads as all gaps.
     pub fn read_buckets(
         &self,
         series: &str,
@@ -239,8 +240,9 @@ impl HistoryFile {
             for (slot, record) in buf.chunks_exact(RECORD_LEN).take(full).enumerate() {
                 let stamp = le_u32(record, 0);
                 let avg = f32::from_bits(le_u32(record, 4));
-                // The stamp must belong to this slot, and a NaN average is a gap.
-                if avg.is_nan() || u64::from(stamp) % u64::from(slots) != slot as u64 {
+                let max = f32::from_bits(le_u32(record, 8));
+                // The stamp must belong to this slot, and a gap does not count.
+                if is_gap(avg, max) || u64::from(stamp) % u64::from(slots) != slot as u64 {
                     continue;
                 }
                 newest = newest.max(Some(u64::from(stamp) * u64::from(step)));
@@ -367,10 +369,19 @@ fn record_value(record: &[u8], quotient: u64) -> Option<(f32, f32)> {
         return None;
     }
     let avg = f32::from_bits(le_u32(record, 4));
-    if avg.is_nan() {
-        return None;
+    let max = f32::from_bits(le_u32(record, 8));
+    if is_gap(avg, max) {
+        None
+    } else {
+        Some((avg, max))
     }
-    Some((avg, f32::from_bits(le_u32(record, 8))))
+}
+
+/// True when a record's average or maximum is not finite. The aggregator writes NaN only
+/// for a gap, so any other non-finite value can only come from damage, and it reads as a
+/// gap too.
+fn is_gap(avg: f32, max: f32) -> bool {
+    !avg.is_finite() || !max.is_finite()
 }
 
 fn encode_header(series_count: u32, created_unix_s: u64) -> [u8; HEADER_LEN] {
@@ -800,6 +811,36 @@ mod tests {
         assert_eq!(
             file.read_buckets("a", 1, 6_000, 2).expect("read"),
             vec![Some((3.0, 4.0)), None]
+        );
+    }
+
+    #[test]
+    fn infinite_average_or_maximum_reads_as_a_gap() {
+        let dir = TempDir::new("infinite");
+        let mut file = open_file(&dir, 1_000);
+        file.ensure_series("a").expect("add");
+        file.write_buckets(&[
+            bucket("a", 0, 1_000, f32::INFINITY, 1.0),
+            bucket("a", 0, 1_010, 2.0, f32::NEG_INFINITY),
+            bucket("a", 0, 1_020, 3.0, 4.0),
+        ])
+        .expect("write");
+        assert_eq!(
+            file.read_buckets("a", 0, 1_000, 3).expect("read"),
+            vec![None, None, Some((3.0, 4.0))]
+        );
+
+        // The newest bucket of "b" is not finite, so the newest real bucket is the older one.
+        file.ensure_series("b").expect("add b");
+        file.write_buckets(&[
+            bucket("b", 0, 1_000, 1.0, 1.0),
+            bucket("b", 0, 1_010, f32::INFINITY, f32::INFINITY),
+        ])
+        .expect("write b");
+        assert_eq!(
+            file.newest_stamp_s("b").expect("newest"),
+            Some(1_000),
+            "a non-finite bucket does not count as the newest"
         );
     }
 

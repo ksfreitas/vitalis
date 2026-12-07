@@ -7,18 +7,21 @@
 //!
 //! [`StateWriter`] decides when the file is written: at most every five minutes while the state is
 //! dirty, and at once through [`StateWriter::flush_if_dirty`] on pause and destroy. A write goes to
-//! a temporary file that is renamed over `state.json`, so a reader sees the old or the new file.
+//! a temporary file that is renamed over `state.json`, so a reader sees the old or the new file. A
+//! file that cannot be read, or that has a schema this version does not know, is never replaced:
+//! the writes stay blocked until a later read succeeds.
 //!
 //! [`DayTotals`] keeps the received and sent bytes of the local day. The local date is computed
 //! from the UTC offset that the shell passes with each tick, so no time-zone data is needed. The
 //! functions here read and write only `state.json` in the directory they are given.
 
 use crate::net::update::UpdateCache;
+use crate::settings::without_bom;
 use crate::strict_json;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -73,25 +76,58 @@ impl Default for StateFile {
     }
 }
 
+/// What reading `state.json` found. Only a missing file, a loaded one and a damaged one let a write
+/// replace the file; the other two block the writes (see [`StateWriter::block`]).
+#[derive(Debug, Clone, PartialEq)]
+pub enum StateRead {
+    /// No file: the first run. A write creates it.
+    Missing,
+    /// A file of this version, with its members.
+    Loaded(StateFile),
+    /// A damaged file or one larger than the limit. `moved` is `true` when it was moved to
+    /// `state.json.corrupt`; otherwise the next write replaces it.
+    Corrupt { moved: bool },
+    /// The file exists but cannot be read, for example because it is locked or is a directory. It
+    /// is left alone and the writes are blocked.
+    Unreadable,
+    /// The file has a schema this version does not know. It is kept as it is and the writes are
+    /// blocked, because a newer writer owns its content.
+    UnknownSchema,
+}
+
 impl StateFile {
-    /// Reads `dir/state.json`.
+    /// Reads `dir/state.json` for a writer. See [`StateRead`] for each outcome.
     ///
-    /// A missing file gives the defaults and creates nothing. A file that is not one strict JSON
-    /// object of the expected types is moved to `state.json.corrupt` (replacing an older one) and
-    /// gives the defaults. An unreadable file gives the defaults and is left alone.
-    pub fn load(dir: &Path) -> StateFile {
+    /// A file that is not one strict JSON object of the expected types, or that is larger than
+    /// 64 KiB, is damaged and is moved to `state.json.corrupt` (replacing an older one). At most
+    /// one byte past the limit is read, so a large file is not read whole.
+    pub fn read(dir: &Path) -> StateRead {
         let path = dir.join(STATE_FILE);
-        let Ok(bytes) = fs::read(&path) else {
-            // A missing file is a first run. An unreadable one gives the defaults too, and is left
-            // alone.
-            return StateFile::default();
+        let bytes = match read_limited(&path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return StateRead::Missing,
+            Err(_) => return StateRead::Unreadable,
         };
+        if bytes.len() > MAX_STATE_BYTES {
+            return StateRead::Corrupt {
+                moved: move_aside(&path),
+            };
+        }
         match parse_state(&bytes) {
-            Some(state) => state,
-            None => {
-                move_aside(&path);
-                StateFile::default()
-            }
+            Some(state) if state.schema == SCHEMA_VERSION => StateRead::Loaded(state),
+            Some(_) => StateRead::UnknownSchema,
+            None => StateRead::Corrupt {
+                moved: move_aside(&path),
+            },
+        }
+    }
+
+    /// Reads `dir/state.json` and returns the state to use: the stored one, or the defaults for any
+    /// other outcome of [`StateFile::read`].
+    pub fn load(dir: &Path) -> StateFile {
+        match StateFile::read(dir) {
+            StateRead::Loaded(state) => state,
+            _ => StateFile::default(),
         }
     }
 
@@ -110,19 +146,29 @@ impl StateFile {
     }
 }
 
-/// Parses `state.json` as strict JSON: one object with unique keys, of the expected types and within
-/// the size limit. `None` makes the file corrupt.
+/// Reads `path` but no more than one byte past [`MAX_STATE_BYTES`].
+fn read_limited(path: &Path) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    fs::File::open(path)?
+        .take(MAX_STATE_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+/// Parses `state.json` as strict JSON: one object with unique keys, of the expected types and
+/// within the size limit. A leading byte order mark is skipped. `None` makes the file corrupt.
 fn parse_state(bytes: &[u8]) -> Option<StateFile> {
+    let bytes = without_bom(bytes);
     strict_json::parse_object(bytes, MAX_STATE_BYTES).ok()?;
     serde_json::from_slice(bytes).ok()
 }
 
-/// Moves `path` to `path.corrupt`, replacing an older backup. A failed rename leaves the file in
-/// place, and the next store replaces it.
-fn move_aside(path: &Path) {
+/// Moves `path` to `path.corrupt`, replacing an older backup. Returns `true` when it moved. A
+/// failed rename leaves the file in place.
+fn move_aside(path: &Path) -> bool {
     let mut backup = path.as_os_str().to_os_string();
     backup.push(".corrupt");
-    let _ = fs::rename(path, PathBuf::from(backup));
+    fs::rename(path, PathBuf::from(backup)).is_ok()
 }
 
 /// Writes `bytes` to `tmp`, flushes it to disk and renames it over `target`.
@@ -141,6 +187,8 @@ fn write_and_rename(tmp: &Path, target: &Path, bytes: &[u8]) -> io::Result<()> {
 pub struct StateWriter {
     dirty: bool,
     last_attempt_ms: Option<i64>,
+    /// Set while `state.json` cannot be read or has another schema: the writes are refused.
+    blocked: bool,
 }
 
 impl StateWriter {
@@ -152,6 +200,21 @@ impl StateWriter {
     /// `true` while the state has changes that are not written yet, whatever the interval says.
     pub fn is_dirty(&self) -> bool {
         self.dirty
+    }
+
+    /// Refuses the writes until [`StateWriter::unblock`], so the file in place is not replaced.
+    pub fn block(&mut self) {
+        self.blocked = true;
+    }
+
+    /// Lifts the block set by [`StateWriter::block`].
+    pub fn unblock(&mut self) {
+        self.blocked = false;
+    }
+
+    /// `true` while the writes are refused.
+    pub fn is_blocked(&self) -> bool {
+        self.blocked
     }
 
     /// `true` when the state is dirty and at least five minutes have passed since the last write
@@ -170,9 +233,15 @@ impl StateWriter {
     }
 
     /// Writes `state` now, whatever the interval. A success clears the dirty flag. A failure keeps
-    /// it set, and the next attempt waits for the usual interval.
+    /// it set, and the next attempt waits for the usual interval. A blocked writer fails without
+    /// writing and keeps the flag set.
     pub fn write(&mut self, state: &StateFile, dir: &Path, now_ms: i64) -> io::Result<()> {
         self.last_attempt_ms = Some(now_ms);
+        if self.blocked {
+            return Err(io::Error::other(
+                "state.json is not written while it is blocked",
+            ));
+        }
         let result = state.store(dir);
         self.dirty = result.is_err();
         result
@@ -746,5 +815,91 @@ mod tests {
 
         let mut reloaded = StateFile::load(dir.path());
         assert!(!take_first_run_hint(&mut reloaded));
+    }
+
+    #[test]
+    fn an_unreadable_state_file_is_not_overwritten_and_its_writes_are_blocked() {
+        let dir = TempDir::new("unreadable");
+        // A directory named state.json cannot be read as a file.
+        let entry = dir.path().join(STATE_FILE);
+        fs::create_dir(&entry).unwrap();
+        fs::write(entry.join("kept.txt"), b"kept").unwrap();
+
+        assert_eq!(StateFile::read(dir.path()), StateRead::Unreadable);
+        let mut writer = StateWriter::default();
+        writer.block();
+        writer.mark_dirty();
+        let now = utc(DEC_05_2026, 10, 0);
+        assert!(writer
+            .write(&StateFile::default(), dir.path(), now)
+            .is_err());
+        assert!(writer.is_dirty(), "the write stays due");
+        assert_eq!(fs::read(entry.join("kept.txt")).unwrap(), b"kept");
+    }
+
+    #[test]
+    fn a_state_file_of_70_kib_is_treated_as_corrupt_and_kept_whole_in_the_backup() {
+        let dir = TempDir::new("oversize");
+        let path = dir.path().join(STATE_FILE);
+        // Valid JSON, but larger than the limit: the size alone makes it corrupt.
+        let mut text = br#"{"schema": 1, "padding": ""#.to_vec();
+        text.resize(70 * 1024, b'a');
+        text.extend_from_slice(b"\"}");
+        fs::write(&path, &text).unwrap();
+
+        assert_eq!(
+            StateFile::read(dir.path()),
+            StateRead::Corrupt { moved: true }
+        );
+        assert!(!path.exists());
+        assert_eq!(
+            fs::read(dir.path().join("state.json.corrupt")).unwrap(),
+            text
+        );
+    }
+
+    #[test]
+    fn a_damaged_state_file_that_cannot_be_moved_aside_is_reported_and_kept() {
+        let dir = TempDir::new("corrupt-not-moved");
+        let path = dir.path().join(STATE_FILE);
+        fs::write(&path, b"{not json").unwrap();
+        // A directory at the backup name makes the rename fail.
+        fs::create_dir(dir.path().join("state.json.corrupt")).unwrap();
+
+        assert_eq!(
+            StateFile::read(dir.path()),
+            StateRead::Corrupt { moved: false }
+        );
+        assert_eq!(fs::read(&path).unwrap(), b"{not json");
+    }
+
+    #[test]
+    fn a_newer_schema_is_kept_as_it_is_and_reads_as_the_defaults() {
+        let dir = TempDir::new("schema-2");
+        let path = dir.path().join(STATE_FILE);
+        let text: &[u8] = br#"{"schema": 2, "first_run_hint_shown": true}"#;
+        fs::write(&path, text).unwrap();
+
+        assert_eq!(StateFile::read(dir.path()), StateRead::UnknownSchema);
+        assert_eq!(StateFile::load(dir.path()), StateFile::default());
+        assert_eq!(fs::read(&path).unwrap(), text);
+        assert!(!dir.path().join("state.json.corrupt").exists());
+    }
+
+    #[test]
+    fn a_byte_order_mark_does_not_make_a_state_file_corrupt() {
+        let dir = TempDir::new("bom");
+        fs::write(
+            dir.path().join(STATE_FILE),
+            b"\xEF\xBB\xBF{\"first_run_hint_shown\": true}",
+        )
+        .unwrap();
+
+        let expected = StateFile {
+            first_run_hint_shown: true,
+            ..StateFile::default()
+        };
+        assert_eq!(StateFile::read(dir.path()), StateRead::Loaded(expected));
+        assert!(!dir.path().join("state.json.corrupt").exists());
     }
 }

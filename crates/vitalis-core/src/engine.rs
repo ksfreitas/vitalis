@@ -36,13 +36,16 @@ use crate::net::update;
 use crate::panel::PanelState;
 use crate::planner::Planner;
 use crate::settings::{self, Settings, ValidationError};
-use crate::totals::{self, DayTotals, NetToday, StateFile, StateWriter};
+use crate::totals::{self, DayTotals, NetToday, StateFile, StateRead, StateWriter};
 use crate::version;
 
 /// Monotonic time between two probes of the hardware, in milliseconds.
 const REPROBE_INTERVAL_MS: u64 = 60_000;
 /// Diagnostic events kept until the shell drains them.
 const DIAGNOSTIC_CAPACITY: usize = 256;
+/// Most series one `history_query` names. The catalog has 13 static series and a few per GPU and per
+/// disk, so 64 is far above any panel's need; at 2,000 bars the response stays near 1 MiB.
+const MAX_QUERY_SERIES: usize = 64;
 
 /// Which process owns a core handle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -118,6 +121,8 @@ pub struct Core {
     os_windows: bool,
     locale: Locale,
     settings: Settings,
+    /// `false` while `settings.json` cannot be read. Nothing is stored until a reload reads it.
+    settings_readable: bool,
     /// Set when the settings changed. The next tick gives the sampler the latency target and the
     /// frame-rate flag.
     sampler_settings_stale: bool,
@@ -200,16 +205,19 @@ impl Core {
         };
         let now = system_now_ms();
         let loaded = settings::load(&options.data_dir);
+        let mut diagnostics = Diagnostics::new(DIAGNOSTIC_CAPACITY);
+        record_settings_read(&mut diagnostics, &loaded, now);
         let mut core = Core {
             role: options.role,
             data_dir: options.data_dir,
             os_windows: options.os == Os::Windows,
             locale: Locale::from_strs(&options.decimal_sep, &options.group_sep),
             settings: loaded.settings,
+            settings_readable: !loaded.unreadable,
             sampler_settings_stale: true,
             state: StateFile::default(),
             state_writer: StateWriter::default(),
-            diagnostics: Diagnostics::new(DIAGNOSTIC_CAPACITY),
+            diagnostics,
             open_panel: None,
             paused: false,
             closed: false,
@@ -218,19 +226,46 @@ impl Core {
             #[cfg(debug_assertions)]
             owner: std::thread::current().id(),
         };
-        if loaded.corrupt_backup {
-            core.diagnostics.record(
-                Level::Warn,
-                "settings_corrupt",
-                "settings.json was invalid and moved to settings.json.corrupt; the defaults are in use",
-                now,
-            );
-        }
         if let Some(sampler) = sampler {
-            core.state = StateFile::load(&core.data_dir);
+            let read = StateFile::read(&core.data_dir);
+            core.adopt_state_read(read, now);
             core.runtime = Some(core.start_runtime(sampler, now));
         }
         Ok(core)
+    }
+
+    /// Takes what reading `state.json` found. A damaged file that could not be moved aside is
+    /// reported. A file that cannot be read, or that has another schema, is kept: the writes are
+    /// blocked until a write reads it again (see [`persist`]).
+    fn adopt_state_read(&mut self, read: StateRead, now_ms: i64) {
+        match read {
+            StateRead::Loaded(state) => self.state = state,
+            StateRead::Missing | StateRead::Corrupt { moved: true } => {}
+            StateRead::Corrupt { moved: false } => self.diagnostics.record(
+                Level::Warn,
+                "state_corrupt_not_moved",
+                "state.json was invalid and could not be moved to state.json.corrupt; the next write replaces it",
+                now_ms,
+            ),
+            StateRead::Unreadable => {
+                self.diagnostics.record(
+                    Level::Error,
+                    "state_unreadable",
+                    "state.json could not be read; it is not written until a read succeeds",
+                    now_ms,
+                );
+                self.state_writer.block();
+            }
+            StateRead::UnknownSchema => {
+                self.diagnostics.record(
+                    Level::Warn,
+                    "state_unknown_schema",
+                    "state.json has a schema this version does not know; it is kept and not written",
+                    now_ms,
+                );
+                self.state_writer.block();
+            }
+        }
     }
 
     /// Builds the resident state: probes the sampler, writes `capabilities.json`, lays out the
@@ -336,8 +371,12 @@ impl Core {
         let wall_s = wall_ms.div_euclid(1000);
         if let Some(history) = rt.history.as_mut() {
             // FR-022d: a panel-only source can publish the series of a hidden indicator. Only the
-            // series of a visible or kept module are recorded.
-            let kept = KeptHistory::of(&self.settings);
+            // series of a visible or kept indicator are recorded.
+            let disk_volumes = match sample.disk.as_ref() {
+                Some(Ok(reading)) => reading.volumes.as_slice(),
+                _ => &[],
+            };
+            let kept = KeptHistory::of(&self.settings, &rt.probe, disk_volumes);
             for (series, value) in rt.engine.series_values() {
                 if kept.keeps(series) {
                     history.record(series, wall_s, *value);
@@ -574,9 +613,18 @@ impl Core {
     /// A rejected patch returns [`CoreError::Validation`] and leaves the memory and the file
     /// unchanged. A success rebuilds the layout (revision plus one, resident role) and pushes the
     /// latency and frame-rate settings to the sampler on the next tick.
+    ///
+    /// While `settings.json` cannot be read the call fails with [`CoreError::Io`] and writes
+    /// nothing, because a store would replace a file the handle cannot see. See
+    /// [`Core::settings_reload`].
     pub fn settings_update(&mut self, patch_json: &str) -> Result<(), CoreError> {
         self.assert_owner_thread();
         self.ensure_open()?;
+        if !self.settings_readable {
+            return Err(CoreError::Io(
+                "settings.json cannot be read; nothing is written until a reload".to_string(),
+            ));
+        }
         let updated =
             settings::apply_patch(&self.settings, patch_json).map_err(CoreError::Validation)?;
         settings::store(&self.data_dir, &updated)
@@ -586,19 +634,14 @@ impl Core {
     }
 
     /// Reloads `settings.json`, which the settings role may have written. The layout is rebuilt, and
-    /// its revision goes up, only when the content differs.
+    /// its revision goes up, only when the content differs. A file that cannot be read keeps the
+    /// settings in use, records a diagnostic and blocks the writes until a reload reads it.
     pub fn settings_reload(&mut self) {
         self.assert_owner_thread();
         let loaded = settings::load(&self.data_dir);
-        if loaded.corrupt_backup {
-            self.diagnostics.record(
-                Level::Warn,
-                "settings_corrupt",
-                "settings.json was invalid and moved to settings.json.corrupt; the defaults are in use",
-                system_now_ms(),
-            );
-        }
-        if loaded.settings != self.settings {
+        record_settings_read(&mut self.diagnostics, &loaded, system_now_ms());
+        self.settings_readable = !loaded.unreadable;
+        if !loaded.unreadable && loaded.settings != self.settings {
             self.adopt_settings(loaded.settings);
         }
     }
@@ -638,8 +681,9 @@ impl Core {
     /// The history of the comma-separated `series_csv` over the last `range_s` seconds, in `bars`
     /// bars, as the binary response of contracts.md. `now_wall_ms` is the end of the range.
     ///
-    /// Fails with [`CoreError::Unsupported`] for the settings role and with [`CoreError::Io`] when
-    /// the history file is not available.
+    /// Fails with [`CoreError::Unsupported`] for the settings role, with [`CoreError::Io`] when the
+    /// history file is not available or cannot be read, and with [`CoreError::InvalidArgument`] when
+    /// the list is empty or names more than 64 series.
     pub fn history_query(
         &self,
         series_csv: &str,
@@ -655,11 +699,20 @@ impl Core {
                 "the history file is not available".to_string(),
             ));
         };
-        let series: Vec<&str> = series_csv
+        let mut series: Vec<&str> = Vec::new();
+        for name in series_csv
             .split(',')
             .map(str::trim)
             .filter(|name| !name.is_empty())
-            .collect();
+        {
+            // The check comes before the push, so the list never grows past the limit.
+            if series.len() == MAX_QUERY_SERIES {
+                return Err(CoreError::InvalidArgument(format!(
+                    "the query names more than {MAX_QUERY_SERIES} series"
+                )));
+            }
+            series.push(name);
+        }
         if series.is_empty() {
             return Err(CoreError::InvalidArgument(
                 "the query names no series".to_string(),
@@ -670,13 +723,14 @@ impl Core {
                 "the range must be at least one second".to_string(),
             ));
         }
-        Ok(query::query(
+        query::query_checked(
             history,
             &series,
             range_s,
             bars,
             now_wall_ms.div_euclid(1000),
-        ))
+        )
+        .map_err(|error| CoreError::Io(error.to_string()))
     }
 
     /// The URL of the release check (the latest release of the build's repository), or `None` while
@@ -771,7 +825,10 @@ impl Core {
         let wall_ms = self.last_wall_ms.unwrap_or(0);
         let wall_s = wall_ms.div_euclid(1000);
         if let Some(history) = rt.history.as_mut() {
-            if let Err(error) = history.close(wall_s) {
+            // At exit only the open buckets of series that are still kept are written (FR-022d).
+            // The last sample may list no volumes, so the probe's volumes name the disk series.
+            let kept = KeptHistory::of(&self.settings, &rt.probe, &rt.probe.volumes);
+            if let Err(error) = history.close_kept(wall_s, &|series: &str| kept.keeps(series)) {
                 self.diagnostics.record(
                     Level::Warn,
                     "history_write_failed",
@@ -845,8 +902,9 @@ impl fmt::Debug for Core {
     }
 }
 
-/// Probes the hardware again. Returns `VT_FRAME_CAPABILITIES_CHANGED` when the availability, the
-/// GPUs or the volumes differ from the last probe; then the file is rewritten and the layout rebuilt.
+/// Probes the hardware again. Returns `VT_FRAME_CAPABILITIES_CHANGED` when the availability or
+/// the reason of a module, the GPUs or the volumes differ from the last probe; then the file is
+/// rewritten and the layout rebuilt.
 fn reprobe(
     rt: &mut Runtime,
     settings: &Settings,
@@ -887,7 +945,7 @@ fn rebuild_layout(rt: &mut Runtime, settings: &Settings, os_windows: bool) {
 }
 
 /// Copies the day totals into `state`, then writes it through `writer`. The totals are copied only
-/// once a date is known.
+/// once a date is known. A blocked writer reads `state.json` again first.
 fn persist(
     state: &mut StateFile,
     writer: &mut StateWriter,
@@ -895,11 +953,66 @@ fn persist(
     data_dir: &Path,
     now_ms: i64,
 ) -> io::Result<()> {
+    if writer.is_blocked() {
+        retry_blocked_state(state, writer, data_dir);
+    }
     let today = totals.today();
     if !today.local_date.is_empty() {
         state.net_today = Some(today);
     }
     writer.write(state, data_dir, now_ms)
+}
+
+/// Reads a blocked `state.json` again before a write. A read that succeeds lifts the block, and its
+/// content becomes the base of the write: the first-run flag and the update cache set in memory are
+/// kept, and the day totals are copied over the stored ones by the caller. A file that is still
+/// unreadable or has another schema keeps the block.
+fn retry_blocked_state(state: &mut StateFile, writer: &mut StateWriter, data_dir: &Path) {
+    match StateFile::read(data_dir) {
+        StateRead::Loaded(mut stored) => {
+            stored.first_run_hint_shown |= state.first_run_hint_shown;
+            if state.update_cache.is_some() {
+                stored.update_cache = state.update_cache.clone();
+            }
+            *state = stored;
+            writer.unblock();
+        }
+        StateRead::Missing | StateRead::Corrupt { .. } => writer.unblock(),
+        StateRead::Unreadable | StateRead::UnknownSchema => {}
+    }
+}
+
+/// Records the diagnostics of one read of `settings.json`: a damaged file that was moved aside or
+/// could not be, and a file that cannot be read.
+fn record_settings_read(
+    diagnostics: &mut Diagnostics,
+    loaded: &settings::LoadOutcome,
+    now_ms: i64,
+) {
+    if loaded.corrupt_backup {
+        diagnostics.record(
+            Level::Warn,
+            "settings_corrupt",
+            "settings.json was invalid and moved to settings.json.corrupt; the defaults are in use",
+            now_ms,
+        );
+    }
+    if loaded.corrupt_not_moved {
+        diagnostics.record(
+            Level::Warn,
+            "settings_corrupt_not_moved",
+            "settings.json was invalid and could not be moved to settings.json.corrupt; the defaults are in use",
+            now_ms,
+        );
+    }
+    if loaded.unreadable {
+        diagnostics.record(
+            Level::Error,
+            "settings_unreadable",
+            "settings.json could not be read; settings are not written until a read succeeds",
+            now_ms,
+        );
+    }
 }
 
 /// Whole seconds of a Unix time in milliseconds, never negative.
