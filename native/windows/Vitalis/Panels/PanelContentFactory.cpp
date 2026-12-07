@@ -1,11 +1,11 @@
 #include "PanelContentFactory.h"
 
-#include "BatteryPanelContent.h"
 #include "CpuPanelContent.h"
 #include "DiskPanelContent.h"
 #include "GpuPanelContent.h"
 #include "MemoryPanelContent.h"
 #include "NetworkPanelContent.h"
+#include "PanelModules.h"
 #include "PlaceholderPanelContent.h"
 #include "TemperaturePanelContent.h"
 
@@ -16,23 +16,29 @@ namespace vitalis {
 std::unique_ptr<IPanelContent> CreatePanelContent(const std::string& module)
 {
     std::unique_ptr<IPanelContent> content;
-    // One line per module. Disk, Network and GPU are added here as their layouts land.
-    if (module == "cpu") {
+    // One case per layout (PanelModules.h). Disk, Network and GPU are added here as their layouts land.
+    switch (panels::LayoutFor(module)) {
+    case panels::ModuleLayout::Cpu:
         content = std::make_unique<CpuPanelContent>();
-    } else if (module == "mem") {
+        break;
+    case panels::ModuleLayout::Memory:
         content = std::make_unique<MemoryPanelContent>();
-    } else if (module == "tmp") {
+        break;
+    case panels::ModuleLayout::Temperature:
         content = std::make_unique<TemperaturePanelContent>();
-    } else if (module == "bat") {
-        content = std::make_unique<BatteryPanelContent>();
-    } else if (module == "disk") {
+        break;
+    case panels::ModuleLayout::Disk:
         content = std::make_unique<DiskPanelContent>();
-    } else if (module == "net") {
+        break;
+    case panels::ModuleLayout::Network:
         content = std::make_unique<NetworkPanelContent>();
-    } else if (module == "gpu") {
+        break;
+    case panels::ModuleLayout::Gpu:
         content = std::make_unique<GpuPanelContent>();
-    } else {
+        break;
+    case panels::ModuleLayout::Placeholder:
         content = std::make_unique<PlaceholderPanelContent>();
+        break;
     }
     content->SetModule(module);
     return content;

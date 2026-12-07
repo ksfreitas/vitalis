@@ -337,6 +337,19 @@ void PanelWindow::ReleaseDeviceResources()
     d2d_.Reset();
 }
 
+void DrawPanelContent(ID2D1RenderTarget* rt, IPanelContent& content, float heightDip, const tokens::ThemeColors& theme)
+{
+    const D2D1_COLOR_F surface = ToColor(theme.kSurface);
+    rt->Clear(&surface);
+    content.Draw(rt, D2D1::RectF(0.0f, 0.0f, kPanelWidthDipF, heightDip), theme);
+
+    // The 1 px border is inside the edge, so it is fully visible.
+    ComPtr<ID2D1SolidColorBrush> border;
+    if (SUCCEEDED(rt->CreateSolidColorBrush(ToColor(theme.kBorder), border.ReleaseAndGetAddressOf()))) {
+        rt->DrawRectangle(D2D1::RectF(0.5f, 0.5f, kPanelWidthDipF - 0.5f, heightDip - 0.5f), border.Get(), 1.0f);
+    }
+}
+
 void PanelWindow::Paint()
 {
     if (!EnsureTarget()) {
@@ -346,15 +359,7 @@ void PanelWindow::Paint()
     const tokens::ThemeColors& theme = light_ ? tokens::kLight : tokens::kDark;
 
     rt->BeginDraw();
-    const D2D1_COLOR_F surface = ToColor(theme.kSurface);
-    rt->Clear(&surface);
-    content_->Draw(rt, D2D1::RectF(0.0f, 0.0f, kPanelWidthDipF, heightDip_), theme);
-
-    // The 1 px border is inside the edge, so it is fully visible.
-    ComPtr<ID2D1SolidColorBrush> border;
-    if (SUCCEEDED(rt->CreateSolidColorBrush(ToColor(theme.kBorder), border.ReleaseAndGetAddressOf()))) {
-        rt->DrawRectangle(D2D1::RectF(0.5f, 0.5f, kPanelWidthDipF - 0.5f, heightDip_ - 0.5f), border.Get(), 1.0f);
-    }
+    DrawPanelContent(rt, *content_, heightDip_, theme);
 
     if (rt->EndDraw() == D2DERR_RECREATE_TARGET) {
         // The device was lost: the next paint creates the target again.

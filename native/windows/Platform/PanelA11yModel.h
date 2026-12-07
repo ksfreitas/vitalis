@@ -68,9 +68,11 @@ class PanelA11yBuilder {
 public:
     PanelA11yBuilder(float widthDip, float heightDip);
 
-    // The header: the title, the hero value and the state word in one text item, e.g. "CPU, 53%, Normal". The root name
-    // of the panel is the title and the state word, e.g. "CPU, Normal". Empty parts are left out.
-    void AddHeader(const std::wstring& title, const std::wstring& hero, const std::wstring& state, const A11yRect& rect);
+    // The header: the title, the subtitle, the hero value and the state word in one text item, e.g. "CPU, 53%, Normal", or
+    // "Processor, AMD Ryzen 7 9800X3D, 53%, Normal" with the subtitle. The root name of the panel is the title and the state
+    // word, e.g. "CPU, Normal". Empty parts are left out.
+    void AddHeader(const std::wstring& title, const std::wstring& hero, const std::wstring& state, const A11yRect& rect,
+                   const std::wstring& subtitle = std::wstring());
     // The range buttons in order. selected is the index of the selected range; rects pair with labels by index.
     void AddRange(const std::vector<std::wstring>& labels, std::size_t selected, const std::vector<A11yRect>& rects);
     // The history chart: its name is the title and the summary, e.g. "History. Time window: 12 h. ...".

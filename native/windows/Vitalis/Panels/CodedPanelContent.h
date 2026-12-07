@@ -1,8 +1,7 @@
 #pragma once
-// Base of the Temperature and Battery panels (design ModuleDetails, FR-020). They use the layout of
-// ModulePanelContent and add two things. The core sends codes for some subtitle entries, and the shell turns them
-// into words (see PanelWording.h). A module that is unavailable shows its reason in place of the chart and the
-// numbers, with the same header as the details. The subclasses only configure the layout and add their own rows.
+// Base of the Temperature panel (design ModuleDetails, FR-020). It uses the layout of ModulePanelContent and adds
+// one thing: a module that is unavailable shows its reason in place of the chart and the numbers, with the same
+// header as the details. The subclasses only configure the layout and add their own rows.
 // Threading: every call comes from the UI thread that owns the panel window.
 
 #include "ModulePanelContent.h"
@@ -29,7 +28,7 @@ public:
     std::optional<PanelHistoryRequest> HistoryDue(std::uint64_t monoMs) override;
 
 protected:
-    // Adds the rows the core does not send, on the copy the layout reads. It runs after the codes became words.
+    // Adds the rows the core does not send, on the copy the layout reads.
     virtual void AddEntries(PanelData& data);
 
     // A subtitle or numbers entry with text (UTF-8).
@@ -44,7 +43,7 @@ private:
     void DrawUnavailable(ID2D1RenderTarget* rt, const tokens::ThemeColors& theme);
 
     unsigned titleId_ = 0;
-    PanelData current_;  // the data with codes turned into words, plus the rows of AddEntries
+    PanelData current_;  // the data plus the rows of AddEntries
     panel::TextStyles styles_;
     IDWriteFactory* dwrite_ = nullptr;
 };

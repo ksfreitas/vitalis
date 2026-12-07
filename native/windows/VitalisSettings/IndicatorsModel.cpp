@@ -15,21 +15,20 @@ namespace json = winrt::Windows::Data::Json;
 // The catalog of contracts.md, in catalog order. Every name is a string of Resources.resw (module.*) or of
 // Settings.Indicators.resw.
 constexpr IndicatorPolicy kPolicies[] = {
-    {"cpu", "cpu", L"CPU", vitalis::strings::IDS_MODULE_CPU_NAME, true, false, 100.0},
-    {"gpu", "gpu", L"GPU", vitalis::strings::IDS_MODULE_GPU_NAME, true, false, 100.0},
-    {"gtp", "gpu", L"GTP", vitalis::strings::IDS_SETTINGS_INDICATORS_NAME_GTP, true, false, 120.0},
-    {"vram", "gpu", L"VRAM", vitalis::strings::IDS_SETTINGS_INDICATORS_NAME_VRAM, true, false, 100.0},
-    {"mem", "mem", L"MEM", vitalis::strings::IDS_MODULE_MEM_NAME, true, false, 100.0},
+    {"cpu", "cpu", L"CPU", vitalis::strings::IDS_MODULE_CPU_NAME, true, 100.0},
+    {"gpu", "gpu", L"GPU", vitalis::strings::IDS_MODULE_GPU_NAME, true, 100.0},
+    {"gtp", "gpu", L"GTP", vitalis::strings::IDS_SETTINGS_INDICATORS_NAME_GTP, true, 120.0},
+    {"vram", "gpu", L"VRAM", vitalis::strings::IDS_SETTINGS_INDICATORS_NAME_VRAM, true, 100.0},
+    {"mem", "mem", L"MEM", vitalis::strings::IDS_MODULE_MEM_NAME, true, 100.0},
     // Rates have no thresholds. The label is DN or UP; the arrow comes from the direction and the unit letter is
     // glued to the value (SpecOf).
-    {"net.down", "net", L"DN", vitalis::strings::IDS_MODULE_NET_DOWN_NAME, false, false, 0.0},
-    {"net.up", "net", L"UP", vitalis::strings::IDS_MODULE_NET_UP_NAME, false, false, 0.0},
-    {"tmp", "tmp", L"TMP", vitalis::strings::IDS_MODULE_TMP_NAME, true, false, 120.0},
-    {"bat", "bat", L"BAT", vitalis::strings::IDS_MODULE_BAT_NAME, true, true, 100.0},
+    {"net.down", "net", L"DN", vitalis::strings::IDS_MODULE_NET_DOWN_NAME, false, 0.0},
+    {"net.up", "net", L"UP", vitalis::strings::IDS_MODULE_NET_UP_NAME, false, 0.0},
+    {"tmp", "tmp", L"TMP", vitalis::strings::IDS_MODULE_TMP_NAME, true, 120.0},
 };
 
 // Every "disk:N" shares this policy (catalog.rs: module disk, label SSD until the user names it).
-constexpr IndicatorPolicy kDiskPolicy{"disk", "disk", L"SSD", vitalis::strings::IDS_MODULE_DISK_NAME, true, false, 100.0};
+constexpr IndicatorPolicy kDiskPolicy{"disk", "disk", L"SSD", vitalis::strings::IDS_MODULE_DISK_NAME, true, 100.0};
 
 // A sample reading of the preview. It is not a measurement: it shows how an icon looks with a value in the middle of
 // its range.
@@ -67,9 +66,6 @@ Sample SampleOf(std::string_view id)
     }
     if (id == "tmp") {
         return { 67.0, 67.0 / 120.0, { 0.50f, 0.55f, 0.52f, 0.60f, 0.56f } };
-    }
-    if (id == "bat") {
-        return { 18.0, 0.18, { 0.30f, 0.26f, 0.24f, 0.20f, 0.18f } };
     }
     return { 0.0, 0.0, { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f } };
 }
@@ -127,8 +123,8 @@ std::wstring DiskLabel(const json::JsonArray& disks, int slot)
     return L"SSD";
 }
 
-// The state word of the icon (VtState): 1 warning, 2 critical, 3 unavailable, 4 no thresholds. Battery is inverted:
-// at or below the thresholds (contracts.md, "States").
+// The state word of the icon (VtState): 1 warning, 2 critical, 3 unavailable, 4 no thresholds. Warning and critical
+// are reached at or above the thresholds (contracts.md, "States").
 std::uint8_t StateOf(const IndicatorPolicy& policy, const IndicatorView& view, double value, bool available)
 {
     if (!available) {
@@ -139,12 +135,6 @@ std::uint8_t StateOf(const IndicatorPolicy& policy, const IndicatorView& view, d
     }
     if (!view.warn || !view.crit) {
         return 0;
-    }
-    if (policy.inverted) {
-        if (value <= *view.crit) {
-            return 2;
-        }
-        return value <= *view.warn ? 1 : 0;
     }
     if (value >= *view.crit) {
         return 2;

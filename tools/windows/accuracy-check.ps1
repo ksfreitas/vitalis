@@ -21,7 +21,7 @@ Tolerances (SC-007):
 A reading passes when its mean difference is within tolerance and at least 90 % of the seconds are within it.
 Pass or fail is decided on "% Processor Utility" for the CPU. "% Processor Time" is reported as information.
 
-Thermal and battery are not compared. The sampler reports them as unavailable, and the script records the reason.
+Thermal is not compared. The sampler reports it as unavailable, and the script records the reason.
 
 The script prints a Markdown table and a per-second table. It writes nothing except temporary files under %TEMP%,
 which it removes together with its jobs. It needs no elevation and changes no system setting. It runs on
@@ -736,13 +736,12 @@ foreach ($def in $readingDefs) {
     })
 }
 
-# Thermal and battery: the sampler's reasons, from the probe line on stderr.
+# Thermal: the sampler's reason, from the probe line on stderr.
 $probeLine = ''
 foreach ($message in $exampleMessages) {
     if ($message.StartsWith('probe:')) { $probeLine = $message }
 }
 $thermal = Get-ProbeReason -Source 'thermal' -Probe $probeLine
-$battery = Get-ProbeReason -Source 'battery' -Probe $probeLine
 
 # ---- Output ----------------------------------------------------------------------------------------
 
@@ -767,7 +766,7 @@ foreach ($iface in $physical) {
     }
     Write-Output ("Sampler physical interface: LUID {0}, adapter '{1}', counter instance(s) '{2}'" -f $iface.Luid, $iface.Description, ($matched -join "', '"))
 }
-Write-Output ("Thermal: not compared; sampler reason {0} ({1}). Battery: not compared; sampler reason {2} ({3})." -f $thermal.Raw, $thermal.Snake, $battery.Raw, $battery.Snake)
+Write-Output ("Thermal: not compared; sampler reason {0} ({1})." -f $thermal.Raw, $thermal.Snake)
 Write-Output ''
 Write-Output '| Reading | Reference (performance counter) | Mean sampler | Mean reference | Mean difference | Max difference | Seconds within tolerance | Status |'
 Write-Output '|---|---|---|---|---|---|---|---|'
@@ -775,7 +774,6 @@ foreach ($r in $resultRows) {
     Write-Output ("| {0} | {1} | {2} | {3} | {4} | {5} | {6} | {7} |" -f $r.Reading, $r.Reference, $r.MeanSampler, $r.MeanReference, $r.MeanDiff, $r.MaxDiff, $r.Within, $r.Status)
 }
 Write-Output ("| Thermal (hottest zone) | not compared | - | - | - | - | - | Not applicable: {0} |" -f $thermal.Snake)
-Write-Output ("| Battery | not compared | - | - | - | - | - | Not applicable: {0} |" -f $battery.Snake)
 Write-Output ''
 Write-Output ("Summary: {0} pass, {1} fail, {2} information." -f $passCount, $failCount, $infoCount)
 Write-Output ''

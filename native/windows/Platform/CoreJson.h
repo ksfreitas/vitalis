@@ -88,7 +88,7 @@ struct PanelHero {
 };
 
 // A key and its formatted text: subtitle and numbers of a panel, e.g. {"user", "16%"}. An entry may carry a
-// code instead of text (e.g. {"charging", "on_battery"}); the shell maps the code to its words, so text is
+// code instead of text (e.g. {"mode", "boost"}); the shell maps the code to its words, so text is
 // empty for such an entry. A subtitle entry may also carry a boolean flag instead, e.g. {"connected", true}.
 struct PanelText {
     std::string key;
@@ -118,6 +118,39 @@ struct PanelProcess {
     std::optional<uint8_t> gpuSlot;  // GPU panel only: the GPU the process uses, 0 to 3
 };
 
+// The class of a logical processor: the performance cores or the efficiency cores of a hybrid processor (contracts.md,
+// "cores").
+enum class CoreClass : std::uint8_t { Performance, Efficiency };
+
+// One logical processor of the CPU panel (the "cores" list): its usage in percent, 0 to 100, and its class.
+struct PanelCore {
+    double usage = 0.0;
+    CoreClass cls = CoreClass::Performance;
+};
+
+// The mean usage of each class that has cores (the "core_groups" of the CPU panel). A class without cores has no value.
+struct PanelCoreGroups {
+    std::optional<double> performance;
+    std::optional<double> efficiency;
+};
+
+// The installed memory of the Memory panel (the "hardware" of vt_panel_details, read from the SMBIOS table).
+struct PanelMemoryHardware {
+    int modules = 0;                              // the number of installed modules
+    std::optional<std::uint64_t> installedBytes;  // the sum of the module sizes; absent when no module reports a size
+    std::string type;                             // e.g. "DDR5"; empty when the core left it out
+    std::optional<std::int64_t> speedMts;         // configured speed in mega-transfers per second; absent when unknown
+};
+
+// One process of the Network panel's list (ADR 0009): the total rate and the two directions, as the core formats them.
+struct PanelNetProcess {
+    std::string name;
+    double valueBytesPerS = 0.0;  // download plus upload bytes per second
+    std::string text;             // the total, formatted by the core
+    std::string downText;         // download, formatted; empty when absent
+    std::string upText;           // upload, formatted; empty when absent
+};
+
 // One GPU of the GPU panel (the "gpus" list of vt_panel_details). A text is empty when the core left the field
 // out, because the driver does not report it; the shell shows an em dash for it.
 struct PanelGpu {
@@ -145,13 +178,24 @@ struct PanelData {
     std::optional<uint8_t> busiestSlot;   // GPU panel only: the GPU with the highest usage; absent when none
     uint8_t fpsReason = 0;                // GPU panel only: reason code (1 to 8) while frame rate is on and unavailable; 0 when none
     std::vector<PanelDisk> disks;         // disk panel only: every monitored disk, in the settings' order
+    std::optional<std::string> cpuModel;               // CPU panel only: the processor name, when the core sends it
+    std::vector<PanelCore> cores;                      // CPU panel: one per logical processor; empty on a gap reading
+    PanelCoreGroups coreGroups;                        // CPU panel: the mean usage of each class with cores
+    std::optional<int> coresReason;                    // CPU panel: reason code (1 to 9) while the rings are unavailable
+    std::optional<PanelMemoryHardware> memoryHardware; // Memory panel only: the installed memory; absent when unknown
+    std::optional<int> hardwareReason;                 // Memory panel: reason code (1 to 9) while the hardware is unknown
+    std::vector<PanelNetProcess> netProcesses;         // Network panel only: the processes that use the network
+    std::optional<int> netProcessesReason;             // any panel: reason code (1 to 9) while its process list is hidden
 };
 
-// Parses {"module", "hero", "subtitle", "numbers", "processes", "gpus", "busiest_slot", "fps_reason"}. module and hero
-// (with text) are required; the lists are empty when absent. An entry needs a key and one of text, code or a boolean
-// value; an entry without them gives nullopt. Each disk of "disks" needs id, label and state (0 to 4); used_pct is
-// optional and may be null, and the texts and volume_id are optional strings. Each GPU needs slot (0 to 3), name and kind; its usage is optional, and its texts are
-// empty when absent.
+// Parses {"module", "hero", "subtitle", "numbers", "processes", "gpus", "busiest_slot", "fps_reason"}, and the fields of
+// the CPU, Memory and Network panels: "model", "cores", "core_groups", "cores_reason", "hardware", "hardware_reason" and
+// "processes_reason". module and hero (with text) are required; the lists are empty when absent. An entry needs a key and
+// one of text, code or a boolean value; an entry without them gives nullopt. Each disk of "disks" needs id, label and
+// state (0 to 4); used_pct is optional and may be null, and the texts and volume_id are optional strings. Each GPU needs
+// slot (0 to 3), name and kind; its usage is optional, and its texts are empty when absent. Each core needs usage (0 to
+// 100) and class ("performance" or "efficiency"). A reason code is an integer from 1 to 9. The network list is read only
+// for the module "net", from the same "processes" array as the generic list.
 std::optional<PanelData> ParsePanelDetails(std::string_view json);
 
 // The typed error of a rejected settings patch, e.g.

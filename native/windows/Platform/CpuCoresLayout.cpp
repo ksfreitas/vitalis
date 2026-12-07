@@ -1,0 +1,214 @@
+#include "CpuCoresLayout.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace vitalis {
+namespace {
+
+// The em dash that stands for a value the core did not send, as the other shells write it.
+constexpr wchar_t kEmDash = L'\u2014';
+
+constexpr double kTwoPi = 6.283185307179586476925286766559;
+
+}  // namespace
+
+CoreRingGrid CoreRingGridFor(std::size_t count)
+{
+    CoreRingGrid grid;
+    if (count == 0) {
+        return grid;
+    }
+    grid.rows = (count + kCoresPerRow - 1) / kCoresPerRow;
+    grid.columns = (count + grid.rows - 1) / grid.rows;
+    const float fitted = (kCoreCardWidth - static_cast<float>(grid.columns - 1) * kCoreRingGap) /
+                         static_cast<float>(grid.columns);
+    grid.diameter = std::min(kCoreRingMaxDiameter, fitted);
+    grid.pitch = grid.diameter + kCoreRingGap;
+    return grid;
+}
+
+float CoreRingsHeight(const CoreRingGrid& grid)
+{
+    if (grid.rows == 0) {
+        return 0.0f;
+    }
+    return static_cast<float>(grid.rows) * grid.diameter + static_cast<float>(grid.rows - 1) * kCoreRingGap;
+}
+
+std::size_t CoreRingsInRow(const CoreRingGrid& grid, std::size_t count, std::size_t row)
+{
+    if (grid.columns == 0 || row >= grid.rows) {
+        return 0;
+    }
+    const std::size_t first = row * grid.columns;
+    if (first >= count) {
+        return 0;
+    }
+    return std::min(grid.columns, count - first);
+}
+
+A11yRect CoreRingRect(const CoreRingGrid& grid, std::size_t count, std::size_t index, float left, float right, float top)
+{
+    if (grid.columns == 0 || index >= count) {
+        return A11yRect{};
+    }
+    const std::size_t row = index / grid.columns;
+    const std::size_t column = index % grid.columns;
+    const std::size_t inRow = CoreRingsInRow(grid, count, row);
+    const float rowWidth = static_cast<float>(inRow) * grid.diameter + static_cast<float>(inRow - 1) * kCoreRingGap;
+    const float x = left + (right - left - rowWidth) / 2.0f + static_cast<float>(column) * grid.pitch;
+    const float y = top + static_cast<float>(row) * grid.pitch;
+    return A11yRect{x, y, x + grid.diameter, y + grid.diameter};
+}
+
+std::vector<std::size_t> CoreDisplayOrder(const std::vector<PanelCore>& cores)
+{
+    std::vector<std::size_t> order;
+    order.reserve(cores.size());
+    for (std::size_t i = 0; i < cores.size(); ++i) {
+        if (cores[i].cls == CoreClass::Efficiency) {
+            order.push_back(i);
+        }
+    }
+    for (std::size_t i = 0; i < cores.size(); ++i) {
+        if (cores[i].cls != CoreClass::Efficiency) {
+            order.push_back(i);
+        }
+    }
+    return order;
+}
+
+CorePoint CoreArcEnd(double usagePercent, float radius, float centerX, float centerY)
+{
+    const double fraction = std::isfinite(usagePercent) ? std::clamp(usagePercent, 0.0, 100.0) / 100.0 : 0.0;
+    const double angle = kTwoPi * fraction;
+    CorePoint point;
+    point.x = centerX + radius * static_cast<float>(std::sin(angle));
+    point.y = centerY - radius * static_cast<float>(std::cos(angle));
+    return point;
+}
+
+void CpuCoresState::Apply(const PanelData& data)
+{
+    reason_ = data.coresReason.has_value();
+    if (data.cores.empty()) {
+        // A gap reading (the first after the panel opens) or an unavailable reading: the last rings and groups stay.
+        return;
+    }
+    rings_ = data.cores;
+    groups_ = data.coreGroups;
+    haveRings_ = true;
+    reserved_ = std::max(reserved_, rings_.size());
+}
+
+float CoreCardHeight(std::size_t reservedCount, std::size_t legendLines)
+{
+    if (reservedCount == 0) {
+        return 0.0f;
+    }
+    const CoreRingGrid grid = CoreRingGridFor(reservedCount);
+    return kCoreCardTopPad + CoreRingsHeight(grid) + kCoreCardGap +
+           static_cast<float>(legendLines) * kCoreLegendPitch + kCoreCardBottomPad;
+}
+
+CoreCardLayout BuildCoreCardLayout(const CpuCoresState& state, const CoreCardStrings& strings, const NumberStyle& style,
+                                   float cardLeft, float cardRight, float top)
+{
+    CoreCardLayout layout;
+    layout.card = A11yRect{cardLeft, top, cardRight, top};
+    if (!state.Visible()) {
+        return layout;
+    }
+
+    const std::vector<PanelCore>& cores = state.Rings();
+    const std::size_t count = cores.size();
+    const bool twoClasses = state.HasEfficiency();
+    const std::size_t legendLines = twoClasses ? 2 : 1;
+
+    const float textLeft = cardLeft + kCoreCardInset;
+    const float textRight = cardRight - kCoreCardInset;
+    const float ringsTop = top + kCoreCardTopPad;
+
+    layout.grid = CoreRingGridFor(count);
+    const std::vector<std::size_t> order = CoreDisplayOrder(cores);
+    for (std::size_t i = 0; i < order.size(); ++i) {
+        const PanelCore& core = cores[order[i]];
+        CoreRingSpot spot;
+        spot.processor = order[i];
+        spot.slot = core.cls == CoreClass::Efficiency ? kCoreSlotEfficiency : kCoreSlotPerformance;
+        spot.usage = core.usage;
+        spot.rect = CoreRingRect(layout.grid, count, i, textLeft, textRight, ringsTop);
+        spot.center = CorePoint{(spot.rect.left + spot.rect.right) / 2.0f, (spot.rect.top + spot.rect.bottom) / 2.0f};
+        spot.radius = (layout.grid.diameter - kCoreRingStroke) / 2.0f;
+        spot.name = FillNumbered(strings.ring, {FormatInteger(static_cast<std::int64_t>(order[i]) + 1, style),
+                                                CorePercentText(core.usage, style)});
+        layout.rings.push_back(spot);
+    }
+
+    const float ringsBottom = ringsTop + CoreRingsHeight(layout.grid);
+    const float legendTop = ringsBottom + kCoreCardGap;
+    const PanelCoreGroups& groups = state.Groups();
+    const auto legendLine = [&](const std::wstring& label, const std::optional<double>& mean, int slot,
+                                std::size_t row) {
+        CoreLegendLine line;
+        line.label = label;
+        line.value = mean ? CorePercentText(*mean, style) : std::wstring(1, kEmDash);
+        line.slot = slot;
+        const float rowTop = legendTop + static_cast<float>(row) * kCoreLegendPitch;
+        line.rect = A11yRect{textLeft, rowTop, textRight, rowTop + kCoreLegendRowHeight};
+        return line;
+    };
+    if (twoClasses) {
+        layout.legend.push_back(legendLine(strings.efficiency, groups.efficiency, kCoreSlotEfficiency, 0));
+        layout.legend.push_back(legendLine(strings.performance, groups.performance, kCoreSlotPerformance, 1));
+    } else {
+        layout.legend.push_back(legendLine(strings.single, groups.performance, kCoreSlotPerformance, 0));
+    }
+
+    // The height is the reserved one: the rows of the largest count seen, and the legend lines of this processor.
+    layout.card.bottom = top + CoreCardHeight(state.ReservedCount(), legendLines);
+    return layout;
+}
+
+void AppendCoreCardA11y(PanelA11yBuilder& builder, const CoreCardLayout& layout, const std::wstring& groupName)
+{
+    if (layout.card.bottom <= layout.card.top) {
+        return;
+    }
+    builder.AddChart(groupName, std::wstring(), layout.card);
+    for (const CoreRingSpot& ring : layout.rings) {
+        builder.AddText(ring.name, std::wstring(), std::wstring(), ring.rect);
+    }
+    for (const CoreLegendLine& line : layout.legend) {
+        builder.AddText(line.label, line.value, std::wstring(), line.rect);
+    }
+}
+
+std::wstring CorePercentText(double value, const NumberStyle& style)
+{
+    if (!std::isfinite(value)) {
+        return std::wstring(1, kEmDash);
+    }
+    return FormatNumber(value, 0, style) + L"%";
+}
+
+std::wstring FillNumbered(const std::wstring& format, const std::vector<std::wstring>& values)
+{
+    std::wstring out = format;
+    for (std::size_t k = 0; k < values.size(); ++k) {
+        const std::wstring token = L"{" + std::to_wstring(k) + L"}";
+        const std::size_t at = out.find(token);
+        if (at != std::wstring::npos) {
+            out.replace(at, token.size(), values[k]);
+        }
+    }
+    return out;
+}
+
+}  // namespace vitalis

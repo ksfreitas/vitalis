@@ -9,6 +9,9 @@ namespace {
 // RC stores STRINGTABLE entries in blocks of 16; block = id / 16 + 1 and index = id % 16.
 constexpr unsigned kStringsPerBlock = 16;
 
+// The language that SystemLanguage gives while it is set (SetSystemLanguageOverride); empty for the system's own.
+std::optional<LANGID> gLanguageOverride;
+
 // True for "en", "en-US", "en-GB" and any tag whose primary subtag is "en" (case-insensitive).
 bool isEnglish(std::wstring_view tag)
 {
@@ -66,8 +69,16 @@ LANGID ChooseLanguage(const std::vector<std::wstring>& preferredUiLanguages)
     return kLangPtBr;
 }
 
+void SetSystemLanguageOverride(std::optional<LANGID> language)
+{
+    gLanguageOverride = language;
+}
+
 LANGID SystemLanguage()
 {
+    if (gLanguageOverride) {
+        return *gLanguageOverride;
+    }
     // The first call reports the buffer size in characters; the list is double-null terminated.
     ULONG count = 0;
     ULONG size = 0;

@@ -6,6 +6,7 @@
 #include "PanelCommon.h"
 
 #include "PanelGeometry.h"
+#include "Platform/CpuCoresLayout.h"
 #include "Platform/Strings.h"
 #include "StringIds.h"
 
@@ -235,6 +236,57 @@ void FillDot(ID2D1RenderTarget* rt, float cx, float cy, float radius, const toke
         return;
     }
     rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), radius, radius), brush.Get());
+}
+
+void DrawRing(ID2D1RenderTarget* rt, const D2D1_RECT_F& box, float stroke, double percent, const tokens::Rgba& track,
+              const tokens::Rgba& arc)
+{
+    if (rt == nullptr) {
+        return;
+    }
+    const ComPtr<ID2D1SolidColorBrush> trackBrush = MakeBrush(rt, track);
+    const ComPtr<ID2D1SolidColorBrush> arcBrush = MakeBrush(rt, arc);
+    if (!trackBrush || !arcBrush) {
+        return;
+    }
+    // The stroke sits inside the box: the centerline is half a stroke in from the edge.
+    const float centerX = (box.left + box.right) / 2.0f;
+    const float centerY = (box.top + box.bottom) / 2.0f;
+    const float radius = (box.right - box.left - stroke) / 2.0f;
+    if (radius <= 0.0f) {
+        return;
+    }
+    const D2D1_ELLIPSE circle = D2D1::Ellipse(D2D1::Point2F(centerX, centerY), radius, radius);
+    rt->DrawEllipse(circle, trackBrush.Get(), stroke);
+
+    // The comparison is false for zero and for a value that is not a number, so neither draws an arc.
+    if (!(percent > 0.0)) {
+        return;
+    }
+    if (percent >= 100.0) {
+        rt->DrawEllipse(circle, arcBrush.Get(), stroke);
+        return;
+    }
+    ComPtr<ID2D1Factory> factory;
+    rt->GetFactory(factory.ReleaseAndGetAddressOf());
+    ComPtr<ID2D1PathGeometry> path;
+    if (!factory || FAILED(factory->CreatePathGeometry(path.ReleaseAndGetAddressOf()))) {
+        return;
+    }
+    ComPtr<ID2D1GeometrySink> sink;
+    if (FAILED(path->Open(sink.ReleaseAndGetAddressOf()))) {
+        return;
+    }
+    const CorePoint end = CoreArcEnd(percent, radius, centerX, centerY);
+    sink->BeginFigure(D2D1::Point2F(centerX, centerY - radius), D2D1_FIGURE_BEGIN_HOLLOW);
+    sink->AddArc(D2D1::ArcSegment(D2D1::Point2F(end.x, end.y), D2D1::SizeF(radius, radius), 0.0f,
+                                  D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                                  percent > 50.0 ? D2D1_ARC_SIZE_LARGE : D2D1_ARC_SIZE_SMALL));
+    sink->EndFigure(D2D1_FIGURE_END_OPEN);
+    if (FAILED(sink->Close())) {
+        return;
+    }
+    rt->DrawGeometry(path.Get(), arcBrush.Get(), stroke);
 }
 
 void DrawCard(ID2D1RenderTarget* rt, const D2D1_RECT_F& rect, const tokens::ThemeColors& theme)

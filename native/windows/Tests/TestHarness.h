@@ -40,6 +40,15 @@ inline void checkTrue(bool ok, const char* expr, const char* file, int line)
     ++failedChecks();
 }
 
+// Wide text in a failure message: its ASCII characters, with '?' for the others (the message is for the developer).
+inline std::ostream& operator<<(std::ostream& out, const std::wstring& text)
+{
+    for (const wchar_t unit : text) {
+        out << (unit < 128 ? static_cast<char>(unit) : '?');
+    }
+    return out;
+}
+
 template <typename A, typename B>
 void checkEqual(const A& a, const B& b, const char* exprA, const char* exprB, const char* file, int line)
 {

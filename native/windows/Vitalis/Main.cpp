@@ -8,11 +8,16 @@
 //                       window and no tray icon, and runs before the single-instance check. Exit codes: see
 //                       Platform/ElevatedMode.h; 3 for any other argument.
 //   --exit-after <s>    diagnostic for automated runs: the process exits after that many seconds.
-//   --debug-open-panel <module>  diagnostic: opens the panel of that module (cpu, gpu, mem, disk, net, tmp,
-//                       bat) at start, anchored to the first tray icon, and keeps it open until
+//   --debug-open-panel <module>  diagnostic: opens the panel of that module (cpu, gpu, mem, disk, net, tmp)
+//                       at start, anchored to the first tray icon, and keeps it open until
 //                       --exit-after or quit. Used to check the panel window without a hover.
 //   --debug-open-menu   diagnostic: opens the tray context menu at start, above the primary taskbar, until it
 //                       closes (Escape, a click outside, an item) or --exit-after ends the run.
+//   --render-panel <module> --out <file.png> [--dpi N] [--theme dark|light] [--fixture <name|file.json>]
+//                       [--range 0..4] [--locale pt-BR|en-US] [--lang pt-BR|en-US]  offscreen panel renderer: writes one
+//                       PNG of a hover panel and exits. It needs no window, display, core or data folder, and it runs
+//                       before the single-instance check. Options and exit codes: Host/PanelSnapshotOptions.h (3 for a
+//                       command line error, 1 when the render fails).
 //
 // Environment:
 //   VITALIS_NO_LOGIN_ITEM=1  the Run value HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Vitalis is
@@ -27,6 +32,7 @@
 #include "Host/App.h"
 #include "Host/ElevatedTaskCli.h"
 #include "Host/MessageWindow.h"
+#include "Host/PanelSnapshot.h"
 #include "Platform/AppPaths.h"
 #include "Platform/ElevatedMode.h"
 
@@ -131,6 +137,14 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
             return static_cast<int>(vitalis::elevated::kExitUsage);
         }
         return static_cast<int>(vitalis::host::RunElevatedTaskCli(*elevatedTask.verb));
+    }
+
+    // The offscreen panel renderer (Host/PanelSnapshot.h): one PNG of a panel, then exit. It runs before the single-instance check
+    // and before the core, so it creates no window, tray icon, mutex or event session.
+    const vitalis::snapshot::PanelSnapshotRequest snapshot =
+        vitalis::snapshot::ParsePanelSnapshotArguments(CommandLineArguments());
+    if (snapshot.present) {
+        return vitalis::snapshot::RunPanelSnapshot(snapshot);
     }
 
     const vitalis::host::AppOptions options = ParseCommandLine();

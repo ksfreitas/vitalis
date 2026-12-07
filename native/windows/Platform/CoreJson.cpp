@@ -475,6 +475,100 @@ std::optional<PanelGpu> ParsePanelGpu(const json::JsonObject& object)
     return gpu;
 }
 
+// A string member that may be absent or null: absent leaves the output unchanged; a value of another type gives false.
+bool ReadOptionalText(const json::JsonObject& object, const wchar_t* name, std::optional<std::string>& out)
+{
+    if (!Member(object, name).has_value()) {
+        return true;
+    }
+    const std::optional<std::string> text = StringMember(object, name);
+    if (!text) {
+        return false;
+    }
+    out = *text;
+    return true;
+}
+
+// An integer member that may be absent. Absent leaves out unchanged; a present value outside [min, max] or of another
+// type gives false.
+template <typename T>
+bool ReadOptionalInteger(const json::JsonObject& object, const wchar_t* name, std::int64_t min, std::int64_t max,
+                         std::optional<T>& out)
+{
+    if (!Member(object, name).has_value()) {
+        return true;
+    }
+    const std::optional<std::int64_t> value = IntegerMember(object, name, min, max);
+    if (!value) {
+        return false;
+    }
+    out = static_cast<T>(*value);
+    return true;
+}
+
+// One logical processor of the cores list: usage (0 to 100) and class are required.
+std::optional<PanelCore> ParsePanelCore(const json::JsonObject& object)
+{
+    std::optional<double> usage;
+    const std::optional<std::string> cls = StringMember(object, L"class");
+    if (!ReadOptionalNumber(object, L"usage", usage) || !usage || !cls) {
+        return std::nullopt;
+    }
+    if (!std::isfinite(*usage) || *usage < 0.0 || *usage > 100.0) {
+        return std::nullopt;
+    }
+    PanelCore core;
+    core.usage = *usage;
+    if (*cls == "performance") {
+        core.cls = CoreClass::Performance;
+    } else if (*cls == "efficiency") {
+        core.cls = CoreClass::Efficiency;
+    } else {
+        return std::nullopt;
+    }
+    return core;
+}
+
+// The "hardware" object of the Memory panel. modules is required; installed_bytes, type and speed_mts are optional.
+std::optional<PanelMemoryHardware> ParseMemoryHardware(const json::JsonObject& object)
+{
+    const std::optional<std::int64_t> modules = IntegerMember(object, L"modules", 0, std::numeric_limits<int>::max());
+    if (!modules) {
+        return std::nullopt;
+    }
+    PanelMemoryHardware hardware;
+    hardware.modules = static_cast<int>(*modules);
+    std::optional<std::int64_t> installed;
+    if (!ReadOptionalInteger(object, L"installed_bytes", 0, std::numeric_limits<std::int64_t>::max(), installed) ||
+        !ReadOptionalString(object, L"type", hardware.type) ||
+        !ReadOptionalInteger(object, L"speed_mts", 0, std::numeric_limits<std::int32_t>::max(), hardware.speedMts)) {
+        return std::nullopt;
+    }
+    if (installed) {
+        hardware.installedBytes = static_cast<std::uint64_t>(*installed);
+    }
+    return hardware;
+}
+
+// One row of the network process list. name and text are required; value (download plus upload) is optional, and the
+// two directions are optional strings.
+std::optional<PanelNetProcess> ParseNetProcess(const json::JsonObject& object)
+{
+    const std::optional<std::string> name = StringMember(object, L"name");
+    const std::optional<std::string> text = StringMember(object, L"text");
+    std::optional<double> value;
+    PanelNetProcess process;
+    if (!name || !text || !ReadOptionalNumber(object, L"value", value) ||
+        !ReadOptionalString(object, L"down_text", process.downText) ||
+        !ReadOptionalString(object, L"up_text", process.upText)) {
+        return std::nullopt;
+    }
+    process.name = *name;
+    process.text = *text;
+    process.valueBytesPerS = value.value_or(0.0);
+    return process;
+}
+
 // The hero: text is required; value, unit and state are optional and keep their defaults when absent.
 std::optional<PanelHero> ParsePanelHero(const json::JsonObject& object)
 {
@@ -535,6 +629,42 @@ std::optional<PanelData> ParsePanelDetails(std::string_view text)
         // GPU panel only: the reason code of a frame rate that is on and unavailable; absent otherwise.
         if (const std::optional<std::int64_t> fps = IntegerMember(*root, L"fps_reason", 0, 8)) {
             data.fpsReason = static_cast<uint8_t>(*fps);
+        }
+
+        // CPU panel: the processor name, the rings and the group means, or the reason the rings are unavailable.
+        if (!ReadOptionalText(*root, L"model", data.cpuModel) || !ReadList(*root, L"cores", data.cores, ParsePanelCore) ||
+            !ReadOptionalInteger(*root, L"cores_reason", 1, 9, data.coresReason)) {
+            return std::nullopt;
+        }
+        if (Member(*root, L"core_groups").has_value()) {
+            const std::optional<json::JsonObject> groups = ObjectMember(*root, L"core_groups");
+            if (!groups || !ReadOptionalNumber(*groups, L"performance", data.coreGroups.performance) ||
+                !ReadOptionalNumber(*groups, L"efficiency", data.coreGroups.efficiency)) {
+                return std::nullopt;
+            }
+        }
+
+        // Memory panel: the installed hardware, or the reason it cannot be read.
+        if (Member(*root, L"hardware").has_value()) {
+            const std::optional<json::JsonObject> hardware = ObjectMember(*root, L"hardware");
+            const std::optional<PanelMemoryHardware> parsed =
+                hardware ? ParseMemoryHardware(*hardware) : std::optional<PanelMemoryHardware>();
+            if (!parsed) {
+                return std::nullopt;
+            }
+            data.memoryHardware = *parsed;
+        }
+        if (!ReadOptionalInteger(*root, L"hardware_reason", 1, 9, data.hardwareReason)) {
+            return std::nullopt;
+        }
+
+        // Network panel: the process list (the same array as "processes") and the reason it is hidden.
+        if (*module == "net" && Member(*root, L"processes").has_value() &&
+            !ReadList(*root, L"processes", data.netProcesses, ParseNetProcess)) {
+            return std::nullopt;
+        }
+        if (!ReadOptionalInteger(*root, L"processes_reason", 1, 9, data.netProcessesReason)) {
+            return std::nullopt;
         }
         return data;
     } catch (...) {

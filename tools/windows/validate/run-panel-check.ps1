@@ -20,7 +20,7 @@ HKCU Run value except to read it before and after, and it checks that %LOCALAPPD
 Markdown run file. The section of this run is appended, so several runs can share one file.
 
 .PARAMETER Module
-Panel to open: cpu, gpu, mem, disk, net, tmp or bat (the --debug-open-panel codes).
+Panel to open: cpu, gpu, mem, disk, net or tmp (the --debug-open-panel codes).
 
 .PARAMETER Minutes
 Panel-open measurement window with EcoQoS in minutes (0 for no window, 1 to 1440 otherwise).
@@ -40,7 +40,7 @@ param(
     [ValidateNotNullOrEmpty()]
     [string]$OutputPath,
 
-    [ValidateSet('cpu', 'gpu', 'mem', 'disk', 'net', 'tmp', 'bat')]
+    [ValidateSet('cpu', 'gpu', 'mem', 'disk', 'net', 'tmp')]
     [string]$Module = 'gpu',
 
     [ValidateRange(0, 1440)]

@@ -27,7 +27,6 @@ struct IndicatorPolicy {
     std::wstring_view trayLabel;  // label drawn in the tray
     unsigned nameId;              // string id of the display name (StringIds.h)
     bool thresholds;              // false for net.down and net.up
-    bool inverted;                // battery: warning and critical are "at or below"
     double maxThreshold;          // upper bound of the thresholds: 100, or 120 for temperatures
 };
 

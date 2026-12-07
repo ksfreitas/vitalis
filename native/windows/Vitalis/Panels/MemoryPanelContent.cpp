@@ -1,5 +1,6 @@
 #include "MemoryPanelContent.h"
 
+#include "Platform/MemoryHardwareText.h"
 #include "StringIds.h"
 
 namespace vitalis {
@@ -37,6 +38,13 @@ ModulePanelSpec MakeMemorySpec()
 MemoryPanelContent::MemoryPanelContent()
     : ModulePanelContent(MakeMemorySpec())
 {
+}
+
+std::wstring MemoryPanelContent::SubtitleFor(const PanelData& data, float, const TextWidth&) const
+{
+    // The panel shows no physical total of its own, so the installed size comes from the hardware only (no total is passed).
+    const MemoryUnits units{panel::Text(strings::IDS_PANEL_MEMORY_UNIT_GIB), panel::Text(strings::IDS_PANEL_MEMORY_UNIT_MTS)};
+    return ComposeMemorySubtitle(data.memoryHardware, std::nullopt, CurrentNumberStyle(), units);
 }
 
 }  // namespace vitalis

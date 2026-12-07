@@ -5,6 +5,7 @@
 
 #include <windows.h>
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -22,3 +23,8 @@ LANGID ChooseLanguage(const std::vector<std::wstring>& preferredUiLanguages);
 
 // ChooseLanguage applied to the user's preferred UI languages (GetUserPreferredUILanguages).
 LANGID SystemLanguage();
+
+// Diagnostic hook for the offscreen panel renderer (Vitalis --render-panel --lang): SystemLanguage gives `language` while it is
+// set. An empty optional clears it. Set it before the first string of the process is read, because the panel module keeps the
+// language of its first read.
+void SetSystemLanguageOverride(std::optional<LANGID> language);

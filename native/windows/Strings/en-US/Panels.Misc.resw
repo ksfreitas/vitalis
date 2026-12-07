@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Strings of the Temperature and Battery panels. Add panel.tmp.* and panel.bat.* keys here only. -->
+<!-- Strings of the Temperature panel. Add panel.tmp.* keys here only. -->
 <root>
   <resheader name="resmimetype">
     <value>text/microsoft-resx</value>
@@ -39,26 +39,5 @@
   </data>
   <data name="panel.tmp.zone_8" xml:space="preserve">
     <value>Zone 8</value>
-  </data>
-  <data name="panel.bat.charge" xml:space="preserve">
-    <value>Charge</value>
-  </data>
-  <data name="panel.bat.charging" xml:space="preserve">
-    <value>Charging</value>
-  </data>
-  <data name="panel.bat.on_ac" xml:space="preserve">
-    <value>On AC power</value>
-  </data>
-  <data name="panel.bat.on_battery" xml:space="preserve">
-    <value>On battery</value>
-  </data>
-  <data name="panel.bat.time_remaining" xml:space="preserve">
-    <value>Time remaining</value>
-  </data>
-  <data name="panel.bat.rule_label" xml:space="preserve">
-    <value>Alert</value>
-  </data>
-  <data name="panel.bat.rule_at_or_below" xml:space="preserve">
-    <value>At or below</value>
   </data>
 </root>

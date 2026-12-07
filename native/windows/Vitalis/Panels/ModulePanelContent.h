@@ -8,6 +8,7 @@
 #include "PanelCommon.h"
 #include "ChartView.h"
 #include "RangeSelector.h"
+#include "Platform/CpuSubtitleText.h"
 
 #include <cstdint>
 #include <optional>
@@ -27,7 +28,7 @@ struct ModulePanelSpec {
     panel::ChartSpec chart;
     std::vector<NumberSpec> numbers;     // display order; a key missing from the data is skipped
     bool percentProcessBars = true;      // process bar = value / 100; false = value / largest shown value
-    bool hasProcesses = true;            // false: no process card (Temperature, Battery, and the other modules without one)
+    bool hasProcesses = true;            // false: no process card (Temperature and the other modules without one)
 };
 
 class ModulePanelContent : public IPanelContent {
@@ -62,6 +63,18 @@ protected:
     {
     }
     virtual bool OnExtraClick(const D2D1_RECT_F&, float, float) { return false; }
+    // A layout card between the history chart and the numbers card (the CPU cores card). Its height is 0 when there is no
+    // card. DrawLeadCard paints inside the card rectangle; AppendAccessibleLeadCard adds its items after the chart, in
+    // reading order, before the numbers.
+    virtual float LeadCardHeight() const { return 0.0f; }
+    virtual void DrawLeadCard(ID2D1RenderTarget*, IDWriteFactory*, const panel::TextStyles&, const tokens::ThemeColors&,
+                              const D2D1_RECT_F&)
+    {
+    }
+    virtual void AppendAccessibleLeadCard(PanelA11yBuilder&, const A11yRect&) const {}
+    // The subtitle line under the title, for the data and the room left of the hero (maxWidth). measure gives the width of
+    // a text in the subtitle style, so a subclass can cut its line. The default joins the texts of the subtitle entries.
+    virtual std::wstring SubtitleFor(const PanelData& data, float maxWidth, const TextWidth& measure) const;
     // Selects a row of the content's list (the disk list), as a click on it does. True when the selection changed.
     virtual bool SelectRow(std::size_t) { return false; }
     // UI Automation (T094): adds the items of the cards a subclass draws, after the numbers and before the processes, in
@@ -89,6 +102,8 @@ private:
 
     struct Geometry {
         float chartCardBottom = 0.0f;
+        float leadTop = 0.0f;        // the lead card of the subclass, between the chart and the numbers
+        float leadHeight = 0.0f;     // 0 when there is no lead card
         float numbersTop = 0.0f;
         float numbersHeight = 0.0f;  // 0 when there is no numbers card
         float extraTop = 0.0f;       // the layout card of the subclass; its height is 0 when there is none
@@ -100,6 +115,10 @@ private:
         std::size_t processRows = 0;
     };
     Geometry ComputeGeometry() const;  // uses the current data
+    // The width of a subtitle text in the subtitle style, for the subclass's cut.
+    TextWidth SubtitleMeasure() const;
+    // The room left of the hero for the subtitle: from the card's left edge to the hero's left edge, less a gap.
+    float SubtitleRoom() const;
 
     ModulePanelSpec spec_;
     float maxHeight_ = 0.0f;  // the largest height measured by this content

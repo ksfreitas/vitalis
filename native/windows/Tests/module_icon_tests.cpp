@@ -11,7 +11,7 @@ namespace {
 namespace icons = vitalis::icons;
 
 // Lookup keys the shells use: the metric catalog module codes, then the GPU field keys.
-constexpr std::string_view kModuleKeys[] = {"cpu", "gpu", "mem", "disk", "net", "tmp", "bat", "clock", "power", "fan"};
+constexpr std::string_view kModuleKeys[] = {"cpu", "gpu", "mem", "disk", "net", "tmp", "clock", "power", "fan"};
 
 // Extra room beyond the edge of the view box, in view box units, for rounding.
 constexpr float kEdgeTolerance = 0.001f;
@@ -47,11 +47,9 @@ TEST(module_icon_unknown_key_resolves_to_nothing)
 TEST(module_icon_keys_map_to_the_design_icons)
 {
     const icons::Icon* tmp = icons::FindIconByKey("tmp");
-    const icons::Icon* bat = icons::FindIconByKey("bat");
     const icons::Icon* mem = icons::FindIconByKey("mem");
     const icons::Icon* net = icons::FindIconByKey("net");
     CHECK(tmp != nullptr && tmp->name == "sensors");
-    CHECK(bat != nullptr && bat->name == "battery");
     CHECK(mem != nullptr && mem->name == "memory");
     CHECK(net != nullptr && net->name == "network");
     CHECK(icons::IconById(icons::IconId::Cpu).name == "cpu");
@@ -68,6 +66,15 @@ TEST(module_icon_weather_is_not_present)
     CHECK(icons::FindIconByKey("clima") == nullptr);
     for (const icons::Icon& icon : icons::kIcons) {
         CHECK(icon.name != std::string_view("weather"));
+    }
+}
+
+TEST(module_icon_bat_is_not_present)
+{
+    // The 'bat' indicator is gone from the Windows shell, so its key resolves to no icon and no icon carries its name.
+    CHECK(icons::FindIconByKey("bat") == nullptr);
+    for (const icons::Icon& icon : icons::kIcons) {
+        CHECK(icon.name != std::string_view("battery"));
     }
 }
 

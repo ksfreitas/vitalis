@@ -1,0 +1,166 @@
+#pragma once
+// Built-in panel details of the offscreen panel renderer (Host/PanelSnapshot.cpp, Vitalis --render-panel). Each fixture is a
+// vt_panel_details document as the core returns it (contracts.md and crates/vitalis-core/src/panel.rs). Where a module has
+// hardware of the owner's machine, the values are that hardware: an AMD Ryzen 7 9800X3D at 5,15 GHz with 16 processors and
+// 64 GiB of DDR5 at 6000 MT/s. The GPU and disk names are examples, not measurements. The texts are the core's: pt-BR
+// numbers. Characters outside ASCII are JSON \u escapes, so this file stays ASCII.
+//
+// Header only and free of Win32, so tests.exe checks the fixtures (Tests/panel_snapshot_tests.cpp).
+
+#include <optional>
+#include <string_view>
+
+namespace vitalis::snapshot {
+
+struct BuiltInFixture {
+    std::string_view name;    // the --fixture name, e.g. "cpu-hybrid"
+    std::string_view module;  // the module code the document is for, e.g. "cpu"
+    std::string_view json;    // the vt_panel_details document
+};
+
+inline constexpr BuiltInFixture kBuiltInFixtures[] = {
+    // cpu: the owner's processor, 16 processors of the performance class with varied usages. No temperature entry, so the
+    // subtitle is the model, then the clock, as the design shows it.
+    {"cpu", "cpu", R"JSON({
+ "module": "cpu",
+ "hero": {"value": 45.6, "unit": 1, "text": "46%", "state": 0},
+ "subtitle": [{"key": "frequency", "text": "5,15 GHz"}],
+ "numbers": [{"key": "user", "text": "33%"}, {"key": "system", "text": "13%"}],
+ "processes": [
+  {"name": "Navegador", "value": 17.7, "text": "17,7%"},
+  {"name": "Code", "value": 9.4, "text": "9,4%"},
+  {"name": "Steam", "value": 4.2, "text": "4,2%"},
+  {"name": "vmmem", "value": 2.8, "text": "2,8%"}],
+ "cores": [
+  {"usage": 62.5, "class": "performance"}, {"usage": 48.1, "class": "performance"},
+  {"usage": 71.0, "class": "performance"}, {"usage": 33.2, "class": "performance"},
+  {"usage": 12.7, "class": "performance"}, {"usage": 88.4, "class": "performance"},
+  {"usage": 45.0, "class": "performance"}, {"usage": 27.6, "class": "performance"},
+  {"usage": 55.3, "class": "performance"}, {"usage": 19.8, "class": "performance"},
+  {"usage": 66.9, "class": "performance"}, {"usage": 40.2, "class": "performance"},
+  {"usage": 8.4, "class": "performance"}, {"usage": 91.5, "class": "performance"},
+  {"usage": 36.7, "class": "performance"}, {"usage": 22.0, "class": "performance"}],
+ "core_groups": {"performance": 45.6},
+ "model": "AMD Ryzen 7 9800X3D"})JSON"},
+
+    // cpu-hybrid: 14 processors, 6 performance and 8 efficiency, with the mean of each class.
+    {"cpu-hybrid", "cpu", R"JSON({
+ "module": "cpu",
+ "hero": {"value": 39.6, "unit": 1, "text": "40%", "state": 0},
+ "subtitle": [{"key": "frequency", "text": "5,30 GHz"}],
+ "numbers": [
+  {"key": "user", "text": "27%"}, {"key": "system", "text": "13%"},
+  {"key": "efficiency_cores", "text": "24%"}, {"key": "performance_cores", "text": "60%"}],
+ "processes": [
+  {"name": "Navegador", "value": 11.2, "text": "11,2%"},
+  {"name": "Discord", "value": 6.1, "text": "6,1%"},
+  {"name": "Code", "value": 3.5, "text": "3,5%"},
+  {"name": "svchost", "value": 1.9, "text": "1,9%"}],
+ "cores": [
+  {"usage": 72.3, "class": "performance"}, {"usage": 64.1, "class": "performance"},
+  {"usage": 58.0, "class": "performance"}, {"usage": 81.6, "class": "performance"},
+  {"usage": 35.2, "class": "performance"}, {"usage": 47.9, "class": "performance"},
+  {"usage": 22.4, "class": "efficiency"}, {"usage": 30.0, "class": "efficiency"},
+  {"usage": 18.7, "class": "efficiency"}, {"usage": 41.3, "class": "efficiency"},
+  {"usage": 12.5, "class": "efficiency"}, {"usage": 26.9, "class": "efficiency"},
+  {"usage": 33.0, "class": "efficiency"}, {"usage": 9.8, "class": "efficiency"}],
+ "core_groups": {"performance": 59.9, "efficiency": 24.3},
+ "model": "Intel Core i5-14600K"})JSON"},
+
+    // mem: 64 GiB of DDR5 at 6000 MT/s in two modules; the numbers and the processes by memory.
+    {"mem", "mem", R"JSON({
+ "module": "mem",
+ "hero": {"value": 61.1, "unit": 1, "text": "61%", "state": 0},
+ "subtitle": [],
+ "numbers": [
+  {"key": "app", "text": "39,1 GiB"}, {"key": "cached", "text": "14,6 GiB"},
+  {"key": "free", "text": "10,3 GiB"}, {"key": "commit", "text": "52,3 GiB / 80,1 GiB"},
+  {"key": "swap", "text": "1,1 GiB / 4,0 GiB"}],
+ "processes": [
+  {"name": "Navegador", "value": 3221225472, "text": "3,0 GiB"},
+  {"name": "Code", "value": 1610612736, "text": "1,5 GiB"},
+  {"name": "Teams", "value": 1073741824, "text": "1,0 GiB"},
+  {"name": "Steam", "value": 536870912, "text": "512 MiB"}],
+ "hardware": {"modules": 2, "installed_bytes": 68719476736, "type": "DDR5", "speed_mts": 6000}})JSON"},
+
+    // gpu: two GPUs, a discrete one (the busiest) and an integrated one; the frame rate is on.
+    {"gpu", "gpu", R"JSON({
+ "module": "gpu",
+ "hero": {"value": 34.0, "unit": 1, "text": "34%", "state": 0},
+ "subtitle": [],
+ "numbers": [{"key": "fps", "text": "118"}],
+ "processes": [
+  {"name": "cs2.exe", "value": 31.2, "text": "31,2%", "gpu_slot": 0},
+  {"name": "dwm.exe", "value": 2.1, "text": "2,1%", "gpu_slot": 1},
+  {"name": "msedge.exe", "value": 1.4, "text": "1,4%", "gpu_slot": 0}],
+ "busiest_slot": 0,
+ "gpus": [
+  {"slot": 0, "name": "NVIDIA GeForce RTX 4070", "kind": "discrete", "usage": 34.0, "usage_text": "34%",
+   "vram_used_text": "4,1 GiB", "vram_total_text": "12,0 GiB", "temperature_text": "52\u00b0C",
+   "clock_text": "2,5 GHz", "power_text": "118 W", "fan_text": "1.240 RPM",
+   "fields": ["usage", "vram", "temperature", "clock", "power", "fan"]},
+  {"slot": 1, "name": "AMD Radeon(TM) Graphics", "kind": "integrated", "usage": 3.0, "usage_text": "3%",
+   "vram_used_text": "0,6 GiB", "vram_total_text": "2,0 GiB", "temperature_text": "48\u00b0C",
+   "clock_text": "2,2 GHz", "fields": ["usage", "vram", "temperature", "clock"]}]})JSON"},
+
+    // disk: two monitored disks; the system disk has the empty setting id, and the hero is the first disk.
+    {"disk", "disk", R"JSON({
+ "module": "disk",
+ "hero": {"value": 82.4, "unit": 1, "text": "82%", "state": 0},
+ "subtitle": [{"key": "free", "text": "94,3 GiB"}],
+ "numbers": [{"key": "read", "text": "3,2 MiB/s"}, {"key": "write", "text": "1,1 MiB/s"}],
+ "processes": [
+  {"name": "SearchIndexer.exe", "value": 1048576.0, "text": "1,0 MiB/s"},
+  {"name": "Code", "value": 524288.0, "text": "512 KiB/s"},
+  {"name": "MsMpEng.exe", "value": 262144.0, "text": "256 KiB/s"}],
+ "disks": [
+  {"id": "", "volume_id": "\\\\?\\Volume{5e1c8f2a-0b3d-4f7e-9a61-2c4d8b7e1f90}\\", "label": "C:", "used_pct": 82.4,
+   "state": 0, "free_text": "94,3 GiB", "read_text": "3,2 MiB/s", "write_text": "1,1 MiB/s"},
+  {"id": "\\\\?\\Volume{c7a2e9d4-61b8-4e3f-8d2a-0f5b9c6e7a13}\\", "volume_id": "\\\\?\\Volume{c7a2e9d4-61b8-4e3f-8d2a-0f5b9c6e7a13}\\",
+   "label": "D:", "used_pct": 37.9, "state": 0, "free_text": "1,1 TiB", "read_text": "0 B/s", "write_text": "128 KiB/s"}]})JSON"},
+
+    // net: the rates, the day totals and the latency; the process list is hidden (needs elevation, reason 9).
+    {"net", "net", R"JSON({
+ "module": "net",
+ "hero": {"value": 1887436.8, "unit": 3, "text": "1,8 MiB/s", "state": 0},
+ "subtitle": [{"key": "connection", "code": "ethernet"}, {"key": "connected", "value": true}],
+ "numbers": [
+  {"key": "down", "text": "1,8 MiB/s"}, {"key": "up", "text": "312 KiB/s"},
+  {"key": "today_down", "text": "4,2 GiB"}, {"key": "today_up", "text": "1,1 GiB"},
+  {"key": "latency", "text": "14 ms"}],
+ "processes_reason": 9})JSON"},
+
+    // net-elevated: the same numbers with the processes that use the network (the elevated mode).
+    {"net-elevated", "net", R"JSON({
+ "module": "net",
+ "hero": {"value": 1887436.8, "unit": 3, "text": "1,8 MiB/s", "state": 0},
+ "subtitle": [{"key": "connection", "code": "ethernet"}, {"key": "connected", "value": true}],
+ "numbers": [
+  {"key": "down", "text": "1,8 MiB/s"}, {"key": "up", "text": "312 KiB/s"},
+  {"key": "today_down", "text": "4,2 GiB"}, {"key": "today_up", "text": "1,1 GiB"},
+  {"key": "latency", "text": "14 ms"}],
+ "processes": [
+  {"name": "Navegador", "value": 3145728.0, "text": "3 MiB/s", "down_text": "2 MiB/s", "up_text": "1 MiB/s"},
+  {"name": "Steam", "value": 1048576.0, "text": "1 MiB/s", "down_text": "1 MiB/s", "up_text": "0 B/s"},
+  {"name": "OneDrive", "value": 262144.0, "text": "256 KiB/s", "down_text": "128 KiB/s", "up_text": "128 KiB/s"}]})JSON"},
+
+    // tmp: no temperature sensor, so the hero is unavailable with reason 2 (no_sensor).
+    {"tmp", "tmp", R"JSON({
+ "module": "tmp",
+ "hero": {"value": null, "unit": 4, "text": "\u2014", "state": 3, "reason": 2},
+ "subtitle": [],
+ "numbers": []})JSON"},
+};
+
+// The fixture of that name, or nullopt. Names are case-sensitive.
+inline std::optional<BuiltInFixture> FindBuiltInFixture(std::string_view name)
+{
+    for (const BuiltInFixture& fixture : kBuiltInFixtures) {
+        if (fixture.name == name) {
+            return fixture;
+        }
+    }
+    return std::nullopt;
+}
+
+}  // namespace vitalis::snapshot

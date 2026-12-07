@@ -90,11 +90,9 @@ namespace winrt::VitalisSettings::implementation
         {
             unsigned label = 0;
             if (warning) {
-                label = policy.inverted ? vitalis::strings::IDS_SETTINGS_INDICATORS_WARNING_LOW
-                                        : vitalis::strings::IDS_SETTINGS_INDICATORS_WARNING;
+                label = vitalis::strings::IDS_SETTINGS_INDICATORS_WARNING;
             } else {
-                label = policy.inverted ? vitalis::strings::IDS_SETTINGS_INDICATORS_CRITICAL_LOW
-                                        : vitalis::strings::IDS_SETTINGS_INDICATORS_CRITICAL;
+                label = vitalis::strings::IDS_SETTINGS_INDICATORS_CRITICAL;
             }
             const unsigned unit = policy.maxThreshold > 100.0 ? vitalis::strings::IDS_SETTINGS_INDICATORS_UNIT_CELSIUS
                                                               : vitalis::strings::IDS_SETTINGS_INDICATORS_UNIT_PERCENT;
@@ -686,10 +684,7 @@ namespace winrt::VitalisSettings::implementation
                                                   vitalis::FormatInteger(high, style) });
                 }
                 if (error.code == "invalid_value" && crit && policy->thresholds) {
-                    return settings::FormatText(
-                        Wide(policy->inverted ? vitalis::strings::IDS_SETTINGS_INDICATORS_ERROR_CRITICAL_LOW
-                                              : vitalis::strings::IDS_SETTINGS_INDICATORS_ERROR_CRITICAL),
-                        { name });
+                    return settings::FormatText(Wide(vitalis::strings::IDS_SETTINGS_INDICATORS_ERROR_CRITICAL), { name });
                 }
                 if (error.code == "invalid_value") {
                     return settings::FormatText(Wide(vitalis::strings::IDS_SETTINGS_INDICATORS_ERROR_INVALID), { field, name });

@@ -85,9 +85,6 @@
   <data name="module.tmp.name" xml:space="preserve">
     <value>Temperature</value>
   </data>
-  <data name="module.bat.name" xml:space="preserve">
-    <value>Battery</value>
-  </data>
   <data name="state.normal" xml:space="preserve">
     <value>Normal</value>
   </data>

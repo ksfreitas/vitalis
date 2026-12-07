@@ -37,7 +37,6 @@ unsigned ModuleNameId(const std::string& module)
         {"disk", strings::IDS_MODULE_DISK_NAME},
         {"net", strings::IDS_MODULE_NET_NAME},
         {"tmp", strings::IDS_MODULE_TMP_NAME},
-        {"bat", strings::IDS_MODULE_BAT_NAME},
     };
     for (const Pair& pair : kPairs) {
         if (pair.code == module) {

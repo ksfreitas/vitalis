@@ -58,14 +58,8 @@
   <data name="settings.indicators.warning" xml:space="preserve">
     <value>Alerta</value>
   </data>
-  <data name="settings.indicators.warning_low" xml:space="preserve">
-    <value>Alerta, em ou abaixo de</value>
-  </data>
   <data name="settings.indicators.critical" xml:space="preserve">
     <value>Crítico</value>
-  </data>
-  <data name="settings.indicators.critical_low" xml:space="preserve">
-    <value>Crítico, em ou abaixo de</value>
   </data>
   <data name="settings.indicators.warning.named" xml:space="preserve">
     <value>Limite de alerta de {0}</value>
@@ -120,9 +114,6 @@
   </data>
   <data name="settings.indicators.error.critical" xml:space="preserve">
     <value>O limite crítico de {0} deve ser igual ou maior que o limite de alerta.</value>
-  </data>
-  <data name="settings.indicators.error.critical_low" xml:space="preserve">
-    <value>O limite crítico de {0} deve ser igual ou menor que o limite de alerta.</value>
   </data>
   <data name="settings.indicators.error.invalid" xml:space="preserve">
     <value>O {0} de {1} não é válido.</value>

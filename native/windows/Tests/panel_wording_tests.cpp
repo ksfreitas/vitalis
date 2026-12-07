@@ -1,6 +1,5 @@
-// Tests for the pure rules of the Temperature and Battery panels (Vitalis/Panels/PanelWording.h): the
-// charging words, the inverted battery rule, the battery and temperature number labels, the reason words and
-// the view an unavailable module shows. The rules map codes to generated string ids,
+// Tests for the pure rules of the Temperature panel (Vitalis/Panels/PanelWording.h): the temperature zone
+// labels, the reason words and the view an unavailable module shows. The rules map codes to generated string ids,
 // so the tests compare ids; the words themselves are checked by strings_parity_tests.cpp.
 #include "TestHarness.h"
 
@@ -8,7 +7,6 @@
 #include "Vitalis/Panels/PanelWording.h"
 
 #include <cstdint>
-#include <string_view>
 
 namespace {
 
@@ -16,42 +14,6 @@ namespace str = vitalis::strings;
 namespace panels = vitalis::panels;
 
 }  // namespace
-
-TEST(panel_wording_charging_codes_map_to_words)
-{
-    CHECK_EQ(panels::ChargingWordId("charging"), static_cast<unsigned>(str::IDS_PANEL_BAT_CHARGING));
-    CHECK_EQ(panels::ChargingWordId("on_ac"), static_cast<unsigned>(str::IDS_PANEL_BAT_ON_AC));
-    CHECK_EQ(panels::ChargingWordId("on_battery"), static_cast<unsigned>(str::IDS_PANEL_BAT_ON_BATTERY));
-    // A code the shell does not know gives no word, so the subtitle stays empty.
-    CHECK_EQ(panels::ChargingWordId("unplugged"), 0u);
-    CHECK_EQ(panels::ChargingWordId(""), 0u);
-}
-
-TEST(panel_wording_coded_entries_pick_the_word_by_key)
-{
-    // A subtitle entry with a code is worded by its key: the battery state. Other keys have no word.
-    CHECK_EQ(panels::CodeWordId("charging", "on_ac"), static_cast<unsigned>(str::IDS_PANEL_BAT_ON_AC));
-    CHECK_EQ(panels::CodeWordId("frequency", "rain"), 0u);
-}
-
-TEST(panel_wording_battery_rule_is_inverted_at_or_below)
-{
-    // Battery alerts fire at or below the limits (FR-008), the opposite of the other modules. The rule row names
-    // that direction in words, because the panel does not receive the limits.
-    CHECK_EQ(panels::BatteryRuleLabelId(), static_cast<unsigned>(str::IDS_PANEL_BAT_RULE_LABEL));
-    CHECK_EQ(panels::BatteryRuleValueId(), static_cast<unsigned>(str::IDS_PANEL_BAT_RULE_AT_OR_BELOW));
-    CHECK(panels::BatteryRuleValueId() != static_cast<unsigned>(str::IDS_STATE_WARNING));
-    CHECK(panels::BatteryRuleValueId() != static_cast<unsigned>(str::IDS_STATE_CRITICAL));
-}
-
-TEST(panel_wording_battery_number_labels_time_remaining_and_rule)
-{
-    CHECK_EQ(panels::BatteryNumberLabelId(std::string_view("time_remaining")),
-             static_cast<unsigned>(str::IDS_PANEL_BAT_TIME_REMAINING));
-    CHECK_EQ(panels::BatteryNumberLabelId(std::string_view("alert_rule")),
-             static_cast<unsigned>(str::IDS_PANEL_BAT_RULE_LABEL));
-    CHECK_EQ(panels::BatteryNumberLabelId(std::string_view("voltage")), 0u);
-}
 
 TEST(panel_wording_temperature_zone_labels_number_the_zones)
 {

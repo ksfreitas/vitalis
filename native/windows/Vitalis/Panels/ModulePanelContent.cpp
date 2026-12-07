@@ -41,7 +41,6 @@ constexpr float kAxisTop = 254.0f;
 constexpr float kAxisBottom = 268.0f;
 constexpr float kReadoutTop = 272.0f;
 constexpr float kReadoutBottom = 288.0f;
-constexpr float kNumbersTop = 308.0f;
 constexpr float kNumbersBottomPad = 10.0f;  // numbers card: 12 DIP top padding and 10 DIP bottom padding
 
 // The entry of a list with the given key, or nullptr when there is none.
@@ -161,7 +160,7 @@ void ModulePanelContent::Draw(ID2D1RenderTarget* rt, const D2D1_RECT_F&, const t
                     D2D1::RectF(kCardLeft, kTitleTop, heroLeft - panel::kGap, kTitleBottom), theme.kInk);
     if (data_) {
         panel::DrawHero(rt, dwrite_, styles_, theme, heroText, data_->hero.state, kHeroRight, kHeroTop);
-        const std::wstring subtitle = SubtitleText(*data_);
+        const std::wstring subtitle = SubtitleFor(*data_, heroLeft - panel::kGap - kCardLeft, SubtitleMeasure());
         if (!subtitle.empty()) {
             panel::DrawSubtitle(rt, dwrite_, styles_, theme, subtitle, kCardLeft, kSubtitleTop,
                                 heroLeft - panel::kGap - kCardLeft);
@@ -187,6 +186,14 @@ void ModulePanelContent::Draw(ID2D1RenderTarget* rt, const D2D1_RECT_F&, const t
                                      : panel::Text(strings::IDS_PANEL_HISTORY_EMPTY);
     panel::DrawLine(rt, dwrite_, styles_.readout.Get(), readout,
                     D2D1::RectF(kTextLeft, kReadoutTop, kTextRight, kReadoutBottom), theme.kInk);
+
+    // The lead card of the subclass (the CPU cores), between the history chart and the numbers.
+    if (geometry.leadHeight > 0.0f) {
+        const D2D1_RECT_F card =
+            D2D1::RectF(kCardLeft, geometry.leadTop, kCardRight, geometry.leadTop + geometry.leadHeight);
+        panel::DrawCard(rt, card, theme);
+        DrawLeadCard(rt, dwrite_, styles_, theme, card);
+    }
 
     // Numbers card: the numbers the data has, in the spec's order.
     if (data_ && geometry.numberRows > 0) {
@@ -381,12 +388,13 @@ PanelA11yBuilder ModulePanelContent::AccessibleModel(float widthDip, float heigh
         hero = panel::Utf16(data_->hero.text);
         state = panel::StateWord(data_->hero.state);
     }
-    builder.AddHeader(panel::Text(spec_.titleId), hero, state,
-                      A11yRect{kCardLeft, kTitleTop, kHeroRight, kSubtitleTop + panel::kCaptionHeight});
+    // The subtitle is part of the header's name, the same text the header shows.
+    std::wstring subtitle;
     if (data_) {
-        builder.AddText(SubtitleText(*data_), L"", L"",
-                        A11yRect{kCardLeft, kSubtitleTop, kHeroRight, kSubtitleTop + panel::kCaptionHeight});
+        subtitle = SubtitleFor(*data_, SubtitleRoom(), SubtitleMeasure());
     }
+    builder.AddHeader(panel::Text(spec_.titleId), hero, state,
+                      A11yRect{kCardLeft, kTitleTop, kHeroRight, kSubtitleTop + panel::kCaptionHeight}, subtitle);
 
     // History: the range buttons in order, then the chart with its summary (window length and peak).
     std::vector<std::wstring> labels;
@@ -406,6 +414,12 @@ PanelA11yBuilder ModulePanelContent::AccessibleModel(float widthDip, float heigh
     }
     builder.AddChart(panel::Text(strings::IDS_PANEL_TITLE_HISTORY), chart_.Summary(liveTexts),
                      A11yRect{kTextLeft, kChartTop, kTextRight, kChartTop + panel::ChartView::kPlotHeight});
+
+    // The lead card of the subclass (the CPU cores) follows the chart, before the numbers.
+    if (geometry.leadHeight > 0.0f) {
+        AppendAccessibleLeadCard(builder, A11yRect{kCardLeft, geometry.leadTop, kCardRight,
+                                                   geometry.leadTop + geometry.leadHeight});
+    }
 
     // Numbers: one text per number the data has, in the spec's order and at the rows of the numbers card.
     if (data_) {
@@ -477,11 +491,39 @@ void ModulePanelContent::AccessibleFocusRow(std::size_t index)
     keyboardFocus_ = true;
 }
 
+TextWidth ModulePanelContent::SubtitleMeasure() const
+{
+    return [this](const std::wstring& text) { return panel::MeasureLine(dwrite_, styles_.captionMono.Get(), text); };
+}
+
+float ModulePanelContent::SubtitleRoom() const
+{
+    float heroWidth = 0.0f;
+    if (data_) {
+        heroWidth = panel::MeasureLine(dwrite_, styles_.hero.Get(), panel::Utf16(data_->hero.text));
+    }
+    return kHeroRight - heroWidth - panel::kGap - kCardLeft;
+}
+
+std::wstring ModulePanelContent::SubtitleFor(const PanelData& data, float, const TextWidth&) const
+{
+    return SubtitleText(data);
+}
+
 ModulePanelContent::Geometry ModulePanelContent::ComputeGeometry() const
 {
     Geometry geometry;
     geometry.chartCardBottom = kChartCardBottom;
-    geometry.numbersTop = kNumbersTop;
+    float bottom = kChartCardBottom;
+
+    // The lead card of the subclass (the CPU cores) sits between the chart card and the numbers card.
+    const float leadHeight = LeadCardHeight();
+    if (leadHeight > 0.0f) {
+        geometry.leadTop = bottom + panel::kGap;
+        geometry.leadHeight = leadHeight;
+        bottom = geometry.leadTop + leadHeight;
+    }
+    geometry.numbersTop = bottom + panel::kGap;
     if (data_) {
         for (const NumberSpec& number : spec_.numbers) {
             if (FindText(data_->numbers, number.key) != nullptr) {
@@ -494,11 +536,11 @@ ModulePanelContent::Geometry ModulePanelContent::ComputeGeometry() const
     if (geometry.numberRows > 0) {
         geometry.numbersHeight =
             panel::kPad + panel::kNumberRowPitch * static_cast<float>(geometry.numberRows) + kNumbersBottomPad;
+        bottom = geometry.numbersTop + geometry.numbersHeight;
     }
 
-    // The cards below the numbers card, or below the chart card when there is no numbers card: first the layout
-    // card of the subclass, then the process card. Each card starts a gap below the one above it.
-    float bottom = geometry.numberRows > 0 ? geometry.numbersTop + geometry.numbersHeight : geometry.chartCardBottom;
+    // The cards below the numbers card, or below the chart card (and its lead card) when there is no numbers card: first
+    // the layout card of the subclass, then the process card. Each card starts a gap below the one above it.
     const float extraHeight = ExtraCardHeight();
     if (extraHeight > 0.0f) {
         geometry.extraTop = bottom + panel::kGap;

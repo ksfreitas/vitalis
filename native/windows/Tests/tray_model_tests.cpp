@@ -393,6 +393,14 @@ TEST(tray_model_skips_indicators_without_identity)
     CHECK(Take(rig.api) == std::vector<std::string>({"add:cpu:noicon", "version:cpu"}));
 }
 
+TEST(tray_model_bat_slot_is_not_created)
+{
+    // The 'bat' indicator is gone from the Windows shell: a layout that still names it creates no icon.
+    Rig rig;
+    rig.model.ApplyLayout(MakeLayout(1, {Slot(0, "cpu", "CPU", "cpu"), Slot(1, "bat", "BAT", "bat")}));
+    CHECK(Take(rig.api) == std::vector<std::string>({"add:cpu:noicon", "version:cpu"}));
+}
+
 TEST(tray_model_per_gpu_slots_have_their_own_icons)
 {
     Rig rig;
@@ -580,9 +588,11 @@ TEST(tray_model_remove_all_deletes_every_icon)
 TEST(tray_guid_table_has_unique_keys_and_guids)
 {
     const auto table = vitalis::TrayGuidTable();
-    CHECK_EQ(table.size(), std::size_t{21});
+    CHECK_EQ(table.size(), std::size_t{20});
     // The weather indicator was removed with the weather feature; its entry is gone and nothing else moved.
     CHECK(!vitalis::TrayGuidFor("weather", std::nullopt).has_value());
+    // The 'bat' indicator was removed from the Windows shell; it has no GUID, so no layout creates it.
+    CHECK(!vitalis::TrayGuidFor("bat", std::nullopt).has_value());
     std::set<std::string> keys;
     std::set<std::wstring> guids;
     for (const vitalis::TrayGuidEntry& entry : table) {
@@ -608,7 +618,7 @@ TEST(tray_guid_table_first_entry_is_stable)
 TEST(tray_guid_table_covers_every_indicator_slot)
 {
     const char* const indicators[] = {"cpu", "gpu", "gtp", "vram", "mem", "disk:0", "disk:1", "disk:2", "disk:3",
-                                      "disk:4", "disk:5", "disk:6", "disk:7", "net.down", "net.up", "tmp", "bat"};
+                                      "disk:4", "disk:5", "disk:6", "disk:7", "net.down", "net.up", "tmp"};
     for (const char* indicator : indicators) {
         CHECK(vitalis::TrayGuidFor(indicator, std::nullopt).has_value());
     }

@@ -276,7 +276,6 @@ int App::Start()
         window_.emplace(*this);
         PowerEventCallbacks callbacks;
         callbacks.OnActivityChanged = [this](const ActivityChange& change) { SetPaused(change); };
-        // The tray does not use battery values yet, so OnBatteryChanged stays empty.
         power_.emplace(std::move(callbacks));
         if (!power_->RegisterFor(window_->Hwnd())) {
             log_.log(LogLevel::Notice, "session or display notifications are unavailable");

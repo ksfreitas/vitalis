@@ -29,21 +29,6 @@ constexpr float kReasonCardTop = 68.0f;
 // The reason card: 12 DIP padding, one text line of 18 DIP and 12 DIP padding.
 constexpr float kReasonCardBottom = kReasonCardTop + panel::kPad + panel::kTitleHeight + panel::kPad;
 
-// Turns the entries that carry a code and no text into words (the battery state, see CodeWordId).
-// A code without a word stays an empty entry, so the layout skips it.
-void FillWords(std::vector<PanelText>& entries)
-{
-    for (PanelText& entry : entries) {
-        if (entry.code.empty() || !entry.text.empty()) {
-            continue;
-        }
-        const unsigned id = panels::CodeWordId(entry.key, entry.code);
-        if (id != 0) {
-            entry.text = WideToUtf8(panel::Text(id));
-        }
-    }
-}
-
 }  // namespace
 
 std::string WideToUtf8(const std::wstring& text)
@@ -110,8 +95,6 @@ bool CodedPanelContent::OnKey(unsigned int virtualKey)
 void CodedPanelContent::Update(const PanelData& data)
 {
     current_ = data;
-    FillWords(current_.subtitle);
-    FillWords(current_.numbers);
     AddEntries(current_);
     ModulePanelContent::Update(current_);
 }

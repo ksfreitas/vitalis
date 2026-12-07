@@ -238,7 +238,7 @@ TEST(range_selection_initial_history_range_is_one_hour_for_every_panel)
     // Each panel (Vitalis/Panels/PanelContentFactory.cpp) builds its RangeSelection from RememberedRange, and the
     // first history query asks for that selection's seconds. Nothing is remembered at the start of a run, so every
     // module starts at the default, 1 hour. These names are used by no other test.
-    const char* const modules[] = {"cpu", "mem", "tmp", "bat", "disk", "net", "gpu"};
+    const char* const modules[] = {"cpu", "mem", "tmp", "disk", "net", "gpu"};
     for (const char* module : modules) {
         CHECK_EQ(RememberedRange(module), kDefaultRangeIndex);
         const RangeSelection initial(RememberedRange(module));

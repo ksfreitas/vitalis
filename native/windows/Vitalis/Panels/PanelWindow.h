@@ -130,4 +130,10 @@ private:
     std::unique_ptr<PanelAccessibility> a11y_;
 };
 
+// Paints a panel's content into rt the way the window paints it: the surface color over the whole panel, the content in
+// (0, 0, kPanelWidthDip, heightDip) and the 1 px border inside the edge. PanelWindow::Paint and the offscreen renderer
+// (Host/PanelSnapshot.cpp) both call it, so a render shows what the window shows. The caller runs BeginDraw and EndDraw;
+// rt must be kPanelWidthDip DIP wide and heightDip DIP high.
+void DrawPanelContent(ID2D1RenderTarget* rt, IPanelContent& content, float heightDip, const tokens::ThemeColors& theme);
+
 }  // namespace vitalis

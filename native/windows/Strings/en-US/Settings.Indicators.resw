@@ -58,14 +58,8 @@
   <data name="settings.indicators.warning" xml:space="preserve">
     <value>Warning</value>
   </data>
-  <data name="settings.indicators.warning_low" xml:space="preserve">
-    <value>Warning, at or below</value>
-  </data>
   <data name="settings.indicators.critical" xml:space="preserve">
     <value>Critical</value>
-  </data>
-  <data name="settings.indicators.critical_low" xml:space="preserve">
-    <value>Critical, at or below</value>
   </data>
   <data name="settings.indicators.warning.named" xml:space="preserve">
     <value>Warning threshold of {0}</value>
@@ -120,9 +114,6 @@
   </data>
   <data name="settings.indicators.error.critical" xml:space="preserve">
     <value>The critical threshold of {0} must be at or above the warning threshold.</value>
-  </data>
-  <data name="settings.indicators.error.critical_low" xml:space="preserve">
-    <value>The critical threshold of {0} must be at or below the warning threshold.</value>
   </data>
   <data name="settings.indicators.error.invalid" xml:space="preserve">
     <value>The {0} of {1} is not valid.</value>

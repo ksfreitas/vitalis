@@ -65,7 +65,6 @@ private:
             {"module.net.down.name", strings::IDS_MODULE_NET_DOWN_NAME},
             {"module.net.up.name", strings::IDS_MODULE_NET_UP_NAME},
             {"module.tmp.name", strings::IDS_MODULE_TMP_NAME},
-            {"module.bat.name", strings::IDS_MODULE_BAT_NAME},
             {"state.normal", strings::IDS_STATE_NORMAL},
             {"state.warning", strings::IDS_STATE_WARNING},
             {"state.critical", strings::IDS_STATE_CRITICAL},

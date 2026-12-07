@@ -66,6 +66,11 @@ tokens::Rgba SeriesColor(const tokens::ThemeColors& theme, int slot);
 void FillRect(ID2D1RenderTarget* rt, const D2D1_RECT_F& rect, const tokens::Rgba& color, float radius = 0.0f);
 void StrokeRect(ID2D1RenderTarget* rt, const D2D1_RECT_F& rect, const tokens::Rgba& color, float radius, float width);
 void FillDot(ID2D1RenderTarget* rt, float cx, float cy, float radius, const tokens::Rgba& color);
+// Ring gauge inside box (a square, DIP). The track is a full circle in track; the arc is percent (0 to 100, clamped; a
+// value that is not a number draws no arc) from 12 o'clock clockwise in arc. stroke is the width of both, centered on the
+// circle, with flat ends (design PopoverPanel).
+void DrawRing(ID2D1RenderTarget* rt, const D2D1_RECT_F& box, float stroke, double percent, const tokens::Rgba& track,
+              const tokens::Rgba& arc);
 // surface-raised card, radius-md.
 void DrawCard(ID2D1RenderTarget* rt, const D2D1_RECT_F& rect, const tokens::ThemeColors& theme);
 // Keyboard focus ring: 2 DIP stroke in focus, drawn inside rect (inset by 1 DIP).

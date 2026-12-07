@@ -49,6 +49,8 @@ constexpr const char* kRequiredFiles[] = {
     "Panels.resw",
     "Panels.Disk.resw",
     "Panels.Network.resw",
+    "Panels.Cpu.resw",
+    "Panels.Memory.resw",
 };
 
 fs::path executableDirectory()

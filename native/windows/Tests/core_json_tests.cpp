@@ -165,6 +165,8 @@ TEST(core_json_parses_capabilities_example)
         CHECK(!tmp->second.available);
         CHECK(tmp->second.reason == "no_sensor");
     }
+    // A capabilities file written before the 'bat' indicator was removed still lists it: the parser keeps the
+    // entry, and the shells create nothing for it.
     const auto bat = caps->modules.find("bat");
     CHECK(bat != caps->modules.end());
     if (bat != caps->modules.end()) {
@@ -272,19 +274,19 @@ TEST(core_json_panel_details_reads_codes_and_reasons)
 {
     // A subtitle entry may carry a code instead of text: the shell maps the code to words. The hero keeps the
     // reason code of an unavailable module.
-    const std::optional<vitalis::PanelData> battery = vitalis::ParsePanelDetails(
-        R"json({"module": "bat", "hero": {"value": 18, "unit": 2, "text": "18%", "state": 1},
- "subtitle": [{"key": "charging", "code": "on_battery"}],
- "numbers": [{"key": "time_remaining", "text": "2:05"}], "processes": []})json");
-    CHECK(battery.has_value());
-    if (battery) {
-        CHECK_EQ(battery->subtitle.size(), std::size_t{1});
-        CHECK(battery->subtitle.size() == 1 && battery->subtitle[0].key == "charging");
-        CHECK(battery->subtitle.size() == 1 && battery->subtitle[0].code == "on_battery");
-        CHECK(battery->subtitle.size() == 1 && battery->subtitle[0].text.empty());
-        CHECK(battery->numbers.size() == 1 && battery->numbers[0].text == "2:05");
-        CHECK(battery->numbers.size() == 1 && battery->numbers[0].code.empty());
-        CHECK_EQ(static_cast<int>(battery->hero.reason), 0);
+    const std::optional<vitalis::PanelData> coded = vitalis::ParsePanelDetails(
+        R"json({"module": "cpu", "hero": {"value": 18, "unit": 2, "text": "18%", "state": 1},
+ "subtitle": [{"key": "mode", "code": "boost"}],
+ "numbers": [{"key": "uptime", "text": "2:05"}], "processes": []})json");
+    CHECK(coded.has_value());
+    if (coded) {
+        CHECK_EQ(coded->subtitle.size(), std::size_t{1});
+        CHECK(coded->subtitle.size() == 1 && coded->subtitle[0].key == "mode");
+        CHECK(coded->subtitle.size() == 1 && coded->subtitle[0].code == "boost");
+        CHECK(coded->subtitle.size() == 1 && coded->subtitle[0].text.empty());
+        CHECK(coded->numbers.size() == 1 && coded->numbers[0].text == "2:05");
+        CHECK(coded->numbers.size() == 1 && coded->numbers[0].code.empty());
+        CHECK_EQ(static_cast<int>(coded->hero.reason), 0);
     }
 
     const std::optional<vitalis::PanelData> unavailable = vitalis::ParsePanelDetails(

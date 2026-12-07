@@ -141,12 +141,12 @@ A11yRect PanelA11yBuilder::Clamp(const A11yRect& rect) const
 }
 
 void PanelA11yBuilder::AddHeader(const std::wstring& title, const std::wstring& hero, const std::wstring& state,
-                                 const A11yRect& rect)
+                                 const A11yRect& rect, const std::wstring& subtitle)
 {
     rootName_ = Join({title, state}, L", ");
     A11yItem item;
     item.role = A11yRole::Text;
-    item.name = Join({title, hero, state}, L", ");
+    item.name = Join({title, subtitle, hero, state}, L", ");
     item.rect = Clamp(rect);
     if (!item.name.empty()) {
         items_.push_back(item);
