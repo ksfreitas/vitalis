@@ -37,7 +37,7 @@ const LIMIT_TOLERANCE_C: f64 = 1e-6;
 /// Reads the hottest plausible thermal zone. The PDH query is open only while the source is wanted.
 #[derive(Default)]
 pub struct ThermalSampler {
-    zones: Option<ZoneQuery>,
+    state: ZoneState<ZoneQuery>,
 }
 
 impl ThermalSampler {
@@ -56,26 +56,67 @@ impl ThermalSampler {
     }
 
     /// Reads the hottest accepted zone. The query stays open for the next call. A failed collection
-    /// closes the query, so the next call opens it again.
+    /// closes the query, so the next call opens it again. A failed open is kept until `close`, so a
+    /// machine without thermal zones is not probed again on every tick.
     pub fn sample(&mut self) -> Sampled<ThermalReading> {
-        if self.zones.is_none() {
-            self.zones = ZoneQuery::open().ok();
-        }
-        let Some(zones) = self.zones.as_ref() else {
-            return Err(Reason::NoSensor);
-        };
-        match zones.read() {
-            Ok(kelvin) => reading_from_zones(&accept_zones(&kelvin)),
-            Err(_) => {
-                self.zones = None;
-                Err(Reason::NoSensor)
-            }
-        }
+        sample_from(&mut self.state, ZoneQuery::open)
     }
 
-    /// Releases the PDH query. Dropping the sampler also releases it.
+    /// Releases the PDH query and forgets a failed open, so the next sample opens again. Dropping the
+    /// sampler also releases the query.
     pub fn close(&mut self) {
-        self.zones = None;
+        self.state.close();
+    }
+}
+
+/// What the thermal sampler holds between two samples.
+enum ZoneState<Q> {
+    /// No query is open. The next sample opens one.
+    Closed,
+    /// The last open failed. Nothing is retried until `close`.
+    Unavailable,
+    /// The query is open, and each sample reads it.
+    Open(Q),
+}
+
+// Not derived: the derive would require `Q: Default`, which the PDH query does not implement.
+#[allow(clippy::derivable_impls)]
+impl<Q> Default for ZoneState<Q> {
+    fn default() -> Self {
+        ZoneState::Closed
+    }
+}
+
+impl<Q> ZoneState<Q> {
+    /// Drops the query, if any, and forgets a failed open.
+    fn close(&mut self) {
+        *self = ZoneState::Closed;
+    }
+}
+
+/// Reads the zones held in `state`. A closed state opens the query through `open`, once per call; a
+/// failed open leaves the state `Unavailable`, and the next sample reports `NoSensor` without opening.
+/// A failed collection drops the query, so the next sample opens it again.
+fn sample_from<Q: ZoneReader>(
+    state: &mut ZoneState<Q>,
+    open: impl FnOnce() -> Result<Q, u32>,
+) -> Sampled<ThermalReading> {
+    if matches!(state, ZoneState::Closed) {
+        *state = match open() {
+            Ok(query) => ZoneState::Open(query),
+            Err(_) => ZoneState::Unavailable,
+        };
+    }
+    let kelvin = match state {
+        ZoneState::Open(query) => query.read(),
+        ZoneState::Closed | ZoneState::Unavailable => return Err(Reason::NoSensor),
+    };
+    match kelvin {
+        Ok(kelvin) => reading_from_zones(&accept_zones(&kelvin)),
+        Err(_) => {
+            *state = ZoneState::Closed;
+            Err(Reason::NoSensor)
+        }
     }
 }
 
@@ -128,8 +169,16 @@ impl ZoneQuery {
             }
         }
     }
+}
 
+/// A query that yields the Kelvin value of each zone. The sampler's state machine is written against
+/// this trait, so that its tests need no PDH.
+trait ZoneReader {
     /// Collects once and returns the Kelvin value of every zone that holds valid data.
+    fn read(&self) -> Result<Vec<f64>, u32>;
+}
+
+impl ZoneReader for ZoneQuery {
     fn read(&self) -> Result<Vec<f64>, u32> {
         collect_query(self.query)?;
         read_kelvin(self.counter)
@@ -231,7 +280,67 @@ fn read_kelvin(counter: PDH_HCOUNTER) -> Result<Vec<f64>, u32> {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+
     use super::*;
+
+    /// A query that returns a fixed read result, so that the state machine runs without PDH.
+    struct FakeZones {
+        read: Result<Vec<f64>, u32>,
+    }
+
+    impl ZoneReader for FakeZones {
+        fn read(&self) -> Result<Vec<f64>, u32> {
+            self.read.clone()
+        }
+    }
+
+    #[test]
+    fn a_failed_open_is_not_retried_until_close() {
+        let opens = Cell::new(0u32);
+        let mut state: ZoneState<FakeZones> = ZoneState::default();
+        for _ in 0..2 {
+            let result = sample_from(&mut state, || {
+                opens.set(opens.get() + 1);
+                Err(5)
+            });
+            assert_eq!(result, Err(Reason::NoSensor));
+        }
+        assert_eq!(opens.get(), 1, "the failed open is tried once");
+
+        // close() forgets the failure, so the next sample opens again.
+        state.close();
+        let _ = sample_from(&mut state, || {
+            opens.set(opens.get() + 1);
+            Err(5)
+        });
+        assert_eq!(opens.get(), 2);
+    }
+
+    #[test]
+    fn a_failed_collection_drops_the_query_so_the_next_sample_opens_again() {
+        let opens = Cell::new(0u32);
+        let mut state: ZoneState<FakeZones> = ZoneState::default();
+        let failing = sample_from(&mut state, || {
+            opens.set(opens.get() + 1);
+            Ok(FakeZones { read: Err(7) })
+        });
+        assert_eq!(failing, Err(Reason::NoSensor));
+        let _ = sample_from(&mut state, || {
+            opens.set(opens.get() + 1);
+            Ok(FakeZones { read: Err(7) })
+        });
+        assert_eq!(opens.get(), 2, "the collection failure closes the query");
+    }
+
+    #[test]
+    fn an_open_query_reads_the_hottest_accepted_zone() {
+        let mut state = ZoneState::Open(FakeZones {
+            read: Ok(vec![318.15, 290.0]),
+        });
+        let reading = sample_from(&mut state, || Err(0)).map(|reading| reading.hottest_c.round());
+        assert_eq!(reading, Ok(45.0), "the 16.9 C zone is not a reading");
+    }
 
     #[test]
     fn kelvin_zones_convert_to_celsius() {

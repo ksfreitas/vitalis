@@ -12,12 +12,10 @@
 use std::collections::HashMap;
 use std::mem::{offset_of, size_of};
 use std::num::NonZeroUsize;
+use std::ops::Range;
 
 use windows_sys::Wdk::Graphics::Direct3D::{
-    D3DKMTCloseAdapter, D3DKMTEnumAdapters2, D3DKMTQueryAdapterInfo, D3DKMTQueryStatistics,
-    D3DKMT_ADAPTERINFO, D3DKMT_CLOSEADAPTER, D3DKMT_ENUMADAPTERS2, D3DKMT_QUERYADAPTERINFO,
-    D3DKMT_QUERYSTATISTICS, D3DKMT_QUERYSTATISTICS_ADAPTER, D3DKMT_QUERYSTATISTICS_PROCESS_NODE,
-    KMTQAITYPE_ADAPTERTYPE,
+    D3DKMTQueryStatistics, D3DKMT_QUERYSTATISTICS, D3DKMT_QUERYSTATISTICS_PROCESS_NODE,
 };
 use windows_sys::Wdk::System::SystemInformation::{
     NtQuerySystemInformation, SystemProcessInformation,
@@ -30,22 +28,21 @@ use windows_sys::Win32::System::Threading::{
 };
 use windows_sys::Win32::System::WindowsProgramming::SYSTEM_PROCESS_INFORMATION;
 
+use super::gpu::SlotAdapter;
 use crate::{ProcessReading, ProcessUsage, Sampled};
 
 /// Most processes one reading returns: the union of the three rankings, see [`rank_union`].
 const TOP_TOTAL: usize = 16;
 /// Entries each ranking (CPU, memory, I/O) contributes before the union is taken.
 const TOP_PER_RANKING: usize = 8;
-/// Processes that get a GPU query per call: the highest CPU users first, then known GPU users.
+/// Processes that get a GPU query per call: the first CPU users, then known GPU users, then more CPU users.
 const GPU_CANDIDATES: usize = 8;
-/// CPU users among the GPU candidates; the rest of the candidates are known GPU users.
+/// CPU users taken before the known GPU users. The candidates after the known users are CPU users again.
 const GPU_CPU_CANDIDATES: usize = 4;
-/// GPU slots reported, as in `GpuInfo::slot` (0 to 3).
+/// GPU slots reported, as in `GpuInfo::slot` (0 to 3). The slot table comes from the GPU sampler.
 const GPU_SLOTS: usize = 4;
 /// Nodes read per adapter. No real adapter has this many; the bound limits a bad driver reply.
 const MAX_NODES: u32 = 64;
-/// Adapters requested from D3DKMTEnumAdapters2, as in the probe.
-const MAX_ADAPTERS: usize = 16;
 /// Initial size of the process list buffer.
 const INITIAL_BUFFER_BYTES: usize = 1 << 20;
 /// Extra room added to the size the list asks for, for processes started since the query.
@@ -57,8 +54,6 @@ const HUNDRED_NS_PER_MS: u64 = 10_000;
 /// NTSTATUS of a process with no GPU context on an adapter. The spike saw it as
 /// STATUS_INVALID_PARAMETER for such processes, so it is read as "no usage", not as a failure.
 const STATUS_NO_GPU_CONTEXT: i32 = 0xC000_000D_u32 as i32;
-/// `D3DKMT_ADAPTERTYPE` bit for a software adapter (`SoftwareDevice`, from d3dkmthk.h).
-const ADAPTER_TYPE_SOFTWARE_DEVICE: u32 = 1 << 2;
 /// Name of the idle process, which is left out of the reading.
 const IDLE_PROCESS_NAME: &str = "System Idle Process";
 
@@ -108,8 +103,9 @@ struct ProcessRecord {
     pid: u32,
     /// Creation time in 100 ns units. Together with the pid it identifies one process.
     create_time: i64,
-    /// Image file name without its path.
-    name: String,
+    /// Where the image path's UTF-16 text lies in the list buffer. The file name is decoded only for a
+    /// row that is shown (see [`record_name`]).
+    name: Range<usize>,
     working_set: u64,
     private_working_set: u64,
     /// User plus kernel time since the process started, in 100 ns units.
@@ -131,17 +127,11 @@ struct Snapshot {
 struct Row {
     pid: u32,
     create_time: i64,
-    name: String,
+    /// Span of the image path in the list buffer, as in [`ProcessRecord::name`].
+    name: Range<usize>,
     memory_bytes: u64,
     cpu_pct: f32,
     io_bytes_per_s: f64,
-}
-
-/// A GPU adapter in slot order: sorted by LUID, software adapters left out.
-struct AdapterInfo {
-    luid: LUID,
-    /// Node count of the adapter, from D3DKMT_QUERYSTATISTICS_ADAPTER.
-    nodes: u32,
 }
 
 /// Reads the process list and keeps what the rates need.
@@ -158,8 +148,6 @@ pub struct ProcessSampler {
     previous: HashMap<u32, Snapshot>,
     /// Monotonic time of the previous call, in milliseconds.
     previous_ms: Option<u64>,
-    /// GPU adapters, listed on the first GPU call after `new` or `release`.
-    adapters: Option<Vec<AdapterInfo>>,
     /// Node running times of the GPU candidates at the previous GPU call, by pid and creation time.
     gpu_previous: HashMap<(u32, i64), NodeTimes>,
     /// Monotonic time of the previous GPU call, in milliseconds.
@@ -176,7 +164,6 @@ impl ProcessSampler {
             cpus: std::thread::available_parallelism().map_or(1, NonZeroUsize::get),
             previous: HashMap::new(),
             previous_ms: None,
-            adapters: None,
             gpu_previous: HashMap::new(),
             gpu_previous_ms: None,
             known_gpu: Vec::new(),
@@ -186,22 +173,31 @@ impl ProcessSampler {
     /// Reads the processes and returns the top 16 by CPU, memory or I/O (see `rank_union`).
     ///
     /// `with_gpu` adds the per-process GPU share for a few candidates; it costs a few queries per
-    /// call, so the shell asks for it only while a panel that shows it is open. `now_mono_ms` is the
-    /// shell's monotonic clock. The first call reports CPU and I/O 0, because nothing is yet to
-    /// compare with. A failed list query gives an empty reading: no `Reason` describes it, and the
-    /// call does not fail on supported Windows versions.
-    pub fn sample(&mut self, with_gpu: bool, now_mono_ms: u64) -> Sampled<ProcessReading> {
-        let records = match self.read_records() {
-            Ok(records) => records,
+    /// call, so the shell asks for it only while a panel that shows it is open. `gpu_slots` is the
+    /// adapter of each GPU slot from the GPU sampler (`GpuSampler::slot_adapters`), read on the same
+    /// tick, so that a process shows under the slot number of the GPU panel; it is used only with
+    /// `with_gpu`. `now_mono_ms` is the shell's monotonic clock. The first call reports CPU and I/O 0,
+    /// because nothing is yet to compare with. A failed list query gives an empty reading: no `Reason`
+    /// describes it, and the call does not fail on supported Windows versions.
+    pub fn sample(
+        &mut self,
+        with_gpu: bool,
+        gpu_slots: &[Option<SlotAdapter>],
+        now_mono_ms: u64,
+    ) -> Sampled<ProcessReading> {
+        let returned = match query_process_list(&mut self.buffer) {
+            Ok(returned) => returned,
             Err(_) => return Ok(ProcessReading { top: Vec::new() }),
         };
+        let bytes = words_as_bytes(&self.buffer, returned);
+        let records = parse_records(bytes);
         let elapsed_ms = self
             .previous_ms
             .map_or(0, |previous| now_mono_ms.saturating_sub(previous));
         let mut rows = Vec::with_capacity(records.len());
         let mut snapshot = HashMap::with_capacity(records.len());
         for record in records {
-            if record.pid == 0 || record.name == IDLE_PROCESS_NAME {
+            if record.pid == 0 || names_idle_process(bytes, &record.name) {
                 continue;
             }
             let (cpu_pct, io_bytes_per_s) =
@@ -236,59 +232,59 @@ impl ProcessSampler {
             });
         }
 
+        // The names are decoded for the rows that are shown only. `bytes` views the list buffer, so it
+        // ends its use here, before the GPU query takes `self` mutably.
         let picked = rank_union(&rows);
+        let mut top: Vec<ProcessUsage> = picked
+            .iter()
+            .filter_map(|&index| rows.get(index))
+            .map(|row| ProcessUsage {
+                pid: row.pid,
+                name: record_name(bytes, &row.name),
+                cpu_pct: row.cpu_pct,
+                memory_bytes: row.memory_bytes,
+                io_bytes_per_s: row.io_bytes_per_s,
+                gpu_pct: None,
+                gpu_slot: None,
+            })
+            .collect();
         let gpu = if with_gpu {
-            self.gpu_outcomes(&rows, now_mono_ms)
+            self.gpu_outcomes(&rows, gpu_slots, now_mono_ms)
         } else {
             self.gpu_previous.clear();
             self.known_gpu.clear();
             self.gpu_previous_ms = None;
             HashMap::new()
         };
-        let top = picked
-            .iter()
-            .filter_map(|&index| rows.get(index))
-            .map(|row| {
-                let (gpu_pct, gpu_slot) = gpu.get(&row.pid).copied().unwrap_or((None, None));
-                ProcessUsage {
-                    pid: row.pid,
-                    name: row.name.clone(),
-                    cpu_pct: row.cpu_pct,
-                    memory_bytes: row.memory_bytes,
-                    io_bytes_per_s: row.io_bytes_per_s,
-                    gpu_pct,
-                    gpu_slot,
-                }
-            })
-            .collect();
+        for usage in &mut top {
+            if let Some(&(gpu_pct, gpu_slot)) = gpu.get(&usage.pid) {
+                usage.gpu_pct = gpu_pct;
+                usage.gpu_slot = gpu_slot;
+            }
+        }
         self.previous = snapshot;
         self.previous_ms = Some(now_mono_ms);
         Ok(ProcessReading { top })
     }
 
-    /// Frees the list buffer, the history and the GPU adapter list. The next call starts afresh.
+    /// Frees the list buffer, the history and the GPU node times. The next call starts afresh.
     pub fn release(&mut self) {
         self.buffer = Vec::new();
         self.previous = HashMap::new();
         self.previous_ms = None;
-        self.adapters = None;
         self.gpu_previous = HashMap::new();
         self.gpu_previous_ms = None;
         self.known_gpu = Vec::new();
     }
 
-    /// Reads and parses the process list into the reused buffer.
-    fn read_records(&mut self) -> Result<Vec<ProcessRecord>, String> {
-        let returned = query_process_list(&mut self.buffer)?;
-        Ok(parse_records(words_as_bytes(&self.buffer, returned)))
-    }
-
-    /// GPU share of the candidates of this call. Keeps the node running times for the next call and
-    /// the list of known GPU users.
-    fn gpu_outcomes(&mut self, rows: &[Row], now_mono_ms: u64) -> HashMap<u32, GpuShare> {
-        if self.adapters.is_none() {
-            self.adapters = Some(list_adapters().unwrap_or_default());
-        }
+    /// GPU share of the candidates of this call, over the slots of `gpu_slots`. Keeps the node running
+    /// times for the next call and the list of known GPU users.
+    fn gpu_outcomes(
+        &mut self,
+        rows: &[Row],
+        gpu_slots: &[Option<SlotAdapter>],
+        now_mono_ms: u64,
+    ) -> HashMap<u32, GpuShare> {
         let window_100ns = self.gpu_previous_ms.map(|previous| {
             now_mono_ms
                 .saturating_sub(previous)
@@ -311,7 +307,6 @@ impl ProcessSampler {
             .collect();
         let candidates = gpu_candidates(&cpu_order, &known);
 
-        let adapters: &[AdapterInfo] = self.adapters.as_deref().unwrap_or(&[]);
         let mut outcomes = HashMap::new();
         let mut kept: HashMap<(u32, i64), NodeTimes> = HashMap::new();
         let mut known_next = Vec::new();
@@ -321,7 +316,7 @@ impl ProcessSampler {
             };
             let key = (pid, row.create_time);
             let (share, now) =
-                gpu_for_process(adapters, pid, self.gpu_previous.get(&key), window_100ns);
+                gpu_for_process(gpu_slots, pid, self.gpu_previous.get(&key), window_100ns);
             if let Some(times) = now {
                 kept.insert(key, times);
             }
@@ -494,15 +489,20 @@ fn busiest_node_share(previous: &[i64], current: &[i64], window_100ns: u64) -> O
     Some(busiest)
 }
 
-/// GPU adapters in slot order: software adapters left out, sorted by LUID (high part, then low part).
-fn ordered_adapters(found: &[(LUID, u32)]) -> Vec<LUID> {
-    let mut kept: Vec<LUID> = found
+/// Node running times of one process on each GPU slot, in slot order. A slot with no adapter keeps its
+/// place as an empty list, so the index stays the slot number. `read` gives the node times of one adapter.
+fn slot_node_times(
+    slots: &[Option<SlotAdapter>],
+    mut read: impl FnMut(SlotAdapter) -> Vec<i64>,
+) -> NodeTimes {
+    slots
         .iter()
-        .filter(|(_, bits)| (bits & ADAPTER_TYPE_SOFTWARE_DEVICE) == 0)
-        .map(|(luid, _)| *luid)
-        .collect();
-    kept.sort_by_key(|luid| (luid.HighPart, luid.LowPart));
-    kept
+        .take(GPU_SLOTS)
+        .map(|slot| match slot {
+            Some(adapter) => read(*adapter),
+            None => Vec::new(),
+        })
+        .collect()
 }
 
 /// The records of a process list. The chain follows `NextEntryOffset` inside `bytes`; a truncated
@@ -536,7 +536,7 @@ fn parse_record(bytes: &[u8], at: usize) -> Option<ProcessRecord> {
     Some(ProcessRecord {
         pid: u64_at(bytes, field(OFF_UNIQUE_PROCESS_ID))? as u32,
         create_time: i64_at(bytes, field(OFF_CREATE_TIME))?,
-        name: record_name(bytes, at),
+        name: name_span(bytes, at),
         working_set: u64_at(bytes, field(OFF_WORKING_SET_SIZE))?,
         private_working_set: i64_at(bytes, field(OFF_PRIVATE_WORKING_SET))?.max(0) as u64,
         cpu_ticks: user.saturating_add(kernel),
@@ -544,28 +544,50 @@ fn parse_record(bytes: &[u8], at: usize) -> Option<ProcessRecord> {
     })
 }
 
-/// The image name of the record at `at`. The text must lie inside `bytes`, where the list keeps it;
-/// a pointer outside the buffer, or a missing field, gives an empty name.
-fn record_name(bytes: &[u8], at: usize) -> String {
+/// Where the image name of the record at `at` lies in `bytes`: the byte range of its UTF-16 text, which
+/// the list keeps inside the buffer. A pointer outside the buffer, or a missing field, gives an empty range.
+fn name_span(bytes: &[u8], at: usize) -> Range<usize> {
     let (Some(length), Some(address)) = (
         u16_at(bytes, at.saturating_add(OFF_NAME_LENGTH)),
         u64_at(bytes, at.saturating_add(OFF_NAME_BUFFER)),
     ) else {
-        return String::new();
+        return 0..0;
     };
     let Some(start) = (address as usize).checked_sub(bytes.as_ptr() as usize) else {
-        return String::new();
+        return 0..0;
     };
     let Some(end) = start.checked_add(usize::from(length)) else {
-        return String::new();
+        return 0..0;
     };
-    let Some(text) = bytes.get(start..end) else {
-        return String::new();
-    };
-    let units: Vec<u16> = text
+    if bytes.get(start..end).is_some() {
+        start..end
+    } else {
+        0..0
+    }
+}
+
+/// The UTF-16 units of the text at `span` in `bytes`, read in place. A span outside `bytes` gives no units.
+fn utf16_units(bytes: &[u8], span: Range<usize>) -> impl DoubleEndedIterator<Item = u16> + '_ {
+    bytes
+        .get(span)
+        .unwrap_or_default()
         .chunks_exact(2)
         .map(|pair| <[u8; 2]>::try_from(pair).map_or(0, u16::from_ne_bytes))
-        .collect();
+}
+
+/// True when the image file name of the text at `span` is the idle process name. The units are compared
+/// from the end, so no name is decoded for a record that is not shown.
+fn names_idle_process(bytes: &[u8], span: &Range<usize>) -> bool {
+    let is_separator = |unit: &u16| *unit == u16::from(b'\\') || *unit == u16::from(b'/');
+    utf16_units(bytes, span.clone())
+        .rev()
+        .take_while(|unit| !is_separator(unit))
+        .eq(IDLE_PROCESS_NAME.bytes().rev().map(u16::from))
+}
+
+/// The image file name of the text at `span`, decoded. Called only for the rows that are shown.
+fn record_name(bytes: &[u8], span: &Range<usize>) -> String {
+    let units: Vec<u16> = utf16_units(bytes, span.clone()).collect();
     image_name(&units)
 }
 
@@ -662,8 +684,8 @@ impl Drop for OwnedHandle {
     }
 }
 
-/// Opens a process with the rights that the GPU statistics need, and nothing that reads memory.
-/// `None` when the process refuses (protected, another account, or gone).
+/// Opens a process with the query and VM read rights that the GPU statistics need. `None` when the
+/// process refuses (protected, another account, or gone).
 fn open_for_gpu(pid: u32) -> Option<OwnedHandle> {
     // SAFETY: OpenProcess only returns a handle or null; the handle is closed by OwnedHandle.
     let handle = unsafe { OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, 0, pid) };
@@ -700,84 +722,9 @@ fn process_node_running_time(luid: LUID, process: HANDLE, node: u32) -> Result<i
     Ok(unsafe { stats.QueryResult.ProcessNodeInformation.RunningTime })
 }
 
-/// Node count of an adapter, from D3DKMT_QUERYSTATISTICS_ADAPTER (no adapter handle needed).
-fn adapter_node_count(luid: LUID) -> Result<u32, String> {
-    let mut stats: D3DKMT_QUERYSTATISTICS = zeroed();
-    stats.Type = D3DKMT_QUERYSTATISTICS_ADAPTER;
-    stats.AdapterLuid = luid;
-    let status = run_statistics(&mut stats);
-    if status != 0 {
-        return Err(nt_error("D3DKMT_QUERYSTATISTICS_ADAPTER", status));
-    }
-    // SAFETY: a successful ADAPTER query fills the AdapterInformation member.
-    Ok(unsafe { stats.QueryResult.AdapterInformation.NodeCount })
-}
-
-/// The `D3DKMT_ADAPTERTYPE` bits of an open adapter handle.
-fn adapter_type_bits(adapter: u32) -> Result<u32, String> {
-    let mut bits = 0u32;
-    let mut query = D3DKMT_QUERYADAPTERINFO {
-        hAdapter: adapter,
-        Type: KMTQAITYPE_ADAPTERTYPE,
-        pPrivateDriverData: std::ptr::from_mut(&mut bits).cast(),
-        PrivateDriverDataSize: size_of::<u32>() as u32,
-    };
-    // SAFETY: the driver writes at most PrivateDriverDataSize bytes, the size of `bits`.
-    let status = unsafe { D3DKMTQueryAdapterInfo(&mut query) };
-    if status != 0 {
-        return Err(nt_error(
-            "D3DKMTQueryAdapterInfo(KMTQAITYPE_ADAPTERTYPE)",
-            status,
-        ));
-    }
-    Ok(bits)
-}
-
-/// Closes an adapter handle that D3DKMTEnumAdapters2 returned.
-fn close_adapter(adapter: u32) {
-    let close = D3DKMT_CLOSEADAPTER { hAdapter: adapter };
-    // SAFETY: the handle came from D3DKMTEnumAdapters2 and is closed once, here.
-    unsafe { D3DKMTCloseAdapter(&close) };
-}
-
-/// Every adapter with its LUID and type bits. An adapter whose type cannot be read is reported with
-/// type bits 0, which keeps it as hardware.
-fn enumerate_adapters() -> Result<Vec<(LUID, u32)>, String> {
-    let mut infos: Vec<D3DKMT_ADAPTERINFO> = (0..MAX_ADAPTERS).map(|_| zeroed()).collect();
-    let mut request = D3DKMT_ENUMADAPTERS2 {
-        NumAdapters: MAX_ADAPTERS as u32,
-        pAdapters: infos.as_mut_ptr(),
-    };
-    // SAFETY: pAdapters holds NumAdapters entries, and the driver writes at most that many.
-    let status = unsafe { D3DKMTEnumAdapters2(&mut request) };
-    if status != 0 {
-        return Err(nt_error("D3DKMTEnumAdapters2", status));
-    }
-    let count = (request.NumAdapters as usize).min(infos.len());
-    let mut found = Vec::with_capacity(count);
-    for info in infos.iter().take(count) {
-        let bits = adapter_type_bits(info.hAdapter).unwrap_or(0);
-        close_adapter(info.hAdapter);
-        found.push((info.AdapterLuid, bits));
-    }
-    Ok(found)
-}
-
-/// The GPU adapters in slot order, with their node counts.
-fn list_adapters() -> Result<Vec<AdapterInfo>, String> {
-    let found = enumerate_adapters()?;
-    Ok(ordered_adapters(&found)
-        .into_iter()
-        .map(|luid| AdapterInfo {
-            luid,
-            nodes: adapter_node_count(luid).unwrap_or(0),
-        })
-        .collect())
-}
-
 /// Running times of every node of one adapter for one process. Empty when a node query fails, so the
 /// adapter gives no reading this call.
-fn node_running_times(adapter: &AdapterInfo, process: HANDLE) -> Vec<i64> {
+fn node_running_times(adapter: SlotAdapter, process: HANDLE) -> Vec<i64> {
     let mut times = Vec::new();
     for node in 0..adapter.nodes.min(MAX_NODES) {
         match process_node_running_time(adapter.luid, process, node) {
@@ -788,10 +735,10 @@ fn node_running_times(adapter: &AdapterInfo, process: HANDLE) -> Vec<i64> {
     times
 }
 
-/// The GPU share of one process over the first [`GPU_SLOTS`] adapters, and its node running times
-/// for the next call. The share is `None` when the process cannot be opened.
+/// The GPU share of one process over the GPU slots, and its node running times for the next call. The
+/// share is `None` when the process cannot be opened.
 fn gpu_for_process(
-    adapters: &[AdapterInfo],
+    slots: &[Option<SlotAdapter>],
     pid: u32,
     previous: Option<&NodeTimes>,
     window_100ns: Option<u64>,
@@ -799,11 +746,7 @@ fn gpu_for_process(
     let Some(process) = open_for_gpu(pid) else {
         return ((None, None), None);
     };
-    let now: NodeTimes = adapters
-        .iter()
-        .take(GPU_SLOTS)
-        .map(|adapter| node_running_times(adapter, process.0))
-        .collect();
+    let now = slot_node_times(slots, |adapter| node_running_times(adapter, process.0));
     let shares: Vec<Option<f32>> = now
         .iter()
         .enumerate()
@@ -819,6 +762,7 @@ fn gpu_for_process(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::windows::gpu::GpuSampler;
     use std::time::Duration;
 
     fn units(text: &str) -> Vec<u16> {
@@ -836,7 +780,7 @@ mod tests {
         Row {
             pid,
             create_time: 1,
-            name: format!("p{pid}"),
+            name: 0..0,
             memory_bytes,
             cpu_pct,
             io_bytes_per_s,
@@ -1102,42 +1046,29 @@ mod tests {
     }
 
     #[test]
-    fn ordered_adapters_drops_software_and_sorts_by_luid() {
-        let found = [
-            (
-                LUID {
-                    LowPart: 0x0420_B5EC,
+    fn a_slot_without_an_adapter_keeps_its_place_in_the_node_times() {
+        // Slot 1 has no adapter (a display-only adapter, or a GPU that left), so slot 2 keeps index 2.
+        let slots = [
+            Some(SlotAdapter {
+                luid: LUID {
+                    LowPart: 7,
                     HighPart: 0,
                 },
-                0x231B,
-            ),
-            (
-                LUID {
-                    LowPart: 0x0001_AC2B,
+                nodes: 1,
+            }),
+            None,
+            Some(SlotAdapter {
+                luid: LUID {
+                    LowPart: 9,
                     HighPart: 0,
                 },
-                0x105,
-            ),
-            (
-                LUID {
-                    LowPart: 0x0001_AC93,
-                    HighPart: 0,
-                },
-                0x2323,
-            ),
-            (
-                LUID {
-                    LowPart: 0,
-                    HighPart: 1,
-                },
-                0x2323,
-            ),
+                nodes: 2,
+            }),
         ];
-        let ordered: Vec<(i32, u32)> = ordered_adapters(&found)
-            .iter()
-            .map(|luid| (luid.HighPart, luid.LowPart))
-            .collect();
-        assert_eq!(ordered, vec![(0, 0x0001_AC93), (0, 0x0420_B5EC), (1, 0)]);
+        let times = slot_node_times(&slots, |adapter| {
+            vec![i64::from(adapter.luid.LowPart), i64::from(adapter.nodes)]
+        });
+        assert_eq!(times, vec![vec![7, 1], vec![], vec![9, 2]]);
     }
 
     // ---- process list parsing ---------------------------------------------------------------
@@ -1173,14 +1104,14 @@ mod tests {
         let records = parse_records(&bytes);
         assert_eq!(records.len(), 2);
         assert_eq!(records[0].pid, 4);
-        assert_eq!(records[0].name, "System");
+        assert_eq!(record_name(&bytes, &records[0].name), "System");
         assert_eq!(records[0].create_time, 1_000);
         assert_eq!(records[0].cpu_ticks, 30);
         assert_eq!(records[0].io_bytes, 700);
         assert_eq!(records[0].working_set, 9_000);
         assert_eq!(records[0].private_working_set, 5_000);
         assert_eq!(records[1].pid, 27_500);
-        assert_eq!(records[1].name, "claude.exe");
+        assert_eq!(record_name(&bytes, &records[1].name), "claude.exe");
         assert_eq!(records[1].cpu_ticks, 3);
         assert_eq!(records[1].io_bytes, 7);
     }
@@ -1201,7 +1132,7 @@ mod tests {
         }]);
         let records = parse_records(&bytes);
         assert_eq!(records.len(), 1);
-        assert_eq!(records[0].name, "");
+        assert_eq!(record_name(&bytes, &records[0].name), "");
     }
 
     #[test]
@@ -1238,12 +1169,38 @@ mod tests {
         assert_eq!(records[0].pid, 1);
     }
 
+    /// The UTF-16 bytes of `text`, as the list keeps a name in its buffer.
+    fn utf16_bytes(text: &str) -> Vec<u8> {
+        text.encode_utf16().flat_map(u16::to_ne_bytes).collect()
+    }
+
+    #[test]
+    fn the_idle_name_is_matched_on_its_file_name_only() {
+        let is_idle = |text: &str| {
+            let bytes = utf16_bytes(text);
+            names_idle_process(&bytes, &(0..bytes.len()))
+        };
+        assert!(is_idle("System Idle Process"));
+        assert!(is_idle(r"C:\Windows\System Idle Process"));
+        assert!(!is_idle("System Idle Process 2"));
+        assert!(!is_idle("MySystem Idle Process"));
+        assert!(!is_idle(""));
+    }
+
+    #[test]
+    fn a_name_span_outside_the_buffer_gives_no_units() {
+        let bytes = utf16_bytes("abc");
+        assert_eq!(utf16_units(&bytes, 0..bytes.len() + 2).count(), 0);
+        assert_eq!(record_name(&bytes, &(0..bytes.len() + 2)), "");
+        assert_eq!(record_name(&bytes, &(0..6)), "abc");
+    }
+
     // ---- sampler lifecycle and live reads ---------------------------------------------------
 
     #[test]
     fn release_frees_buffer_and_history() {
         let mut sampler = ProcessSampler::new();
-        sampler.sample(false, 0).expect("sample");
+        sampler.sample(false, &[], 0).expect("sample");
         sampler.release();
         assert_eq!(sampler.buffer.capacity(), 0);
         assert!(sampler.previous.is_empty());
@@ -1253,10 +1210,10 @@ mod tests {
     #[test]
     fn live_two_samples_300_ms_apart_return_processes() {
         let mut sampler = ProcessSampler::new();
-        let first = sampler.sample(false, 1_000).expect("first sample");
+        let first = sampler.sample(false, &[], 1_000).expect("first sample");
         assert!(first.top.iter().all(|process| process.cpu_pct == 0.0));
         std::thread::sleep(Duration::from_millis(300));
-        let second = sampler.sample(false, 1_300).expect("second sample");
+        let second = sampler.sample(false, &[], 1_300).expect("second sample");
         assert!(!second.top.is_empty(), "no process in the second sample");
         assert!(second.top.len() <= TOP_TOTAL);
     }
@@ -1264,15 +1221,16 @@ mod tests {
     #[test]
     fn live_this_process_is_in_the_list_with_plausible_memory() {
         let mut sampler = ProcessSampler::new();
-        let records = sampler
-            .read_records()
-            .expect("the process list is readable");
+        let returned =
+            query_process_list(&mut sampler.buffer).expect("the process list is readable");
+        let bytes = words_as_bytes(&sampler.buffer, returned);
+        let records = parse_records(bytes);
         let me = std::process::id();
         let mine = records
             .iter()
             .find(|record| record.pid == me)
             .expect("this test process is in the list");
-        assert!(!mine.name.is_empty());
+        assert!(!record_name(bytes, &mine.name).is_empty());
         assert!(mine.create_time > 0);
         assert!(mine.working_set > 0);
         assert!(
@@ -1285,10 +1243,15 @@ mod tests {
 
     #[test]
     fn live_sample_with_gpu_returns_slots_in_range() {
+        let mut gpus = GpuSampler::new();
+        let _ = gpus.probe();
+        let slots = gpus.slot_adapters();
         let mut sampler = ProcessSampler::new();
-        sampler.sample(true, 0).expect("first GPU sample");
+        sampler.sample(true, &slots, 0).expect("first GPU sample");
         std::thread::sleep(Duration::from_millis(300));
-        let reading = sampler.sample(true, 300).expect("second GPU sample");
+        let reading = sampler
+            .sample(true, &slots, 300)
+            .expect("second GPU sample");
         assert!(reading.top.len() <= TOP_TOTAL);
         for process in &reading.top {
             if let Some(slot) = process.gpu_slot {

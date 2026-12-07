@@ -2,7 +2,7 @@
 //!
 //! The usage of a processor is the change of its idle, kernel and user times between two reads of
 //! `NtQuerySystemInformation(SystemProcessorPerformanceInformation)`. `cpu.rs` makes that same call on
-//! a tick that asks for the per-core detail, and both use one read. The classes come from
+//! a tick that asks for the per-core detail or for `CPU_CORES`, and both use one read. The classes come from
 //! `GetLogicalProcessorInformationEx(RelationProcessorCore)`: they are read once, when the source is
 //! first requested, and kept (hot-plug is out of scope). The previous counters are kept only while the
 //! source is requested, so the first reading after a pause is a gap, not a spike.
@@ -457,10 +457,24 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_reading_is_an_error_and_the_next_one_keeps_the_base() {
+    fn a_missing_reading_is_an_error_and_the_next_one_is_a_gap() {
         let mut usage = CoreUsage::default();
         let missing = usage.observe(None, || Some(vec![P]));
         assert_eq!(missing, Err(Reason::NoSensor));
+
+        // The earlier reading was dropped with the missing one, so the next reading has no base: a gap.
+        let next = usage.observe(Some(vec![times(0, 0, 0)]), || Some(vec![P]));
+        assert_eq!(next, Ok(Vec::new()));
+
+        // The reading after that takes its change from the one before it.
+        let after = usage.observe(Some(vec![times(0, 100, 0)]), || Some(vec![P]));
+        assert_eq!(
+            after,
+            Ok(vec![CoreReading {
+                usage_percent: 100.0,
+                class: P
+            }])
+        );
     }
 
     #[test]

@@ -20,11 +20,11 @@
 //! (see the `APP_SET_REFRESH_MS` constant) and at once when the foreground app's image changes; `latest()` runs
 //! it once per tick.
 //!
-//! Clock: the session uses the system time clock (`ClientContext` 2), so the event timestamps are FILETIME
-//! units of 100 ns, and `latest()` reads the same clock with `GetSystemTimePreciseAsFileTime`.
+//! Clock: the session uses the system time clock (`ClientContext` 2), so the event timestamps are expected in
+//! FILETIME units of 100 ns, and `latest()` reads the same clock with `GetSystemTimePreciseAsFileTime`.
 //!
 //! Threading: the callback runs on the consumer thread and updates a [`PresentWindow`] behind a mutex.
-//! The lock is held for a few nanoseconds per event. Separate atomics would race at the window
+//! The lock covers only the integer updates of one event. Separate atomics would race at the window
 //! roll-over, which needs the timestamp and the process together.
 //!
 //! Errors: without the "Performance Log Users" group the reading reports `NeedsPerfLogUsers` and no
@@ -87,9 +87,9 @@ const FLUSH_TIMER_SECONDS: u32 = 1;
 /// Ticks per second of the event timestamps and of [`system_time_now`]: FILETIME units of 100 ns.
 const TICKS_PER_SECOND: u64 = 10_000_000;
 
-/// A reading goes to 0 when no window has closed for this many seconds (no presents). The event delivery
-/// lag measured on this machine reached about 2 s (the session flushes once a second), so the limit is
-/// generous: a window can close late without a false 0.
+/// A reading goes to 0 when no window has closed for this many seconds (no presents). The session flushes its
+/// buffers once a second (`FLUSH_TIMER_SECONDS`), so an event can reach the consumer late. The limit is well
+/// above one flush interval, so a window that closes late does not read a false 0.
 const STALE_WINDOWS: u64 = 5;
 
 /// The set of processes that share the foreground app's image name is enumerated at most this often, in
@@ -102,6 +102,9 @@ const DESKTOP_SHELL_IMAGES: [&str; 3] = ["explorer.exe", "vitalis.exe", "vitalis
 
 /// `INVALID_PROCESSTRACE_HANDLE`, returned by `OpenTraceW` on failure.
 const INVALID_TRACE_HANDLE: u64 = u64::MAX;
+
+/// UTF-16 units of the buffer that reads an image path. A longer path fails the read, which reads as unknown.
+const IMAGE_PATH_UNITS: usize = 1024;
 
 /// Counts the presents of one process in one-second windows, from the event timestamps.
 ///
@@ -273,20 +276,34 @@ pub(crate) trait ForegroundSource {
     fn image_name(&self, pid: u32) -> Option<String>;
 }
 
-/// The foreground app: the process that owns the foreground window, with its image path when it can be
-/// read. `None` when there is no foreground process, when it is Vitalis itself (`own_pid`) or when it is
-/// the desktop shell.
-pub(crate) fn foreground_app(
-    source: &dyn ForegroundSource,
-    own_pid: u32,
-) -> Option<(u32, Option<String>)> {
-    let pid = source
-        .foreground_pid()
-        .filter(|&pid| pid != 0 && pid != own_pid)?;
-    let path = source.image_name(pid);
-    match path.as_deref() {
-        Some(path) if is_desktop_shell_image(path) => None,
-        _ => Some((pid, path)),
+/// The foreground process of the last tick, with its image path (`None` when the path cannot be read). The
+/// path is read only when the foreground window belongs to another process than the cached one, so a tick
+/// with the same process makes no Win32 image call.
+#[derive(Debug, Default)]
+pub(crate) struct ForegroundCache {
+    /// The process ID and the image path of the last foreground process.
+    last: Option<(u32, Option<String>)>,
+}
+
+impl ForegroundCache {
+    /// The foreground app: the process that owns the foreground window, with its image path. `None` when there
+    /// is no foreground process, when it is Vitalis itself (`own_pid`) or when it is the desktop shell.
+    pub(crate) fn app(
+        &mut self,
+        source: &dyn ForegroundSource,
+        own_pid: u32,
+    ) -> Option<&(u32, Option<String>)> {
+        let pid = source
+            .foreground_pid()
+            .filter(|&pid| pid != 0 && pid != own_pid)?;
+        if !matches!(&self.last, Some((cached, _)) if *cached == pid) {
+            self.last = Some((pid, source.image_name(pid)));
+        }
+        let entry = self.last.as_ref()?;
+        match entry.1.as_deref() {
+            Some(path) if is_desktop_shell_image(path) => None,
+            _ => Some(entry),
+        }
     }
 }
 
@@ -425,8 +442,9 @@ impl SessionProperties {
         let mut header = EVENT_TRACE_PROPERTIES::default();
         header.Wnode.BufferSize = total as u32;
         header.Wnode.Flags = WNODE_FLAG_TRACED_GUID;
-        // ClientContext 2 selects the system time clock (FILETIME, 100 ns units). On this Windows build
-        // the event timestamps are in that unit, which the reading checks against `system_time_now`.
+        // ClientContext 2 selects the system time clock. The event timestamps are read as FILETIME units
+        // (100 ns). No start-up check verifies that unit: a different unit would read 0 without an
+        // unavailable state, because the reading only ages the windows against `system_time_now`.
         header.Wnode.ClientContext = 2;
         header.LogFileMode = EVENT_TRACE_REAL_TIME_MODE;
         header.BufferSize = BUFFER_SIZE_KB;
@@ -526,8 +544,9 @@ pub(crate) fn image_path(pid: u32) -> Option<String> {
     if process.is_null() {
         return None;
     }
-    let mut buffer = vec![0u16; 1024];
-    let mut size = buffer.len() as u32;
+    // A stack buffer: each call reads one path, so no heap allocation is needed.
+    let mut buffer = [0u16; IMAGE_PATH_UNITS];
+    let mut size = IMAGE_PATH_UNITS as u32;
     // SAFETY: `process` is open, and `buffer` holds `size` UTF-16 units for the call.
     let ok = unsafe { QueryFullProcessImageNameW(process, 0, buffer.as_mut_ptr(), &mut size) };
     // SAFETY: `process` came from OpenProcess above and is closed once.
@@ -573,6 +592,13 @@ struct Session {
     name: Vec<u16>,
 }
 
+impl Session {
+    /// True once the consumer thread has returned, which happens when the session stopped on its own.
+    fn consumer_ended(&self) -> bool {
+        self.consumer.as_ref().is_some_and(JoinHandle::is_finished)
+    }
+}
+
 impl Drop for Session {
     fn drop(&mut self) {
         // Stopping the session ends ProcessTrace, so the thread returns and is joined before the
@@ -586,6 +612,27 @@ impl Drop for Session {
             unsafe { CloseTrace(self.trace) };
         }
     }
+}
+
+/// Stops the session named `name` (NUL-terminated) when one runs. The result is ignored: when no such session
+/// exists, `ControlTraceW` only reports that.
+pub(crate) fn stop_by_name(name: &[u16]) {
+    let mut stale = SessionProperties::new(name);
+    // SAFETY: the name is NUL-terminated and the properties are valid for the call.
+    unsafe {
+        ControlTraceW(
+            CONTROLTRACE_HANDLE::default(),
+            name.as_ptr(),
+            stale.as_mut_ptr(),
+            EVENT_TRACE_CONTROL_STOP,
+        )
+    };
+}
+
+/// Stops a `Vitalis-FPS` session that an earlier crash left running, so that no provider stays enabled. The
+/// resident app calls it once at its start. Without such a session it costs one `ControlTraceW` call.
+pub fn stop_stale_session() {
+    stop_by_name(&wide_name(SESSION_NAME));
 }
 
 /// Stops the session that `controller` controls. A failure is ignored: the session may already be gone.
@@ -631,16 +678,7 @@ unsafe extern "system" fn on_event_record(record: *mut EVENT_RECORD) {
 fn start_session(name: &[u16]) -> Result<Session, Reason> {
     // A session left by an earlier crash has the same name. Stopping it lets StartTraceW succeed. The
     // result is ignored: when no such session exists, StartTraceW reports the real state.
-    let mut stale = SessionProperties::new(name);
-    // SAFETY: the name is NUL-terminated and the properties are valid for the call.
-    unsafe {
-        ControlTraceW(
-            CONTROLTRACE_HANDLE::default(),
-            name.as_ptr(),
-            stale.as_mut_ptr(),
-            EVENT_TRACE_CONTROL_STOP,
-        )
-    };
+    stop_by_name(name);
 
     let mut properties = SessionProperties::new(name);
     let mut controller = CONTROLTRACE_HANDLE::default();
@@ -727,6 +765,8 @@ pub struct FpsSampler {
     own_pid: u32,
     /// The session name, NUL-terminated. `Vitalis-FPS` unless a probe replaces it.
     session_name: Vec<u16>,
+    /// The foreground process of the last tick. The lock only lets `latest` keep its `&self` receiver.
+    foreground: Mutex<ForegroundCache>,
 }
 
 impl Default for FpsSampler {
@@ -752,6 +792,7 @@ impl FpsSampler {
             status: Ok(()),
             own_pid,
             session_name: wide_name(name),
+            foreground: Mutex::new(ForegroundCache::default()),
         }
     }
 
@@ -764,9 +805,15 @@ impl FpsSampler {
             self.status = Ok(());
             return;
         }
-        if self.session.is_some() {
+        if self
+            .session
+            .as_ref()
+            .is_some_and(|session| !session.consumer_ended())
+        {
             return;
         }
+        // A session whose consumer thread ended is released here, so that the start below replaces it.
+        self.session = None;
         if !is_performance_log_users_member() {
             self.status = Err(Reason::NeedsPerfLogUsers);
             return;
@@ -780,9 +827,12 @@ impl FpsSampler {
         }
     }
 
-    /// True while the session and its consumer thread exist, which is between a successful start and the stop.
+    /// True while the session and its consumer thread run: from a successful start to the stop, and not after the
+    /// consumer thread ended on its own. A request for `true` then starts the session again.
     pub fn is_running(&self) -> bool {
-        self.session.is_some()
+        self.session
+            .as_ref()
+            .is_some_and(|session| !session.consumer_ended())
     }
 
     /// The frame rate of the foreground app, in frames per second: the busiest process that shares the
@@ -796,20 +846,19 @@ impl FpsSampler {
         let Some(session) = self.session.as_ref() else {
             return Err(self.status.err().unwrap_or(Reason::NotConfigured));
         };
-        if let Some(consumer) = session.consumer.as_ref() {
-            if consumer.is_finished() {
-                return Err(Reason::UnsupportedOs);
-            }
+        if session.consumer_ended() {
+            return Err(Reason::UnsupportedOs);
         }
-        let app = foreground_app(&Win32Foreground, self.own_pid);
-        let image = app
-            .as_ref()
-            .and_then(|(_, path)| path.as_deref())
-            .map(file_name);
+        let mut foreground = self
+            .foreground
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let app = foreground.app(&Win32Foreground, self.own_pid);
+        let image = app.and_then(|(_, path)| path.as_deref()).map(file_name);
         let now = Instant::now();
         if session.shared.window().needs_refresh(image, now) {
             // The enumeration runs without the window lock, so the callback never waits for it.
-            let pids = match (&app, image) {
+            let pids = match (app, image) {
                 (Some((pid, _)), None) => vec![*pid],
                 (Some(_), Some(image)) => same_image_pids(image),
                 (None, _) => Vec::new(),
@@ -832,6 +881,7 @@ impl FpsSampler {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
     use std::time::{Duration, Instant};
 
     use windows_sys::Win32::Foundation::{
@@ -1077,7 +1127,9 @@ mod tests {
 
     /// The process ID of the foreground app, or `None` when there is no app to count.
     fn foreground_target(source: &dyn ForegroundSource, own_pid: u32) -> Option<u32> {
-        foreground_app(source, own_pid).map(|(pid, _)| pid)
+        ForegroundCache::default()
+            .app(source, own_pid)
+            .map(|(pid, _)| *pid)
     }
 
     /// A fake foreground source with a fixed window owner and image path.
@@ -1149,7 +1201,48 @@ mod tests {
             image: None,
         };
         assert_eq!(foreground_target(&source, 100), Some(42));
-        assert_eq!(foreground_app(&source, 100), Some((42, None)));
+        let mut cache = ForegroundCache::default();
+        assert_eq!(cache.app(&source, 100), Some(&(42, None)));
+    }
+
+    /// A fake foreground source that counts the image reads. Its window belongs to `pid`.
+    struct CountingForeground {
+        pid: Cell<Option<u32>>,
+        reads: Cell<u32>,
+    }
+
+    impl ForegroundSource for CountingForeground {
+        fn foreground_pid(&self) -> Option<u32> {
+            self.pid.get()
+        }
+
+        fn image_name(&self, _pid: u32) -> Option<String> {
+            self.reads.set(self.reads.get() + 1);
+            Some(r"C:\Games\game.exe".to_owned())
+        }
+    }
+
+    #[test]
+    fn the_image_path_is_read_once_per_foreground_process() {
+        let source = CountingForeground {
+            pid: Cell::new(Some(42)),
+            reads: Cell::new(0),
+        };
+        let mut cache = ForegroundCache::default();
+        assert!(cache.app(&source, 100).is_some());
+        assert!(cache.app(&source, 100).is_some());
+        assert_eq!(
+            source.reads.get(),
+            1,
+            "two ticks with the same process read the path once"
+        );
+        source.pid.set(Some(43));
+        assert!(cache.app(&source, 100).is_some());
+        assert_eq!(
+            source.reads.get(),
+            2,
+            "a new foreground process is read again"
+        );
     }
 
     #[test]

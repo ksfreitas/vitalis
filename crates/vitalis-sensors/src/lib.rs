@@ -299,7 +299,7 @@ pub struct NetworkReading {
 /// Cumulative octet counters of one interface.
 #[derive(Debug, Clone, PartialEq)]
 pub struct InterfaceCounters {
-    /// Interface index.
+    /// Stable interface identifier (the LUID on Windows).
     pub id: u64,
     /// Bytes received since boot.
     pub rx_bytes: u64,

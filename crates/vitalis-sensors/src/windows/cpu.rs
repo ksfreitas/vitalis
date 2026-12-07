@@ -7,7 +7,7 @@
 //!
 //! Windows runs on little-endian processors only, so the raw records are read little-endian.
 
-use std::mem::size_of;
+use std::mem::{offset_of, size_of};
 use std::ptr::{null, null_mut};
 
 use windows_sys::Wdk::System::SystemInformation::{
@@ -26,6 +26,7 @@ use windows_sys::Win32::System::Power::{
 };
 use windows_sys::Win32::System::SystemInformation::{
     CpuSetInformation, GetSystemCpuSetInformation, SYSTEM_CPU_SET_INFORMATION,
+    SYSTEM_CPU_SET_INFORMATION_0_0,
 };
 use windows_sys::Win32::System::Threading::{
     GetActiveProcessorCount, GetSystemTimes, ALL_PROCESSOR_GROUPS,
@@ -197,28 +198,52 @@ fn read_cpu_sets() -> Option<Vec<(u8, u8)>> {
     if ok == 0 {
         return None;
     }
-    let base = buffer.as_ptr().cast::<u8>();
     let total = (written as usize).min(buffer.len() * 8);
+    // SAFETY: every byte of an initialised u64 is a valid u8, and the slice stays inside the buffer.
+    let bytes = unsafe { std::slice::from_raw_parts(buffer.as_ptr().cast::<u8>(), total) };
+    Some(parse_cpu_sets(bytes))
+}
+
+/// Byte offset of the processor index inside a CpuSet record, from the bindings. The CpuSet member is the
+/// union at `Anonymous`, and its fields follow the record's `Size` and `Type`.
+const CPU_SET_INDEX_AT: usize = offset_of!(SYSTEM_CPU_SET_INFORMATION, Anonymous)
+    + offset_of!(SYSTEM_CPU_SET_INFORMATION_0_0, LogicalProcessorIndex);
+/// Byte offset of the efficiency class inside a CpuSet record, from the bindings.
+const CPU_SET_CLASS_AT: usize = offset_of!(SYSTEM_CPU_SET_INFORMATION, Anonymous)
+    + offset_of!(SYSTEM_CPU_SET_INFORMATION_0_0, EfficiencyClass);
+
+/// The little-endian u32 at `at`, or None when it does not fit in `bytes`.
+fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
+    let chunk = bytes.get(at..)?.first_chunk::<4>()?;
+    Some(u32::from_le_bytes(*chunk))
+}
+
+/// Parses the CpuSet records of a `GetSystemCpuSetInformation` reply into (processor index, efficiency
+/// class) pairs. Records follow each other by their `Size`. A zero size ends the walk, and a record whose
+/// fixed header does not fit in `bytes` is not read.
+fn parse_cpu_sets(bytes: &[u8]) -> Vec<(u8, u8)> {
+    let header = size_of::<SYSTEM_CPU_SET_INFORMATION>();
+    let type_at = offset_of!(SYSTEM_CPU_SET_INFORMATION, Type);
     let mut sets = Vec::new();
     let mut offset = 0usize;
-    while offset + size_of::<SYSTEM_CPU_SET_INFORMATION>() <= total {
-        // SAFETY: the record starts inside the buffer, and its fixed header fits before `total`.
-        let record = unsafe {
-            base.add(offset)
-                .cast::<SYSTEM_CPU_SET_INFORMATION>()
-                .read_unaligned()
+    while offset + header <= bytes.len() {
+        let Some(size) = u32_at(bytes, offset) else {
+            break;
         };
-        if record.Size == 0 {
+        if size == 0 {
             break;
         }
-        if record.Type == CpuSetInformation {
-            // SAFETY: the record type says the CpuSet member is the one that is set.
-            let set = unsafe { record.Anonymous.CpuSet };
-            sets.push((set.LogicalProcessorIndex, set.EfficiencyClass));
+        if u32_at(bytes, offset + type_at) == Some(CpuSetInformation as u32) {
+            if let (Some(&index), Some(&class)) = (
+                bytes.get(offset + CPU_SET_INDEX_AT),
+                bytes.get(offset + CPU_SET_CLASS_AT),
+            ) {
+                sets.push((index, class));
+            }
         }
-        offset += record.Size as usize;
+        offset = offset.saturating_add(size as usize);
     }
-    Some(sets)
+    sets
 }
 
 /// The maximum frequency in MHz from `CallNtPowerInformation(ProcessorInformation)`, or None.
@@ -580,6 +605,49 @@ mod tests {
             4700
         );
         assert_eq!(max_mhz_of(&[]), 0);
+    }
+
+    /// One CpuSet record as the API lays it out, with the size of the bindings' struct. `size` is what the
+    /// record's Size field says, which is what the walk follows.
+    fn cpu_set_record(size: u32, kind: i32, index: u8, class: u8) -> Vec<u8> {
+        let mut bytes = vec![0u8; size_of::<SYSTEM_CPU_SET_INFORMATION>()];
+        let size_at = offset_of!(SYSTEM_CPU_SET_INFORMATION, Size);
+        let type_at = offset_of!(SYSTEM_CPU_SET_INFORMATION, Type);
+        bytes[size_at..size_at + 4].copy_from_slice(&size.to_le_bytes());
+        bytes[type_at..type_at + 4].copy_from_slice(&kind.to_le_bytes());
+        bytes[CPU_SET_INDEX_AT] = index;
+        bytes[CPU_SET_CLASS_AT] = class;
+        bytes
+    }
+
+    #[test]
+    fn cpu_set_records_give_the_processor_index_and_the_class() {
+        let mut bytes = cpu_set_record(32, CpuSetInformation, 2, 1);
+        bytes.extend(cpu_set_record(32, CpuSetInformation, 5, 0));
+        assert_eq!(parse_cpu_sets(&bytes), vec![(2, 1), (5, 0)]);
+    }
+
+    #[test]
+    fn records_of_another_type_are_skipped() {
+        let mut bytes = cpu_set_record(32, CpuSetInformation + 1, 3, 1);
+        bytes.extend(cpu_set_record(32, CpuSetInformation, 4, 0));
+        assert_eq!(parse_cpu_sets(&bytes), vec![(4, 0)]);
+    }
+
+    #[test]
+    fn a_zero_size_record_ends_the_walk() {
+        let mut bytes = cpu_set_record(32, CpuSetInformation, 1, 1);
+        bytes.extend(cpu_set_record(0, CpuSetInformation, 2, 1));
+        bytes.extend(cpu_set_record(32, CpuSetInformation, 3, 1));
+        assert_eq!(parse_cpu_sets(&bytes), vec![(1, 1)]);
+    }
+
+    #[test]
+    fn a_record_cut_off_by_the_end_is_not_read() {
+        let mut bytes = cpu_set_record(32, CpuSetInformation, 1, 1);
+        bytes.extend(cpu_set_record(32, CpuSetInformation, 2, 0));
+        bytes.truncate(bytes.len() - 1);
+        assert_eq!(parse_cpu_sets(&bytes), vec![(1, 1)]);
     }
 
     /// One real pass over the CPU sources. The first detail sample has no frequency (PDH needs two

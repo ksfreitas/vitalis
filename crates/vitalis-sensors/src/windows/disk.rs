@@ -128,10 +128,15 @@ impl DiskSampler {
         Ok(DiskReading { volumes, io })
     }
 
-    /// Enumerates the volumes and merges them into the table. A failed enumeration leaves the table
-    /// unchanged and the sampler stale, so the next call tries again.
+    /// Enumerates the volumes and merges them into the table.
     fn refresh(&mut self) -> Sampled<()> {
-        let found = enumerate_volumes().ok_or(Reason::NoHardware)?;
+        self.apply_enumeration(enumerate_volumes())
+    }
+
+    /// Applies the result of one enumeration. A failed enumeration is `NoSensor` and leaves the table
+    /// unchanged; the next call that needs the volumes enumerates again.
+    fn apply_enumeration(&mut self, found: Option<Vec<VolumeInfo>>) -> Sampled<()> {
+        let found = found.ok_or(Reason::NoSensor)?;
         self.table.merge(found);
         self.stale = false;
         Ok(())
@@ -366,8 +371,18 @@ fn volume_disks(id: &str) -> Option<Vec<u32>> {
     None
 }
 
+/// The counters of disk `number` from its parsed reply, or None when the reply names another device. A
+/// reused number must not be credited to the wrong disk.
+fn counters_for(number: u32, perf: DiskPerformance) -> Option<DiskIoCounters> {
+    (perf.device_number == number).then_some(DiskIoCounters {
+        physical_disk: number,
+        read_bytes: perf.read_bytes,
+        write_bytes: perf.write_bytes,
+    })
+}
+
 /// Cumulative counters of one physical disk, or None when the disk cannot be opened or its reply does not
-/// name this disk (a reused number must not be credited to the wrong disk).
+/// name this disk.
 fn read_disk_counters(number: u32) -> Option<DiskIoCounters> {
     let device = open_query_device(&format!(r"\\.\PhysicalDrive{number}"))?;
     let reply = ioctl_reply(
@@ -376,12 +391,7 @@ fn read_disk_counters(number: u32) -> Option<DiskIoCounters> {
         size_of::<DISK_PERFORMANCE>(),
     )
     .ok()?;
-    let perf = parse_disk_performance(&reply)?;
-    (perf.device_number == number).then_some(DiskIoCounters {
-        physical_disk: number,
-        read_bytes: perf.read_bytes,
-        write_bytes: perf.write_bytes,
-    })
+    counters_for(number, parse_disk_performance(&reply)?)
 }
 
 /// The volume GUID paths the system lists, or None when the enumeration fails before its end.
@@ -759,6 +769,48 @@ mod tests {
         assert!(returned.connected);
         assert_eq!(returned.free_bytes, Some(800));
         assert_eq!(table.connected_disks(), BTreeSet::from([0, 1]));
+    }
+
+    #[test]
+    fn counters_are_credited_only_to_the_disk_that_replied() {
+        let perf = DiskPerformance {
+            read_bytes: 1000,
+            write_bytes: 2000,
+            device_number: 3,
+        };
+        assert_eq!(
+            counters_for(3, perf),
+            Some(DiskIoCounters {
+                physical_disk: 3,
+                read_bytes: 1000,
+                write_bytes: 2000,
+            })
+        );
+        // The number was reused: the reply names disk 3 and is read for disk 4, so no counters.
+        assert_eq!(counters_for(4, perf), None);
+    }
+
+    #[test]
+    fn a_failed_enumeration_is_no_sensor_and_keeps_the_table() {
+        let mut sampler = DiskSampler::new();
+        assert_eq!(sampler.apply_enumeration(None), Err(Reason::NoSensor));
+        assert!(
+            sampler.stale,
+            "a failed first enumeration leaves the sampler stale"
+        );
+        assert!(sampler.table.volumes().is_empty());
+
+        let found = vec![volume(GUID_C, "C:\\", Some(0), 400)];
+        assert_eq!(sampler.apply_enumeration(Some(found)), Ok(()));
+        assert!(!sampler.stale);
+
+        assert_eq!(sampler.apply_enumeration(None), Err(Reason::NoSensor));
+        assert_eq!(
+            sampler.table.volumes().len(),
+            1,
+            "the known volume stays listed"
+        );
+        assert!(!sampler.stale);
     }
 
     #[test]

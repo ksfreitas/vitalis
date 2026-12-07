@@ -46,15 +46,16 @@ use windows_sys::Win32::Security::{
     GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY,
 };
 use windows_sys::Win32::System::Diagnostics::Etw::{
-    CloseTrace, ControlTraceW, EnableTraceEx2, OpenTraceW, ProcessTrace, StartTraceW,
-    TdhGetProperty, TdhGetPropertySize, CONTROLTRACE_HANDLE, EVENT_CONTROL_CODE_ENABLE_PROVIDER,
-    EVENT_RECORD, EVENT_TRACE_CONTROL_STOP, EVENT_TRACE_LOGFILEW, EVENT_TRACE_LOGFILEW_0,
-    EVENT_TRACE_LOGFILEW_1, PROCESSTRACE_HANDLE, PROCESS_TRACE_MODE_EVENT_RECORD,
-    PROCESS_TRACE_MODE_REAL_TIME, PROPERTY_DATA_DESCRIPTOR,
+    CloseTrace, EnableTraceEx2, OpenTraceW, ProcessTrace, StartTraceW, TdhGetProperty,
+    TdhGetPropertySize, CONTROLTRACE_HANDLE, EVENT_CONTROL_CODE_ENABLE_PROVIDER, EVENT_RECORD,
+    EVENT_TRACE_LOGFILEW, EVENT_TRACE_LOGFILEW_0, EVENT_TRACE_LOGFILEW_1, PROCESSTRACE_HANDLE,
+    PROCESS_TRACE_MODE_EVENT_RECORD, PROCESS_TRACE_MODE_REAL_TIME, PROPERTY_DATA_DESCRIPTOR,
 };
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
-use super::fps_etw::{file_name, image_path, stop_controller, SessionProperties};
+use super::fps_etw::{
+    file_name, image_path, stop_by_name, stop_controller, wide_name, SessionProperties,
+};
 use crate::{net_process_order, NetProcessRow, Reason, Sampled};
 
 /// Name of the real-time session. A session with this name left by an earlier crash is stopped at start.
@@ -230,22 +231,37 @@ impl RateMeter {
         Self::default()
     }
 
-    /// Takes the totals read at `now_ms` and returns the rates since the last reading, the processes with a
+    /// Takes the live totals read at `now_ms` and returns the rates since the last reading, the processes with a
     /// nonzero rate only. `None` is a gap: the first reading, or a time that is not after the last one (the
     /// clock went back, or no time passed). The totals of this reading become the reference for the next one.
+    /// After a rate is computed, the processes that did not move are removed from `totals`: an idle process has no
+    /// rate, and it starts again from zero when it sends. The map therefore holds only the processes with traffic
+    /// since the previous reading.
     pub(crate) fn observe(
         &mut self,
         now_ms: u64,
-        totals: HashMap<u32, Counters>,
+        totals: &mut HashMap<u32, Counters>,
     ) -> Option<Vec<Rate>> {
-        let rates = match &self.previous {
-            Some((before_ms, before)) if now_ms > *before_ms => {
-                let seconds = (now_ms - before_ms) as f64 / 1000.0;
-                Some(rates_between(before, &totals, seconds))
+        let (rates, mut reference) = match self.previous.take() {
+            Some((before_ms, mut before)) => {
+                let rates = if now_ms > before_ms {
+                    let seconds = (now_ms - before_ms) as f64 / 1000.0;
+                    let rates = rates_between(&before, totals, seconds);
+                    totals.retain(|pid, counters| {
+                        before.get(pid).copied().unwrap_or_default() != *counters
+                    });
+                    Some(rates)
+                } else {
+                    None
+                };
+                // The buffer of the old reference is reused, so a tick allocates nothing once it has grown.
+                before.clear();
+                (rates, before)
             }
-            _ => None,
+            None => (None, HashMap::new()),
         };
-        self.previous = Some((now_ms, totals));
+        reference.extend(totals.iter().map(|(&pid, &counters)| (pid, counters)));
+        self.previous = Some((now_ms, reference));
         rates
     }
 }
@@ -279,6 +295,36 @@ pub(crate) fn ranked_rows(rows: Vec<NetProcessRow>) -> Vec<NetProcessRow> {
     rows.sort_by(net_process_order);
     rows.truncate(CANDIDATE_LIMIT);
     rows
+}
+
+/// The rows of the list for `rates`. The processes that can make the list are named by `name`, and then ranked
+/// by [`ranked_rows`]. A process outside the candidates is never named.
+pub(crate) fn list_rows(
+    rates: Vec<Rate>,
+    mut name: impl FnMut(u32) -> String,
+) -> Vec<NetProcessRow> {
+    let rows = top_rates(rates)
+        .into_iter()
+        .map(|rate| NetProcessRow {
+            pid: rate.pid,
+            name: name(rate.pid),
+            down_bytes_per_s: rate.down,
+            up_bytes_per_s: rate.up,
+        })
+        .collect();
+    ranked_rows(rows)
+}
+
+/// The candidates of [`ranked_rows`]: the busiest [`CANDIDATE_LIMIT`] rates and every rate equal to the last of
+/// them. A tie at the cutoff stays in, so the name decides it in the ranking, as it would with every row.
+fn top_rates(mut rates: Vec<Rate>) -> Vec<Rate> {
+    if rates.len() > CANDIDATE_LIMIT {
+        let total = |rate: &Rate| rate.down + rate.up;
+        rates.select_nth_unstable_by(CANDIDATE_LIMIT - 1, |a, b| total(b).total_cmp(&total(a)));
+        let cutoff = total(&rates[CANDIDATE_LIMIT - 1]);
+        rates.retain(|rate| total(rate) >= cutoff);
+    }
+    rates
 }
 
 /// The name of a process in the list: `System` for the system process, the file name of its image, or the process
@@ -317,6 +363,15 @@ pub(crate) fn is_elevated() -> bool {
     // SAFETY: `token` came from OpenProcessToken above and is closed once.
     unsafe { CloseHandle(token) };
     ok != 0 && elevation.TokenIsElevated != 0
+}
+
+/// Stops a `Vitalis-NET` session that an earlier crash left running, so that no provider stays enabled. The
+/// resident app calls it once at its start. An unelevated process makes no ETW call (see the module
+/// documentation), so without elevation this does nothing.
+pub fn stop_stale_session() {
+    if is_elevated() {
+        stop_by_name(&wide_name(SESSION_NAME));
+    }
 }
 
 /// The event as TDH reads it. The properties are looked up by name, so no offset of the event depends on the
@@ -537,16 +592,7 @@ fn last_error() -> u32 {
 fn start_session(name: &[u16]) -> Result<Session, (&'static str, u32)> {
     // A session left by an earlier crash has the same name. Stopping it lets StartTraceW succeed. The result is
     // ignored: when no such session exists, StartTraceW reports the real state.
-    let mut stale = SessionProperties::new(name);
-    // SAFETY: the name is NUL-terminated and the properties are valid for the call.
-    unsafe {
-        ControlTraceW(
-            CONTROLTRACE_HANDLE::default(),
-            name.as_ptr(),
-            stale.as_mut_ptr(),
-            EVENT_TRACE_CONTROL_STOP,
-        )
-    };
+    stop_by_name(name);
 
     let mut properties = SessionProperties::new(name);
     let mut controller = CONTROLTRACE_HANDLE::default();
@@ -737,24 +783,18 @@ impl NetProcessSampler {
             return Err(Reason::UnsupportedOs);
         }
 
-        let totals = match self.session.as_ref() {
-            Some(session) => session.shared.lock().totals.clone(),
+        // The rates are computed under the callback lock from the live totals, which are not copied. Only the
+        // rows that can be kept are named, see `list_rows`.
+        let rates = match self.session.as_ref() {
+            Some(session) => {
+                let mut state = session.shared.lock();
+                self.meter.observe(now_ms, &mut state.totals)
+            }
             None => return Err(Reason::UnsupportedOs),
         };
-        match self.meter.observe(now_ms, totals) {
+        match rates {
             None => Ok(Vec::new()),
-            Some(rates) => {
-                let rows = rates
-                    .into_iter()
-                    .map(|rate| NetProcessRow {
-                        pid: rate.pid,
-                        name: self.name_of(rate.pid),
-                        down_bytes_per_s: rate.down,
-                        up_bytes_per_s: rate.up,
-                    })
-                    .collect();
-                Ok(ranked_rows(rows))
-            }
+            Some(rates) => Ok(list_rows(rates, |pid| self.name_of(pid))),
         }
     }
 
@@ -996,13 +1036,17 @@ mod tests {
         let mut meter = RateMeter::new();
         let mut first = HashMap::new();
         add(&mut first, 7, Direction::Down, 1_000);
-        assert_eq!(meter.observe(0, first), None, "the first reading is a gap");
+        assert_eq!(
+            meter.observe(0, &mut first),
+            None,
+            "the first reading is a gap"
+        );
 
         let mut second = HashMap::new();
         add(&mut second, 7, Direction::Down, 3_000);
         add(&mut second, 7, Direction::Up, 500);
         assert_eq!(
-            meter.observe(2_000, second),
+            meter.observe(2_000, &mut second),
             Some(vec![Rate {
                 pid: 7,
                 down: 1_000.0,
@@ -1014,11 +1058,11 @@ mod tests {
     #[test]
     fn a_process_that_appears_later_starts_from_zero() {
         let mut meter = RateMeter::new();
-        meter.observe(0, HashMap::new());
+        meter.observe(0, &mut HashMap::new());
         let mut totals = HashMap::new();
         add(&mut totals, 9, Direction::Up, 4_000);
         assert_eq!(
-            meter.observe(1_000, totals),
+            meter.observe(1_000, &mut totals),
             Some(vec![Rate {
                 pid: 9,
                 down: 0.0,
@@ -1032,13 +1076,98 @@ mod tests {
         let mut meter = RateMeter::new();
         let mut totals = HashMap::new();
         add(&mut totals, 1, Direction::Down, 100);
-        meter.observe(5_000, totals.clone());
+        meter.observe(5_000, &mut totals.clone());
         assert_eq!(
-            meter.observe(4_000, totals.clone()),
+            meter.observe(4_000, &mut totals.clone()),
             None,
             "clock went back"
         );
-        assert_eq!(meter.observe(4_000, totals), None, "no time passed");
+        assert_eq!(meter.observe(4_000, &mut totals), None, "no time passed");
+    }
+
+    #[test]
+    fn an_idle_process_is_dropped_and_starts_again_from_zero() {
+        let mut meter = RateMeter::new();
+        let mut totals = HashMap::new();
+        add(&mut totals, 7, Direction::Down, 1_000);
+        meter.observe(0, &mut totals);
+        assert_eq!(
+            meter.observe(1_000, &mut totals),
+            Some(Vec::new()),
+            "no traffic in the second interval"
+        );
+        assert!(totals.is_empty(), "the idle process leaves the live map");
+
+        add(&mut totals, 7, Direction::Down, 300);
+        assert_eq!(
+            meter.observe(2_000, &mut totals),
+            Some(vec![Rate {
+                pid: 7,
+                down: 300.0,
+                up: 0.0,
+            }]),
+            "the new bytes are the whole rate"
+        );
+    }
+
+    #[test]
+    fn only_the_rows_that_are_kept_are_named() {
+        let rates: Vec<Rate> = (1..=12)
+            .map(|pid| Rate {
+                pid,
+                down: f64::from(pid),
+                up: 0.0,
+            })
+            .collect();
+        let mut named = Vec::new();
+        let rows = list_rows(rates, |pid| {
+            named.push(pid);
+            format!("p{pid}.exe")
+        });
+        assert_eq!(
+            rows.iter().map(|row| row.pid).collect::<Vec<_>>(),
+            vec![12, 11, 10, 9, 8, 7, 6, 5]
+        );
+        named.sort_unstable();
+        assert_eq!(
+            named,
+            vec![5, 6, 7, 8, 9, 10, 11, 12],
+            "only the processes that are kept are named"
+        );
+    }
+
+    #[test]
+    fn a_tie_at_the_cutoff_is_settled_by_the_name() {
+        // Nine processes share one total, so the names decide which of them are listed.
+        let mut rates = vec![Rate {
+            pid: 20,
+            down: 50.0,
+            up: 0.0,
+        }];
+        rates.extend((1..=7).map(|pid| Rate {
+            pid,
+            down: 40.0,
+            up: 0.0,
+        }));
+        rates.push(Rate {
+            pid: 30,
+            down: 40.0,
+            up: 0.0,
+        });
+        rates.push(Rate {
+            pid: 31,
+            down: 40.0,
+            up: 0.0,
+        });
+        let rows = list_rows(rates, |pid| match pid {
+            30 => "a.exe".to_owned(),
+            31 => "z.exe".to_owned(),
+            _ => "m.exe".to_owned(),
+        });
+        assert_eq!(
+            rows.iter().map(|row| row.pid).collect::<Vec<_>>(),
+            vec![20, 30, 1, 2, 3, 4, 5, 6]
+        );
     }
 
     #[test]

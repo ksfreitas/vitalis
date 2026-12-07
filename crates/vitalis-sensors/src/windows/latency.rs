@@ -788,13 +788,14 @@ mod tests {
         })
     }
 
-    /// A name lookup that announces each call on `entered` and blocks until `release` is dropped.
+    /// A name lookup that announces each call on `entered` and blocks until `release` is dropped. The wait is
+    /// bounded, so a regression that waits for the lookup fails its test instead of hanging it.
     fn blocking_lookup(entered: Sender<()>, release: Receiver<()>) -> Lookup {
         let entered = Mutex::new(entered);
         let release = Mutex::new(release);
         Arc::new(move |_host: &str| -> Option<Ipv4Addr> {
             let _ = lock(&entered).send(());
-            let _ = lock(&release).recv();
+            let _ = lock(&release).recv_timeout(Duration::from_secs(5));
             None
         })
     }
@@ -1116,12 +1117,11 @@ mod tests {
             .recv_timeout(Duration::from_secs(5))
             .expect("the echo started");
 
-        let started = Instant::now();
         sampler.set_enabled(false);
-        let waited = started.elapsed();
+        // The disable returned without waiting for the echo, so the worker is still inside it.
         assert!(
-            waited < Duration::from_millis(100),
-            "disabling took {waited:?} while an echo is in flight"
+            lock(&sampler.shared.control).running,
+            "the worker is still in the echo when set_enabled(false) returns"
         );
         // The answer arrives after the disable: the worker sees the stop and ends by itself.
         answers_tx.send(None).expect("the worker waits");
@@ -1143,12 +1143,11 @@ mod tests {
             .recv_timeout(Duration::from_secs(5))
             .expect("the lookup started");
 
-        let started = Instant::now();
         sampler.set_enabled(false);
-        let waited = started.elapsed();
+        // The disable returned without waiting for the lookup, so the worker is still inside it.
         assert!(
-            waited < Duration::from_millis(100),
-            "disabling took {waited:?} while a lookup is in flight"
+            lock(&sampler.shared.control).running,
+            "the worker is still in the lookup when set_enabled(false) returns"
         );
         // Releasing the lookup lets the worker see the stop, close its pinger and end.
         drop(release_tx);
@@ -1388,7 +1387,10 @@ mod tests {
         let _ = resolve_gateway();
     }
 
+    /// Sends a real ICMP echo to the loopback address, so it needs a host that answers ICMP. Run it with
+    /// `cargo test -p vitalis-sensors -- --ignored a_loopback --test-threads=1`.
     #[test]
+    #[ignore = "sends a real ICMP echo; run with --ignored on a host that answers ICMP"]
     fn a_loopback_echo_is_answered_below_50_ms() {
         let mut sampler = LatencySampler::new();
         sampler.set_target("127.0.0.1");

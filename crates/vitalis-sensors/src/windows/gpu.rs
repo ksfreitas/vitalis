@@ -291,6 +291,8 @@ struct Adapter {
     caps: Option<AdapterPerfDataCaps>,
     /// The usage state: the read count and, for each engine node, its kind, last reading and held percent.
     usage: UsageState,
+    /// Engine node count, capped at `MAX_NODES`. Process GPU queries use the same count (see `SlotAdapter`).
+    nodes: u32,
 }
 
 /// Reads the static facts of an enumerated adapter. Returns `None` for an adapter that is not a GPU
@@ -327,6 +329,7 @@ fn open_adapter(handle: AdapterHandle, luid: LUID, carried: UsageState) -> Optio
         segments: segments.min(MAX_SEGMENTS),
         caps,
         usage,
+        nodes,
     })
 }
 
@@ -720,6 +723,14 @@ fn static_info(adapter: &Adapter) -> GpuInfo {
     }
 }
 
+/// The adapter that holds one GPU slot: its LUID and its engine node count. Process GPU queries read this
+/// table, so that a process shows under the slot number that the GPU panel uses (`GpuInfo::slot`).
+#[derive(Clone, Copy)]
+pub struct SlotAdapter {
+    pub luid: LUID,
+    pub nodes: u32,
+}
+
 /// Samples the GPUs. It keeps the adapter handles open between calls, and the usage state of each engine
 /// node (its last running time and its held percentage). Handles close when the sampler is dropped.
 #[derive(Default)]
@@ -789,12 +800,35 @@ impl GpuSampler {
         })
     }
 
+    /// The adapter of each GPU slot after the last enumeration. Index `n` is slot `n`, as in
+    /// `GpuInfo::slot`; a slot with no adapter is `None`.
+    pub(super) fn slot_adapters(&self) -> [Option<SlotAdapter>; MAX_GPUS] {
+        let mut table = [None; MAX_GPUS];
+        for adapter in &self.adapters {
+            if let Some(entry) = table.get_mut(usize::from(adapter.slot)) {
+                *entry = Some(SlotAdapter {
+                    luid: adapter.luid,
+                    nodes: adapter.nodes,
+                });
+            }
+        }
+        table
+    }
+
     /// Replaces the adapter list with a fresh enumeration. Slots of adapters that are still present
     /// are kept, and the node running times of each adapter carry over, so the next usage is a delta.
     fn refresh(&mut self) {
+        self.apply_enumeration(enumerate_adapters());
+    }
+
+    /// Applies the result of one enumeration. A failed enumeration changes nothing: the adapters and
+    /// their slots stay as they are, and the next enumeration tries again.
+    fn apply_enumeration(&mut self, found: Result<Vec<(AdapterHandle, LUID)>, NtStatus>) {
+        let Ok(found) = found else {
+            return;
+        };
         let mut old = std::mem::take(&mut self.adapters);
-        let opened: Vec<Adapter> = enumerate_adapters()
-            .unwrap_or_default()
+        let opened: Vec<Adapter> = found
             .into_iter()
             .filter_map(|(handle, luid)| {
                 // The usage state moves to the new entry, so that the readings carry over.
@@ -1309,8 +1343,52 @@ mod tests {
         assert!(enumeration_due(Some(60_000), 10));
     }
 
+    /// An adapter entry with no driver behind it. Its handle is zero, which no driver hands out, so
+    /// dropping it only asks the driver to close an invalid handle.
+    fn adapter_entry(key: u64, slot: u8, nodes: u32) -> Adapter {
+        Adapter {
+            handle: AdapterHandle(0),
+            luid: LUID {
+                LowPart: key as u32,
+                HighPart: (key >> 32) as i32,
+            },
+            key,
+            slot,
+            name: String::new(),
+            kind: GpuKind::Discrete,
+            dedicated_bytes: None,
+            segments: 0,
+            caps: None,
+            usage: UsageState::default(),
+            nodes,
+        }
+    }
+
+    #[test]
+    fn a_failed_enumeration_keeps_the_adapters_and_their_slots() {
+        let mut sampler = GpuSampler::new();
+        sampler.adapters = vec![adapter_entry(10, 0, 3), adapter_entry(20, 1, 3)];
+        sampler.remembered = vec![(10, 0), (20, 1)];
+        sampler.apply_enumeration(Err(STATUS_DEVICE_REMOVED));
+        assert_eq!(sampler.adapters.len(), 2);
+        assert_eq!(sampler.remembered, vec![(10, 0), (20, 1)]);
+    }
+
+    #[test]
+    fn the_slot_table_is_indexed_by_slot_number() {
+        let mut sampler = GpuSampler::new();
+        // Slot 1 is empty, so the adapter in slot 2 keeps its number.
+        sampler.adapters = vec![adapter_entry(10, 0, 4), adapter_entry(30, 2, 6)];
+        let table = sampler.slot_adapters();
+        assert!(table[1].is_none());
+        let third = table[2].expect("slot 2 holds the adapter with LUID key 30");
+        assert_eq!(luid_key(third.luid), 30);
+        assert_eq!(third.nodes, 6);
+    }
+
     /// Live check: each GPU flag fills its own fields and leaves the others `None`.
     #[test]
+    #[ignore = "needs a hardware GPU; run with --ignored"]
     fn live_gpu_flags_fill_only_their_fields() {
         let started = Instant::now();
         let mut sampler = GpuSampler::new();
@@ -1353,6 +1431,7 @@ mod tests {
 
     /// Live check on this machine: an NVIDIA RTX 4080 SUPER and an AMD Radeon integrated GPU.
     #[test]
+    #[ignore = "needs a hardware GPU; run with --ignored"]
     fn live_gpus_report_name_vram_and_usage() {
         let started = Instant::now();
         let mut sampler = GpuSampler::new();

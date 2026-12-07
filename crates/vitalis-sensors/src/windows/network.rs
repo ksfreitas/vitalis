@@ -421,6 +421,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "needs a physical network interface; run with --ignored"]
     fn live_sample_reports_interfaces_and_counters_never_decrease() {
         let mut sampler = NetworkSampler::new();
         assert_eq!(sampler.probe(), Ok(()));

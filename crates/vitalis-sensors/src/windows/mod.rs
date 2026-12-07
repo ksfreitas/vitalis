@@ -262,8 +262,11 @@ impl Sampler for WindowsSampler {
         // The process list and its history are released as soon as no panel shows them (FR-021).
         if wanted.contains(SourceSet::PROCESSES) {
             // The GPU share of the candidates is queried only while a GPU reading is wanted.
+            // The slots are the ones the GPU sampler read on this tick, so that a process shows under
+            // the slot number of the GPU panel (`GpuSampler::slot_adapters`).
             let with_gpu = wanted.contains(SourceSet::GPU) || gpu_detail;
-            sample.processes = Some(self.processes.sample(with_gpu, now_mono_ms));
+            let gpu_slots = self.gpu.slot_adapters();
+            sample.processes = Some(self.processes.sample(with_gpu, &gpu_slots, now_mono_ms));
         } else {
             self.processes.release();
         }
