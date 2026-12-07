@@ -17,25 +17,22 @@
     <value>Disks</value>
   </data>
   <data name="settings.disks.note" xml:space="preserve">
-    <value>Each disk indicator (disk:0 to disk:7) shows the disk in the same slot on the tray. A label has 1 to 4 characters. Slot 0 is the system volume: it can point to another volume, but it cannot be removed.</value>
+    <value>Up to 8 disks. Each one becomes an indicator with the label you choose, 1 to 4 characters. The system disk cannot be removed.</value>
   </data>
-  <data name="settings.disks.column_indicator" xml:space="preserve">
-    <value>Indicator</value>
-  </data>
-  <data name="settings.disks.column_label" xml:space="preserve">
-    <value>Label</value>
-  </data>
-  <data name="settings.disks.column_volume" xml:space="preserve">
-    <value>Volume</value>
+  <data name="settings.disks.section" xml:space="preserve">
+    <value>Monitored disks</value>
   </data>
   <data name="settings.disks.indicator_id" xml:space="preserve">
     <value>disk:{0}</value>
   </data>
-  <data name="settings.disks.label_name" xml:space="preserve">
-    <value>Label of disk {0}</value>
+  <data name="settings.disks.add" xml:space="preserve">
+    <value>Add disk</value>
   </data>
-  <data name="settings.disks.volume_name" xml:space="preserve">
-    <value>Volume of disk {0}</value>
+  <data name="settings.disks.add_limit" xml:space="preserve">
+    <value>Limit of 8 disks</value>
+  </data>
+  <data name="settings.disks.add_no_volume" xml:space="preserve">
+    <value>Every volume is already monitored</value>
   </data>
   <data name="settings.disks.remove" xml:space="preserve">
     <value>Remove</value>
@@ -43,8 +40,35 @@
   <data name="settings.disks.remove_name" xml:space="preserve">
     <value>Remove disk {0}</value>
   </data>
-  <data name="settings.disks.add" xml:space="preserve">
-    <value>Add disk</value>
+  <data name="settings.disks.remove_system" xml:space="preserve">
+    <value>The system disk cannot be removed</value>
+  </data>
+  <data name="settings.disks.header" xml:space="preserve">
+    <value>{0} · {1}</value>
+  </data>
+  <data name="settings.disks.usage" xml:space="preserve">
+    <value>{0}% used · {1} free of {2}</value>
+  </data>
+  <data name="settings.disks.usage_bar" xml:space="preserve">
+    <value>{0}% used</value>
+  </data>
+  <data name="settings.disks.unavailable" xml:space="preserve">
+    <value>Unavailable</value>
+  </data>
+  <data name="settings.disks.label_field" xml:space="preserve">
+    <value>Tray label</value>
+  </data>
+  <data name="settings.disks.label_help" xml:space="preserve">
+    <value>1 to 4 characters. The icon changes as you type.</value>
+  </data>
+  <data name="settings.disks.label_name" xml:space="preserve">
+    <value>Tray label of disk {0}</value>
+  </data>
+  <data name="settings.disks.volume_field" xml:space="preserve">
+    <value>Volume</value>
+  </data>
+  <data name="settings.disks.volume_name" xml:space="preserve">
+    <value>Volume of disk {0}</value>
   </data>
   <data name="settings.disks.volume_item" xml:space="preserve">
     <value>{0} - {1} - {2}</value>
@@ -58,20 +82,8 @@
   <data name="settings.disks.volume_unknown" xml:space="preserve">
     <value>System volume</value>
   </data>
-  <data name="settings.disks.size_tb" xml:space="preserve">
-    <value>{0} TB</value>
-  </data>
-  <data name="settings.disks.size_gb" xml:space="preserve">
-    <value>{0} GB</value>
-  </data>
   <data name="settings.disks.label_system" xml:space="preserve">
     <value>SSD</value>
-  </data>
-  <data name="settings.disks.status_limit" xml:space="preserve">
-    <value>Up to 8 disks can be monitored.</value>
-  </data>
-  <data name="settings.disks.status_no_volume" xml:space="preserve">
-    <value>Every volume is already monitored.</value>
   </data>
   <data name="settings.disks.error_read" xml:space="preserve">
     <value>The settings could not be read.</value>

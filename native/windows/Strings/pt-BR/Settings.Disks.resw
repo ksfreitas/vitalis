@@ -17,34 +17,58 @@
     <value>Discos</value>
   </data>
   <data name="settings.disks.note" xml:space="preserve">
-    <value>Cada indicador de disco (disk:0 a disk:7) mostra, na bandeja, o disco do mesmo slot. O rótulo tem de 1 a 4 caracteres. O slot 0 é o volume do sistema: ele pode apontar para outro volume, mas não pode ser removido.</value>
+    <value>Até 8 discos. Cada um vira um indicador com o rótulo que você escolher, de 1 a 4 caracteres. O disco do sistema não pode ser removido.</value>
   </data>
-  <data name="settings.disks.column_indicator" xml:space="preserve">
-    <value>Indicador</value>
-  </data>
-  <data name="settings.disks.column_label" xml:space="preserve">
-    <value>Rótulo</value>
-  </data>
-  <data name="settings.disks.column_volume" xml:space="preserve">
-    <value>Volume</value>
+  <data name="settings.disks.section" xml:space="preserve">
+    <value>Discos monitorados</value>
   </data>
   <data name="settings.disks.indicator_id" xml:space="preserve">
     <value>disk:{0}</value>
   </data>
-  <data name="settings.disks.label_name" xml:space="preserve">
-    <value>Rótulo do disco {0}</value>
+  <data name="settings.disks.add" xml:space="preserve">
+    <value>Adicionar disco</value>
   </data>
-  <data name="settings.disks.volume_name" xml:space="preserve">
-    <value>Volume do disco {0}</value>
+  <data name="settings.disks.add_limit" xml:space="preserve">
+    <value>Limite de 8 discos</value>
+  </data>
+  <data name="settings.disks.add_no_volume" xml:space="preserve">
+    <value>Todos os volumes já estão monitorados</value>
   </data>
   <data name="settings.disks.remove" xml:space="preserve">
     <value>Remover</value>
   </data>
   <data name="settings.disks.remove_name" xml:space="preserve">
-    <value>Remover o disco {0}</value>
+    <value>Remover disco {0}</value>
   </data>
-  <data name="settings.disks.add" xml:space="preserve">
-    <value>Adicionar disco</value>
+  <data name="settings.disks.remove_system" xml:space="preserve">
+    <value>O disco do sistema não pode ser removido</value>
+  </data>
+  <data name="settings.disks.header" xml:space="preserve">
+    <value>{0} · {1}</value>
+  </data>
+  <data name="settings.disks.usage" xml:space="preserve">
+    <value>{0}% ocupado · {1} livres de {2}</value>
+  </data>
+  <data name="settings.disks.usage_bar" xml:space="preserve">
+    <value>Ocupado {0}%</value>
+  </data>
+  <data name="settings.disks.unavailable" xml:space="preserve">
+    <value>Indisponível</value>
+  </data>
+  <data name="settings.disks.label_field" xml:space="preserve">
+    <value>Rótulo na bandeja</value>
+  </data>
+  <data name="settings.disks.label_help" xml:space="preserve">
+    <value>De 1 a 4 caracteres. O ícone muda enquanto você digita.</value>
+  </data>
+  <data name="settings.disks.label_name" xml:space="preserve">
+    <value>Rótulo na bandeja do disco {0}</value>
+  </data>
+  <data name="settings.disks.volume_field" xml:space="preserve">
+    <value>Volume</value>
+  </data>
+  <data name="settings.disks.volume_name" xml:space="preserve">
+    <value>Volume do disco {0}</value>
   </data>
   <data name="settings.disks.volume_item" xml:space="preserve">
     <value>{0} - {1} - {2}</value>
@@ -58,20 +82,8 @@
   <data name="settings.disks.volume_unknown" xml:space="preserve">
     <value>Volume do sistema</value>
   </data>
-  <data name="settings.disks.size_tb" xml:space="preserve">
-    <value>{0} TB</value>
-  </data>
-  <data name="settings.disks.size_gb" xml:space="preserve">
-    <value>{0} GB</value>
-  </data>
   <data name="settings.disks.label_system" xml:space="preserve">
     <value>SSD</value>
-  </data>
-  <data name="settings.disks.status_limit" xml:space="preserve">
-    <value>É possível monitorar até 8 discos.</value>
-  </data>
-  <data name="settings.disks.status_no_volume" xml:space="preserve">
-    <value>Todos os volumes já são monitorados.</value>
   </data>
   <data name="settings.disks.error_read" xml:space="preserve">
     <value>Não foi possível ler as configurações.</value>

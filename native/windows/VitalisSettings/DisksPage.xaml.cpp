@@ -6,28 +6,50 @@
 //
 // Disks and indicators travel together. Adding a disk adds its disk:<slot> indicator, removing a disk removes it, and
 // both arrays go in one patch, because arrays are replaced whole by the JSON merge patch (contracts.md).
+//
+// The used space of each volume is read by the file system (GetDiskFreeSpaceExW) on a worker thread when the page opens
+// and when the volumes change. The core handle stays on the UI thread; the worker thread touches no core and no control.
+// Nothing repeats on a timer.
 
 #include "pch.h"
 
 #include "DisksPage.xaml.h"
+#include "Platform/DiskChipIcon.h"
+#include "Platform/DiskSubtitleText.h"
+#include "Platform/DisksRowModel.h"
 #include "Platform/NumberFormat.h"
+#include "Platform/SettingsLayout.h"
 #include "Platform/Strings.h"
+#include "Platform/Tokens.h"
+#include "Platform/VolumeUsageReader.h"
+#include "SettingsControls.h"
 #include "StringIds.h"
 #include "Strings.h"
 
 #include <winrt/Microsoft.UI.Xaml.Automation.h>
+#include <winrt/Microsoft.UI.Xaml.Automation.Peers.h>
 #include <winrt/Microsoft.UI.Xaml.Input.h>
+#include <winrt/Microsoft.UI.Xaml.Media.Imaging.h>
+#include <winrt/Windows.Graphics.Imaging.h>
+#include <winrt/Windows.Storage.Streams.h>
 #include <winrt/Windows.System.h>
+#include <winrt/Windows.UI.h>
 
 #include <algorithm>
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <initializer_list>
 #include <iterator>
+#include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <system_error>
+#include <thread>
+#include <utility>
 #include <vector>
 
 #if __has_include("DisksPage.g.cpp")
@@ -38,22 +60,26 @@ namespace winrt::VitalisSettings::implementation
 {
     namespace json = winrt::Windows::Data::Json;
     namespace xaml = winrt::Microsoft::UI::Xaml;
-    namespace ctl = winrt::Microsoft::UI::Xaml::Controls;
+    namespace xc = winrt::Microsoft::UI::Xaml::Controls;
     namespace ids = vitalis::strings;
+    namespace settingsui = vitalis::settings::ui;
+    namespace imaging = winrt::Windows::Graphics::Imaging;
+    namespace streams = winrt::Windows::Storage::Streams;
 
     namespace {
-        // Limits of the disks array (contracts.md; the core's MAX_DISKS and MAX_DISK_SLOT).
-        constexpr int kMaxDisks = 8;
+        // The slots run from 0 to 7 (the core's MAX_DISK_SLOT).
         constexpr int kMaxSlot = 7;
-        // The system volume's slot. It can point to another volume, but it is never removed.
-        constexpr int kSystemSlot = 0;
         constexpr int kNoSlot = -1;
-        constexpr std::size_t kMaxLabelChars = 4;
-        // Thresholds and styles of a new disk indicator (contracts.md, the catalog defaults for disks).
+        // Thresholds of a new disk indicator (contracts.md, the catalog defaults for disks).
         constexpr double kDefaultWarn = 70.0;
         constexpr double kDefaultCrit = 90.0;
-        constexpr std::uint64_t kGigabyte = 1000000000ULL;
-        constexpr std::uint64_t kTerabyte = 1000000000000ULL;
+        // Sizes of the controls of a row, in DIP.
+        constexpr double kBarWidthDip = 160.0;
+        constexpr double kBarHeightDip = 4.0;
+        constexpr double kLabelBoxWidthDip = 90.0;
+        constexpr double kVolumeBoxWidthDip = 280.0;
+        constexpr double kHeaderControlSpacingDip = 12.0;
+        constexpr double kButtonSpacingDip = 8.0;
 
         // Sets a flag for the length of a scope and puts back its previous value afterwards.
         class ScopedFlag
@@ -113,54 +139,73 @@ namespace winrt::VitalisSettings::implementation
             return result;
         }
 
-        std::wstring Trim(std::wstring const& text)
+        // Resources of the application: a style, a brush or a geometry of the theme or of UiIcons.xaml.
+        xaml::Style ThemeStyleOf(std::wstring_view key)
         {
-            const std::size_t first = text.find_first_not_of(L" \t\r\n");
-            if (first == std::wstring::npos) {
-                return {};
-            }
-            const std::size_t last = text.find_last_not_of(L" \t\r\n");
-            return text.substr(first, last - first + 1);
+            return xaml::Application::Current().Resources().Lookup(winrt::box_value(winrt::hstring{ key })).as<xaml::Style>();
         }
 
-        // Characters as the core counts them: a low surrogate is the second half of one character.
-        std::size_t CharCount(std::wstring_view text)
+        xaml::Media::Brush ThemeBrushOf(std::wstring_view key)
         {
-            std::size_t count = 0;
-            for (const wchar_t c : text) {
-                if (c < 0xDC00 || c > 0xDFFF) {
-                    ++count;
-                }
-            }
-            return count;
+            return xaml::Application::Current().Resources().Lookup(winrt::box_value(winrt::hstring{ key })).as<xaml::Media::Brush>();
         }
 
-        // A capacity for the list: one decimal in terabytes, whole gigabytes below that. The digits follow the user's
-        // regional format (thousands separator and decimal mark).
-        std::wstring SizeText(std::uint64_t bytes)
+        xaml::Media::Geometry ThemeGeometryOf(std::wstring_view key)
         {
-            const vitalis::NumberStyle& style = vitalis::CurrentNumberStyle();
-            if (bytes >= kTerabyte) {
-                // Tenths of a terabyte, rounded to the nearest.
-                const std::uint64_t tenths = (bytes + kTerabyte / 20) / (kTerabyte / 10);
-                const std::wstring whole = vitalis::FormatInteger(static_cast<std::int64_t>(tenths / 10), style);
-                const std::wstring number = whole + style.decimal + static_cast<wchar_t>(L'0' + tenths % 10);
-                return Format(ids::IDS_SETTINGS_DISKS_SIZE_TB, { number });
-            }
-            const auto gigabytes = static_cast<std::int64_t>((bytes + kGigabyte / 2) / kGigabyte);
-            return Format(ids::IDS_SETTINGS_DISKS_SIZE_GB, { vitalis::FormatInteger(gigabytes, style) });
+            return xaml::Application::Current().Resources().Lookup(winrt::box_value(winrt::hstring{ key })).as<xaml::Media::Geometry>();
         }
 
-        // "C:\ - Windows - 1.8 TB", or without the name when the volume has none.
+        // The colors of a chip are the Vitalis taskbar swatches (Tokens.h), chosen by the taskbar theme.
+        winrt::Windows::UI::Color ToColor(vitalis::tokens::Rgba const& color)
+        {
+            return winrt::Windows::UI::Color{ color.a, color.r, color.g, color.b };
+        }
+
+        xaml::Media::Brush TaskbarBrush(bool lightTaskbar)
+        {
+            const vitalis::tokens::ThemeColors& theme = lightTaskbar ? vitalis::tokens::kLight : vitalis::tokens::kDark;
+            return xaml::Media::SolidColorBrush{ ToColor(theme.kTaskbar) };
+        }
+
+        // Sets the tooltip and the help text of a control. An empty text removes both.
+        void SetTip(xaml::DependencyObject const& element, std::wstring const& text)
+        {
+            if (text.empty()) {
+                xc::ToolTipService::SetToolTip(element, nullptr);
+                xaml::Automation::AutomationProperties::SetHelpText(element, winrt::hstring{});
+                return;
+            }
+            xc::ToolTipService::SetToolTip(element, winrt::box_value(winrt::hstring{ text }));
+            xaml::Automation::AutomationProperties::SetHelpText(element, winrt::hstring{ text });
+        }
+
+        // The text of a ComboBox item: "C:\ - Windows - 931 GiB", or without the name when the volume has none.
         std::wstring ItemText(vitalis::VolumeCapability const& volume)
         {
-            const std::wstring size = SizeText(volume.totalBytes);
+            const std::wstring size = vitalis::FormatBinaryBytes(volume.totalBytes, vitalis::CurrentNumberStyle());
             const std::wstring mount = Wide(volume.mount);
             const std::wstring name = Wide(volume.name);
             if (name.empty()) {
                 return Format(ids::IDS_SETTINGS_DISKS_VOLUME_ITEM_UNNAMED, { mount, size });
             }
             return Format(ids::IDS_SETTINGS_DISKS_VOLUME_ITEM, { mount, name, size });
+        }
+
+        // The header of a row: "C:\ · Windows", or the letter alone when the volume has no name. The system volume without
+        // any name or letter is "Volume do sistema".
+        std::wstring HeaderText(VolumeChoice const& choice)
+        {
+            const std::wstring mount = Wide(choice.mount);
+            if (mount.empty() && choice.name.empty()) {
+                return choice.system ? Wstr(ids::IDS_SETTINGS_DISKS_VOLUME_UNKNOWN) : Wstr(ids::IDS_SETTINGS_DISKS_VOLUME_FIELD);
+            }
+            if (choice.name.empty()) {
+                return mount;
+            }
+            if (mount.empty()) {
+                return choice.name;
+            }
+            return Format(ids::IDS_SETTINGS_DISKS_HEADER, { mount, choice.name });
         }
 
         // The label of a new disk: SSD for the system volume, the drive letter with a colon ("D:") for another volume
@@ -188,6 +233,29 @@ namespace winrt::VitalisSettings::implementation
             }
             const json::IJsonValue value = object.GetNamedValue(key);
             return value.ValueType() == json::JsonValueType::String ? value.GetString() : winrt::hstring{};
+        }
+
+        // A number member; nullopt when it is missing, null or not a number.
+        std::optional<double> ReadNumber(json::JsonObject const& object, wchar_t const* key)
+        {
+            if (!object.HasKey(key)) {
+                return std::nullopt;
+            }
+            const json::IJsonValue value = object.GetNamedValue(key);
+            if (value.ValueType() != json::JsonValueType::Number) {
+                return std::nullopt;
+            }
+            return value.GetNumber();
+        }
+
+        // A boolean member; the fallback when it is missing or not a boolean.
+        bool ReadBool(json::JsonObject const& object, wchar_t const* key, bool fallback)
+        {
+            if (!object.HasKey(key)) {
+                return fallback;
+            }
+            const json::IJsonValue value = object.GetNamedValue(key);
+            return value.ValueType() == json::JsonValueType::Boolean ? value.GetBoolean() : fallback;
         }
 
         // The slot of a disk entry, or nullopt when it is missing or outside 0 to 7.
@@ -242,7 +310,8 @@ namespace winrt::VitalisSettings::implementation
             return std::find(std::begin(known), std::end(known), name) != std::end(known);
         }
 
-        // The disk:<slot> indicator row for a new disk (contracts.md, the indicator defaults for disks).
+        // The disk:<slot> indicator row for a new disk (contracts.md, the indicator defaults for disks). The history
+        // of a hidden indicator is kept: the member is written as true, the core's default, and never as false.
         json::JsonObject NewIndicator(int slot, std::vector<json::JsonObject> const& indicators)
         {
             json::JsonObject indicator;
@@ -253,7 +322,7 @@ namespace winrt::VitalisSettings::implementation
             indicator.SetNamedValue(L"warn", json::JsonValue::CreateNumberValue(kDefaultWarn));
             indicator.SetNamedValue(L"crit", json::JsonValue::CreateNumberValue(kDefaultCrit));
             indicator.SetNamedValue(L"alert_color", json::JsonValue::CreateBooleanValue(true));
-            indicator.SetNamedValue(L"keep_history_hidden", json::JsonValue::CreateBooleanValue(false));
+            indicator.SetNamedValue(L"keep_history_hidden", json::JsonValue::CreateBooleanValue(true));
             // Members that this page does not know are copied from the disk:0 row, so a newer core keeps its fields.
             if (std::optional<json::JsonObject> first = FindIndicator(indicators, IndicatorIdOf(0))) {
                 for (const auto& pair : *first) {
@@ -265,30 +334,24 @@ namespace winrt::VitalisSettings::implementation
             return indicator;
         }
 
-        std::wstring DisksText(DiskSnapshot const& snap)
+        // Whether two usage snapshots say the same about every volume.
+        bool SameUsage(std::map<std::string, vitalis::VolumeUsage> const& a,
+                       std::map<std::string, vitalis::VolumeUsage> const& b)
         {
-            std::vector<json::JsonObject> objects;
-            objects.reserve(snap.disks.size());
-            for (const DiskEntry& disk : snap.disks) {
-                objects.push_back(disk.object);
+            if (a.size() != b.size()) {
+                return false;
             }
-            return ArrayText(objects);
-        }
-
-        // The columns of the header row and of every row: indicator, label, volume and the remove button.
-        void AddColumns(ctl::Grid const& grid)
-        {
-            const xaml::GridLength widths[] = {
-                xaml::GridLengthHelper::FromPixels(88),
-                xaml::GridLengthHelper::FromPixels(120),
-                xaml::GridLengthHelper::FromValueAndType(1, xaml::GridUnitType::Star),
-                xaml::GridLengthHelper::FromValueAndType(1, xaml::GridUnitType::Auto),
-            };
-            for (const xaml::GridLength& width : widths) {
-                ctl::ColumnDefinition column;
-                column.Width(width);
-                grid.ColumnDefinitions().Append(column);
+            for (const auto& [id, usage] : a) {
+                const auto found = b.find(id);
+                if (found == b.end()) {
+                    return false;
+                }
+                const vitalis::VolumeUsage& other = found->second;
+                if (usage.known != other.known || usage.totalBytes != other.totalBytes || usage.freeBytes != other.freeBytes) {
+                    return false;
+                }
             }
+            return true;
         }
 
         // A new core handle: it reads settings.json and capabilities.json as they are now.
@@ -350,6 +413,7 @@ namespace winrt::VitalisSettings::implementation
             if (systemVolume != nullptr) {
                 snap.systemId = systemVolume->id;
                 system.mount = systemVolume->mount;
+                system.name = Wide(systemVolume->name);
                 system.text = Format(ids::IDS_SETTINGS_DISKS_VOLUME_SYSTEM, { ItemText(*systemVolume) });
             } else {
                 system.text = Wstr(ids::IDS_SETTINGS_DISKS_VOLUME_UNKNOWN);
@@ -358,11 +422,22 @@ namespace winrt::VitalisSettings::implementation
             if (capabilities) {
                 for (const vitalis::VolumeCapability& volume : capabilities->volumes) {
                     if (!volume.system) {
-                        snap.choices.push_back(VolumeChoice{ volume.id, volume.mount, ItemText(volume), false });
+                        snap.choices.push_back(VolumeChoice{ volume.id, volume.mount, Wide(volume.name), ItemText(volume), false });
                     }
                 }
             }
             return snap;
+        }
+
+        // The disks array of a snapshot, as text.
+        std::wstring DisksArray(DiskSnapshot const& snap)
+        {
+            std::vector<json::JsonObject> objects;
+            objects.reserve(snap.disks.size());
+            for (const DiskEntry& disk : snap.disks) {
+                objects.push_back(disk.object);
+            }
+            return ArrayText(objects);
         }
     }
 
@@ -403,6 +478,17 @@ namespace winrt::VitalisSettings::implementation
         });
     }
 
+    const VolumeChoice* DiskSnapshot::ChoiceOf(std::string const& id) const
+    {
+        const std::string canonical = Canonical(id);
+        for (const VolumeChoice& choice : choices) {
+            if (Canonical(choice.id) == canonical) {
+                return &choice;
+            }
+        }
+        return nullptr;
+    }
+
     int DiskSnapshot::FreeSlot() const
     {
         for (int slot = 0; slot <= kMaxSlot; ++slot) {
@@ -410,49 +496,109 @@ namespace winrt::VitalisSettings::implementation
                 return slot;
             }
         }
-        return -1;
+        return kNoSlot;
     }
 
     const VolumeChoice* DiskSnapshot::Candidate() const
     {
+        std::vector<bool> monitored;
+        monitored.reserve(choices.size());
         for (const VolumeChoice& choice : choices) {
-            if (!IsTaken(Canonical(choice.id), kNoSlot)) {
-                return &choice;
-            }
+            monitored.push_back(IsTaken(Canonical(choice.id), kNoSlot));
         }
-        return nullptr;
+        const int index = vitalis::FirstFreeVolume(monitored);
+        return index < 0 ? nullptr : &choices[static_cast<std::size_t>(index)];
     }
 
     DisksPage::DisksPage()
     {
         InitializeComponent();
+        alive_ = std::make_shared<bool>(true);
+        renderer_ = std::make_unique<vitalis::TrayRenderer>();
 
-        TitleText().Text(Localized(ids::IDS_SETTINGS_DISKS_TITLE));
-        NoteText().Text(Localized(ids::IDS_SETTINGS_DISKS_NOTE));
-        IndicatorHeader().Text(Localized(ids::IDS_SETTINGS_DISKS_COLUMN_INDICATOR));
-        LabelHeader().Text(Localized(ids::IDS_SETTINGS_DISKS_COLUMN_LABEL));
-        VolumeHeader().Text(Localized(ids::IDS_SETTINGS_DISKS_COLUMN_VOLUME));
-        AddColumns(HeaderRow());
-        AddButton().Content(winrt::box_value(Localized(ids::IDS_SETTINGS_DISKS_ADD)));
-        AddButton().Click([this](auto const&, auto const&) { AddDisk(); });
+        // The page: the title, a note, the section with the Add button at its right, the error bar and the list of disks.
+        xc::TextBlock title = settingsui::MakePageTitle(Localized(ids::IDS_SETTINGS_DISKS_TITLE));
+
+        xc::TextBlock note;
+        note.Text(Localized(ids::IDS_SETTINGS_DISKS_NOTE));
+        note.TextWrapping(xaml::TextWrapping::Wrap);
+        note.Style(ThemeStyleOf(L"CaptionTextBlockStyle"));
+        note.Foreground(ThemeBrushOf(L"TextFillColorSecondaryBrush"));
+
+        // The section title and the Add button share a row. The row carries the section gap; the title has no margin of its own.
+        xc::TextBlock section = settingsui::MakeSectionTitle(Localized(ids::IDS_SETTINGS_DISKS_SECTION));
+        section.Margin(xaml::Thickness{ 0.0, 0.0, 0.0, 0.0 });
+        xc::ColumnDefinition titleColumn;
+        titleColumn.Width(xaml::GridLength{ 1.0, xaml::GridUnitType::Star });
+        xc::ColumnDefinition buttonColumn;
+        buttonColumn.Width(xaml::GridLength{ 0.0, xaml::GridUnitType::Auto });
+        xc::Grid sectionRow;
+        sectionRow.Margin(xaml::Thickness{ 0.0, static_cast<double>(vitalis::kSectionTitleTopMarginDip), 0.0,
+                                           static_cast<double>(vitalis::kSectionTitleBottomMarginDip) });
+        sectionRow.ColumnDefinitions().Append(titleColumn);
+        sectionRow.ColumnDefinitions().Append(buttonColumn);
+        xc::Grid::SetColumn(section, 0);
+        sectionRow.Children().Append(section);
+
+        addButton_ = xc::Button();
+        addButton_.Style(ThemeStyleOf(L"AccentButtonStyle"));
+        xc::PathIcon plusIcon;
+        plusIcon.Data(ThemeGeometryOf(L"UiIcon.ui.plus"));
+        xc::TextBlock addText;
+        addText.Text(Localized(ids::IDS_SETTINGS_DISKS_ADD));
+        xc::StackPanel addContent;
+        addContent.Orientation(xc::Orientation::Horizontal);
+        addContent.Spacing(kButtonSpacingDip);
+        addContent.Children().Append(plusIcon);
+        addContent.Children().Append(addText);
+        addButton_.Content(addContent);
+        xaml::Automation::AutomationProperties::SetName(addButton_, Localized(ids::IDS_SETTINGS_DISKS_ADD));
+        addButton_.Click([this](auto const&, auto const&) { AddDisk(); });
+        xc::Grid::SetColumn(addButton_, 1);
+        sectionRow.Children().Append(addButton_);
+
+        // Shows a typed validation error or a read failure, and closes after the next successful change.
+        errorBar_ = xc::InfoBar();
+        errorBar_.Severity(xc::InfoBarSeverity::Error);
+        errorBar_.IsOpen(false);
+        errorBar_.IsClosable(true);
+        xaml::Automation::AutomationProperties::SetLiveSetting(errorBar_, xaml::Automation::Peers::AutomationLiveSetting::Assertive);
+
+        diskList_ = xc::StackPanel();
+        diskList_.Spacing(static_cast<double>(vitalis::kCardGapDip));
+
+        std::vector<xaml::UIElement> children;
+        children.push_back(title);
+        children.push_back(note);
+        children.push_back(sectionRow);
+        children.push_back(errorBar_);
+        children.push_back(diskList_);
+        Content(settingsui::MakeSettingsPage(children));
 
         // The page is shown again from the files each time, because other pages and USB drives can change them.
         Loaded([this](auto const&, auto const&) {
             ClearError();
             Render(kNoSlot, false);
+            RefreshUsage();
         });
+    }
+
+    DisksPage::~DisksPage()
+    {
+        *alive_ = false;
     }
 
     void DisksPage::OnCapabilitiesChanged()
     {
         Render(kNoSlot, false);
+        RefreshUsage();
     }
 
     void DisksPage::Render(int focusSlot, bool focusAdd)
     {
         const ScopedFlag updating{ updating_ };
         rows_.clear();
-        DiskList().Children().Clear();
+        diskList_.Children().Clear();
 
         std::optional<vitalis::settings::CoreSettings> core = OpenCore();
         std::optional<DiskSnapshot> snap = core ? Load(*core) : std::nullopt;
@@ -469,97 +615,177 @@ namespace winrt::VitalisSettings::implementation
         ApplyState(*snap);
 
         if (focusSlot != kNoSlot) {
-            for (const Row& row : rows_) {
-                if (row.slot == focusSlot) {
-                    row.label.Focus(xaml::FocusState::Programmatic);
-                    break;
-                }
+            if (Row* row = FindRow(focusSlot)) {
+                row->label.Focus(xaml::FocusState::Programmatic);
             }
-        } else if (focusAdd && AddButton().IsEnabled()) {
-            AddButton().Focus(xaml::FocusState::Programmatic);
+        } else if (focusAdd && addButton_.IsEnabled()) {
+            addButton_.Focus(xaml::FocusState::Programmatic);
         }
     }
 
     void DisksPage::AddRow(DiskEntry const& disk, DiskSnapshot const& snap)
     {
         const int slot = disk.slot;
-        const std::wstring slotText = std::to_wstring(slot);
+        const bool system = slot == vitalis::kSystemDiskSlot;
+        const VolumeChoice* choice = snap.ChoiceOf(disk.id);
+        const bool disconnected = !disk.id.empty() && !snap.HasVolume(disk.id);
 
-        ctl::Grid row;
-        row.ColumnSpacing(12);
-        AddColumns(row);
+        // The header names the volume. The system disk says so, and a volume that is not in capabilities.json is disconnected.
+        std::wstring header;
+        if (choice != nullptr && !disconnected) {
+            header = HeaderText(*choice);
+            if (system && !(choice->mount.empty() && choice->name.empty())) {
+                header = Format(ids::IDS_SETTINGS_DISKS_VOLUME_SYSTEM, { header });
+            }
+        } else {
+            header = Wstr(ids::IDS_REASON_DISK_DISCONNECTED);
+        }
 
-        ctl::TextBlock indicator;
-        indicator.Text(IndicatorIdOf(slot));
-        indicator.VerticalAlignment(xaml::VerticalAlignment::Center);
-        ctl::Grid::SetColumn(indicator, 0);
-        row.Children().Append(indicator);
+        // The used space, read when the page opened. Before the first read the description stays empty.
+        vitalis::VolumeUsage usage;
+        const auto found = usage_.find(snap.Canonical(disk.id));
+        if (found != usage_.end()) {
+            usage = found->second;
+        }
+        const bool showUsage = usageRead_ && usage.known;
+        const int percent = vitalis::UsedPercent(usage);
+        const std::wstring description = usageRead_
+            ? vitalis::UsageLine(usage, Wstr(ids::IDS_SETTINGS_DISKS_USAGE), Wstr(ids::IDS_SETTINGS_DISKS_UNAVAILABLE),
+                                 vitalis::CurrentNumberStyle())
+            : std::wstring{};
 
-        // The label is committed when the field loses focus or Enter is pressed. Escape puts the stored label back.
-        ctl::TextBox label;
-        label.MaxLength(static_cast<int32_t>(kMaxLabelChars));
+        // The tray icon of the row, with the thresholds of its indicator (disk:<slot>), as the tray draws it.
+        const std::optional<json::JsonObject> indicator = FindIndicator(snap.indicators, IndicatorIdOf(slot));
+        std::optional<double> warn;
+        std::optional<double> crit;
+        bool alertColor = true;
+        if (indicator) {
+            warn = ReadNumber(*indicator, L"warn");
+            crit = ReadNumber(*indicator, L"crit");
+            alertColor = ReadBool(*indicator, L"alert_color", true);
+        }
+        const std::wstring stored = Wide(disk.label);
+        const bool lightTaskbar = vitalis::TaskbarUsesLightTheme();
+        vitalis::TrayIconSpec iconSpec = vitalis::DiskChipSpec(vitalis::LivePreviewLabel(stored, stored), usage, warn, crit,
+                                                               alertColor, lightTaskbar);
+
+        // The chip: the tray icon, decorative for the screen reader (the row names the disk).
+        xc::Image chip;
+        chip.Width(static_cast<double>(vitalis::kDiskChipIconPx));
+        chip.Height(static_cast<double>(vitalis::kDiskChipIconPx));
+        chip.Stretch(xaml::Media::Stretch::None);
+        xaml::Automation::AutomationProperties::SetAccessibilityView(chip, xaml::Automation::Peers::AccessibilityView::Raw);
+        xc::Border chipFrame = settingsui::MakeChip(chip, TaskbarBrush(lightTaskbar));
+        xaml::Automation::AutomationProperties::SetAccessibilityView(chipFrame, xaml::Automation::Peers::AccessibilityView::Raw);
+        PaintImage(chip, iconSpec);
+
+        // The header control: the usage bar and Remove. The bar is hidden when the volume's usage is unknown.
+        xc::ProgressBar bar;
+        bar.Minimum(0.0);
+        bar.Maximum(100.0);
+        bar.Value(vitalis::UsedFraction(usage) * 100.0);
+        bar.Width(kBarWidthDip);
+        bar.Height(kBarHeightDip);
+        bar.VerticalAlignment(xaml::VerticalAlignment::Center);
+        bar.Visibility(showUsage ? xaml::Visibility::Visible : xaml::Visibility::Collapsed);
+        xaml::Automation::AutomationProperties::SetName(bar, winrt::hstring{ vitalis::UsageBarName(Wstr(ids::IDS_SETTINGS_DISKS_USAGE_BAR), percent) });
+
+        // The system disk cannot be removed: the button is disabled and says why.
+        xc::Button removeButton;
+        removeButton.Content(winrt::box_value(Localized(ids::IDS_SETTINGS_DISKS_REMOVE)));
+        xaml::Automation::AutomationProperties::SetName(removeButton, winrt::hstring{ Format(ids::IDS_SETTINGS_DISKS_REMOVE_NAME, { header }) });
+        removeButton.IsEnabled(vitalis::CanRemoveDisk(slot));
+        SetTip(removeButton, system ? Wstr(ids::IDS_SETTINGS_DISKS_REMOVE_SYSTEM) : std::wstring{});
+        removeButton.Click([this, slot](auto const&, auto const&) { RemoveDisk(slot); });
+
+        xc::StackPanel headerControl;
+        headerControl.Orientation(xc::Orientation::Horizontal);
+        headerControl.Spacing(kHeaderControlSpacingDip);
+        headerControl.VerticalAlignment(xaml::VerticalAlignment::Center);
+        headerControl.Children().Append(bar);
+        headerControl.Children().Append(removeButton);
+
+        // The label is shown on the chip while it is typed, and committed when the field loses focus or Enter is pressed.
+        // Escape puts the stored label back.
+        xc::TextBox label;
+        label.MaxLength(static_cast<int32_t>(vitalis::kMaxTrayLabelChars));
+        label.Width(kLabelBoxWidthDip);
         label.Text(disk.label);
-        xaml::Automation::AutomationProperties::SetName(label, winrt::hstring{ Format(ids::IDS_SETTINGS_DISKS_LABEL_NAME, { slotText }) });
+        xaml::Automation::AutomationProperties::SetName(label, winrt::hstring{ Format(ids::IDS_SETTINGS_DISKS_LABEL_NAME, { header }) });
+        label.TextChanged([this, slot](auto const& sender, auto const&) {
+            if (updating_) {
+                return;
+            }
+            if (Row* row = FindRow(slot)) {
+                const std::wstring typed = Wide(sender.as<xc::TextBox>().Text());
+                PaintChip(*row, vitalis::LivePreviewLabel(typed, row->stored));
+            }
+        });
         label.LostFocus([this, slot](auto const& sender, auto const&) {
             if (!updating_) {
-                ChangeLabel(slot, sender.as<ctl::TextBox>().Text());
+                ChangeLabel(slot, sender.as<xc::TextBox>().Text());
             }
         });
         label.KeyDown([this, slot](auto const& sender, auto const& e) {
             const auto key = e.Key();
             if (key == winrt::Windows::System::VirtualKey::Enter) {
                 e.Handled(true);
-                ChangeLabel(slot, sender.as<ctl::TextBox>().Text());
+                ChangeLabel(slot, sender.as<xc::TextBox>().Text());
             } else if (key == winrt::Windows::System::VirtualKey::Escape) {
                 e.Handled(true);
                 Reload();
             }
         });
-        ctl::Grid::SetColumn(label, 1);
-        row.Children().Append(label);
+        xaml::FrameworkElement labelRow = settingsui::MakeSettingsRow(Localized(ids::IDS_SETTINGS_DISKS_LABEL_FIELD),
+                                                                      Localized(ids::IDS_SETTINGS_DISKS_LABEL_HELP), label);
 
         // The volume list: the system volume first (empty id), then the other volumes. Entries that another disk uses are
-        // disabled in ApplyState, so one volume is monitored by one slot only.
-        ctl::ComboBox volume;
-        volume.HorizontalAlignment(xaml::HorizontalAlignment::Stretch);
-        xaml::Automation::AutomationProperties::SetName(volume, winrt::hstring{ Format(ids::IDS_SETTINGS_DISKS_VOLUME_NAME, { slotText }) });
-        for (const VolumeChoice& choice : snap.choices) {
-            ctl::ComboBoxItem item;
-            item.Content(winrt::box_value(winrt::hstring{ choice.text }));
-            item.Tag(winrt::box_value(winrt::to_hstring(choice.id)));
-            volume.Items().Append(item);
+        // disabled in ApplyState, so one volume is monitored by one slot only. The system disk keeps its volume.
+        xc::ComboBox volume;
+        volume.Width(kVolumeBoxWidthDip);
+        volume.IsEnabled(!system);
+        xaml::Automation::AutomationProperties::SetName(volume, winrt::hstring{ Format(ids::IDS_SETTINGS_DISKS_VOLUME_NAME, { header }) });
+        for (const VolumeChoice& item : snap.choices) {
+            xc::ComboBoxItem entry;
+            entry.Content(winrt::box_value(winrt::hstring{ item.text }));
+            entry.Tag(winrt::box_value(winrt::to_hstring(item.id)));
+            volume.Items().Append(entry);
         }
         volume.SelectionChanged([this, slot](auto const& sender, auto const&) {
             if (updating_) {
                 return;
             }
-            const auto item = sender.as<ctl::ComboBox>().SelectedItem().try_as<ctl::ComboBoxItem>();
+            const auto item = sender.as<xc::ComboBox>().SelectedItem().try_as<xc::ComboBoxItem>();
             if (!item) {
                 return;
             }
             ChangeVolume(slot, winrt::to_string(winrt::unbox_value<winrt::hstring>(item.Tag())));
         });
+        xaml::FrameworkElement volumeRow = settingsui::MakeSettingsRow(Localized(ids::IDS_SETTINGS_DISKS_VOLUME_FIELD),
+                                                                       winrt::hstring{}, volume);
 
-        // The state of a disconnected volume is shown under the list, and the entry keeps its label and slot.
-        ctl::TextBlock state;
-        state.TextWrapping(xaml::TextWrapping::Wrap);
-        state.Visibility(xaml::Visibility::Collapsed);
-        ctl::StackPanel cell;
-        cell.Spacing(4);
-        cell.Children().Append(volume);
-        cell.Children().Append(state);
-        ctl::Grid::SetColumn(cell, 2);
-        row.Children().Append(cell);
+        // The row: the chip with the label, the header (the volume), the description (the usage) and the header control.
+        settingsui::SettingsExpanderSpec expander;
+        expander.headerIcon = chipFrame;
+        expander.headerIconDip = vitalis::kChipDip;
+        expander.header = winrt::hstring{ header };
+        expander.description = winrt::hstring{ description };
+        expander.headerControl = headerControl;
+        expander.items.push_back(labelRow);
+        expander.items.push_back(volumeRow);
+        expander.expanded = true;
+        expander.automationName = winrt::hstring{ header };
+        diskList_.Children().Append(settingsui::MakeSettingsExpander(expander));
 
-        ctl::Button removeButton;
-        removeButton.Content(winrt::box_value(Localized(ids::IDS_SETTINGS_DISKS_REMOVE)));
-        xaml::Automation::AutomationProperties::SetName(removeButton, winrt::hstring{ Format(ids::IDS_SETTINGS_DISKS_REMOVE_NAME, { slotText }) });
-        removeButton.Click([this, slot](auto const&, auto const&) { RemoveDisk(slot); });
-        ctl::Grid::SetColumn(removeButton, 3);
-        row.Children().Append(removeButton);
-
-        DiskList().Children().Append(row);
-        rows_.push_back(Row{ slot, label, volume, state, removeButton });
+        Row row;
+        row.slot = slot;
+        row.label = label;
+        row.volume = volume;
+        row.removeButton = removeButton;
+        row.chip = chip;
+        row.stored = stored;
+        row.spec = iconSpec;
+        rows_.push_back(std::move(row));
     }
 
     void DisksPage::ApplyState(DiskSnapshot const& snap)
@@ -577,7 +803,7 @@ namespace winrt::VitalisSettings::implementation
             int selected = -1;
             const uint32_t count = row.volume.Items().Size();
             for (uint32_t i = 0; i < count; ++i) {
-                const auto item = row.volume.Items().GetAt(i).as<ctl::ComboBoxItem>();
+                const auto item = row.volume.Items().GetAt(i).as<xc::ComboBoxItem>();
                 const std::string canonical = snap.Canonical(winrt::to_string(winrt::unbox_value<winrt::hstring>(item.Tag())));
                 item.IsEnabled(!snap.IsTaken(canonical, row.slot));
                 if (selected < 0 && canonical == own) {
@@ -588,29 +814,26 @@ namespace winrt::VitalisSettings::implementation
 
             // A volume that is not in capabilities.json is disconnected. The entry keeps its settings.
             const bool disconnected = !disk->id.empty() && !snap.HasVolume(disk->id);
-            row.state.Text(reason);
-            row.state.Visibility(disconnected ? xaml::Visibility::Visible : xaml::Visibility::Collapsed);
             row.volume.PlaceholderText(disconnected ? reason : winrt::hstring{});
 
             if (row.label.Text() != disk->label) {
                 row.label.Text(disk->label);
             }
-            // The system volume's slot cannot be removed.
-            row.removeButton.IsEnabled(row.slot != kSystemSlot);
+            row.stored = Wide(disk->label);
+            row.removeButton.IsEnabled(vitalis::CanRemoveDisk(row.slot));
+            PaintChip(row, vitalis::LivePreviewLabel(row.stored, row.stored));
         }
 
-        const bool full = snap.disks.size() >= static_cast<std::size_t>(kMaxDisks);
-        const VolumeChoice* candidate = snap.Candidate();
-        AddButton().IsEnabled(!full && candidate != nullptr && snap.FreeSlot() != kNoSlot);
-
-        std::wstring status;
-        if (full) {
-            status = Wstr(ids::IDS_SETTINGS_DISKS_STATUS_LIMIT);
-        } else if (candidate == nullptr) {
-            status = Wstr(ids::IDS_SETTINGS_DISKS_STATUS_NO_VOLUME);
+        const bool candidate = snap.Candidate() != nullptr;
+        const vitalis::AddState state = vitalis::AddAvailability(snap.disks.size(), candidate);
+        addButton_.IsEnabled(state == vitalis::AddState::Enabled && snap.FreeSlot() != kNoSlot);
+        std::wstring reasonText;
+        if (state == vitalis::AddState::LimitReached) {
+            reasonText = Wstr(ids::IDS_SETTINGS_DISKS_ADD_LIMIT);
+        } else if (state == vitalis::AddState::NoFreeVolume) {
+            reasonText = Wstr(ids::IDS_SETTINGS_DISKS_ADD_NO_VOLUME);
         }
-        StatusText().Text(winrt::hstring{ status });
-        StatusText().Visibility(status.empty() ? xaml::Visibility::Collapsed : xaml::Visibility::Visible);
+        SetTip(addButton_, reasonText);
     }
 
     void DisksPage::Reload()
@@ -624,22 +847,79 @@ namespace winrt::VitalisSettings::implementation
         ApplyState(*snap);
     }
 
+    void DisksPage::RefreshUsage()
+    {
+        // The volumes come from a fresh handle on the UI thread. Each one is read by its drive letter, or by its volume
+        // path when it has no letter.
+        std::optional<vitalis::settings::CoreSettings> core = OpenCore();
+        std::optional<DiskSnapshot> snap = core ? Load(*core) : std::nullopt;
+        if (!snap) {
+            return;  // Render reports the failure.
+        }
+        std::vector<std::pair<std::string, std::wstring>> volumes;
+        for (const VolumeChoice& choice : snap->choices) {
+            const std::string id = snap->Canonical(choice.id);
+            if (id.empty()) {
+                continue;
+            }
+            std::wstring path = Wide(choice.mount);
+            if (path.empty()) {
+                path = Wide(id);
+            }
+            volumes.emplace_back(id, std::move(path));
+        }
+
+        // The worker thread reads the file system only. Its result goes back to the UI thread, which checks that the page
+        // is still alive first (the destructor clears the flag).
+        const std::shared_ptr<bool> alive = alive_;
+        const winrt::Microsoft::UI::Dispatching::DispatcherQueue ui =
+            winrt::Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread();
+        DisksPage* self = this;
+        try {
+            std::thread([alive, ui, self, volumes = std::move(volumes)]() {
+                std::vector<std::pair<std::string, vitalis::VolumeUsage>> results;
+                results.reserve(volumes.size());
+                for (const auto& [id, path] : volumes) {
+                    results.emplace_back(id, vitalis::ReadVolumeUsage(path));
+                }
+                ui.TryEnqueue([alive, self, results = std::move(results)]() {
+                    if (*alive) {
+                        self->ApplyUsage(results);
+                    }
+                });
+            }).detach();
+        }
+        catch (const std::system_error&) {
+            // No worker thread: the rows keep the usage they had.
+        }
+    }
+
+    void DisksPage::ApplyUsage(std::vector<std::pair<std::string, vitalis::VolumeUsage>> const& results)
+    {
+        std::map<std::string, vitalis::VolumeUsage> next(results.begin(), results.end());
+        const bool changed = !usageRead_ || !SameUsage(next, usage_);
+        usage_ = std::move(next);
+        usageRead_ = true;
+        if (changed) {
+            Render(kNoSlot, false);
+        }
+    }
+
     void DisksPage::ShowUnavailable()
     {
         ShowError(Localized(ids::IDS_SETTINGS_DISKS_ERROR_READ));
-        AddButton().IsEnabled(false);
-        StatusText().Visibility(xaml::Visibility::Collapsed);
+        addButton_.IsEnabled(false);
     }
 
     void DisksPage::ShowError(winrt::hstring const& message)
     {
-        ErrorBar().Message(message);
-        ErrorBar().IsOpen(true);
+        errorBar_.Message(message);
+        errorBar_.IsOpen(true);
     }
 
     void DisksPage::ClearError()
     {
-        ErrorBar().IsOpen(false);
+        errorBar_.IsOpen(false);
     }
 
     bool DisksPage::Send(vitalis::settings::CoreSettings& core, std::wstring const& patch)
@@ -652,6 +932,44 @@ namespace winrt::VitalisSettings::implementation
         const bool labelError = result.error.has_value() && result.error->field.find(".label") != std::string::npos;
         ShowError(Localized(labelError ? ids::IDS_SETTINGS_DISKS_ERROR_LABEL : ids::IDS_SETTINGS_DISKS_ERROR_SAVE));
         return false;
+    }
+
+    void DisksPage::PaintImage(xc::Image const& image, vitalis::TrayIconSpec const& spec)
+    {
+        std::vector<std::uint8_t> pixels;
+        if (!renderer_ || !renderer_->Render(spec, pixels)) {
+            image.Source(nullptr);
+            return;
+        }
+        const auto count = static_cast<std::uint32_t>(pixels.size());
+        streams::Buffer buffer{ count };
+        buffer.Length(count);
+        std::memcpy(buffer.data(), pixels.data(), pixels.size());
+
+        const auto edge = static_cast<int32_t>(spec.sizePx);
+        imaging::SoftwareBitmap bitmap{ imaging::BitmapPixelFormat::Bgra8, edge, edge, imaging::BitmapAlphaMode::Premultiplied };
+        bitmap.CopyFromBuffer(buffer);
+
+        xaml::Media::Imaging::SoftwareBitmapSource source;
+        // The image shows once the source has the pixels; the operation is not awaited on the UI thread.
+        (void)source.SetBitmapAsync(bitmap);
+        image.Source(source);
+    }
+
+    void DisksPage::PaintChip(Row& row, std::wstring const& label)
+    {
+        row.spec.label = label;
+        PaintImage(row.chip, row.spec);
+    }
+
+    DisksPage::Row* DisksPage::FindRow(int slot)
+    {
+        for (Row& row : rows_) {
+            if (row.slot == slot) {
+                return &row;
+            }
+        }
+        return nullptr;
     }
 
     void DisksPage::ChangeVolume(int slot, std::string const& id)
@@ -681,7 +999,7 @@ namespace winrt::VitalisSettings::implementation
         }
 
         disk->object.SetNamedValue(L"id", json::JsonValue::CreateStringValue(winrt::to_hstring(id)));
-        Send(*core, L"{\"disks\":" + DisksText(*snap) + L"}");
+        Send(*core, L"{\"disks\":" + DisksArray(*snap) + L"}");
         Reload();
     }
 
@@ -699,13 +1017,16 @@ namespace winrt::VitalisSettings::implementation
             return;
         }
 
-        const std::wstring label = Trim(Wide(text));
-        const std::size_t length = CharCount(label);
-        if (length == 0 || length > kMaxLabelChars) {
+        // A label of 1 to 4 characters, trimmed, is written. Anything else is refused and the stored label comes back.
+        const std::wstring typed = Wide(text);
+        if (vitalis::CheckLabel(typed) != vitalis::LabelCheck::Valid) {
             ShowError(Localized(ids::IDS_SETTINGS_DISKS_ERROR_LABEL));
-        } else if (winrt::hstring{ label } != disk->label) {
-            disk->object.SetNamedValue(L"label", json::JsonValue::CreateStringValue(winrt::hstring{ label }));
-            Send(*core, L"{\"disks\":" + DisksText(*snap) + L"}");
+        } else {
+            const std::wstring label = vitalis::TrimLabel(typed);
+            if (winrt::hstring{ label } != disk->label) {
+                disk->object.SetNamedValue(L"label", json::JsonValue::CreateStringValue(winrt::hstring{ label }));
+                Send(*core, L"{\"disks\":" + DisksArray(*snap) + L"}");
+            }
         }
         // Whatever happened, the field shows the stored label again (a rejected value is reverted).
         Reload();
@@ -721,7 +1042,7 @@ namespace winrt::VitalisSettings::implementation
         }
 
         const int slot = snap->FreeSlot();
-        const VolumeChoice* choice = snap->disks.size() < static_cast<std::size_t>(kMaxDisks) ? snap->Candidate() : nullptr;
+        const VolumeChoice* choice = snap->disks.size() < vitalis::kMaxMonitoredDisks ? snap->Candidate() : nullptr;
         if (slot == kNoSlot || choice == nullptr) {
             ApplyState(*snap);
             return;
@@ -740,7 +1061,7 @@ namespace winrt::VitalisSettings::implementation
         }
 
         const std::wstring patch =
-            L"{\"disks\":" + DisksText(*snap) + L",\"indicators\":" + ArrayText(snap->indicators) + L"}";
+            L"{\"disks\":" + DisksArray(*snap) + L",\"indicators\":" + ArrayText(snap->indicators) + L"}";
         if (Send(*core, patch)) {
             Render(slot, false);
         } else {
@@ -750,7 +1071,7 @@ namespace winrt::VitalisSettings::implementation
 
     void DisksPage::RemoveDisk(int slot)
     {
-        if (slot == kSystemSlot) {
+        if (!vitalis::CanRemoveDisk(slot)) {
             Reload();
             return;
         }
@@ -772,7 +1093,7 @@ namespace winrt::VitalisSettings::implementation
                                snap->indicators.end());
 
         const std::wstring patch =
-            L"{\"disks\":" + DisksText(*snap) + L",\"indicators\":" + ArrayText(snap->indicators) + L"}";
+            L"{\"disks\":" + DisksArray(*snap) + L",\"indicators\":" + ArrayText(snap->indicators) + L"}";
         if (Send(*core, patch)) {
             Render(kNoSlot, true);
         } else {

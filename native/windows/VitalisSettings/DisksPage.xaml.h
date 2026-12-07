@@ -1,7 +1,8 @@
-// The Disks page of the settings window (FR-005, FR-005a, US-006). One row per monitored disk: the indicator it
-// drives (disk:<slot>), its label, its volume and its state. Add and remove write the disks and indicators arrays
-// in one patch, so each disk:<slot> indicator exists exactly while its disk does. Every action reads settings.json
-// and capabilities.json again through a new core handle (see DisksPage.xaml.cpp).
+// The Disks page of the settings window (FR-005, FR-005a, US-006). One expander per monitored disk: its tray icon with the
+// label, the volume, the used share of the volume, and Remove; expanded, the tray label and the volume. The indicator it
+// drives is disk:<slot>. Add and remove write the disks and indicators arrays in one patch, so each disk:<slot> indicator
+// exists exactly while its disk does. Every action reads settings.json and capabilities.json again through a new core
+// handle (see DisksPage.xaml.cpp).
 #pragma once
 #include "DisksPage.g.h"
 #include "IRefreshablePage.h"
@@ -9,9 +10,14 @@
 #include <winrt/VitalisSettings.h>
 
 #include "CoreSettings.h"
+#include "Platform/DisksRowModel.h"
+#include "Platform/TrayRenderer.h"
 
 #include <cstdint>
+#include <map>
+#include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace winrt::VitalisSettings::implementation
@@ -30,6 +36,7 @@ namespace winrt::VitalisSettings::implementation
     {
         std::string id;
         std::string mount;  // e.g. "D:\"; empty when unknown
+        std::wstring name;  // the volume's name, e.g. "Windows"; empty when it has none
         std::wstring text;  // the text of the ComboBox item
         bool system = false;
     };
@@ -52,6 +59,8 @@ namespace winrt::VitalisSettings::implementation
         bool HasVolume(std::string const& id) const;
         // True when a disk other than exceptSlot already uses the canonical volume id.
         bool IsTaken(std::string const& canonical, int exceptSlot) const;
+        // The choice of a volume id (canonical), or nullptr when the volume is not listed.
+        const VolumeChoice* ChoiceOf(std::string const& id) const;
         // The lowest slot without a disk, or -1.
         int FreeSlot() const;
         // The first choice whose volume no disk uses, or nullptr.
@@ -61,33 +70,47 @@ namespace winrt::VitalisSettings::implementation
     struct DisksPage : DisksPageT<DisksPage>, vitalis::settings::IRefreshablePage
     {
         DisksPage();
+        // A usage read still running finds the page gone and does nothing.
+        ~DisksPage();
 
-        // IRefreshablePage: volumes can arrive or leave (a USB drive), so the rows are built again.
+        // IRefreshablePage: volumes can arrive or leave (a USB drive), so the rows are built again and the usage is read again.
         void OnCapabilitiesChanged() override;
 
     private:
-        // The controls of one row. Rows are found again by their slot.
+        // The controls and the state of one row. Rows are found again by their slot.
         struct Row
         {
             int slot = 0;
             winrt::Microsoft::UI::Xaml::Controls::TextBox label{ nullptr };
             winrt::Microsoft::UI::Xaml::Controls::ComboBox volume{ nullptr };
-            winrt::Microsoft::UI::Xaml::Controls::TextBlock state{ nullptr };
             winrt::Microsoft::UI::Xaml::Controls::Button removeButton{ nullptr };
+            winrt::Microsoft::UI::Xaml::Controls::Image chip{ nullptr };
+            // The stored label, which the chip shows again when an edit is not committed.
+            std::wstring stored;
+            // The tray icon of the row. Its label is replaced while the field is edited.
+            vitalis::TrayIconSpec spec;
         };
 
         // Builds every row from the current settings. focusSlot (or -1) and focusAdd move the keyboard focus after it.
         void Render(int focusSlot, bool focusAdd);
         void AddRow(DiskEntry const& disk, DiskSnapshot const& snap);
-        // Sets the rows, the Add button and the status text from the snapshot. Controls keep their identity.
+        // Sets the rows, the Add button and the chips from the snapshot. Controls keep their identity.
         void ApplyState(DiskSnapshot const& snap);
         // Reads the settings again and applies them, which also restores the controls after a rejected change.
         void Reload();
+        // Reads the used space of every listed volume on a worker thread, then renders again when it changed.
+        void RefreshUsage();
+        void ApplyUsage(std::vector<std::pair<std::string, vitalis::VolumeUsage>> const& results);
         void ShowUnavailable();
         void ShowError(winrt::hstring const& message);
         void ClearError();
         // Sends a patch. Returns true when the core accepted it; otherwise shows the error.
         bool Send(vitalis::settings::CoreSettings& core, std::wstring const& patch);
+
+        // Paints the tray icon of a row with the label, and keeps the spec for the next paint.
+        void PaintChip(Row& row, std::wstring const& label);
+        void PaintImage(winrt::Microsoft::UI::Xaml::Controls::Image const& image, vitalis::TrayIconSpec const& spec);
+        Row* FindRow(int slot);
 
         void ChangeVolume(int slot, std::string const& id);
         void ChangeLabel(int slot, winrt::hstring const& text);
@@ -95,8 +118,19 @@ namespace winrt::VitalisSettings::implementation
         void RemoveDisk(int slot);
 
         std::vector<Row> rows_;
+        // The used space of each volume of capabilities.json, by canonical id, from the last read.
+        std::map<std::string, vitalis::VolumeUsage> usage_;
+        // False until the first read finishes: the rows then show no usage line rather than an unavailable one.
+        bool usageRead_ = false;
         // True while the page sets its own controls; their change events are then ignored.
         bool updating_ = false;
+        std::unique_ptr<vitalis::TrayRenderer> renderer_;
+        // Set to false by the destructor; the background read and its callbacks check it on the UI thread.
+        std::shared_ptr<bool> alive_;
+
+        winrt::Microsoft::UI::Xaml::Controls::InfoBar errorBar_{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::Button addButton_{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::StackPanel diskList_{ nullptr };
     };
 }
 
