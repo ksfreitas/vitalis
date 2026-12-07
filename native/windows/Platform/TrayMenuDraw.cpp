@@ -79,6 +79,14 @@ std::wstring ChooseTrayMenuFont(IDWriteFactory* dwrite, const wchar_t* primary, 
     return fallback;
 }
 
+void ConfigureTrayMenuTarget(ID2D1RenderTarget* target)
+{
+    // The layout is in device pixels, so the target maps one DIP to one pixel and the drawing adds no scale.
+    if (target != nullptr) {
+        target->SetDpi(kTrayMenuTargetDpi, kTrayMenuTargetDpi);
+    }
+}
+
 TrayMenuPainter::TrayMenuPainter(IDWriteFactory* dwrite, int fontPx, int iconPx, const std::wstring& textFamily,
                                  const std::wstring& iconFamily)
     : dwrite_(dwrite)

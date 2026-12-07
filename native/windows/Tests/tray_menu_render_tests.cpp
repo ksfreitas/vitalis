@@ -1,5 +1,7 @@
 // Tests for the Direct2D drawing of the tray context menu (Platform/TrayMenuDraw, FR-025, adr/0008 amendment of 2026-12-06).
-// The menu is drawn into a WIC bitmap render target, so no window is needed. The pixel checks read the card, the border,
+// The menu is drawn into a WIC bitmap render target, so no window is needed. The target is made and configured the way the
+// window makes its HWND target (MakeMenuTarget below, which calls ConfigureTrayMenuTarget as the window does), at the DPI of
+// the window's system: a target left at that DPI scales the layout a second time. The pixel checks read the card, the border,
 // the pill and the focus ring at known positions. The look check writes PNG renders of the menu when the environment
 // variable VITALIS_MENU_RENDER_DIR names a folder: 2 themes x 3 DPIs x 3 states, for review by eye against the reference.
 
@@ -18,10 +20,14 @@
 #include <wincodec.h>
 #include <wrl/client.h>
 
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <iterator>
 #include <optional>
 #include <string>
 #include <vector>
@@ -55,9 +61,11 @@ const std::vector<int> kShortLabels = {100, 100, 100};
 struct Environment {
     Environment()
     {
+        // S_OK and S_FALSE both need the matching CoUninitialize. RPC_E_CHANGED_MODE means another test on this thread already
+        // chose the apartment; that initialization stays, and this one is not undone. The factories work in either apartment.
         const HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
         initialized = SUCCEEDED(hr);
-        ready = initialized && SUCCEEDED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, d2d.GetAddressOf())) &&
+        ready = SUCCEEDED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, d2d.GetAddressOf())) &&
                 SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(wic.GetAddressOf()))) &&
                 SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
                                               reinterpret_cast<IUnknown**>(dwrite.GetAddressOf())));
@@ -106,9 +114,27 @@ bool Near(const Rgb& pixel, const vitalis::tokens::Rgba& color)
            std::abs(pixel.b - color.b) <= kTolerance;
 }
 
-// Draws the menu state into a WIC bitmap. The draw call is the one the window makes, through ID2D1RenderTarget.
+// A render target of the menu, made the way the window makes its own. The window's HWND target is created without a DPI of
+// its own, so it takes the system DPI: windowDpi stands for that DPI here, the DPI the layout was made for. The configuration
+// is the one the window applies, ConfigureTrayMenuTarget.
+ComPtr<ID2D1RenderTarget> MakeMenuTarget(const Environment& env, IWICBitmap* bitmap, unsigned windowDpi)
+{
+    D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
+        D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+    props.dpiX = static_cast<float>(windowDpi);
+    props.dpiY = static_cast<float>(windowDpi);
+    ComPtr<ID2D1RenderTarget> target;
+    if (FAILED(env.d2d->CreateWicBitmapRenderTarget(bitmap, props, target.GetAddressOf()))) {
+        return ComPtr<ID2D1RenderTarget>();
+    }
+    vitalis::ConfigureTrayMenuTarget(target.Get());
+    return target;
+}
+
+// Draws the menu state into a WIC bitmap at dpi, the DPI of the layout. The draw call is the one the window makes, through
+// ID2D1RenderTarget.
 bool Render(const Environment& env, const TrayMenuLayout& layout, const TrayMenuPainter& painter, const TrayMenuPalette& palette,
-            std::optional<std::size_t> highlighted, bool ring, Canvas& canvas)
+            std::optional<std::size_t> highlighted, bool ring, unsigned dpi, Canvas& canvas)
 {
     const UINT width = static_cast<UINT>(layout.width);
     const UINT height = static_cast<UINT>(layout.height);
@@ -116,10 +142,8 @@ bool Render(const Environment& env, const TrayMenuLayout& layout, const TrayMenu
     if (FAILED(env.wic->CreateBitmap(width, height, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad, bitmap.GetAddressOf()))) {
         return false;
     }
-    const D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
-        D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
-    ComPtr<ID2D1RenderTarget> target;
-    if (FAILED(env.d2d->CreateWicBitmapRenderTarget(bitmap.Get(), props, target.GetAddressOf()))) {
+    ComPtr<ID2D1RenderTarget> target = MakeMenuTarget(env, bitmap.Get(), dpi);
+    if (!target) {
         return false;
     }
     target->BeginDraw();
@@ -173,6 +197,57 @@ Families ChooseFamilies(const Environment& env)
                     vitalis::ChooseTrayMenuFont(env.dwrite.Get(), L"Segoe Fluent Icons", L"Segoe MDL2 Assets")};
 }
 
+// The ink of a canvas: the pixels inside the 1 px frame that differ from the card color, as a box whose right and bottom
+// edges are exclusive. found is false when the canvas has no ink.
+struct InkBox {
+    bool found = false;
+    int left = 0;
+    int top = 0;
+    int right = 0;
+    int bottom = 0;
+};
+
+InkBox FindInk(const Canvas& canvas, const vitalis::tokens::Rgba& card)
+{
+    InkBox box;
+    for (int y = 1; y < static_cast<int>(canvas.height) - 1; ++y) {
+        for (int x = 1; x < static_cast<int>(canvas.width) - 1; ++x) {
+            if (Near(PixelAt(canvas, x, y), card)) {
+                continue;
+            }
+            if (!box.found) {
+                box = InkBox{true, x, y, x + 1, y + 1};
+            } else {
+                box.left = std::min(box.left, x);
+                box.top = std::min(box.top, y);
+                box.right = std::max(box.right, x + 1);
+                box.bottom = std::max(box.bottom, y + 1);
+            }
+        }
+    }
+    return box;
+}
+
+// A copy of the layout that draws one row only: the other rows lose their label and their glyph. The kept row draws its glyph
+// when withGlyph is set and its label when withLabel is set, so the ink of that part can be measured alone.
+TrayMenuLayout OnlyRow(const TrayMenuLayout& layout, std::size_t keep, bool withGlyph, bool withLabel)
+{
+    // The space glyph draws nothing.
+    constexpr std::uint32_t kBlank = 0x20;
+    TrayMenuLayout only = layout;
+    for (std::size_t i = 0; i < only.items.size(); ++i) {
+        vitalis::TrayMenuItemLayout& item = only.items[i];
+        const bool shown = i == keep;
+        if (!shown || !withLabel) {
+            item.name.clear();
+        }
+        if (!shown || !withGlyph) {
+            item.glyph = kBlank;
+        }
+    }
+    return only;
+}
+
 }  // namespace
 
 // The card, its 1 px border, the hovered pill and the keyboard focus ring are drawn at their places in the colors of the
@@ -199,7 +274,7 @@ TEST(tray_menu_renders_the_card_pill_and_focus_ring)
 
             // No hover: the card fills the padding, and the border is the first column and the first row.
             Canvas plain;
-            CHECK(Render(env, layout, painter, palette, std::nullopt, false, plain));
+            CHECK(Render(env, layout, painter, palette, std::nullopt, false, dpi, plain));
             CHECK(Near(PixelAt(plain, 2, layout.height / 2), palette.card));
             CHECK(Near(PixelAt(plain, 0, layout.height / 2), palette.border));
             CHECK(Near(PixelAt(plain, 0, layout.height / 2 + 1), palette.border));
@@ -207,12 +282,12 @@ TEST(tray_menu_renders_the_card_pill_and_focus_ring)
 
             // The first item hovered: the pill fills its row inside the padding, and the label is drawn on it.
             Canvas hover;
-            CHECK(Render(env, layout, painter, palette, std::optional<std::size_t>(0), false, hover));
+            CHECK(Render(env, layout, painter, palette, std::optional<std::size_t>(0), false, dpi, hover));
             CHECK(Near(PixelAt(hover, pad + 1, rowMid0), palette.pill));
             CHECK(Near(PixelAt(hover, layout.width - pad - 2, rowMid0), palette.pill));
             CHECK(Near(PixelAt(hover, pad + 1, rowMid1), palette.card));
             int differing = 0;
-            const vitalis::PanelRect label = layout.items[0].label;
+            const vitalis::TrayMenuRect label = layout.items[0].label;
             for (int y = label.top; y < label.bottom; ++y) {
                 for (int x = label.left; x < label.right; ++x) {
                     const Rgb pixel = PixelAt(hover, x, y);
@@ -225,14 +300,14 @@ TEST(tray_menu_renders_the_card_pill_and_focus_ring)
 
             // The second item focused from the keyboard: the 2 px ring in the focus color inside the pill's left edge.
             Canvas ringed;
-            CHECK(Render(env, layout, painter, palette, std::optional<std::size_t>(1), true, ringed));
+            CHECK(Render(env, layout, painter, palette, std::optional<std::size_t>(1), true, dpi, ringed));
             CHECK(Near(PixelAt(ringed, pad, rowMid1), palette.focus));
             CHECK(Near(PixelAt(ringed, pad + 1, rowMid1), palette.focus));
             CHECK(Near(PixelAt(ringed, pad + 4, rowMid1), palette.pill));
 
             // The same item focused by the pointer: the pill, and no ring.
             Canvas pointed;
-            CHECK(Render(env, layout, painter, palette, std::optional<std::size_t>(1), false, pointed));
+            CHECK(Render(env, layout, painter, palette, std::optional<std::size_t>(1), false, dpi, pointed));
             CHECK(Near(PixelAt(pointed, pad + 1, rowMid1), palette.pill));
         }
     }
@@ -248,8 +323,13 @@ TEST(tray_menu_render_look_pngs)
     if (!env.ready) {
         return;
     }
-    const char* folder = std::getenv("VITALIS_MENU_RENDER_DIR");
-    const bool write = folder != nullptr && folder[0] != '\0';
+    // The folder of the renders, from the environment; empty when the variable is not set.
+    wchar_t folderBuffer[1024] = {};
+    const DWORD folderLength = GetEnvironmentVariableW(L"VITALIS_MENU_RENDER_DIR", folderBuffer,
+                                                       static_cast<DWORD>(std::size(folderBuffer)));
+    const bool write = folderLength > 0 && folderLength < std::size(folderBuffer);
+    const std::filesystem::path folder = write ? std::filesystem::path(std::wstring(folderBuffer, folderLength))
+                                               : std::filesystem::path();
     const Families families = ChooseFamilies(env);
     const unsigned dpis[] = {96, 120, 144};
     const struct {
@@ -274,15 +354,147 @@ TEST(tray_menu_render_look_pngs)
                 }
                 const char* stateName = state == 0 ? "none" : (state == 1 ? "hover1" : "focus2");
                 Canvas canvas;
-                CHECK(Render(env, layout, painter, palette, model.Focused(), model.FocusFromKeyboard(), canvas));
+                CHECK(Render(env, layout, painter, palette, model.Focused(), model.FocusFromKeyboard(), dpi, canvas));
                 if (write) {
-                    const std::filesystem::path file = std::filesystem::path(folder) /
-                                                       (std::string(theme.name) + "_" + std::to_string(dpi) + "_" + stateName + ".png");
+                    const std::filesystem::path file =
+                        folder / (std::string(theme.name) + "_" + std::to_string(dpi) + "_" + stateName + ".png");
                     std::error_code ec;
-                    std::filesystem::create_directories(std::filesystem::path(folder), ec);
+                    std::filesystem::create_directories(folder, ec);
                     CHECK(WritePng(env, file, canvas));
                 }
             }
         }
+    }
+}
+
+// The window configures its target to 96 DPI, so one DIP is one pixel. A target created at the system DPI, as the window's
+// HWND target is by default, is not at 96 until ConfigureTrayMenuTarget runs.
+TEST(tray_menu_target_is_configured_to_96_dpi)
+{
+    const Environment env;
+    CHECK(env.ready);
+    if (!env.ready) {
+        return;
+    }
+    ComPtr<IWICBitmap> bitmap;
+    CHECK(SUCCEEDED(env.wic->CreateBitmap(4, 4, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad, bitmap.GetAddressOf())));
+    D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
+        D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+    props.dpiX = 120.0f;
+    props.dpiY = 120.0f;
+    ComPtr<ID2D1RenderTarget> target;
+    CHECK(SUCCEEDED(env.d2d->CreateWicBitmapRenderTarget(bitmap.Get(), props, target.GetAddressOf())));
+    float dpiX = 0.0f;
+    float dpiY = 0.0f;
+    target->GetDpi(&dpiX, &dpiY);
+    CHECK_EQ(dpiX, 120.0f);
+    vitalis::ConfigureTrayMenuTarget(target.Get());
+    target->GetDpi(&dpiX, &dpiY);
+    CHECK_EQ(dpiX, vitalis::kTrayMenuTargetDpi);
+    CHECK_EQ(dpiY, vitalis::kTrayMenuTargetDpi);
+}
+
+// Each row's ink stays inside the row's rectangle at the window's DPI: the label and the glyph of one row, drawn alone, lie
+// inside that row of TrayMenuLayout. A drawing scaled a second time puts a row past its rectangle.
+TEST(tray_menu_row_ink_stays_inside_its_row_at_window_dpi)
+{
+    const Environment env;
+    CHECK(env.ready);
+    if (!env.ready) {
+        return;
+    }
+    const Families families = ChooseFamilies(env);
+    const TrayMenuPalette palette = vitalis::TrayMenuPaletteFor(true);
+    const unsigned dpis[] = {96, 120, 144};
+    for (const unsigned dpi : dpis) {
+        const TrayMenuLayout layout = vitalis::LayoutTrayMenu(ThreeEntries(), kShortLabels, dpi);
+        const TrayMenuPainter painter(env.dwrite.Get(), layout.fontPx, layout.iconPx, families.text, families.icon);
+        CHECK(painter.IsReady());
+        for (std::size_t row = 0; row < layout.items.size(); ++row) {
+            Canvas canvas;
+            CHECK(Render(env, OnlyRow(layout, row, true, true), painter, palette, std::nullopt, false, dpi, canvas));
+            const InkBox ink = FindInk(canvas, palette.card);
+            const vitalis::TrayMenuRect& rect = layout.items[row].row;
+            const bool inside = ink.found && ink.left >= rect.left && ink.right <= rect.right && ink.top >= rect.top &&
+                                ink.bottom <= rect.bottom;
+            if (!inside) {
+                std::printf("row %zu at %u DPI: ink %d,%d-%d,%d outside the row %d,%d-%d,%d\n", row, dpi, ink.left, ink.top,
+                            ink.right, ink.bottom, rect.left, rect.top, rect.right, rect.bottom);
+            }
+            CHECK(inside);
+        }
+    }
+}
+
+// The bottom edge is not cut: the 1 px frame under the card is whole, and the last row's ink ends inside its row, above the
+// padding at the bottom. A row drawn past the window's bottom edge loses its last pixels and breaks the frame.
+TEST(tray_menu_bottom_frame_and_last_row_are_not_clipped_at_window_dpi)
+{
+    const Environment env;
+    CHECK(env.ready);
+    if (!env.ready) {
+        return;
+    }
+    const Families families = ChooseFamilies(env);
+    const TrayMenuPalette palette = vitalis::TrayMenuPaletteFor(true);
+    const unsigned dpis[] = {96, 120, 144};
+    for (const unsigned dpi : dpis) {
+        const TrayMenuLayout layout = vitalis::LayoutTrayMenu(ThreeEntries(), kShortLabels, dpi);
+        const TrayMenuPainter painter(env.dwrite.Get(), layout.fontPx, layout.iconPx, families.text, families.icon);
+        CHECK(painter.IsReady());
+        const std::size_t last = layout.items.size() - 1;
+
+        // The whole menu: the frame row under the card is the border color from the left corner to the right one.
+        Canvas whole;
+        CHECK(Render(env, layout, painter, palette, std::nullopt, false, dpi, whole));
+        const int bottomRow = layout.height - 1;
+        int framePixels = 0;
+        for (int x = 1; x < layout.width - 1; ++x) {
+            if (Near(PixelAt(whole, x, bottomRow), palette.border)) {
+                ++framePixels;
+            }
+        }
+        CHECK_EQ(framePixels, layout.width - 2);
+
+        // The last row alone: its ink stays inside its row rectangle, which ends above the bottom padding.
+        Canvas lastRow;
+        CHECK(Render(env, OnlyRow(layout, last, true, true), painter, palette, std::nullopt, false, dpi, lastRow));
+        const InkBox ink = FindInk(lastRow, palette.card);
+        const vitalis::TrayMenuRect& rect = layout.items[last].row;
+        CHECK(ink.found && ink.bottom <= rect.bottom && ink.bottom < bottomRow);
+    }
+}
+
+// The icons of two rows are one row pitch apart at the window's DPI: the glyphs of rows 0 and 1, drawn alone, have centers
+// one row height apart, within 1 px.
+TEST(tray_menu_icon_centers_are_one_row_pitch_apart_at_window_dpi)
+{
+    const Environment env;
+    CHECK(env.ready);
+    if (!env.ready) {
+        return;
+    }
+    const Families families = ChooseFamilies(env);
+    const TrayMenuPalette palette = vitalis::TrayMenuPaletteFor(true);
+    const unsigned dpis[] = {96, 120, 144};
+    for (const unsigned dpi : dpis) {
+        const TrayMenuLayout layout = vitalis::LayoutTrayMenu(ThreeEntries(), kShortLabels, dpi);
+        const TrayMenuPainter painter(env.dwrite.Get(), layout.fontPx, layout.iconPx, families.text, families.icon);
+        CHECK(painter.IsReady());
+        double centers[2] = {0.0, 0.0};
+        for (std::size_t row = 0; row < 2; ++row) {
+            Canvas canvas;
+            CHECK(Render(env, OnlyRow(layout, row, true, false), painter, palette, std::nullopt, false, dpi, canvas));
+            const InkBox ink = FindInk(canvas, palette.card);
+            CHECK(ink.found);
+            centers[row] = (ink.top + ink.bottom) / 2.0;
+        }
+        const double pitch = layout.items[1].row.top - layout.items[0].row.top;
+        const double measured = centers[1] - centers[0];
+        if (std::fabs(measured - pitch) > 1.0) {
+            std::printf("icon centers at %u DPI: %.1f and %.1f, pitch %.1f, row pitch %.1f\n", dpi, centers[0], centers[1],
+                        measured, pitch);
+        }
+        CHECK(std::fabs(measured - pitch) <= 1.0);
     }
 }

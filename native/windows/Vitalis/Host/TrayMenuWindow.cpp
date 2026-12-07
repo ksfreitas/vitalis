@@ -270,6 +270,8 @@ bool TrayMenuWindow::EnsureTarget()
         target_.Reset();
         return false;
     }
+    // The HWND target takes the system DPI by default. The layout is in device pixels: see ConfigureTrayMenuTarget.
+    ConfigureTrayMenuTarget(target_.Get());
     return true;
 }
 

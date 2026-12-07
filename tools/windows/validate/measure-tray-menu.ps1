@@ -1,5 +1,6 @@
 # Measures a screenshot of the tray context menu (Host/TrayMenuWindow) at a given DPI.
-# The card is the largest connected region of its fill color (the surface token of the theme). The window is the fill plus
+# The card is the largest connected region of its fill color (the surface token of the theme) that has the size of a menu
+# with the given number of rows (other regions of the same color on the screen are skipped). The window is the fill plus
 # its frame: in the captures of this machine DWM draws one frame pixel on the right and bottom and a frame pixel plus one
 # blend row on the top and left, so the window box is the fill grown by 2 px at the top and left and 1 px at the bottom
 # and right. The rows are found by their ink (the text and glyph pixels that differ from the card fill). The sizes come
@@ -60,7 +61,10 @@ public class VitalisMenuScan
         return bands;
     }
 
-    public static VitalisMenuScan Measure(Bitmap bmp, int[] card, int pad, int itemPad, int iconPx, int inset)
+    // expectedFillWidth and expectedFillHeight are the fill box of a menu of the expected size (the window less its frame),
+    // within tolerance pixels. Only a region of that size can be the card, so the rest of the screen is not measured.
+    public static VitalisMenuScan Measure(Bitmap bmp, int[] card, int pad, int itemPad, int iconPx, int inset,
+                                          int expectedFillWidth, int expectedFillHeight, int tolerance)
     {
         var result = new VitalisMenuScan();
         int w = bmp.Width;
@@ -98,7 +102,10 @@ public class VitalisMenuScan
                 if (y > 0) TryPush(p - w, px, seen, stack, ref sp, card);
                 if (y < h - 1) TryPush(p + w, px, seen, stack, ref sp, card);
             }
-            if (size > bestSize) {
+            int fillWidth = right - left + 1;
+            int fillHeight = bottom - top + 1;
+            bool menuSized = Math.Abs(fillWidth - expectedFillWidth) <= tolerance && Math.Abs(fillHeight - expectedFillHeight) <= tolerance;
+            if (menuSized && size > bestSize) {
                 bestSize = size;
                 bestLeft = left;
                 bestTop = top;
@@ -168,7 +175,11 @@ $graphics.DrawImage($loaded, 0, 0, $loaded.Width, $loaded.Height)
 $graphics.Dispose()
 $loaded.Dispose()
 
-$scan = [VitalisMenuScan]::Measure($bmp, $card, $pad, $itemPad, $iconPx, $inset)
+# The window is at least 220 DIP wide (the widest label of the default entries fits inside that) and Rows rows high. Its fill
+# is 3 px smaller on each axis than the window (see the header), so only a fill of that size is taken as the card.
+$expectedFillWidth = (Get-Px 220) - 3
+$expectedFillHeight = 2 * $pad + $Rows * $rowHeight - 3
+$scan = [VitalisMenuScan]::Measure($bmp, $card, $pad, $itemPad, $iconPx, $inset, $expectedFillWidth, $expectedFillHeight, 12)
 $bmp.Dispose()
 
 if ($scan.FillRight -le 0) {
