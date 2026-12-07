@@ -1,15 +1,24 @@
+// The About page of the settings window. The page is built in code from the factories of SettingsControls.h, and the
+// rules (the update status, the button, the licenses folder, the card text) come from Platform/OptionalPageModel.h.
 #include "pch.h"
 
 #include "AboutPage.xaml.h"
+#include "SettingsControls.h"
 #include "StringIds.h"
 #include "Strings.h"
-#include "Platform/Strings.h"
+#include "Platform/OptionalPageModel.h"
+#include "Platform/SettingsLayout.h"
 #include "Platform/UpdateChecker.h"
 #include "vitalis_core.h"
 
+#include <winrt/Microsoft.UI.Xaml.Automation.h>
+#include <winrt/Microsoft.UI.Xaml.Controls.h>
+#include <winrt/Microsoft.UI.Xaml.Media.h>
 #include <winrt/Microsoft.UI.Xaml.Media.Imaging.h>
+#include <winrt/Microsoft.UI.Xaml.Shapes.h>
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Storage.Streams.h>
+#include <winrt/Windows.System.h>
 
 #include <robuffer.h>
 #include <shellapi.h>
@@ -33,28 +42,73 @@
 namespace winrt::VitalisSettings::implementation
 {
     namespace {
-        // Resource 1 of VitalisSettings.exe is the application icon (VitalisSettings.rc), the same icon as Vitalis.exe.
+        namespace ui = vitalis::settings::ui;
+        namespace xc = winrt::Microsoft::UI::Xaml::Controls;
+        namespace xaml = winrt::Microsoft::UI::Xaml;
+        using winrt::Microsoft::UI::Xaml::Automation::AutomationProperties;
+        // Not named Visibility: inside the page, that name is the inherited UIElement.Visibility property.
+        using UiVisibility = winrt::Microsoft::UI::Xaml::Visibility;
+
+        // Resource 1 of VitalisSettings.exe is the application icon (VitalisSettings.rc), the same icon as Vitalis.exe. The
+        // app card draws it at 40 DIP. The app has no separate logo resource, so the icon is the logo of the card.
         constexpr WORD kAppIconResourceId = 1;
-        constexpr int kIconPixels = 64;
+        constexpr int kAppIconDip = 40;
         // The folder beside the executable that holds the third-party license texts.
         constexpr wchar_t kLicensesFolderName[] = L"licenses";
         // The only prefix of a release page that the About page links to.
         constexpr std::string_view kReleasePagePrefix = "https://github.com/";
+        // The Windows Settings page that shows the taskbar's other system tray icons.
+        constexpr wchar_t kTaskbarSettingsUri[] = L"ms-settings:taskbar";
 
         winrt::hstring localized(unsigned id)
         {
             return winrt::hstring{ vitalis::settings::Str(id) };
         }
 
-        // Replaces the first {0} of a localized text.
-        std::wstring withArgument(std::wstring text, std::wstring const& value)
+        xaml::Media::Brush ThemeBrush(std::wstring_view key)
         {
-            const std::wstring placeholder = L"{0}";
-            const std::size_t at = text.find(placeholder);
-            if (at != std::wstring::npos) {
-                text.replace(at, placeholder.size(), value);
+            return xaml::Application::Current().Resources().Lookup(winrt::box_value(winrt::hstring{ key })).as<xaml::Media::Brush>();
+        }
+
+        // A card's header glyph: a fill-only UI icon of the UiIcon.* key (UiIcons.xaml) in a Viewbox. The Viewbox takes the
+        // size that the card gives its icon column, and scales the 16 by 16 units of the icon to it.
+        xaml::UIElement UiGlyph(std::wstring_view key)
+        {
+            xaml::Shapes::Path path;
+            path.Data(xaml::Application::Current().Resources().Lookup(winrt::box_value(winrt::hstring{ key })).as<xaml::Media::Geometry>());
+            path.Fill(ThemeBrush(L"TextFillColorSecondaryBrush"));
+            // The icons are drawn in a 16 by 16 view box (UiIcon.ViewBox); the Viewbox scales it to the card's icon size.
+            xc::Canvas canvas;
+            canvas.Width(16);
+            canvas.Height(16);
+            canvas.Children().Append(path);
+            xc::Viewbox viewbox;
+            viewbox.Child(canvas);
+            return viewbox;
+        }
+
+        // The text of a status of the update card. The version is filled into the available-update text.
+        winrt::hstring UpdateStatusText(vitalis::settings::UpdateStatus status, std::wstring const& latestVersion)
+        {
+            using vitalis::settings::UpdateStatus;
+            switch (status) {
+            case UpdateStatus::Checking:
+                return localized(vitalis::strings::IDS_SETTINGS_ABOUT_UPDATE_CHECKING);
+            case UpdateStatus::NotConfigured:
+                return localized(vitalis::strings::IDS_SETTINGS_ABOUT_UPDATE_NOTCONFIGURED);
+            case UpdateStatus::UpdateAvailable:
+                return winrt::hstring{ vitalis::settings::FillPlaceholder(
+                    vitalis::settings::Str(vitalis::strings::IDS_SETTINGS_ABOUT_UPDATE_AVAILABLE), latestVersion) };
+            case UpdateStatus::UpToDate:
+                return localized(vitalis::strings::IDS_SETTINGS_ABOUT_UPDATE_UPTODATE);
+            case UpdateStatus::NotFound:
+                return localized(vitalis::strings::IDS_SETTINGS_ABOUT_UPDATE_NOTFOUND);
+            case UpdateStatus::RateLimited:
+                return localized(vitalis::strings::IDS_SETTINGS_ABOUT_UPDATE_RATELIMITED);
+            case UpdateStatus::Failed:
+                break;
             }
-            return text;
+            return localized(vitalis::strings::IDS_SETTINGS_ABOUT_UPDATE_FAILED);
         }
 
         // The core version, e.g. "0.1.0". The C ABI returns a static string that the caller must not free.
@@ -95,12 +149,29 @@ namespace winrt::VitalisSettings::implementation
             return url.rfind(kReleasePagePrefix, 0) == 0;
         }
 
-        // The application icon drawn into a WriteableBitmap. Nullptr when the icon cannot be read; the page then shows
-        // no image. The GDI bitmap is straight-alpha, and the WriteableBitmap is premultiplied, so the colors are scaled.
+        // Opens the taskbar page of Settings. Launcher is the first choice; an unpackaged app may be refused, and then the
+        // same URI goes to ShellExecute.
+        winrt::fire_and_forget OpenTaskbarSettings()
+        {
+            const winrt::Windows::Foundation::Uri uri{ kTaskbarSettingsUri };
+            bool launched = false;
+            try {
+                launched = co_await winrt::Windows::System::Launcher::LaunchUriAsync(uri);
+            }
+            catch (const winrt::hresult_error&) {
+                launched = false;
+            }
+            if (!launched) {
+                ShellExecuteW(nullptr, L"open", kTaskbarSettingsUri, nullptr, nullptr, SW_SHOWNORMAL);
+            }
+        }
+
+        // The application icon drawn into a WriteableBitmap. Nullptr when the icon cannot be read; the card then shows no
+        // icon. The GDI bitmap is straight-alpha, and the WriteableBitmap is premultiplied, so the colors are scaled.
         winrt::Microsoft::UI::Xaml::Media::Imaging::WriteableBitmap appIconBitmap()
         {
             const HICON icon = static_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(kAppIconResourceId),
-                                                             IMAGE_ICON, kIconPixels, kIconPixels, LR_DEFAULTCOLOR));
+                                                             IMAGE_ICON, kAppIconDip, kAppIconDip, LR_DEFAULTCOLOR));
             if (icon == nullptr) {
                 return nullptr;
             }
@@ -232,30 +303,78 @@ namespace winrt::VitalisSettings::implementation
     {
         InitializeComponent();
         core_ = vitalis::settings::CoreSettings::Create();
-
-        AppNameText().Text(L"Vitalis");
-        VersionText().Text(winrt::hstring{ withArgument(vitalis::settings::Str(vitalis::strings::IDS_SETTINGS_ABOUT_VERSION),
-                                                        widen(coreVersion())) });
-        CopyrightText().Text(localized(vitalis::strings::IDS_SETTINGS_ABOUT_COPYRIGHT));
-        if (const auto icon = appIconBitmap(); icon) {
-            AppIconImage().Source(icon);
+        if (core_) {
+            const std::optional<std::string> url = core_->UpdateRequestUrl();
+            configured_ = url.has_value() && !url->empty();
         }
+        // Before the first check: "checking" when a repository is configured, "not configured" when it is not.
+        status_ = vitalis::settings::UpdateStatusOf(configured_, false, false, "");
 
-        UpdatesTitleText().Text(localized(vitalis::strings::IDS_SETTINGS_ABOUT_UPDATES_TITLE));
-        CheckUpdatesButton().Content(winrt::box_value(localized(vitalis::strings::IDS_SETTINGS_ABOUT_UPDATE_CHECK)));
-        CheckUpdatesButton().Click([this](auto const&, auto const&) { StartCheck(); });
-        ReleaseLink().Content(winrt::box_value(localized(vitalis::strings::IDS_SETTINGS_ABOUT_UPDATE_OPEN)));
+        // The app card: the application icon at 40 DIP, the name, and the version and author lines.
+        ui::SettingsCardSpec app;
+        if (const auto icon = appIconBitmap(); icon) {
+            xc::Image image;
+            image.Source(icon);
+            app.headerIcon = image;
+        }
+        app.headerIconDip = kAppIconDip;
+        app.header = winrt::hstring{ L"Vitalis" };
+        const std::wstring version = vitalis::settings::FillPlaceholder(
+            vitalis::settings::Str(vitalis::strings::IDS_SETTINGS_ABOUT_VERSION), widen(coreVersion()));
+        app.description = winrt::hstring{ vitalis::settings::ComposeAboutDescription(
+            version, vitalis::settings::Str(vitalis::strings::IDS_SETTINGS_ABOUT_AUTHOR)) };
 
-        LicensesTitleText().Text(localized(vitalis::strings::IDS_SETTINGS_ABOUT_LICENSES_TITLE));
-        LicenseVitalisText().Text(localized(vitalis::strings::IDS_SETTINGS_ABOUT_LICENSES_VITALIS));
-        LicenseSdkText().Text(localized(vitalis::strings::IDS_SETTINGS_ABOUT_LICENSES_SDK));
-        LicensesFolderButton().Content(winrt::box_value(localized(vitalis::strings::IDS_SETTINGS_ABOUT_LICENSES_FOLDER)));
-        LicensesFolderButton().Click([this](auto const&, auto const&) { OpenLicensesFolder(); });
+        // The taskbar hint: an informational bar that cannot be closed, with the action that opens the taskbar settings.
+        xc::InfoBar hint;
+        hint.Severity(xc::InfoBarSeverity::Informational);
+        hint.IsClosable(false);
+        hint.Title(localized(vitalis::strings::IDS_SETTINGS_ABOUT_TASKBAR_TITLE));
+        hint.Message(localized(vitalis::strings::IDS_SETTINGS_ABOUT_TASKBAR_BODY));
+        xc::Button openTaskbar;
+        openTaskbar.Content(winrt::box_value(localized(vitalis::strings::IDS_SETTINGS_ABOUT_TASKBAR_ACTION)));
+        openTaskbar.Click([](auto const&, auto const&) { OpenTaskbarSettings(); });
+        hint.ActionButton(openTaskbar);
+        hint.IsOpen(true);
+        AutomationProperties::SetName(hint, localized(vitalis::strings::IDS_SETTINGS_ABOUT_TASKBAR_TITLE));
+
+        // The update card: rebuilt by RenderUpdates from the status. The release link sits under it when an update is
+        // offered.
+        releaseLink_ = xc::HyperlinkButton();
+        releaseLink_.Content(winrt::box_value(localized(vitalis::strings::IDS_SETTINGS_ABOUT_UPDATE_OPEN)));
+        updatesHost_ = xc::StackPanel();
+        updatesHost_.Spacing(vitalis::kCardGapDip);
+        RenderUpdates();
+
+        // The licenses: one line for the MIT license, and the licenses folder when it exists beside the executable.
+        licensesFolder_ = xc::Button();
+        licensesFolder_.Content(winrt::box_value(localized(vitalis::strings::IDS_SETTINGS_ABOUT_LICENSES_FOLDER)));
+        licensesFolder_.Click([this](auto const&, auto const&) { OpenLicensesFolder(); });
+        xc::TextBlock mit;
+        mit.Text(localized(vitalis::strings::IDS_SETTINGS_ABOUT_LICENSES_MIT));
+        mit.TextWrapping(xaml::TextWrapping::Wrap);
+        std::vector<xaml::UIElement> licenseRows{ mit };
+        std::error_code error;
+        const bool folderPresent = std::filesystem::is_directory(licensesFolder(), error) && !error;
+        if (vitalis::settings::LicensesFolderActionVisible(folderPresent)) {
+            licenseRows.push_back(licensesFolder_);
+        }
         ShowLicensesFolderState();
 
-        // The same instructions as the first-run hint of the tray (Resources.resw, hint.first_run.*).
-        PinTitleText().Text(localized(vitalis::strings::IDS_HINT_FIRST_RUN_TITLE));
-        PinBodyText().Text(localized(vitalis::strings::IDS_HINT_FIRST_RUN_BODY));
+        ui::SettingsExpanderSpec licenses;
+        licenses.headerIcon = UiGlyph(L"UiIcon.ui.license");
+        licenses.header = localized(vitalis::strings::IDS_SETTINGS_ABOUT_LICENSES_TITLE);
+        licenses.description = localized(vitalis::strings::IDS_SETTINGS_ABOUT_LICENSES_DESCRIPTION);
+        licenses.items = licenseRows;
+        licenses.expanded = false;
+
+        std::vector<xaml::UIElement> children{
+            ui::MakePageTitle(localized(vitalis::strings::IDS_SETTINGS_ABOUT_TITLE)),
+            ui::MakeSettingsCard(app),
+            hint,
+            updatesHost_,
+            ui::MakeSettingsExpander(licenses),
+        };
+        Content(ui::MakeSettingsPage(children));
 
         // The check runs each time the page opens, and never on its own otherwise.
         Loaded([this](auto const&, auto const&) { StartCheck(); });
@@ -282,7 +401,8 @@ namespace winrt::VitalisSettings::implementation
             return;
         }
         checking_ = true;
-        ShowChecking();
+        status_ = vitalis::settings::UpdateStatusOf(configured_, true, false, "");
+        RenderUpdates();
 
         const std::shared_ptr<bool> alive = alive_;
         const winrt::Microsoft::UI::Dispatching::DispatcherQueue ui =
@@ -315,52 +435,48 @@ namespace winrt::VitalisSettings::implementation
         }
     }
 
-    void AboutPage::ShowChecking()
+    void AboutPage::RenderUpdates()
     {
-        CheckUpdatesButton().IsEnabled(false);
-        ReleaseLink().Visibility(winrt::Microsoft::UI::Xaml::Visibility::Collapsed);
-        UpdateStatusText().Text(localized(vitalis::strings::IDS_SETTINGS_ABOUT_UPDATE_CHECKING));
+        ui::SettingsCardSpec card;
+        card.headerIcon = UiGlyph(L"UiIcon.ui.refresh");
+        card.header = localized(vitalis::strings::IDS_SETTINGS_ABOUT_UPDATES_TITLE);
+        card.description = UpdateStatusText(status_, latestVersion_);
+
+        xc::Button check;
+        check.Content(winrt::box_value(localized(vitalis::strings::IDS_SETTINGS_ABOUT_UPDATE_CHECK)));
+        check.IsEnabled(vitalis::settings::UpdateCheckEnabled(configured_, checking_));
+        check.Click([this](auto const&, auto const&) { StartCheck(); });
+        card.control = check;
+
+        updatesHost_.Children().Clear();
+        updatesHost_.Children().Append(ui::MakeSettingsCard(card));
+        if (status_ == vitalis::settings::UpdateStatus::UpdateAvailable && releaseLinkReady_) {
+            updatesHost_.Children().Append(releaseLink_);
+        }
     }
 
     void AboutPage::ShowOutcome(std::optional<vitalis::UpdateOutcome> const& outcome)
     {
         checking_ = false;
-        CheckUpdatesButton().IsEnabled(true);
-        ReleaseLink().Visibility(winrt::Microsoft::UI::Xaml::Visibility::Collapsed);
-
-        if (!outcome) {
-            UpdateStatusText().Text(localized(vitalis::strings::IDS_SETTINGS_ABOUT_UPDATE_FAILED));
-            return;
-        }
-        const std::string& status = outcome->status;
-        if (status == "update_available") {
-            UpdateStatusText().Text(winrt::hstring{ withArgument(
-                vitalis::settings::Str(vitalis::strings::IDS_SETTINGS_ABOUT_UPDATE_AVAILABLE), widen(outcome->latest)) });
-            if (isReleasePage(outcome->releaseUrl)) {
+        releaseLinkReady_ = false;
+        latestVersion_.clear();
+        // An outcome that is missing, or a failed one, gives an empty word: the status for it is Failed.
+        std::string_view word;
+        if (outcome) {
+            word = outcome->status;
+            latestVersion_ = widen(outcome->latest);
+            if (word == "update_available" && isReleasePage(outcome->releaseUrl)) {
                 try {
-                    ReleaseLink().NavigateUri(winrt::Windows::Foundation::Uri{ winrt::to_hstring(outcome->releaseUrl) });
-                    ReleaseLink().Visibility(winrt::Microsoft::UI::Xaml::Visibility::Visible);
+                    releaseLink_.NavigateUri(winrt::Windows::Foundation::Uri{ winrt::to_hstring(outcome->releaseUrl) });
+                    releaseLinkReady_ = true;
                 }
                 catch (const winrt::hresult_error&) {
-                    // A link that does not parse is left out; the status text still says there is an update.
+                    // A link that does not parse is left out; the card text still says there is an update.
                 }
             }
         }
-        else if (status == "up_to_date") {
-            UpdateStatusText().Text(localized(vitalis::strings::IDS_SETTINGS_ABOUT_UPDATE_UPTODATE));
-        }
-        else if (status == "not_configured") {
-            UpdateStatusText().Text(localized(vitalis::strings::IDS_SETTINGS_ABOUT_UPDATE_NOTCONFIGURED));
-        }
-        else if (status == "not_found") {
-            UpdateStatusText().Text(localized(vitalis::strings::IDS_SETTINGS_ABOUT_UPDATE_NOTFOUND));
-        }
-        else if (status == "rate_limited") {
-            UpdateStatusText().Text(localized(vitalis::strings::IDS_SETTINGS_ABOUT_UPDATE_RATELIMITED));
-        }
-        else {
-            UpdateStatusText().Text(localized(vitalis::strings::IDS_SETTINGS_ABOUT_UPDATE_FAILED));
-        }
+        status_ = vitalis::settings::UpdateStatusOf(configured_, false, true, word);
+        RenderUpdates();
     }
 
     void AboutPage::ShowLicensesFolderState()
@@ -368,9 +484,9 @@ namespace winrt::VitalisSettings::implementation
         std::error_code error;
         const bool present = std::filesystem::is_directory(licensesFolder(), error) && !error;
         // Without the folder the button is collapsed: no space is left, and it is out of the UI Automation tree and the tab order.
-        LicensesFolderButton().Visibility(present ? winrt::Microsoft::UI::Xaml::Visibility::Visible
-                                                  : winrt::Microsoft::UI::Xaml::Visibility::Collapsed);
-        LicensesFolderButton().IsEnabled(present);
+        licensesFolder_.Visibility(vitalis::settings::LicensesFolderActionVisible(present) ? UiVisibility::Visible
+                                                                                           : UiVisibility::Collapsed);
+        licensesFolder_.IsEnabled(present);
     }
 
     void AboutPage::OpenLicensesFolder()

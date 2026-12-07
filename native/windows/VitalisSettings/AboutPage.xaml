@@ -3,42 +3,6 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
-    <!-- The About page: the application icon and name, the version and the copyright line, the update check (it runs
-         when this page opens and on "Check for updates"; it never downloads or installs), the licenses and the help
-         for pinning the tray icons. Every text is set in code from Str(id). Padding 24 is kSpace6 of Platform/Tokens.h. -->
-    <ScrollViewer VerticalScrollBarVisibility="Auto">
-        <StackPanel Padding="24" Spacing="20" MaxWidth="600" HorizontalAlignment="Left">
-
-            <StackPanel Orientation="Horizontal" Spacing="16">
-                <Image x:Name="AppIconImage" Width="64" Height="64" VerticalAlignment="Center" />
-                <StackPanel VerticalAlignment="Center" Spacing="4">
-                    <TextBlock x:Name="AppNameText" Style="{ThemeResource TitleTextBlockStyle}" />
-                    <TextBlock x:Name="VersionText" Style="{ThemeResource BodyTextBlockStyle}" />
-                    <TextBlock x:Name="CopyrightText" Style="{ThemeResource CaptionTextBlockStyle}" TextWrapping="Wrap" />
-                </StackPanel>
-            </StackPanel>
-
-            <StackPanel Spacing="8">
-                <TextBlock x:Name="UpdatesTitleText" Style="{ThemeResource SubtitleTextBlockStyle}" />
-                <TextBlock x:Name="UpdateStatusText" TextWrapping="Wrap" />
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                    <Button x:Name="CheckUpdatesButton" />
-                    <HyperlinkButton x:Name="ReleaseLink" Visibility="Collapsed" />
-                </StackPanel>
-            </StackPanel>
-
-            <StackPanel Spacing="8">
-                <TextBlock x:Name="LicensesTitleText" Style="{ThemeResource SubtitleTextBlockStyle}" />
-                <TextBlock x:Name="LicenseVitalisText" TextWrapping="Wrap" />
-                <TextBlock x:Name="LicenseSdkText" TextWrapping="Wrap" />
-                <Button x:Name="LicensesFolderButton" />
-            </StackPanel>
-
-            <StackPanel Spacing="8">
-                <TextBlock x:Name="PinTitleText" Style="{ThemeResource SubtitleTextBlockStyle}" />
-                <TextBlock x:Name="PinBodyText" TextWrapping="Wrap" />
-            </StackPanel>
-
-        </StackPanel>
-    </ScrollViewer>
+    <!-- The page is built in AboutPage.xaml.cpp from the factories of SettingsControls.h: the app card, the taskbar hint,
+         the update card and the licenses expander. Every text is set there from Str(id). -->
 </Page>

@@ -17,16 +17,25 @@
     <value>Sobre</value>
   </data>
   <data name="settings.about.version" xml:space="preserve">
-    <value>Versão {0}</value>
+    <value>Versão {0} · Licença MIT</value>
   </data>
-  <data name="settings.about.copyright" xml:space="preserve">
-    <value>Copyright (c) 2026 Cássio de Freitas e Silva. Licenciado sob a Licença MIT.</value>
+  <data name="settings.about.author" xml:space="preserve">
+    <value>© 2026 Cássio de Freitas e Silva</value>
+  </data>
+  <data name="settings.about.taskbar.title" xml:space="preserve">
+    <value>Mantenha os indicadores visíveis</value>
+  </data>
+  <data name="settings.about.taskbar.body" xml:space="preserve">
+    <value>O Windows 11 pode ocultar ícones novos. Para fixar o Vitalis, abra Configurações > Personalização > Barra de Tarefas > Outros ícones da bandeja do sistema e ative-o.</value>
+  </data>
+  <data name="settings.about.taskbar.action" xml:space="preserve">
+    <value>Abrir configurações da barra de tarefas</value>
   </data>
   <data name="settings.about.updates.title" xml:space="preserve">
     <value>Atualizações</value>
   </data>
   <data name="settings.about.update.check" xml:space="preserve">
-    <value>Verificar atualizações</value>
+    <value>Verificar agora</value>
   </data>
   <data name="settings.about.update.checking" xml:space="preserve">
     <value>Verificando atualizações...</value>
@@ -41,7 +50,7 @@
     <value>Abrir página da versão</value>
   </data>
   <data name="settings.about.update.notconfigured" xml:space="preserve">
-    <value>Atualizações não configuradas</value>
+    <value>As atualizações não estão configuradas.</value>
   </data>
   <data name="settings.about.update.notfound" xml:space="preserve">
     <value>Nenhuma versão publicada ainda</value>
@@ -53,13 +62,13 @@
     <value>Não foi possível verificar atualizações. Verifique a conexão e tente de novo.</value>
   </data>
   <data name="settings.about.licenses.title" xml:space="preserve">
-    <value>Licenças</value>
+    <value>Licenças de terceiros</value>
   </data>
-  <data name="settings.about.licenses.vitalis" xml:space="preserve">
-    <value>Vitalis: Licença MIT. Copyright (c) 2026 Cássio de Freitas e Silva.</value>
+  <data name="settings.about.licenses.description" xml:space="preserve">
+    <value>Windows App SDK · Licença MIT</value>
   </data>
-  <data name="settings.about.licenses.sdk" xml:space="preserve">
-    <value>Windows App SDK: Licença MIT. Copyright (c) Microsoft Corporation.</value>
+  <data name="settings.about.licenses.mit" xml:space="preserve">
+    <value>Vitalis é distribuído sob a licença MIT.</value>
   </data>
   <data name="settings.about.licenses.folder" xml:space="preserve">
     <value>Mostrar pasta de licenças</value>

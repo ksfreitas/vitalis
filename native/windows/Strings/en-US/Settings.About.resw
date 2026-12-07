@@ -17,16 +17,25 @@
     <value>About</value>
   </data>
   <data name="settings.about.version" xml:space="preserve">
-    <value>Version {0}</value>
+    <value>Version {0} · MIT License</value>
   </data>
-  <data name="settings.about.copyright" xml:space="preserve">
-    <value>Copyright (c) 2026 Cássio de Freitas e Silva. Licensed under the MIT License.</value>
+  <data name="settings.about.author" xml:space="preserve">
+    <value>© 2026 Cássio de Freitas e Silva</value>
+  </data>
+  <data name="settings.about.taskbar.title" xml:space="preserve">
+    <value>Keep the indicators visible</value>
+  </data>
+  <data name="settings.about.taskbar.body" xml:space="preserve">
+    <value>Windows 11 can hide new icons. To pin Vitalis, open Settings > Personalization > Taskbar > Other system tray icons and turn it on.</value>
+  </data>
+  <data name="settings.about.taskbar.action" xml:space="preserve">
+    <value>Open taskbar settings</value>
   </data>
   <data name="settings.about.updates.title" xml:space="preserve">
     <value>Updates</value>
   </data>
   <data name="settings.about.update.check" xml:space="preserve">
-    <value>Check for updates</value>
+    <value>Check now</value>
   </data>
   <data name="settings.about.update.checking" xml:space="preserve">
     <value>Checking for updates...</value>
@@ -41,7 +50,7 @@
     <value>Open release page</value>
   </data>
   <data name="settings.about.update.notconfigured" xml:space="preserve">
-    <value>Updates are not configured</value>
+    <value>Updates are not configured.</value>
   </data>
   <data name="settings.about.update.notfound" xml:space="preserve">
     <value>No release has been published yet</value>
@@ -53,13 +62,13 @@
     <value>Could not check for updates. Check your connection and try again.</value>
   </data>
   <data name="settings.about.licenses.title" xml:space="preserve">
-    <value>Licenses</value>
+    <value>Third-party licenses</value>
   </data>
-  <data name="settings.about.licenses.vitalis" xml:space="preserve">
-    <value>Vitalis: MIT License. Copyright (c) 2026 Cássio de Freitas e Silva.</value>
+  <data name="settings.about.licenses.description" xml:space="preserve">
+    <value>Windows App SDK · MIT License</value>
   </data>
-  <data name="settings.about.licenses.sdk" xml:space="preserve">
-    <value>Windows App SDK: MIT License. Copyright (c) Microsoft Corporation.</value>
+  <data name="settings.about.licenses.mit" xml:space="preserve">
+    <value>Vitalis is distributed under the MIT license.</value>
   </data>
   <data name="settings.about.licenses.folder" xml:space="preserve">
     <value>Show licenses folder</value>

@@ -16,8 +16,11 @@
   <data name="settings.optional.title" xml:space="preserve">
     <value>Opcionais</value>
   </data>
-  <data name="settings.optional.cost_note" xml:space="preserve">
-    <value>Custa um pouco mais de CPU e, para latência, usa a rede.</value>
+  <data name="settings.optional.section.title" xml:space="preserve">
+    <value>Medições opcionais</value>
+  </data>
+  <data name="settings.optional.section.description" xml:space="preserve">
+    <value>Ficam desligadas por padrão e só custam algo enquanto estiverem ligadas.</value>
   </data>
   <data name="settings.optional.error.not_saved" xml:space="preserve">
     <value>Não foi possível salvar a configuração.</value>
@@ -26,7 +29,10 @@
     <value>O núcleo de configurações não está disponível.</value>
   </data>
   <data name="settings.optional.fps.heading" xml:space="preserve">
-    <value>Taxa de quadros (GPU)</value>
+    <value>Taxa de quadros</value>
+  </data>
+  <data name="settings.optional.fps.description" xml:space="preserve">
+    <value>Mostra os quadros por segundo do aplicativo em primeiro plano que está desenhando, como um jogo. Fica em 0 quando ele não desenha. Custa um pouco de CPU e exige o grupo Usuários do Log de Desempenho.</value>
   </data>
   <data name="settings.optional.fps.toggle" xml:space="preserve">
     <value>Medir a taxa de quadros</value>
@@ -47,7 +53,7 @@
     <value>net localgroup "Usuários do Log de Desempenho" %USERNAME% /add</value>
   </data>
   <data name="settings.optional.fps.copy" xml:space="preserve">
-    <value>Copiar comando</value>
+    <value>Copiar</value>
   </data>
   <data name="settings.optional.fps.copied" xml:space="preserve">
     <value>Comando copiado.</value>
@@ -55,11 +61,11 @@
   <data name="settings.optional.latency.heading" xml:space="preserve">
     <value>Latência</value>
   </data>
+  <data name="settings.optional.latency.description" xml:space="preserve">
+    <value>Mede o tempo de resposta de um destino a cada 10 segundos por ICMP. Usa a rede e custa um pouco de CPU. Nada é medido enquanto estiver desligada.</value>
+  </data>
   <data name="settings.optional.latency.toggle" xml:space="preserve">
     <value>Medir a latência</value>
-  </data>
-  <data name="settings.optional.latency.interval" xml:space="preserve">
-    <value>Uma medição a cada 10 segundos.</value>
   </data>
   <data name="settings.optional.latency.target" xml:space="preserve">
     <value>Destino</value>
@@ -71,10 +77,10 @@
     <value>Host</value>
   </data>
   <data name="settings.optional.latency.host_box" xml:space="preserve">
-    <value>Nome do host ou endereço IP</value>
+    <value>Endereço</value>
   </data>
   <data name="settings.optional.latency.host_placeholder" xml:space="preserve">
-    <value>Ex.: 8.8.8.8 ou exemplo.com</value>
+    <value>Nome do host ou endereço IP</value>
   </data>
   <data name="settings.optional.latency.host_invalid" xml:space="preserve">
     <value>Digite um nome de host ou um endereço IPv4 ou IPv6 válido, com até 253 caracteres.</value>

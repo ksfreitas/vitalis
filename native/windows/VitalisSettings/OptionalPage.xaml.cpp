@@ -1,23 +1,31 @@
-// The Optional page of the settings window (T103): frame rate and latency. The rules that every method keeps
-// are described in OptionalPage.xaml.h.
+// The Optional page of the settings window (T103): the frame rate card and the latency expander, under the section
+// "Optional measurements" with its own line. The page is built in code from the factories of SettingsControls.h. The
+// rules that every method keeps are described in OptionalPage.xaml.h. Every write is one merge patch through a fresh
+// settings core, so the patch never applies to a stale copy of settings.json.
 #include "pch.h"
 
 #include "OptionalPage.xaml.h"
 #include "CoreSettings.h"
+#include "SettingsControls.h"
 #include "StringIds.h"
 #include "Strings.h"
+#include "Platform/OptionalPageModel.h"
+#include "Platform/SettingsLayout.h"
 
 #include <winrt/Microsoft.UI.Xaml.Automation.h>
+#include <winrt/Microsoft.UI.Xaml.Controls.h>
 #include <winrt/Microsoft.UI.Xaml.Input.h>
+#include <winrt/Microsoft.UI.Xaml.Media.h>
+#include <winrt/Microsoft.UI.Xaml.Shapes.h>
 #include <winrt/Windows.ApplicationModel.DataTransfer.h>
 #include <winrt/Windows.Data.Json.h>
 #include <winrt/Windows.System.h>
 
 #include <cstddef>
-#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #if __has_include("OptionalPage.g.cpp")
 #include "OptionalPage.g.cpp"
@@ -27,18 +35,17 @@ namespace {
 
 namespace ids = vitalis::strings;
 namespace json = winrt::Windows::Data::Json;
+namespace ui = vitalis::settings::ui;
+namespace xaml = winrt::Microsoft::UI::Xaml;
+namespace xc = winrt::Microsoft::UI::Xaml::Controls;
 using vitalis::settings::CoreSettings;
+using vitalis::settings::FpsStatus;
+using vitalis::settings::HostCheck;
+using vitalis::settings::HostMessage;
+using vitalis::settings::LatencyDestination;
+using winrt::Microsoft::UI::Xaml::Automation::AutomationProperties;
 // Not named Visibility: inside the page, that name is the inherited UIElement.Visibility property.
 using UiVisibility = winrt::Microsoft::UI::Xaml::Visibility;
-using winrt::Microsoft::UI::Xaml::Automation::AutomationProperties;
-
-// Longest latency target in characters (settings.json, contracts.md).
-constexpr std::size_t kMaxTargetChars = 253;
-// The latency target that means the default gateway.
-constexpr std::wstring_view kGatewayTarget = L"gateway";
-// The fps reasons that change the message (contracts.md, unavailable reasons).
-constexpr std::string_view kReasonNeedsPerfLogUsers = "needs_perf_log_users";
-constexpr std::string_view kReasonUnsupportedOs = "unsupported_os";
 
 // The localized text of a string id, as an hstring for the controls.
 winrt::hstring LocalText(unsigned id)
@@ -51,24 +58,125 @@ std::wstring ToWide(winrt::hstring const& text)
     return std::wstring{ text.c_str(), text.size() };
 }
 
-// The text without spaces, tabs and line breaks at either end.
-std::wstring Trimmed(std::wstring_view text)
+// The application resources resolve theme keys for the active theme, looked up at each use so a theme change is seen.
+xaml::Media::Brush ThemeBrush(std::wstring_view key)
 {
-    const auto isSpace = [](wchar_t c) { return c == L' ' || c == L'\t' || c == L'\r' || c == L'\n'; };
-    std::size_t first = 0;
-    std::size_t last = text.size();
-    while (first < last && isSpace(text[first])) {
-        ++first;
-    }
-    while (last > first && isSpace(text[last - 1])) {
-        --last;
-    }
-    return std::wstring{ text.substr(first, last - first) };
+    return xaml::Application::Current().Resources().Lookup(winrt::box_value(winrt::hstring{ key })).as<xaml::Media::Brush>();
 }
 
-// A settings core for one read or one write, created on the UI thread and dropped when the operation ends. It reads
-// settings.json as it is now: a core kept from an earlier call would apply a patch to the settings it read back then,
-// and would write those stale values over changes that other pages made since.
+xaml::Style ThemeStyle(std::wstring_view key)
+{
+    return xaml::Application::Current().Resources().Lookup(winrt::box_value(winrt::hstring{ key })).as<xaml::Style>();
+}
+
+// A card's header glyph: a fill-only UI icon of the UiIcon.* key (UiIcons.xaml) in a Viewbox. The Viewbox takes the size
+// that the card gives its icon column, and scales the 16 by 16 units of the icon to it.
+xaml::UIElement UiGlyph(std::wstring_view key)
+{
+    xaml::Shapes::Path path;
+    path.Data(xaml::Application::Current().Resources().Lookup(winrt::box_value(winrt::hstring{ key })).as<xaml::Media::Geometry>());
+    path.Fill(ThemeBrush(L"TextFillColorSecondaryBrush"));
+    // The icons are drawn in a 16 by 16 view box (UiIcon.ViewBox); the Viewbox scales it to the card's icon size.
+    xc::Canvas canvas;
+    canvas.Width(16);
+    canvas.Height(16);
+    canvas.Children().Append(path);
+    xc::Viewbox viewbox;
+    viewbox.Child(canvas);
+    return viewbox;
+}
+
+// The frame of a block under a card: the card look, with the card radius and padding.
+xc::Border CardFrame()
+{
+    const double radius = vitalis::kCardRadiusDip;
+    const double padX = vitalis::kCardPaddingXDip;
+    const double padY = vitalis::kCardPaddingYDip;
+    xc::Border frame;
+    frame.Background(ThemeBrush(L"CardBackgroundFillColorDefaultBrush"));
+    frame.BorderBrush(ThemeBrush(L"CardStrokeColorDefaultBrush"));
+    frame.BorderThickness(xaml::Thickness{ 1, 1, 1, 1 });
+    frame.CornerRadius(xaml::CornerRadius{ radius, radius, radius, radius });
+    frame.Padding(xaml::Thickness{ padX, padY, padX, padY });
+    return frame;
+}
+
+// The string id of the reason line for a status that has one.
+unsigned FpsReasonId(FpsStatus status)
+{
+    if (status == FpsStatus::NeedsPerfLogUsers) {
+        return ids::IDS_SETTINGS_OPTIONAL_FPS_REASON_NEEDS_PERF_LOG_USERS;
+    }
+    if (status == FpsStatus::UnsupportedOs) {
+        return ids::IDS_SETTINGS_OPTIONAL_FPS_REASON_UNSUPPORTED_OS;
+    }
+    return ids::IDS_SETTINGS_OPTIONAL_FPS_REASON_UNKNOWN;
+}
+
+// The status of a capabilities document, as the card sees it.
+FpsStatus StatusOf(std::optional<vitalis::Capabilities> const& capabilities)
+{
+    const bool known = capabilities.has_value();
+    const bool available = known && capabilities->fps.available;
+    const std::string reason = known ? capabilities->fps.reason : std::string{};
+    return vitalis::settings::FpsStatusOf(known, available, reason);
+}
+
+// The one-time command for the missing group: the instructions, the command as selectable text and a Copy button that
+// copies the command to the clipboard. The command also stays selectable if the clipboard is busy.
+xaml::UIElement MakeCommandRow()
+{
+    const winrt::hstring instructions = LocalText(ids::IDS_SETTINGS_OPTIONAL_FPS_INSTRUCTIONS);
+
+    xc::TextBlock text;
+    text.Text(instructions);
+    text.TextWrapping(xaml::TextWrapping::Wrap);
+
+    xc::TextBox command;
+    command.Text(LocalText(ids::IDS_SETTINGS_OPTIONAL_FPS_COMMAND));
+    command.IsReadOnly(true);
+    command.TextWrapping(xaml::TextWrapping::Wrap);
+    command.FontFamily(xaml::Media::FontFamily{ L"Cascadia Mono" });
+    AutomationProperties::SetName(command, instructions);
+
+    xc::TextBlock copied;
+    copied.VerticalAlignment(xaml::VerticalAlignment::Center);
+
+    xc::Button copy;
+    copy.Content(winrt::box_value(LocalText(ids::IDS_SETTINGS_OPTIONAL_FPS_COPY)));
+    copy.Click([copied](auto const&, auto const&) {
+        winrt::Windows::ApplicationModel::DataTransfer::DataPackage package;
+        package.SetText(LocalText(ids::IDS_SETTINGS_OPTIONAL_FPS_COMMAND));
+        try {
+            winrt::Windows::ApplicationModel::DataTransfer::Clipboard::SetContent(package);
+            copied.Text(LocalText(ids::IDS_SETTINGS_OPTIONAL_FPS_COPIED));
+        }
+        catch (const winrt::hresult_error&) {
+            // The clipboard can be busy in another program. The command stays selectable in the box above.
+            copied.Text(winrt::hstring{});
+        }
+    });
+
+    xc::StackPanel buttons;
+    buttons.Orientation(xc::Orientation::Horizontal);
+    buttons.Spacing(8);
+    buttons.Children().Append(copy);
+    buttons.Children().Append(copied);
+
+    xc::StackPanel body;
+    body.Spacing(8);
+    body.Children().Append(text);
+    body.Children().Append(command);
+    body.Children().Append(buttons);
+
+    xc::Border frame = CardFrame();
+    frame.Child(body);
+    return frame;
+}
+
+// The core of one read or one write, created on the UI thread and dropped when the operation ends. It reads settings.json
+// as it is now: a core kept from an earlier call would apply a patch to the settings it read back then, and would write
+// those stale values over changes that other pages made since.
 std::optional<CoreSettings> OpenCore()
 {
     return CoreSettings::Create();
@@ -119,179 +227,6 @@ std::string MemberPatch(winrt::hstring const& section, winrt::hstring const& nam
     return winrt::to_string(outer.Stringify());
 }
 
-// The result of checking a latency target typed by the user.
-enum class HostCheck { Ok, Empty, Invalid, Reserved };
-
-bool IsDigit(wchar_t c)
-{
-    return c >= L'0' && c <= L'9';
-}
-
-bool IsAsciiLetter(wchar_t c)
-{
-    return (c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z');
-}
-
-bool IsHexDigit(wchar_t c)
-{
-    return IsDigit(c) || (c >= L'a' && c <= L'f') || (c >= L'A' && c <= L'F');
-}
-
-// A dotted IPv4 address: four decimal parts from 0 to 255, without leading zeros.
-bool IsIpv4(std::wstring_view text)
-{
-    std::size_t parts = 0;
-    std::size_t start = 0;
-    while (true) {
-        const std::size_t dot = text.find(L'.', start);
-        const std::size_t length = dot == std::wstring_view::npos ? std::wstring_view::npos : dot - start;
-        const std::wstring_view part = text.substr(start, length);
-        if (part.empty() || part.size() > 3) {
-            return false;
-        }
-        unsigned value = 0;
-        for (const wchar_t c : part) {
-            if (!IsDigit(c)) {
-                return false;
-            }
-            value = value * 10 + static_cast<unsigned>(c - L'0');
-        }
-        if (value > 255 || (part.size() > 1 && part[0] == L'0')) {
-            return false;
-        }
-        ++parts;
-        if (dot == std::wstring_view::npos) {
-            break;
-        }
-        start = dot + 1;
-    }
-    return parts == 4;
-}
-
-// An IPv6 address: groups of one to four hex digits separated by colons, at most one "::" for zero groups, and an
-// IPv4 address allowed as the last two groups.
-bool IsIpv6(std::wstring_view text)
-{
-    const std::size_t gap = text.find(L"::");
-    if (gap != std::wstring_view::npos && text.find(L"::", gap + 1) != std::wstring_view::npos) {
-        return false;
-    }
-    // Checks one side of the gap and adds its number of groups. An IPv4 tail counts as two groups.
-    const auto checkSide = [](std::wstring_view side, bool mayEndWithIpv4, std::size_t& groups) {
-        if (side.empty()) {
-            return true;
-        }
-        std::size_t start = 0;
-        while (true) {
-            const std::size_t colon = side.find(L':', start);
-            const bool last = colon == std::wstring_view::npos;
-            const std::size_t length = last ? std::wstring_view::npos : colon - start;
-            const std::wstring_view token = side.substr(start, length);
-            if (last && mayEndWithIpv4 && token.find(L'.') != std::wstring_view::npos) {
-                if (!IsIpv4(token)) {
-                    return false;
-                }
-                groups += 2;
-            } else {
-                if (token.empty() || token.size() > 4) {
-                    return false;
-                }
-                for (const wchar_t c : token) {
-                    if (!IsHexDigit(c)) {
-                        return false;
-                    }
-                }
-                groups += 1;
-            }
-            if (last) {
-                return true;
-            }
-            start = colon + 1;
-        }
-    };
-    std::size_t groups = 0;
-    if (gap == std::wstring_view::npos) {
-        return checkSide(text, true, groups) && groups == 8;
-    }
-    return checkSide(text.substr(0, gap), false, groups) && checkSide(text.substr(gap + 2), true, groups) &&
-           groups <= 7;
-}
-
-// A host name: dot-separated labels of letters, digits, hyphens and underscores. A label has one to 63 characters
-// and does not start or end with a hyphen. The core accepts the same characters.
-bool IsHostName(std::wstring_view text)
-{
-    std::size_t start = 0;
-    while (true) {
-        const std::size_t dot = text.find(L'.', start);
-        const std::size_t length = dot == std::wstring_view::npos ? std::wstring_view::npos : dot - start;
-        const std::wstring_view label = text.substr(start, length);
-        if (label.empty() || label.size() > 63 || label.front() == L'-' || label.back() == L'-') {
-            return false;
-        }
-        for (const wchar_t c : label) {
-            if (!IsDigit(c) && !IsAsciiLetter(c) && c != L'-' && c != L'_') {
-                return false;
-            }
-        }
-        if (dot == std::wstring_view::npos) {
-            return true;
-        }
-        start = dot + 1;
-    }
-}
-
-// Case-insensitive match of two ASCII texts of the same length.
-bool EqualsAsciiIgnoreCase(std::wstring_view a, std::wstring_view b)
-{
-    if (a.size() != b.size()) {
-        return false;
-    }
-    for (std::size_t i = 0; i < a.size(); ++i) {
-        wchar_t x = a[i];
-        wchar_t y = b[i];
-        if (x >= L'A' && x <= L'Z') {
-            x = static_cast<wchar_t>(x + (L'a' - L'A'));
-        }
-        if (y >= L'A' && y <= L'Z') {
-            y = static_cast<wchar_t>(y + (L'a' - L'A'));
-        }
-        if (x != y) {
-            return false;
-        }
-    }
-    return true;
-}
-
-// Checks a latency target. An empty text is Empty. "gateway" is reserved for the default gateway. A text with colons
-// is an IPv6 address, a text of digits and dots is an IPv4 address, and anything else must be a host name.
-HostCheck CheckHost(std::wstring_view text)
-{
-    if (text.empty()) {
-        return HostCheck::Empty;
-    }
-    if (text.size() > kMaxTargetChars) {
-        return HostCheck::Invalid;
-    }
-    if (text.find(L':') != std::wstring_view::npos) {
-        return IsIpv6(text) ? HostCheck::Ok : HostCheck::Invalid;
-    }
-    if (EqualsAsciiIgnoreCase(text, kGatewayTarget)) {
-        return HostCheck::Reserved;
-    }
-    bool numeric = true;
-    for (const wchar_t c : text) {
-        if (!IsDigit(c) && c != L'.') {
-            numeric = false;
-            break;
-        }
-    }
-    if (numeric) {
-        return IsIpv4(text) ? HostCheck::Ok : HostCheck::Invalid;
-    }
-    return IsHostName(text) ? HostCheck::Ok : HostCheck::Invalid;
-}
-
 }  // namespace
 
 namespace winrt::VitalisSettings::implementation
@@ -300,89 +235,71 @@ namespace winrt::VitalisSettings::implementation
     {
         InitializeComponent();
 
-        // Every text, header, name and placeholder comes from the string table, never from the XAML.
-        TitleText().Text(LocalText(ids::IDS_SETTINGS_OPTIONAL_TITLE));
+        // The error bar: a write was refused or the settings core is not available. The user can close it.
+        errorBar_ = xc::InfoBar();
+        errorBar_.Severity(xc::InfoBarSeverity::Error);
+        errorBar_.IsClosable(true);
+        errorBar_.IsOpen(false);
 
-        // Frame rate.
-        FpsHeading().Text(LocalText(ids::IDS_SETTINGS_OPTIONAL_FPS_HEADING));
-        FpsCostNote().Text(LocalText(ids::IDS_SETTINGS_OPTIONAL_COST_NOTE));
-        FpsToggle().Header(winrt::box_value(LocalText(ids::IDS_SETTINGS_OPTIONAL_FPS_TOGGLE)));
-        AutomationProperties::SetName(FpsToggle(), LocalText(ids::IDS_SETTINGS_OPTIONAL_FPS_TOGGLE));
-        FpsCommand().Text(LocalText(ids::IDS_SETTINGS_OPTIONAL_FPS_COMMAND));
-        AutomationProperties::SetName(FpsCommand(), LocalText(ids::IDS_SETTINGS_OPTIONAL_FPS_INSTRUCTIONS));
-        FpsCopyButton().Content(winrt::box_value(LocalText(ids::IDS_SETTINGS_OPTIONAL_FPS_COPY)));
+        // The frame rate card and its command row. Rebuilt when the reason changes (BuildFpsCard).
+        fpsHost_ = xc::StackPanel();
+        fpsHost_.Spacing(vitalis::kCardGapDip);
 
-        // Latency.
-        LatencyHeading().Text(LocalText(ids::IDS_SETTINGS_OPTIONAL_LATENCY_HEADING));
-        LatencyCostNote().Text(LocalText(ids::IDS_SETTINGS_OPTIONAL_COST_NOTE));
-        LatencyToggle().Header(winrt::box_value(LocalText(ids::IDS_SETTINGS_OPTIONAL_LATENCY_TOGGLE)));
-        AutomationProperties::SetName(LatencyToggle(), LocalText(ids::IDS_SETTINGS_OPTIONAL_LATENCY_TOGGLE));
-        LatencyInterval().Text(LocalText(ids::IDS_SETTINGS_OPTIONAL_LATENCY_INTERVAL));
-        LatencyTargetLabel().Text(LocalText(ids::IDS_SETTINGS_OPTIONAL_LATENCY_TARGET));
-        AutomationProperties::SetName(LatencyTargetLabel(), LocalText(ids::IDS_SETTINGS_OPTIONAL_LATENCY_TARGET));
-        LatencyGatewayRadio().Content(winrt::box_value(LocalText(ids::IDS_SETTINGS_OPTIONAL_LATENCY_GATEWAY)));
-        LatencyHostRadio().Content(winrt::box_value(LocalText(ids::IDS_SETTINGS_OPTIONAL_LATENCY_HOST)));
-        LatencyHostBox().Header(winrt::box_value(LocalText(ids::IDS_SETTINGS_OPTIONAL_LATENCY_HOST_BOX)));
-        LatencyHostBox().PlaceholderText(LocalText(ids::IDS_SETTINGS_OPTIONAL_LATENCY_HOST_PLACEHOLDER));
-        AutomationProperties::SetName(LatencyHostBox(), LocalText(ids::IDS_SETTINGS_OPTIONAL_LATENCY_HOST_BOX));
+        // The section line under the section title. The text is a caption, as the descriptions of the cards.
+        xc::TextBlock sectionText;
+        sectionText.Text(LocalText(ids::IDS_SETTINGS_OPTIONAL_SECTION_DESCRIPTION));
+        sectionText.Style(ThemeStyle(L"CaptionTextBlockStyle"));
+        sectionText.Foreground(ThemeBrush(L"TextFillColorSecondaryBrush"));
+        sectionText.TextWrapping(xaml::TextWrapping::Wrap);
 
-        // Each control writes its own value. Writes are skipped while Refresh sets the controls (loading_).
-        Loaded([this](auto const&, auto const&) {
-            Refresh();
-        });
-
-        FpsToggle().Toggled([this](auto const&, auto const&) {
+        // Latency: the switch in the header; the destination and the address in the expanded rows.
+        latencyToggle_ = xc::ToggleSwitch();
+        AutomationProperties::SetName(latencyToggle_, LocalText(ids::IDS_SETTINGS_OPTIONAL_LATENCY_TOGGLE));
+        latencyToggle_.Toggled([this](auto const&, auto const&) {
             if (!loading_) {
-                Write(MemberPatch(L"fps", L"enabled", json::JsonValue::CreateBooleanValue(FpsToggle().IsOn())));
-            }
-        });
-        FpsCopyButton().Click([this](auto const&, auto const&) {
-            winrt::Windows::ApplicationModel::DataTransfer::DataPackage package;
-            package.SetText(LocalText(ids::IDS_SETTINGS_OPTIONAL_FPS_COMMAND));
-            try {
-                winrt::Windows::ApplicationModel::DataTransfer::Clipboard::SetContent(package);
-                FpsCopiedText().Text(LocalText(ids::IDS_SETTINGS_OPTIONAL_FPS_COPIED));
-            } catch (const winrt::hresult_error&) {
-                // The clipboard can be busy in another program. The command stays selectable in the box above.
-                FpsCopiedText().Text(winrt::hstring{});
+                Write(MemberPatch(L"latency", L"enabled", json::JsonValue::CreateBooleanValue(latencyToggle_.IsOn())));
             }
         });
 
-        LatencyToggle().Toggled([this](auto const&, auto const&) {
-            if (!loading_) {
-                Write(MemberPatch(L"latency", L"enabled", json::JsonValue::CreateBooleanValue(LatencyToggle().IsOn())));
-            }
-        });
-        LatencyGatewayRadio().Checked([this](auto const&, auto const&) {
+        destinationBox_ = xc::ComboBox();
+        destinationBox_.Items().Append(winrt::box_value(LocalText(ids::IDS_SETTINGS_OPTIONAL_LATENCY_GATEWAY)));
+        destinationBox_.Items().Append(winrt::box_value(LocalText(ids::IDS_SETTINGS_OPTIONAL_LATENCY_HOST)));
+        destinationBox_.MinWidth(160);
+        AutomationProperties::SetName(destinationBox_, LocalText(ids::IDS_SETTINGS_OPTIONAL_LATENCY_TARGET));
+        destinationBox_.SelectionChanged([this](auto const&, auto const&) {
             if (loading_) {
                 return;
             }
-            UpdateHostState();
-            if (std::wstring_view{ latencyTarget_ } != kGatewayTarget) {
-                if (Write(MemberPatch(L"latency", L"target", json::JsonValue::CreateStringValue(L"gateway")))) {
-                    latencyTarget_ = std::wstring{ kGatewayTarget };
+            const LatencyDestination destination = vitalis::settings::DestinationFromIndex(destinationBox_.SelectedIndex());
+            UpdateAddressState();
+            if (destination == LatencyDestination::Gateway) {
+                if (std::wstring_view{ latencyTarget_ } != vitalis::settings::kGatewayTarget &&
+                    Write(MemberPatch(L"latency", L"target",
+                                      json::JsonValue::CreateStringValue(winrt::hstring{ vitalis::settings::kGatewayTarget })))) {
+                    latencyTarget_ = std::wstring{ vitalis::settings::kGatewayTarget };
                 }
             }
-        });
-        LatencyHostRadio().Checked([this](auto const&, auto const&) {
-            if (loading_) {
-                return;
+            else {
+                ValidateHost();
+                CommitHost();
             }
-            UpdateHostState();
-            ValidateHost();
-            CommitHost();
         });
-        LatencyHostBox().TextChanged([this](auto const&, auto const&) {
+
+        addressBox_ = xc::TextBox();
+        addressBox_.Width(220);
+        addressBox_.PlaceholderText(LocalText(ids::IDS_SETTINGS_OPTIONAL_LATENCY_HOST_PLACEHOLDER));
+        AutomationProperties::SetName(addressBox_, LocalText(ids::IDS_SETTINGS_OPTIONAL_LATENCY_HOST_BOX));
+        addressBox_.TextChanged([this](auto const&, auto const&) {
             if (!loading_) {
                 ValidateHost();
             }
         });
-        LatencyHostBox().LostFocus([this](auto const&, auto const&) {
+        addressBox_.LostFocus([this](auto const&, auto const&) {
             if (!loading_) {
                 CommitHost();
             }
         });
-        LatencyHostBox().KeyDown([this](auto const&, winrt::Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const& args) {
+        addressBox_.KeyDown([this](auto const&, xaml::Input::KeyRoutedEventArgs const& args) {
             if (args.Key() == winrt::Windows::System::VirtualKey::Enter) {
                 args.Handled(true);
                 if (!loading_) {
@@ -391,14 +308,55 @@ namespace winrt::VitalisSettings::implementation
             }
         });
 
+        addressError_ = xc::TextBlock();
+        addressError_.Foreground(ThemeBrush(L"SystemFillColorCriticalBrush"));
+        addressError_.TextWrapping(xaml::TextWrapping::Wrap);
+        addressError_.Visibility(UiVisibility::Collapsed);
+
+        const xaml::FrameworkElement destinationRow =
+            ui::MakeSettingsRow(LocalText(ids::IDS_SETTINGS_OPTIONAL_LATENCY_TARGET), winrt::hstring{}, destinationBox_);
+        xc::StackPanel addressStack;
+        addressStack.Children().Append(
+            ui::MakeSettingsRow(LocalText(ids::IDS_SETTINGS_OPTIONAL_LATENCY_HOST_BOX), winrt::hstring{}, addressBox_));
+        addressStack.Children().Append(addressError_);
+
+        ui::SettingsExpanderSpec latency;
+        latency.headerIcon = UiGlyph(L"UiIcon.ui.ping");
+        latency.header = LocalText(ids::IDS_SETTINGS_OPTIONAL_LATENCY_HEADING);
+        latency.description = LocalText(ids::IDS_SETTINGS_OPTIONAL_LATENCY_DESCRIPTION);
+        latency.headerControl = latencyToggle_;
+        latency.items = std::vector<xaml::UIElement>{ destinationRow, addressStack };
+        latency.expanded = false;
+
+        // The section: a title, its own line, the frame rate card and the latency expander.
+        std::vector<xaml::UIElement> children{
+            ui::MakePageTitle(LocalText(ids::IDS_SETTINGS_OPTIONAL_TITLE)),
+            errorBar_,
+            ui::MakeSectionTitle(LocalText(ids::IDS_SETTINGS_OPTIONAL_SECTION_TITLE)),
+            sectionText,
+            fpsHost_,
+            ui::MakeSettingsExpander(latency),
+        };
+        Content(ui::MakeSettingsPage(children));
+
+        // Each control writes its own value. Writes are skipped while Refresh sets the controls (loading_).
+        Loaded([this](auto const&, auto const&) {
+            Refresh();
+        });
+
         Refresh();
     }
 
     void OptionalPage::OnCapabilitiesChanged()
     {
         auto core = OpenCore();
-        if (core) {
-            ApplyFpsCapability(core->Capabilities());
+        if (!core) {
+            return;
+        }
+        fpsCapabilities_ = core->Capabilities();
+        // The card shows only the status, so it is rebuilt only when the status changes.
+        if (StatusOf(fpsCapabilities_) != fpsStatus_) {
+            BuildFpsCard();
         }
     }
 
@@ -417,49 +375,60 @@ namespace winrt::VitalisSettings::implementation
         const auto saved = core->Get();
         const json::JsonObject settings = saved ? *saved : json::JsonObject{};
 
-        FpsToggle().IsOn(BoolMember(ObjectMember(settings, L"fps"), L"enabled", false));
+        fpsOn_ = BoolMember(ObjectMember(settings, L"fps"), L"enabled", false);
 
         const json::JsonObject latency = ObjectMember(settings, L"latency");
-        LatencyToggle().IsOn(BoolMember(latency, L"enabled", false));
+        latencyToggle_.IsOn(BoolMember(latency, L"enabled", false));
         latencyTarget_ = StringMember(latency, L"target");
         if (latencyTarget_.empty()) {
-            latencyTarget_ = std::wstring{ kGatewayTarget };
+            latencyTarget_ = std::wstring{ vitalis::settings::kGatewayTarget };
         }
-        if (std::wstring_view{ latencyTarget_ } == kGatewayTarget) {
-            LatencyGatewayRadio().IsChecked(true);
-            LatencyHostBox().Text(winrt::hstring{});
-        } else {
-            LatencyHostRadio().IsChecked(true);
-            LatencyHostBox().Text(winrt::hstring{ latencyTarget_ });
-        }
-        UpdateHostState();
+        const LatencyDestination destination = vitalis::settings::LatencyDestinationOf(latencyTarget_);
+        destinationBox_.SelectedIndex(vitalis::settings::DestinationIndexOf(destination));
+        addressBox_.Text(destination == LatencyDestination::Host ? winrt::hstring{ latencyTarget_ } : winrt::hstring{});
+        UpdateAddressState();
         ValidateHost();
 
-        ApplyFpsCapability(core->Capabilities());
+        fpsCapabilities_ = core->Capabilities();
+        BuildFpsCard();
         loading_ = wasLoading;
     }
 
-    void OptionalPage::ApplyFpsCapability(const std::optional<vitalis::Capabilities>& capabilities)
+    void OptionalPage::BuildFpsCard()
     {
-        if (!capabilities || capabilities->fps.available) {
-            FpsBar().IsOpen(false);
-            FpsHelp().Visibility(UiVisibility::Collapsed);
-            return;
+        fpsStatus_ = StatusOf(fpsCapabilities_);
+
+        // The switch is set before its handler is attached, so building the card never writes.
+        xc::ToggleSwitch toggle;
+        toggle.IsOn(fpsOn_);
+        AutomationProperties::SetName(toggle, LocalText(ids::IDS_SETTINGS_OPTIONAL_FPS_TOGGLE));
+        toggle.Toggled([this](auto const& sender, auto const&) {
+            if (loading_) {
+                return;
+            }
+            const bool on = sender.as<xc::ToggleSwitch>().IsOn();
+            fpsOn_ = on;
+            Write(MemberPatch(L"fps", L"enabled", json::JsonValue::CreateBooleanValue(on)));
+        });
+
+        // The card text: the description, and for a reading that does not work, the reason on a second line.
+        std::wstring reason;
+        if (vitalis::settings::FpsShowsReason(fpsStatus_)) {
+            reason = ToWide(LocalText(FpsReasonId(fpsStatus_)));
         }
-        // The core reports the reason. Performance Log Users is the only one with one-time instructions.
-        const std::string& reason = capabilities->fps.reason;
-        const bool needsGroup = reason == kReasonNeedsPerfLogUsers;
-        unsigned message = ids::IDS_SETTINGS_OPTIONAL_FPS_REASON_UNKNOWN;
-        if (needsGroup) {
-            message = ids::IDS_SETTINGS_OPTIONAL_FPS_REASON_NEEDS_PERF_LOG_USERS;
-        } else if (reason == kReasonUnsupportedOs) {
-            message = ids::IDS_SETTINGS_OPTIONAL_FPS_REASON_UNSUPPORTED_OS;
+        const std::wstring description = ToWide(LocalText(ids::IDS_SETTINGS_OPTIONAL_FPS_DESCRIPTION));
+
+        ui::SettingsCardSpec card;
+        card.headerIcon = UiGlyph(L"UiIcon.ui.frames");
+        card.header = LocalText(ids::IDS_SETTINGS_OPTIONAL_FPS_HEADING);
+        card.description = winrt::hstring{ vitalis::settings::ComposeCardText(description, reason) };
+        card.control = toggle;
+
+        fpsHost_.Children().Clear();
+        fpsHost_.Children().Append(ui::MakeSettingsCard(card));
+        if (vitalis::settings::FpsShowsCommand(fpsStatus_)) {
+            fpsHost_.Children().Append(MakeCommandRow());
         }
-        FpsBar().Message(LocalText(message));
-        FpsBar().IsOpen(true);
-        FpsInstructions().Text(LocalText(ids::IDS_SETTINGS_OPTIONAL_FPS_INSTRUCTIONS));
-        FpsCommand().Text(LocalText(ids::IDS_SETTINGS_OPTIONAL_FPS_COMMAND));
-        FpsHelp().Visibility(needsGroup ? UiVisibility::Visible : UiVisibility::Collapsed);
     }
 
     bool OptionalPage::Write(const std::string& patchJson)
@@ -476,56 +445,53 @@ namespace winrt::VitalisSettings::implementation
             Refresh();
             return false;
         }
-        ErrorBar().IsOpen(false);
+        errorBar_.IsOpen(false);
         return true;
     }
 
     void OptionalPage::ShowError(unsigned id)
     {
-        ErrorBar().Message(LocalText(id));
-        ErrorBar().IsOpen(true);
+        errorBar_.Message(LocalText(id));
+        errorBar_.IsOpen(true);
     }
 
-    bool OptionalPage::IsHostMode()
+    void OptionalPage::UpdateAddressState()
     {
-        const auto checked = LatencyHostRadio().IsChecked();
-        return checked && checked.Value();
-    }
-
-    void OptionalPage::UpdateHostState()
-    {
-        const bool hostMode = IsHostMode();
-        LatencyHostBox().IsEnabled(hostMode);
-        if (!hostMode) {
-            LatencyHostError().Visibility(UiVisibility::Collapsed);
+        const LatencyDestination destination = vitalis::settings::DestinationFromIndex(destinationBox_.SelectedIndex());
+        addressBox_.IsEnabled(vitalis::settings::AddressEnabled(destination));
+        if (destination != LatencyDestination::Host) {
+            addressError_.Visibility(UiVisibility::Collapsed);
         }
     }
 
     void OptionalPage::ValidateHost()
     {
-        if (!IsHostMode()) {
-            LatencyHostError().Visibility(UiVisibility::Collapsed);
+        const LatencyDestination destination = vitalis::settings::DestinationFromIndex(destinationBox_.SelectedIndex());
+        if (!vitalis::settings::AddressEnabled(destination)) {
+            addressError_.Visibility(UiVisibility::Collapsed);
             return;
         }
-        const HostCheck check = CheckHost(Trimmed(ToWide(LatencyHostBox().Text())));
-        if (check == HostCheck::Ok) {
-            LatencyHostError().Visibility(UiVisibility::Collapsed);
+        const std::wstring target = vitalis::settings::TrimmedTarget(ToWide(addressBox_.Text()));
+        const HostMessage message = vitalis::settings::HostMessageOf(vitalis::settings::CheckLatencyTarget(target));
+        if (message == HostMessage::None) {
+            addressError_.Visibility(UiVisibility::Collapsed);
             return;
         }
-        const unsigned message = check == HostCheck::Reserved ? ids::IDS_SETTINGS_OPTIONAL_LATENCY_HOST_RESERVED
-                                                              : ids::IDS_SETTINGS_OPTIONAL_LATENCY_HOST_INVALID;
-        LatencyHostError().Text(LocalText(message));
-        LatencyHostError().Visibility(UiVisibility::Visible);
+        addressError_.Text(LocalText(message == HostMessage::Reserved ? ids::IDS_SETTINGS_OPTIONAL_LATENCY_HOST_RESERVED
+                                                                      : ids::IDS_SETTINGS_OPTIONAL_LATENCY_HOST_INVALID));
+        addressError_.Visibility(UiVisibility::Visible);
     }
 
     void OptionalPage::CommitHost()
     {
-        if (loading_ || !IsHostMode()) {
+        if (loading_) {
             return;
         }
+        const LatencyDestination destination = vitalis::settings::DestinationFromIndex(destinationBox_.SelectedIndex());
+        const std::wstring target = vitalis::settings::TrimmedTarget(ToWide(addressBox_.Text()));
+        const HostCheck check = vitalis::settings::CheckLatencyTarget(target);
         // An invalid or unchanged target is not written. The error is already shown by ValidateHost.
-        const std::wstring target = Trimmed(ToWide(LatencyHostBox().Text()));
-        if (CheckHost(target) != HostCheck::Ok || target == latencyTarget_) {
+        if (!vitalis::settings::ShouldCommitHost(destination, check, target, latencyTarget_)) {
             return;
         }
         if (Write(MemberPatch(L"latency", L"target", json::JsonValue::CreateStringValue(winrt::hstring{ target })))) {

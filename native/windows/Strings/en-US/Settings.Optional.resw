@@ -16,8 +16,11 @@
   <data name="settings.optional.title" xml:space="preserve">
     <value>Optional</value>
   </data>
-  <data name="settings.optional.cost_note" xml:space="preserve">
-    <value>Costs a little more CPU and, for latency, uses the network.</value>
+  <data name="settings.optional.section.title" xml:space="preserve">
+    <value>Optional measurements</value>
+  </data>
+  <data name="settings.optional.section.description" xml:space="preserve">
+    <value>They are off by default and cost something only while they are on.</value>
   </data>
   <data name="settings.optional.error.not_saved" xml:space="preserve">
     <value>The setting could not be saved.</value>
@@ -26,7 +29,10 @@
     <value>The settings core is not available.</value>
   </data>
   <data name="settings.optional.fps.heading" xml:space="preserve">
-    <value>Frame rate (GPU)</value>
+    <value>Frame rate</value>
+  </data>
+  <data name="settings.optional.fps.description" xml:space="preserve">
+    <value>Shows the frames per second of the foreground app that is drawing, such as a game. It stays at 0 when the app does not draw. Costs a little CPU and needs the Performance Log Users group.</value>
   </data>
   <data name="settings.optional.fps.toggle" xml:space="preserve">
     <value>Measure frame rate</value>
@@ -47,7 +53,7 @@
     <value>net localgroup "Performance Log Users" %USERNAME% /add</value>
   </data>
   <data name="settings.optional.fps.copy" xml:space="preserve">
-    <value>Copy command</value>
+    <value>Copy</value>
   </data>
   <data name="settings.optional.fps.copied" xml:space="preserve">
     <value>Command copied.</value>
@@ -55,14 +61,14 @@
   <data name="settings.optional.latency.heading" xml:space="preserve">
     <value>Latency</value>
   </data>
+  <data name="settings.optional.latency.description" xml:space="preserve">
+    <value>Measures the response time of a target every 10 seconds over ICMP. It uses the network and costs a little CPU. Nothing is measured while it is off.</value>
+  </data>
   <data name="settings.optional.latency.toggle" xml:space="preserve">
     <value>Measure latency</value>
   </data>
-  <data name="settings.optional.latency.interval" xml:space="preserve">
-    <value>One probe every 10 seconds.</value>
-  </data>
   <data name="settings.optional.latency.target" xml:space="preserve">
-    <value>Target</value>
+    <value>Destination</value>
   </data>
   <data name="settings.optional.latency.gateway" xml:space="preserve">
     <value>Default gateway</value>
@@ -71,10 +77,10 @@
     <value>Host</value>
   </data>
   <data name="settings.optional.latency.host_box" xml:space="preserve">
-    <value>Host name or IP address</value>
+    <value>Address</value>
   </data>
   <data name="settings.optional.latency.host_placeholder" xml:space="preserve">
-    <value>For example 8.8.8.8 or example.com</value>
+    <value>Host name or IP address</value>
   </data>
   <data name="settings.optional.latency.host_invalid" xml:space="preserve">
     <value>Enter a valid host name or IPv4 or IPv6 address, up to 253 characters.</value>
