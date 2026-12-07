@@ -7,10 +7,8 @@
 
 namespace vitalis::settings::ui {
 
-// A new PathGeometry with the figures and segments of the geometry under key, as the Data of a Path or a PathIcon. The
-// resource geometry itself is not used there: on Windows App SDK 2.5.1 in this build, setting it as Data throws
-// E_INVALIDARG (found with Path.Data and PathIcon.Data, 2026-12-07), while a PathGeometry with the same figures is
-// accepted. Empty when the key is missing. Other pages that set a resource geometry as Data need the same copy.
+// A new PathGeometry with the figures and segments of the geometry under key, as the Data of a Path or a PathIcon.
+// Geometry from app resources must be copied via IconGeometryOf before it is set as Data. Empty when the key is missing.
 winrt::Microsoft::UI::Xaml::Media::Geometry IconGeometryOf(std::wstring_view key);
 
 // The number under key (for example the StrokeThickness of a stroke icon, Icon.Clock.StrokeWidth). 0 when it is missing.

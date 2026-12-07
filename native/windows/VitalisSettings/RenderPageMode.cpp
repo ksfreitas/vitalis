@@ -19,7 +19,8 @@
 // - Opening the About page starts an update check (AboutPage). In this build UPDATE_REPOSITORY is empty, so the core gives no
 //   request URL and no request is made.
 // - No single-instance mutex and no message to a running instance: wWinMain calls RunRenderPage before both.
-// - A watchdog thread ends the process with the render's exit code if the run has not finished in 18 seconds.
+// - A watchdog thread ends the process with the render's exit code if the run has not finished in 18 seconds. It removes the
+//   data folder of this run first, because TerminateProcess skips the cleanup at the end of RunRenderPage.
 //
 // Exit codes (Platform/RenderPageOptions.h): 0 the PNG is written, 1 the page or the file failed, 3 a command line error.
 #include "pch.h"
@@ -183,6 +184,9 @@ bool PrepareDataFolder()
         return false;
     }
     folder /= L"vitalis-render-" + std::to_wstring(GetCurrentProcessId());
+    // A folder that an earlier run with the same process id left behind is removed, so this run starts from an empty folder.
+    std::filesystem::remove_all(folder, ec);
+    ec.clear();
     std::filesystem::create_directories(folder, ec);
     if (ec) {
         return false;
@@ -210,10 +214,17 @@ void RemoveDataFolder()
 // set (1 until it succeeds), so a late end is never reported as a success that did not happen.
 void StartWatchdog()
 {
-    std::thread([] {
+    // The watchdog keeps its own copy of the folder path: it reads no state that the UI thread changes.
+    const std::filesystem::path folder = gState.dataFolder;
+    std::thread([folder] {
         std::this_thread::sleep_for(std::chrono::milliseconds(kWatchdogMs));
         if (!gFinished.load()) {
             LogLine("timed out after 18 seconds");
+        }
+        // TerminateProcess skips the cleanup of RunRenderPage, so the folder of this run is removed here first.
+        if (!folder.empty()) {
+            std::error_code ec;
+            std::filesystem::remove_all(folder, ec);
         }
         TerminateProcess(GetCurrentProcess(), static_cast<UINT>(gExitCode.load()));
     }).detach();
@@ -414,17 +425,28 @@ winrt::Windows::Foundation::IAsyncAction RenderPage(std::string& failure)
     std::vector<std::uint8_t> png(static_cast<std::size_t>(size));
     reader.ReadBytes(png);
 
+    // The PNG is written under a temporary name and renamed when it is complete, so a failed or killed run leaves no partial
+    // file under the requested name.
     const std::filesystem::path file(options.outPath);
+    std::filesystem::path partial = file;
+    partial += L".part";
     std::error_code ec;
     if (file.has_parent_path()) {
         std::filesystem::create_directories(file.parent_path(), ec);
     }
-    std::ofstream out(file, std::ios::binary | std::ios::trunc);
+    std::ofstream out(partial, std::ios::binary | std::ios::trunc);
     if (out) {
         out.write(reinterpret_cast<const char*>(png.data()), static_cast<std::streamsize>(png.size()));
         out.close();
     }
     if (!out) {
+        std::filesystem::remove(partial, ec);
+        failure = "the PNG cannot be written to " + Utf8(options.outPath);
+        co_return;
+    }
+    std::filesystem::rename(partial, file, ec);
+    if (ec) {
+        std::filesystem::remove(partial, ec);
         failure = "the PNG cannot be written to " + Utf8(options.outPath);
         co_return;
     }
@@ -499,11 +521,21 @@ int RunRenderPage()
 
     gState.active = true;
     StartWatchdog();
-    winrt::init_apartment(winrt::apartment_type::single_threaded);
-    winrt::Microsoft::UI::Xaml::Application::Start([](auto&&) {
-        winrt::make<winrt::VitalisSettings::implementation::App>(vitalis::ipc::SettingsPage::General);
-    });
-    // Start returns when the framework has left, after RenderJob closed the window.
+    try {
+        winrt::init_apartment(winrt::apartment_type::single_threaded);
+        winrt::Microsoft::UI::Xaml::Application::Start([](auto&&) {
+            winrt::make<winrt::VitalisSettings::implementation::App>(vitalis::ipc::SettingsPage::General);
+        });
+    }
+    catch (const winrt::hresult_error& error) {
+        LogLine("the framework cannot be started: " + Hex(error.code()));
+        gExitCode = kRenderPageExitFailed;
+    }
+    catch (...) {
+        LogLine("the framework cannot be started");
+        gExitCode = kRenderPageExitFailed;
+    }
+    // Start returns when the framework has left, after RenderJob closed the window (or at once after a failed start).
     RemoveDataFolder();
     return gExitCode.load();
 }

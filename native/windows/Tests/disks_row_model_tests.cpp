@@ -154,15 +154,15 @@ TEST(disks_label_check_rejects_empty_and_too_long)
 
 TEST(disks_live_label_follows_the_field_while_it_is_valid)
 {
-    CHECK_EQ(vitalis::LivePreviewLabel(L"  d: ", L"SSD"), std::wstring(L"d:"));
-    CHECK_EQ(vitalis::LivePreviewLabel(L"X", L"SSD"), std::wstring(L"X"));
+    CHECK_EQ(vitalis::LivePreviewLabel(L"  d: ", L"SSD", L"?"), std::wstring(L"d:"));
+    CHECK_EQ(vitalis::LivePreviewLabel(L"X", L"SSD", L"?"), std::wstring(L"X"));
 }
 
 TEST(disks_live_label_shows_a_placeholder_when_empty_and_the_stored_label_when_too_long)
 {
-    CHECK_EQ(vitalis::LivePreviewLabel(L"", L"SSD"), std::wstring(L"?"));
-    CHECK_EQ(vitalis::LivePreviewLabel(L"   ", L"SSD"), std::wstring(L"?"));
-    CHECK_EQ(vitalis::LivePreviewLabel(L"ABCDE", L"D:"), std::wstring(L"D:"));
+    CHECK_EQ(vitalis::LivePreviewLabel(L"", L"SSD", L"?"), std::wstring(L"?"));
+    CHECK_EQ(vitalis::LivePreviewLabel(L"   ", L"SSD", L"?"), std::wstring(L"?"));
+    CHECK_EQ(vitalis::LivePreviewLabel(L"ABCDE", L"D:", L"?"), std::wstring(L"D:"));
 }
 
 TEST(disks_live_label_takes_the_empty_placeholder_from_the_caller)

@@ -1,8 +1,9 @@
 // Developer gallery of the settings controls (see GalleryWindow.h). It shows the cards, the expanders, a narrow card and the
 // chip rows, so their sizes, the wrap under 476 DIP and the nested alignment can be checked on screen.
 //
-// NOT SHIPPED UI: every English text in this file is a developer-only literal. It appears only when VitalisSettings.exe
-// is started with --gallery, never in the product flow, so it is exempt from the string tables (AGENTS.md).
+// Developer-only UI, reachable only when VitalisSettings.exe is started with --gallery. Its English texts are literals and
+// do not come from the string tables; the file ships in the release executable, so this is a known deviation from the
+// rule that user-visible strings come from the resource files.
 #include "pch.h"
 
 #include "GalleryWindow.h"

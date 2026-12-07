@@ -176,10 +176,6 @@
   <ItemGroup>
     <ResourceCompile Include="VitalisSettings.rc" />
   </ItemGroup>
-  <!-- Strings are optional until the first .resw lands, so the build does not fail on a missing folder. -->
-  <ItemGroup Condition="Exists('Strings')">
-    <PRIResource Include="Strings\**\*.resw" />
-  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Platform\Platform.vcxproj">
       <Project>{A387D18E-3715-4D6B-9B7A-559E9C79D28B}</Project>

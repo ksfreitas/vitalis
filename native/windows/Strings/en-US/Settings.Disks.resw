@@ -67,6 +67,9 @@
   <data name="settings.disks.label_name" xml:space="preserve">
     <value>Tray label of disk {0}</value>
   </data>
+  <data name="settings.disks.label_placeholder" xml:space="preserve">
+    <value>?</value>
+  </data>
   <data name="settings.disks.volume_field" xml:space="preserve">
     <value>Volume</value>
   </data>

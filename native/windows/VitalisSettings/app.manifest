@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Application manifest for VitalisSettings.exe. The version must equal crates/vitalis-core/Cargo.toml in four-part form, as app.manifest of Vitalis.exe. -->
+<!-- Application manifest for VitalisSettings.exe. The version must equal the version in the root Cargo.toml ([workspace.package], the single source) in four-part form, as app.manifest of Vitalis.exe. crates/vitalis-core/tests/version_consistency.rs checks it. -->
 <assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
   <assemblyIdentity version="0.1.0.0" name="Vitalis.Settings"/>
 

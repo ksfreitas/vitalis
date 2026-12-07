@@ -321,7 +321,7 @@ namespace winrt::VitalisSettings::implementation
             app.headerIcon = image;
         }
         app.headerIconDip = kAppIconDip;
-        app.header = winrt::hstring{ L"Vitalis" };
+        app.header = localized(vitalis::strings::IDS_APP_NAME);
         const std::wstring version = vitalis::settings::FillPlaceholder(
             vitalis::settings::Str(vitalis::strings::IDS_SETTINGS_ABOUT_VERSION), widen(coreVersion()));
         app.description = winrt::hstring{ vitalis::settings::ComposeAboutDescription(

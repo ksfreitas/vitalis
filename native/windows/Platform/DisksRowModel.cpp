@@ -111,12 +111,6 @@ std::wstring LivePreviewLabel(std::wstring_view typed, std::wstring_view stored,
     return std::wstring(stored);
 }
 
-std::wstring LivePreviewLabel(std::wstring_view typed, std::wstring_view stored)
-{
-    // Only the legacy callers reach this text; it goes away with them.
-    return LivePreviewLabel(typed, stored, L"?");
-}
-
 AddState AddAvailabilityOf(std::size_t disks, bool anyVolume, bool freeVolume)
 {
     if (disks >= kMaxMonitoredDisks) {

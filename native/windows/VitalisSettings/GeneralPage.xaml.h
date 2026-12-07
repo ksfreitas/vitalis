@@ -1,6 +1,7 @@
 // The General page of the settings window: start with Windows, the update interval, the GPU tray mode, the crisp icon and
-// the elevated mode (ADR 0010). The page reads settings.json through its own settings core. Each change is saved as a
-// minimal JSON merge patch through CoreSettings::Update; a rejected patch shows an inline message and reverts the control.
+// the elevated mode (ADR 0010). The page opens a settings core for each read and each write, so it never keeps a copy of
+// settings.json. Each change is saved as a minimal JSON merge patch through CoreSettings::Update; a rejected patch shows an
+// inline message and reverts the control.
 // The elevated mode is a Task Scheduler task. Its state is read when the page opens, and a change asks for confirmation,
 // then runs the helper on a background thread while the Windows prompt is open.
 #pragma once
@@ -40,8 +41,6 @@ namespace winrt::VitalisSettings::implementation
         // Runs when the page is loaded: reads the settings and the elevated mode again.
         void OnLoaded();
 
-        // Creates the settings core on first use. False when it cannot be created.
-        bool EnsureCore();
         // Reads settings.json into the controls. Without a readable file the controls are disabled.
         void ShowStoredSettings();
         // Fills the interval list for the stored value and selects it. The list keeps a stored value outside the fixed choices.
@@ -72,8 +71,6 @@ namespace winrt::VitalisSettings::implementation
         void ShowElevatedNotice(vitalis::general::ElevatedOutcome const& outcome);
         void UpdateElevatedNote();
 
-        // The settings core of this page, created on first use. Empty while it cannot be created.
-        std::optional<vitalis::settings::CoreSettings> core_;
         StoredValues stored_;
         // The interval choices in the order of the list, so a selected index maps to seconds.
         std::vector<int> intervalChoices_;

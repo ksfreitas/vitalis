@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -85,22 +86,34 @@ namespace winrt::VitalisSettings::implementation
             winrt::Microsoft::UI::Xaml::Controls::ComboBox volume{ nullptr };
             winrt::Microsoft::UI::Xaml::Controls::Button removeButton{ nullptr };
             winrt::Microsoft::UI::Xaml::Controls::Image chip{ nullptr };
+            // The usage bar and the usage line of the row, updated in place when a usage read finishes.
+            winrt::Microsoft::UI::Xaml::Controls::ProgressBar bar{ nullptr };
+            winrt::Microsoft::UI::Xaml::Controls::TextBlock description{ nullptr };
+            // The canonical volume id of the disk, which keys the usage of the row.
+            std::string volumeId;
+            // The thresholds and the alert colour of the disk indicator, to paint the chip again with a new usage.
+            std::optional<double> warn;
+            std::optional<double> crit;
+            bool alertColor = true;
             // The stored label, which the chip shows again when an edit is not committed.
             std::wstring stored;
             // The tray icon of the row. Its label is replaced while the field is edited.
             vitalis::TrayIconSpec spec;
         };
 
-        // Builds every row from the current settings. focusSlot (or -1) and focusAdd move the keyboard focus after it.
+        // Builds every row from the current settings. focusSlot (or -1) and focusAdd move the keyboard focus after it. The
+        // error bar is cleared first; an error raised while the rows are built is shown after that.
         void Render(int focusSlot, bool focusAdd);
         void AddRow(DiskEntry const& disk, DiskSnapshot const& snap);
         // Sets the rows, the Add button and the chips from the snapshot. Controls keep their identity.
         void ApplyState(DiskSnapshot const& snap);
         // Reads the settings again and applies them, which also restores the controls after a rejected change.
         void Reload();
-        // Reads the used space of every listed volume on a worker thread, then renders again when it changed.
+        // Reads the used space of every listed volume on a worker thread. A result that a later read has overtaken is dropped.
         void RefreshUsage();
-        void ApplyUsage(std::vector<std::pair<std::string, vitalis::VolumeUsage>> const& results);
+        void ApplyUsage(std::vector<std::pair<std::string, vitalis::VolumeUsage>> const& results, std::uint64_t generation);
+        // Updates the usage bar, the usage line and the chip of every existing row. The rows and their controls are kept.
+        void UpdateUsageViews();
         void ShowUnavailable();
         void ShowError(winrt::hstring const& message);
         void ClearError();
@@ -122,6 +135,8 @@ namespace winrt::VitalisSettings::implementation
         std::map<std::string, vitalis::VolumeUsage> usage_;
         // False until the first read finishes: the rows then show no usage line rather than an unavailable one.
         bool usageRead_ = false;
+        // Counts the usage reads started. A result is applied only when it belongs to the latest read.
+        std::uint64_t usageGeneration_ = 0;
         // True while the page sets its own controls; their change events are then ignored.
         bool updating_ = false;
         std::unique_ptr<vitalis::TrayRenderer> renderer_;

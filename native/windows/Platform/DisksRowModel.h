@@ -59,9 +59,6 @@ LabelCheck CheckLabel(std::wstring_view text);
 // The label the tray icon shows while the field is edited: the trimmed text when it is valid, the placeholder when it is
 // empty, and the stored label when it is too long. The caller passes the placeholder from its string table.
 std::wstring LivePreviewLabel(std::wstring_view typed, std::wstring_view stored, std::wstring_view placeholder);
-// LivePreviewLabel with the "?" placeholder. Kept for callers that have not moved to the string table yet; new callers use
-// the overload above.
-std::wstring LivePreviewLabel(std::wstring_view typed, std::wstring_view stored);
 
 // The Add button: LimitReached at kMaxMonitoredDisks disks (checked first), NoVolumes when the volume list is unknown or
 // lists no volume, NoFreeVolume when every listed volume is monitored, and Enabled otherwise.

@@ -13,17 +13,11 @@
   <resheader name="writer">
     <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
   </resheader>
-  <data name="panels.title" xml:space="preserve">
-    <value>Detalhes</value>
-  </data>
   <data name="panel.title.history" xml:space="preserve">
     <value>Histórico</value>
   </data>
   <data name="panel.title.processes" xml:space="preserve">
     <value>Processos</value>
-  </data>
-  <data name="panel.range.group" xml:space="preserve">
-    <value>Intervalo do histórico</value>
   </data>
   <data name="panel.range.h1" xml:space="preserve">
     <value>1 hora</value>
@@ -75,12 +69,6 @@
   </data>
   <data name="panel.number.system" xml:space="preserve">
     <value>Sistema</value>
-  </data>
-  <data name="panel.number.efficiency_cores" xml:space="preserve">
-    <value>Núcleos de eficiência</value>
-  </data>
-  <data name="panel.number.performance_cores" xml:space="preserve">
-    <value>Núcleos de desempenho</value>
   </data>
   <data name="panel.number.app" xml:space="preserve">
     <value>Em uso</value>

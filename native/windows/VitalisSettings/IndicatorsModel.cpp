@@ -12,8 +12,10 @@ namespace {
 
 namespace json = winrt::Windows::Data::Json;
 
-// The catalog of contracts.md, in catalog order. Every name is a string of Resources.resw (module.*) or of
-// Settings.Indicators.resw.
+// The catalog of contracts.md, in catalog order. The names are strings of Resources.resw (module.*) or of
+// Settings.Indicators.resw. The tray labels (L"CPU", L"DN", ...) and the unit letters of the rates (SpecOf) are literals
+// instead: they mirror the icon labels of the core catalog. This is a known exception to the rule that user-visible
+// strings come from the resource files.
 constexpr IndicatorPolicy kPolicies[] = {
     {"cpu", "cpu", L"CPU", vitalis::strings::IDS_MODULE_CPU_NAME, true, 100.0},
     {"gpu", "gpu", L"GPU", vitalis::strings::IDS_MODULE_GPU_NAME, true, 100.0},

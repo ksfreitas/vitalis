@@ -30,8 +30,9 @@
         </Style>
     </Page.Resources>
 
-    <!-- Text is set in code from Str(id). The indicator cards are built in code (IndicatorsPage.xaml.cpp). The page has
-         the padding of kPagePaddingDip (Platform/SettingsLayout.h); the two preview bars sit side by side from 668 DIP. -->
+    <!-- Text is set in code from Str(id). The indicator cards are built in code (IndicatorsPage.xaml.cpp). The scroll viewer
+         below sets the page padding in XAML (24 DIP at the sides and the bottom, 8 at the top); the two preview bars sit
+         side by side from 668 DIP. -->
     <ScrollViewer x:Name="PageScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                   Padding="24,8,24,24" AutomationProperties.LandmarkType="Main">
         <StackPanel x:Name="PageStack" Spacing="4" HorizontalAlignment="Left">

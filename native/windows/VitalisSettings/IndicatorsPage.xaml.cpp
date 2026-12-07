@@ -472,7 +472,7 @@ namespace winrt::VitalisSettings::implementation
         for (std::uint32_t i = 0; i < indicators.Size(); ++i) {
             const std::string id = settings::ReadIndicator(indicators.GetObjectAt(i)).id;
             if (settings::FindIndicatorPolicy(id) == nullptr) {
-                continue;  // the core rejects unknown ids, so this only skips a file written by another version
+                continue;  // the core drops unknown ids when it loads settings (settings.rs clamp_indicators); this is a second check
             }
             const auto found = std::find_if(previous.begin(), previous.end(),
                                             [&id](IndicatorRow const& row) { return row.id == id; });
@@ -741,8 +741,13 @@ namespace winrt::VitalisSettings::implementation
                                                                               : vitalis::strings::IDS_SETTINGS_INDICATORS_UNIT_PERCENT);
             row.warn = MakeLimitBox(Named(vitalis::strings::IDS_SETTINGS_INDICATORS_WARNING_NAMED, name), policy->maxThreshold);
             row.warn.ValueChanged([this, id](xc::NumberBox const&, xc::NumberBoxValueChangedEventArgs const& args) {
+                if (quiet_ > 0) {
+                    return;
+                }
                 const double value = args.NewValue();
-                if (quiet_ > 0 || std::isnan(value)) {
+                if (std::isnan(value)) {
+                    // An empty box is no limit: the stored limit comes back in the box, and nothing is written.
+                    Reload();
                     return;
                 }
                 Change(id, [value](json::JsonObject& entry) {
@@ -751,8 +756,13 @@ namespace winrt::VitalisSettings::implementation
             });
             row.crit = MakeLimitBox(Named(vitalis::strings::IDS_SETTINGS_INDICATORS_CRITICAL_NAMED, name), policy->maxThreshold);
             row.crit.ValueChanged([this, id](xc::NumberBox const&, xc::NumberBoxValueChangedEventArgs const& args) {
+                if (quiet_ > 0) {
+                    return;
+                }
                 const double value = args.NewValue();
-                if (quiet_ > 0 || std::isnan(value)) {
+                if (std::isnan(value)) {
+                    // An empty box is no limit: the stored limit comes back in the box, and nothing is written.
+                    Reload();
                     return;
                 }
                 Change(id, [value](json::JsonObject& entry) {

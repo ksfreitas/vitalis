@@ -160,13 +160,4 @@
   <data name="net.connection.connected" xml:space="preserve">
     <value>Connected</value>
   </data>
-  <data name="process.title" xml:space="preserve">
-    <value>Processes</value>
-  </data>
-  <data name="process.header.name" xml:space="preserve">
-    <value>Process</value>
-  </data>
-  <data name="process.header.usage" xml:space="preserve">
-    <value>Usage</value>
-  </data>
 </root>

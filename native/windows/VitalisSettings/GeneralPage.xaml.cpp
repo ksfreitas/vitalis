@@ -1,6 +1,7 @@
-// The General page of the settings window. It reads settings.json through its own settings core and writes each change as
-// a minimal JSON merge patch (CoreSettings::Update), which validates it, writes it atomically and tells the resident process
-// to reload. The elevated mode (ADR 0010) is read and changed through Platform/ElevatedMode.h on background threads.
+// The General page of the settings window. It opens a settings core for each read and each write, so it never works from a
+// copy of settings.json that another page has changed since. Each change is written as a minimal JSON merge patch
+// (CoreSettings::Update), which validates it, writes it atomically and tells the resident process to reload. The elevated
+// mode (ADR 0010) is read and changed through Platform/ElevatedMode.h on background threads.
 #include "pch.h"
 
 #include "GeneralPage.xaml.h"
@@ -60,6 +61,14 @@ private:
 winrt::hstring Loc(unsigned id)
 {
     return winrt::hstring{ vitalis::settings::Str(id) };
+}
+
+// The core of one read or one write, created on the UI thread and dropped when the operation ends. A core kept from an
+// earlier call would apply a patch to the settings it read back then, and would write those stale values over changes that
+// other pages made since (the same rule as OptionalPage's OpenCore).
+std::optional<vitalis::settings::CoreSettings> OpenCore()
+{
+    return vitalis::settings::CoreSettings::Create();
 }
 
 // Replaces every occurrence of a placeholder such as "{0}" in a localized text with a value.
@@ -337,20 +346,11 @@ namespace winrt::VitalisSettings::implementation
         UpdateGpuAvailability();
     }
 
-    bool GeneralPage::EnsureCore()
-    {
-        if (!core_) {
-            // This page keeps its own settings core, created on first use; the other pages keep their own.
-            core_ = vitalis::settings::CoreSettings::Create();
-        }
-        return core_.has_value();
-    }
-
     void GeneralPage::ShowStoredSettings()
     {
         std::optional<json::JsonObject> settings;
-        if (EnsureCore()) {
-            settings = core_->Get();
+        if (std::optional<vitalis::settings::CoreSettings> core = OpenCore()) {
+            settings = core->Get();
         }
         if (!settings) {
             SetAvailable(false);
@@ -403,8 +403,8 @@ namespace winrt::VitalisSettings::implementation
         // enabled and no note is shown. A file that was read before and cannot be read now is unknown too, so it does not keep
         // the last answer.
         std::optional<std::size_t> gpuCount;
-        if (core_) {
-            if (const std::optional<vitalis::Capabilities> capabilities = core_->Capabilities()) {
+        if (std::optional<vitalis::settings::CoreSettings> core = OpenCore()) {
+            if (const std::optional<vitalis::Capabilities> capabilities = core->Capabilities()) {
                 gpuCount = capabilities->gpus.size();
             }
         }
@@ -415,12 +415,13 @@ namespace winrt::VitalisSettings::implementation
 
     bool GeneralPage::SavePatch(std::string const& patchJson)
     {
-        if (!EnsureCore()) {
+        std::optional<vitalis::settings::CoreSettings> core = OpenCore();
+        if (!core) {
             // ShowStoredSettings shows the unavailable message and disables the controls.
             ShowStoredSettings();
             return false;
         }
-        const vitalis::settings::UpdateResult result = core_->Update(patchJson);
+        const vitalis::settings::UpdateResult result = core->Update(patchJson);
         if (result.ok) {
             saveBar_.IsOpen(false);
             return true;
