@@ -42,11 +42,11 @@ DIG.K="101101110101101";DIG.M="101111111101101";DIG.G="111100101101111";
 var AR5={down:["00100","00100","11111","01110","00100"],up:["00100","01110","11111","00100","00100"]};
 var B7={"0":".##.#..##..##..##..##..#.##.","1":"..#..##...#...#...#...#..###","2":".##.#..#...#..#..#..#...####","3":"###....#...#.##....#...####.","4":"#..##..##..#####...#...#...#","5":"#####...###....#...##..#.##.","6":".##.#...###.#..##..##..#.##.","7":"####...#..#...#..#...#...#..","8":".##.#..##..#.##.#..##..#.##.","9":".##.#..##..#.###...#...#.##.","K":"#..##.#.##..##..#.#.#..##..#","M":"#..##########..##..##..##..#","G":".##.#..##...#.###..##..#.##."};
 function digits7(s,y0,f){var n=s.length,gap=n>2?1:2,w=n*4+(n-1)*gap,x=Math.floor((16-w)/2),o='';for(var i=0;i<n;i++){var g=B7[s[i]];if(!g)continue;for(var j=0;j<28;j++)if(g[j]==='#')o+=px(x+i*(4+gap)+(j%4),y0+Math.floor(j/4),1,1,f)}return o}
-LET.N="110101101101101";LET.U="101101101101111";LET.P="111101111100100";LET.D="110101101101110";
-function labelPx(id,o,y0,f){var net=(id==='down'||id==='up'),t=net?(id==='down'?'DN':'UP'):(LABEL[id]+(o.idx!=null?o.idx:'')),o2='',w,x,ox=net?6:0;
+LET.N="110101101101101";LET.H="101101111101101";LET.R="110101110101101";LET.V="101101101101010";LET.O="111101101101111";LET.L="100100100100111";LET.F="111100110100100";LET.I="111010010010111";LET.X="101101010101101";LET.Y="101101010010010";LET.Z="111001010100111";LET.W="101101111111101";LET.J="001001001101111";LET.Q="111101101111001";LET.U="101101101101111";LET.P="111101111100100";LET.D="110101101101110";
+function labelPx(id,o,y0,f){var net=(id==='down'||id==='up'),t=net?(id==='down'?'DN':'UP'):((o.lab||LABEL[id])+(o.idx!=null?o.idx:'')).toUpperCase().slice(0,4),o2='',w,x,ox=net?6:0;
  w=ox+t.length*4-1;x=Math.floor((16-w)/2);
  if(net){var a=AR5[id];for(var r=0;r<5;r++)for(var c=0;c<5;c++)if(a[r][c]==='1')o2+=px(x+c,y0+r,1,1,f)}
- for(var i=0;i<t.length;i++){var d=LET[t[i]];for(var j=0;j<15;j++)if(d[j]==='1')o2+=px(x+ox+i*4+(j%3),y0+Math.floor(j/3),1,1,f)}return o2}
+ for(var i=0;i<t.length;i++){var d=LET[t[i]]||DIG[t[i]]||'000000000000000';for(var j=0;j<15;j++)if(d[j]==='1')o2+=px(x+ox+i*4+(j%3),y0+Math.floor(j/3),1,1,f)}return o2}
 function bigDigits(s,y0,f){var n=s.length,gap=n>2?1:2,w=n*4+(n-1)*gap,x=Math.floor((16-w)/2),o='';for(var i=0;i<n;i++){var g=BIG[s[i]];if(!g)continue;for(var r=0;r<9;r++)for(var c=0;c<4;c++)if(g[r][c]==='#')o+=px(x+i*(4+gap)+c,y0+r,1,1,f)}return o}
 function ident(id,txt,pct,mode,o){o=o||{};var f=pct==null?'var(--tray-ink)':stateColor(pct,o.inv,o.alert!==false),t='var(--tray-track)',k=labelPx(id,o,1,'var(--tray-ink)'),NET=(id==='down'||id==='up'),s=String(txt);
  if(NET)s=s+(o.unit||'K');
@@ -67,7 +67,7 @@ function identHD(id,txt,pct,S,o){o=o||{};var f=pct==null?'var(--tray-ink)':state
   if(id==='down')d='M'+sx+' '+ay+'H'+(sx+st)+'V'+(ay+ah-hy)+'H'+(ax+aw)+'L'+(ax+aw/2)+' '+(ay+ah)+'L'+ax+' '+(ay+ah-hy)+'H'+sx+'Z';
   else d='M'+(ax+aw/2)+' '+ay+'L'+(ax+aw)+' '+(ay+hy)+'H'+(sx+st)+'V'+(ay+ah)+'H'+sx+'V'+(ay+hy)+'H'+ax+'Z';
   k+='<path d="'+d+'" fill="var(--tray-ink)"/><text x="'+(ax+aw+gap)+'" y="'+lb+'" '+LF+' font-size="'+lf+'" fill="var(--tray-ink)">'+tx+'</text>';s=s+(o.unit||'K')}
- else k+='<text x="'+(S/2)+'" y="'+lb+'" text-anchor="middle" '+LF+' font-size="'+lf+'" letter-spacing="'+(S/80).toFixed(2)+'" fill="var(--tray-ink)">'+HDL[id]+(o.idx!=null?o.idx:'')+'</text>';
+ else k+='<text x="'+(S/2)+'" y="'+lb+'" text-anchor="middle" '+LF+' font-size="'+lf+'" letter-spacing="'+(S/80).toFixed(2)+'" fill="var(--tray-ink)">'+(o.lab||HDL[id])+(o.idx!=null?o.idx:'')+'</text>';
  var bx2=Math.round(S*0.06),top=Math.round(S*0.48),hh=S-top-Math.round(S*0.04);
  if(o.mode==='bar'){k+='<rect x="'+bx2+'" y="'+top+'" width="'+(S-2*bx2)+'" height="'+hh+'" rx="'+(S/24).toFixed(1)+'" fill="var(--tray-track)"/><rect x="'+bx2+'" y="'+top+'" width="'+Math.round((S-2*bx2)*(pct||0)/100)+'" height="'+hh+'" rx="'+(S/24).toFixed(1)+'" fill="'+f+'"/>';return k}
  if(o.mode==='spark'){var a2=(o.hist||[]).slice(-5);while(a2.length<5)a2.unshift(0);var cw=(S-2*bx2)/5;for(var i=0;i<5;i++){var ch=Math.max(1,Math.round(hh*a2[i]/100));k+='<rect x="'+(bx2+i*cw+cw*0.15).toFixed(1)+'" y="'+(top+hh-ch)+'" width="'+(cw*0.7).toFixed(1)+'" height="'+ch+'" rx="'+(S/48).toFixed(1)+'" fill="'+(i===4?f:'var(--tray-ink)')+'"/>'}return k}

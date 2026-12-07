@@ -74,7 +74,7 @@ O tamanho do ícone na bandeja depende da escala da tela. Numa tela 4K a 150% ou
 | Várias GPUs | Um ícone com o maior uso, ou um por GPU; sempre um só popup (`GpuPanel`) | Um item com o maior uso; mesmo popup |
 | Largura | Sempre 16 px lógicos (`WindowsTray`) | Livre (`MenuBarItems`) |
 | Overflow | O Windows 11 pode esconder ícones: oriente a fixar | Itens que não cabem são ocultados pelo sistema |
-| Configurações | Janela nativa com os controles do sistema | Janela nativa com os controles do sistema |
+| Configurações | Janela WinUI 3 com `NavigationView` e cartões de configuração (`WindowsSettings`) | Depois da v1 |
 
 ## Detalhe ao passar o mouse
 

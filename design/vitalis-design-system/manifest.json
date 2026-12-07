@@ -17,6 +17,7 @@
     "components/PopoverPanel/README.md",
     "components/TrayIcons/README.md",
     "components/WindowsRendering/README.md",
+    "components/WindowsSettings/README.md",
     "components/WindowsTray/README.md",
     "components/bundle.js",
     "tokens.css"
@@ -72,6 +73,11 @@
       "name": "WindowsRendering",
       "group": "Renderização",
       "summary": "Como o ícone de bandeja é desenhado em cada escala do Windows: mestre de pixels a 16 px e vetor com suavização de 20 px para cima, cada um no tamanho exato de…"
+    },
+    {
+      "name": "WindowsSettings",
+      "group": "Configurações",
+      "summary": "Janela de configurações do Windows em WinUI 3: navegação lateral com ícones, páginas de cartões e uma linha por indicador mostrando o próprio ícone da bandeja…"
     },
     {
       "name": "WindowsTray",
