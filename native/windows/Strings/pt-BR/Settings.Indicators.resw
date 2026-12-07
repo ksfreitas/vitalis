@@ -16,8 +16,8 @@
   <data name="settings.indicators.title" xml:space="preserve">
     <value>Indicadores</value>
   </data>
-  <data name="settings.indicators.preview.heading" xml:space="preserve">
-    <value>Pré-visualização</value>
+  <data name="settings.indicators.preview.caption" xml:space="preserve">
+    <value>Pré-visualização, na ordem da lista. Barra de tarefas clara e escura.</value>
   </data>
   <data name="settings.indicators.preview.light" xml:space="preserve">
     <value>Barra de tarefas clara</value>
@@ -31,11 +31,56 @@
   <data name="settings.indicators.list.heading" xml:space="preserve">
     <value>Ordem e aparência</value>
   </data>
+  <data name="settings.indicators.restore" xml:space="preserve">
+    <value>Restaurar padrão</value>
+  </data>
+  <data name="settings.indicators.restore.title" xml:space="preserve">
+    <value>Restaurar os padrões dos indicadores?</value>
+  </data>
+  <data name="settings.indicators.restore.body" xml:space="preserve">
+    <value>Ordem, visibilidade, estilos e limiares voltam ao padrão.</value>
+  </data>
+  <data name="settings.indicators.restore.confirm" xml:space="preserve">
+    <value>Restaurar</value>
+  </data>
+  <data name="settings.indicators.restore.cancel" xml:space="preserve">
+    <value>Cancelar</value>
+  </data>
   <data name="settings.indicators.visible" xml:space="preserve">
     <value>Mostrar na bandeja</value>
   </data>
   <data name="settings.indicators.visible.named" xml:space="preserve">
     <value>Mostrar {0} na bandeja</value>
+  </data>
+  <data name="settings.indicators.hidden" xml:space="preserve">
+    <value>Oculto na bandeja</value>
+  </data>
+  <data name="settings.indicators.unavailable" xml:space="preserve">
+    <value>Indisponível neste computador</value>
+  </data>
+  <data name="settings.indicators.summary.thresholds" xml:space="preserve">
+    <value>{0} · atenção em {1} · crítico em {2}</value>
+  </data>
+  <data name="settings.indicators.summary.rate" xml:space="preserve">
+    <value>{0} · {1}</value>
+  </data>
+  <data name="settings.indicators.drag.named" xml:space="preserve">
+    <value>Arrastar para reordenar {0}</value>
+  </data>
+  <data name="settings.indicators.menu.up" xml:space="preserve">
+    <value>Mover para cima</value>
+  </data>
+  <data name="settings.indicators.menu.down" xml:space="preserve">
+    <value>Mover para baixo</value>
+  </data>
+  <data name="settings.indicators.menu.start" xml:space="preserve">
+    <value>Mover para o início</value>
+  </data>
+  <data name="settings.indicators.menu.end" xml:space="preserve">
+    <value>Mover para o fim</value>
+  </data>
+  <data name="settings.indicators.keys.hint" xml:space="preserve">
+    <value>Alt+Seta para cima ou para baixo move a linha.</value>
   </data>
   <data name="settings.indicators.style" xml:space="preserve">
     <value>Estilo</value>
@@ -52,29 +97,56 @@
   <data name="settings.indicators.style.columns" xml:space="preserve">
     <value>Colunas</value>
   </data>
-  <data name="settings.indicators.threshold" xml:space="preserve">
-    <value>{0} ({1})</value>
+  <data name="settings.indicators.thresholds" xml:space="preserve">
+    <value>Limiares</value>
+  </data>
+  <data name="settings.indicators.thresholds.description" xml:space="preserve">
+    <value>Valores em que o indicador entra em atenção e em crítico.</value>
   </data>
   <data name="settings.indicators.warning" xml:space="preserve">
-    <value>Alerta</value>
+    <value>Atenção</value>
   </data>
   <data name="settings.indicators.critical" xml:space="preserve">
     <value>Crítico</value>
   </data>
   <data name="settings.indicators.warning.named" xml:space="preserve">
-    <value>Limite de alerta de {0}</value>
+    <value>Limite de atenção de {0}</value>
   </data>
   <data name="settings.indicators.critical.named" xml:space="preserve">
     <value>Limite crítico de {0}</value>
   </data>
+  <data name="settings.indicators.rate.unit" xml:space="preserve">
+    <value>Unidade</value>
+  </data>
+  <data name="settings.indicators.rate.unit.description" xml:space="preserve">
+    <value>Automática escolhe KiB/s ou MiB/s conforme a velocidade.</value>
+  </data>
+  <data name="settings.indicators.rate.unit.named" xml:space="preserve">
+    <value>Unidade de {0}</value>
+  </data>
+  <data name="settings.indicators.unit.auto" xml:space="preserve">
+    <value>Automática</value>
+  </data>
+  <data name="settings.indicators.unit.kib" xml:space="preserve">
+    <value>KiB/s</value>
+  </data>
+  <data name="settings.indicators.unit.mib" xml:space="preserve">
+    <value>MiB/s</value>
+  </data>
   <data name="settings.indicators.alert_color" xml:space="preserve">
     <value>Colorir o valor em alerta</value>
+  </data>
+  <data name="settings.indicators.alert_color.description" xml:space="preserve">
+    <value>O número muda de cor em atenção e crítico.</value>
   </data>
   <data name="settings.indicators.alert_color.named" xml:space="preserve">
     <value>Colorir o valor de {0} em alerta</value>
   </data>
   <data name="settings.indicators.keep_history" xml:space="preserve">
     <value>Manter o histórico enquanto oculto</value>
+  </data>
+  <data name="settings.indicators.keep_history.description" xml:space="preserve">
+    <value>O gráfico do painel continua completo ao reativar.</value>
   </data>
   <data name="settings.indicators.keep_history.named" xml:space="preserve">
     <value>Manter o histórico de {0} enquanto oculto</value>
@@ -84,12 +156,6 @@
   </data>
   <data name="settings.indicators.off" xml:space="preserve">
     <value>Desativado</value>
-  </data>
-  <data name="settings.indicators.move_up" xml:space="preserve">
-    <value>Mover {0} para cima</value>
-  </data>
-  <data name="settings.indicators.move_down" xml:space="preserve">
-    <value>Mover {0} para baixo</value>
   </data>
   <data name="settings.indicators.unit.percent" xml:space="preserve">
     <value>%</value>
@@ -113,7 +179,7 @@
     <value>O {0} de {1} deve estar entre {2} e {3}.</value>
   </data>
   <data name="settings.indicators.error.critical" xml:space="preserve">
-    <value>O limite crítico de {0} deve ser igual ou maior que o limite de alerta.</value>
+    <value>O limite crítico de {0} deve ser igual ou maior que o limite de atenção.</value>
   </data>
   <data name="settings.indicators.error.invalid" xml:space="preserve">
     <value>O {0} de {1} não é válido.</value>
@@ -125,7 +191,7 @@
     <value>Não foi possível ler as configurações.</value>
   </data>
   <data name="settings.indicators.field.warn" xml:space="preserve">
-    <value>limite de alerta</value>
+    <value>limite de atenção</value>
   </data>
   <data name="settings.indicators.field.crit" xml:space="preserve">
     <value>limite crítico</value>

@@ -1,0 +1,132 @@
+#pragma once
+// Pure rules of one row of the Indicators page of VitalisSettings: the summary line, the style and network unit choices,
+// the order of the rows and its patch, the availability of an indicator from capabilities.json, the field path of a
+// validation error and the reset patch. No WinUI and no strings: the shell passes the texts of its language in RowTexts,
+// so tests.exe checks both languages against Strings/<locale>/Settings.Indicators.resw.
+//
+// The core stays the authority for every rule (contracts.md). These functions only show and order what the core stores.
+
+#include "CoreJson.h"
+
+#include <cstddef>
+#include <initializer_list>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace vitalis::settings {
+
+// ---- Style of an indicator (the windows_styles of the catalog, contracts.md)
+
+// The stored values, in the order of the style ComboBox.
+inline constexpr std::string_view kStyleValues[] = { "number", "bar", "columns" };
+
+// The index of a stored style in kStyleValues, or nullopt for any other text.
+std::optional<std::size_t> StyleIndexOf(std::string_view style);
+
+// ---- Network unit (the "unit" member of net.down and net.up, contracts.md, "Network labels")
+
+enum class RateUnit { Auto, Kib, Mib };
+
+// The items of the unit ComboBox, in order: automatic, KiB/s, MiB/s.
+inline constexpr RateUnit kRateUnitChoices[] = { RateUnit::Auto, RateUnit::Kib, RateUnit::Mib };
+
+// The stored value of a unit: "auto", "kib" or "mib".
+std::string_view RateUnitValue(RateUnit unit);
+
+// The unit of a stored value, or nullopt for any other text.
+std::optional<RateUnit> RateUnitOf(std::string_view value);
+
+// ---- Summary line (the description of the row)
+
+// The texts of one row in the language of the window. The shell fills them from its resource files.
+struct RowTexts {
+    std::wstring hidden;                 // "Oculto na bandeja"
+    std::wstring unavailable;            // "Indisponivel neste computador"
+    std::wstring thresholds;             // "{0} - atencao em {1} - critico em {2}": style, warning, critical
+    std::wstring rate;                   // "{0} - {1}": style, rate unit
+    std::wstring styleNames[3];          // the names of kStyleValues, in order
+    std::wstring rateUnitNames[3];       // the names of kRateUnitChoices, in order
+};
+
+// What the summary line of one row needs.
+struct RowSummaryInput {
+    std::string style = "number";
+    bool visible = false;
+    bool available = true;
+    bool thresholds = true;              // false for net.down and net.up
+    std::optional<std::wstring> warn;    // formatted with its unit by the shell, e.g. "70%" or "80 degC"
+    std::optional<std::wstring> crit;
+    RateUnit rateUnit = RateUnit::Auto;  // used when thresholds is false
+};
+
+// The summary line. An unavailable row says so first, then a hidden row, then the style with its limits or its unit.
+// A threshold row without its limits shows the style only.
+std::wstring RowSummary(const RowSummaryInput& input, const RowTexts& texts);
+
+// ---- Reorder
+
+enum class MoveTo { Up, Down, Start, End };
+
+// The new order after the row at index moves: result[i] is the old index of the row that ends at position i. Empty when
+// the move changes nothing: the row already is at the end it moves toward, the list is shorter than two rows, or index is
+// outside the list.
+std::vector<std::size_t> MovedOrder(std::size_t count, std::size_t index, MoveTo move);
+
+// The new order after the row at from is put at position to (a drag ends anywhere). Empty when from or to is outside the
+// list, or when they are the same.
+std::vector<std::size_t> MovedOrderTo(std::size_t count, std::size_t from, std::size_t to);
+
+// The items in the order of an order from MovedOrder. An empty order, or one of another length, keeps the items as they are.
+template <typename T>
+std::vector<T> InOrder(const std::vector<T>& items, const std::vector<std::size_t>& order)
+{
+    if (order.size() != items.size()) {
+        return items;
+    }
+    std::vector<T> result;
+    result.reserve(items.size());
+    for (const std::size_t index : order) {
+        result.push_back(items[index]);
+    }
+    return result;
+}
+
+// ---- Patches (merge patches of vt_settings_update)
+
+// The reset of the indicators to the catalog list: a null member takes the default (contracts.md, "Reset a section").
+std::string ResetIndicatorsPatch();
+
+// The patch that replaces the indicators with entries, each one the JSON text of an indicator, in their order.
+std::string IndicatorsPatchOf(const std::vector<std::string>& entries);
+
+// ---- Availability (capabilities.json)
+
+struct ModuleState {
+    bool available = true;
+    std::string reason;  // reason code of the contract ("no_hardware", "no_sensor", ...); empty when available
+};
+
+// The state of a module from capabilities.json. Without capabilities, or for a module the file does not list, the module
+// is available.
+ModuleState ModuleStateOf(std::string_view module, const std::optional<vitalis::Capabilities>& capabilities);
+
+// ---- Validation errors
+
+// The index and member of a validation field path such as "indicators[2].warn".
+struct IndicatorField {
+    std::size_t index = 0;
+    std::string member;
+};
+
+// The field of an indicator, or nullopt for any other path (for example "disks[0].label").
+std::optional<IndicatorField> ParseIndicatorField(std::string_view field);
+
+// ---- Text
+
+// Replaces each {n} in text with the n-th value. A placeholder without a value stays as it is.
+std::wstring FormatText(std::wstring_view text, std::initializer_list<std::wstring> values);
+
+}  // namespace vitalis::settings

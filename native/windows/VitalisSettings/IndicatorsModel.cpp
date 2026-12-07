@@ -34,40 +34,41 @@ constexpr IndicatorPolicy kDiskPolicy{"disk", "disk", L"SSD", vitalis::strings::
 // its range.
 struct Sample {
     double value;        // percent, degrees Celsius or KiB/s, as the indicator reports it
+    double mibValue;     // the same rate in MiB/s, for a network indicator whose unit is MiB/s
     double level;        // bar fill, 0 to 1
-    float columns[5];   // column heights, oldest first, 0 to 1
+    float columns[5];    // column heights, oldest first, 0 to 1
 };
 
 Sample SampleOf(std::string_view id)
 {
     if (DiskSlotOf(id)) {
-        return { 88.0, 0.88, { 0.80f, 0.84f, 0.86f, 0.90f, 0.88f } };
+        return { 88.0, 0.0, 0.88, { 0.80f, 0.84f, 0.86f, 0.90f, 0.88f } };
     }
     if (id == "cpu") {
-        return { 53.0, 0.53, { 0.31f, 0.42f, 0.38f, 0.47f, 0.53f } };
+        return { 53.0, 0.0, 0.53, { 0.31f, 0.42f, 0.38f, 0.47f, 0.53f } };
     }
     if (id == "gpu") {
-        return { 29.0, 0.29, { 0.18f, 0.24f, 0.22f, 0.33f, 0.29f } };
+        return { 29.0, 0.0, 0.29, { 0.18f, 0.24f, 0.22f, 0.33f, 0.29f } };
     }
     if (id == "gtp") {
-        return { 62.0, 62.0 / 120.0, { 0.45f, 0.50f, 0.48f, 0.55f, 0.52f } };
+        return { 62.0, 0.0, 62.0 / 120.0, { 0.45f, 0.50f, 0.48f, 0.55f, 0.52f } };
     }
     if (id == "vram") {
-        return { 45.0, 0.45, { 0.40f, 0.42f, 0.41f, 0.44f, 0.45f } };
+        return { 45.0, 0.0, 0.45, { 0.40f, 0.42f, 0.41f, 0.44f, 0.45f } };
     }
     if (id == "mem") {
-        return { 71.0, 0.71, { 0.60f, 0.64f, 0.66f, 0.70f, 0.71f } };
+        return { 71.0, 0.0, 0.71, { 0.60f, 0.64f, 0.66f, 0.70f, 0.71f } };
     }
     if (id == "net.down") {
-        return { 25.0, 0.25, { 0.10f, 0.30f, 0.20f, 0.40f, 0.25f } };
+        return { 25.0, 2.0, 0.25, { 0.10f, 0.30f, 0.20f, 0.40f, 0.25f } };
     }
     if (id == "net.up") {
-        return { 181.0, 0.45, { 0.20f, 0.50f, 0.30f, 0.60f, 0.45f } };
+        return { 181.0, 0.5, 0.45, { 0.20f, 0.50f, 0.30f, 0.60f, 0.45f } };
     }
     if (id == "tmp") {
-        return { 67.0, 67.0 / 120.0, { 0.50f, 0.55f, 0.52f, 0.60f, 0.56f } };
+        return { 67.0, 0.0, 67.0 / 120.0, { 0.50f, 0.55f, 0.52f, 0.60f, 0.56f } };
     }
-    return { 0.0, 0.0, { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f } };
+    return { 0.0, 0.0, 0.0, { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f } };
 }
 
 // The member of a JSON object, or nullopt when the object has no such member.
@@ -153,8 +154,8 @@ TrayIconSpec::Style StyleOfName(std::string_view style)
     return TrayIconSpec::Style::Number;
 }
 
-// The spec of one visible indicator with its sample reading.
-TrayIconSpec SpecOf(const IndicatorView& view, const IndicatorPolicy& policy, const Availability& availability,
+// The spec of one indicator with its sample reading.
+TrayIconSpec SpecOf(const IndicatorView& view, const IndicatorPolicy& policy, const ModuleState& availability,
                     const json::JsonArray& disks)
 {
     const Sample sample = SampleOf(view.id);
@@ -166,10 +167,16 @@ TrayIconSpec SpecOf(const IndicatorView& view, const IndicatorPolicy& policy, co
     }
     // The digits inside the tray icon are not grouped: the icon has room for four characters at most (owner decision,
     // 2026-12-06). Only text such as the tooltip and the panels follows the regional format.
-    spec.text = std::to_wstring(static_cast<long long>(std::lround(sample.value)));
     if (view.id == "net.down" || view.id == "net.up") {
         spec.arrow = view.id == "net.down" ? vitalis::NetArrow::Down : vitalis::NetArrow::Up;
-        spec.text += L"K";  // the binary unit letter of the rate, glued to the value ("25K")
+        // The unit letter is glued to the value: a MiB/s unit shows the sample in MiB/s, every other choice in KiB/s.
+        if (view.unit == "mib") {
+            spec.text = std::to_wstring(static_cast<long long>(std::lround(sample.mibValue))) + L"M";
+        } else {
+            spec.text = std::to_wstring(static_cast<long long>(std::lround(sample.value))) + L"K";
+        }
+    } else {
+        spec.text = std::to_wstring(static_cast<long long>(std::lround(sample.value)));
     }
     spec.style = StyleOfName(view.style);
     spec.level = static_cast<float>(sample.level);
@@ -219,51 +226,15 @@ IndicatorView ReadIndicator(const json::JsonObject& object)
     view.crit = NumberMember(object, L"crit");
     view.alertColor = BoolMember(object, L"alert_color").value_or(true);
     view.keepHistory = BoolMember(object, L"keep_history_hidden").value_or(false);
+    if (const auto unit = StringMember(object, L"unit")) {
+        view.unit = winrt::to_string(*unit);
+    }
     return view;
 }
 
-Availability AvailabilityOf(const IndicatorPolicy& policy, const std::optional<vitalis::Capabilities>& capabilities)
+ModuleState AvailabilityOf(const IndicatorPolicy& policy, const std::optional<vitalis::Capabilities>& capabilities)
 {
-    Availability result;
-    if (!capabilities) {
-        return result;
-    }
-    const auto found = capabilities->modules.find(std::string(policy.module));
-    if (found == capabilities->modules.end()) {
-        return result;
-    }
-    result.available = found->second.available;
-    result.reason = found->second.reason;
-    return result;
-}
-
-unsigned ReasonStringId(std::string_view reason)
-{
-    if (reason == "no_hardware") {
-        return vitalis::strings::IDS_REASON_NO_HARDWARE;
-    }
-    if (reason == "no_sensor") {
-        return vitalis::strings::IDS_REASON_NO_SENSOR;
-    }
-    if (reason == "needs_perf_log_users") {
-        return vitalis::strings::IDS_REASON_NEEDS_PERF_LOG_USERS;
-    }
-    if (reason == "unsupported_os") {
-        return vitalis::strings::IDS_REASON_UNSUPPORTED_OS;
-    }
-    if (reason == "disk_disconnected") {
-        return vitalis::strings::IDS_REASON_DISK_DISCONNECTED;
-    }
-    if (reason == "offline") {
-        return vitalis::strings::IDS_REASON_OFFLINE;
-    }
-    if (reason == "not_configured") {
-        return vitalis::strings::IDS_REASON_NOT_CONFIGURED;
-    }
-    if (reason == "driver_missing_field") {
-        return vitalis::strings::IDS_REASON_DRIVER_MISSING_FIELD;
-    }
-    return 0;
+    return ModuleStateOf(policy.module, capabilities);
 }
 
 std::vector<TrayIconSpec> PreviewSpecs(const json::JsonArray& indicators, const json::JsonArray& disks,
@@ -284,6 +255,17 @@ std::vector<TrayIconSpec> PreviewSpecs(const json::JsonArray& indicators, const 
     return specs;
 }
 
+std::optional<TrayIconSpec> IndicatorSpec(const json::JsonObject& entry, const json::JsonArray& disks,
+                                          const std::optional<vitalis::Capabilities>& capabilities)
+{
+    const IndicatorView view = ReadIndicator(entry);
+    const IndicatorPolicy* policy = FindIndicatorPolicy(view.id);
+    if (policy == nullptr) {
+        return std::nullopt;
+    }
+    return SpecOf(view, *policy, AvailabilityOf(*policy, capabilities), disks);
+}
+
 json::JsonArray CopyArray(const json::JsonArray& array)
 {
     return json::JsonArray::Parse(array.Stringify());
@@ -292,27 +274,6 @@ json::JsonArray CopyArray(const json::JsonArray& array)
 std::string IndicatorsPatch(const json::JsonArray& indicators)
 {
     return "{\"indicators\":" + winrt::to_string(indicators.Stringify()) + "}";
-}
-
-std::wstring FormatText(std::wstring_view text, std::initializer_list<std::wstring> values)
-{
-    std::wstring out;
-    out.reserve(text.size());
-    for (std::size_t i = 0; i < text.size();) {
-        const bool placeholder = text[i] == L'{' && i + 2 < text.size() && text[i + 2] == L'}' &&
-                                 text[i + 1] >= L'0' && text[i + 1] <= L'9';
-        if (placeholder) {
-            const std::size_t index = static_cast<std::size_t>(text[i + 1] - L'0');
-            if (index < values.size()) {
-                out += *(values.begin() + index);
-                i += 3;
-                continue;
-            }
-        }
-        out += text[i];
-        ++i;
-    }
-    return out;
 }
 
 }  // namespace vitalis::settings

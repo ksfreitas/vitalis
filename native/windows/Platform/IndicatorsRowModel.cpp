@@ -1,0 +1,210 @@
+#include "IndicatorsRowModel.h"
+
+#include <cstddef>
+#include <iterator>
+#include <string>
+#include <vector>
+
+namespace vitalis::settings {
+namespace {
+
+// The position of a style or a unit in its list, or the list length when it is not there.
+template <typename T, std::size_t N>
+std::size_t PositionOf(const T (&list)[N], const T& value)
+{
+    for (std::size_t i = 0; i < N; ++i) {
+        if (list[i] == value) {
+            return i;
+        }
+    }
+    return N;
+}
+
+std::wstring StyleNameOf(std::string_view style, const RowTexts& texts)
+{
+    for (std::size_t i = 0; i < std::size(kStyleValues); ++i) {
+        if (kStyleValues[i] == style) {
+            return texts.styleNames[i];
+        }
+    }
+    return texts.styleNames[0];
+}
+
+std::wstring RateUnitNameOf(RateUnit unit, const RowTexts& texts)
+{
+    const std::size_t position = PositionOf(kRateUnitChoices, unit);
+    return position < std::size(kRateUnitChoices) ? texts.rateUnitNames[position] : texts.rateUnitNames[0];
+}
+
+}  // namespace
+
+std::optional<std::size_t> StyleIndexOf(std::string_view style)
+{
+    for (std::size_t i = 0; i < std::size(kStyleValues); ++i) {
+        if (kStyleValues[i] == style) {
+            return i;
+        }
+    }
+    return std::nullopt;
+}
+
+std::string_view RateUnitValue(RateUnit unit)
+{
+    switch (unit) {
+    case RateUnit::Kib:
+        return "kib";
+    case RateUnit::Mib:
+        return "mib";
+    case RateUnit::Auto:
+        break;
+    }
+    return "auto";
+}
+
+std::optional<RateUnit> RateUnitOf(std::string_view value)
+{
+    if (value == "auto") {
+        return RateUnit::Auto;
+    }
+    if (value == "kib") {
+        return RateUnit::Kib;
+    }
+    if (value == "mib") {
+        return RateUnit::Mib;
+    }
+    return std::nullopt;
+}
+
+std::wstring RowSummary(const RowSummaryInput& input, const RowTexts& texts)
+{
+    if (!input.available) {
+        return texts.unavailable;
+    }
+    if (!input.visible) {
+        return texts.hidden;
+    }
+    const std::wstring style = StyleNameOf(input.style, texts);
+    if (!input.thresholds) {
+        return FormatText(texts.rate, { style, RateUnitNameOf(input.rateUnit, texts) });
+    }
+    if (input.warn && input.crit) {
+        return FormatText(texts.thresholds, { style, *input.warn, *input.crit });
+    }
+    return style;
+}
+
+std::vector<std::size_t> MovedOrderTo(std::size_t count, std::size_t from, std::size_t to)
+{
+    if (from >= count || to >= count || from == to) {
+        return {};
+    }
+    // Take the row out, then put it back: after the removal the target is the position in the shorter list.
+    std::vector<std::size_t> order(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        order[i] = i;
+    }
+    order.erase(order.begin() + static_cast<std::ptrdiff_t>(from));
+    order.insert(order.begin() + static_cast<std::ptrdiff_t>(to), from);
+    return order;
+}
+
+std::vector<std::size_t> MovedOrder(std::size_t count, std::size_t index, MoveTo move)
+{
+    if (count < 2 || index >= count) {
+        return {};
+    }
+    switch (move) {
+    case MoveTo::Up:
+        return index == 0 ? std::vector<std::size_t>{} : MovedOrderTo(count, index, index - 1);
+    case MoveTo::Down:
+        return index + 1 >= count ? std::vector<std::size_t>{} : MovedOrderTo(count, index, index + 1);
+    case MoveTo::Start:
+        return MovedOrderTo(count, index, 0);
+    case MoveTo::End:
+        return MovedOrderTo(count, index, count - 1);
+    }
+    return {};
+}
+
+std::string ResetIndicatorsPatch()
+{
+    return R"({"indicators":null})";
+}
+
+std::string IndicatorsPatchOf(const std::vector<std::string>& entries)
+{
+    std::string patch = R"({"indicators":[)";
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+        if (i > 0) {
+            patch += ',';
+        }
+        patch += entries[i];
+    }
+    patch += "]}";
+    return patch;
+}
+
+ModuleState ModuleStateOf(std::string_view module, const std::optional<vitalis::Capabilities>& capabilities)
+{
+    ModuleState state;
+    if (!capabilities) {
+        return state;
+    }
+    const auto found = capabilities->modules.find(std::string(module));
+    if (found == capabilities->modules.end()) {
+        return state;
+    }
+    state.available = found->second.available;
+    state.reason = found->second.reason;
+    return state;
+}
+
+std::optional<IndicatorField> ParseIndicatorField(std::string_view field)
+{
+    constexpr std::string_view prefix = "indicators[";
+    if (field.substr(0, prefix.size()) != prefix) {
+        return std::nullopt;
+    }
+    std::size_t pos = prefix.size();
+    std::size_t index = 0;
+    bool digits = false;
+    while (pos < field.size() && field[pos] >= '0' && field[pos] <= '9') {
+        index = index * 10 + static_cast<std::size_t>(field[pos] - '0');
+        digits = true;
+        ++pos;
+        if (index > 1000000) {
+            return std::nullopt;
+        }
+    }
+    if (!digits || field.substr(pos, 2) != "].") {
+        return std::nullopt;
+    }
+    const std::string_view member = field.substr(pos + 2);
+    if (member.empty()) {
+        return std::nullopt;
+    }
+    return IndicatorField{ index, std::string(member) };
+}
+
+std::wstring FormatText(std::wstring_view text, std::initializer_list<std::wstring> values)
+{
+    std::wstring out;
+    out.reserve(text.size());
+    for (std::size_t i = 0; i < text.size();) {
+        const bool placeholder = text[i] == L'{' && i + 2 < text.size() && text[i + 2] == L'}' &&
+                                 text[i + 1] >= L'0' && text[i + 1] <= L'9';
+        if (placeholder) {
+            const std::size_t index = static_cast<std::size_t>(text[i + 1] - L'0');
+            if (index < values.size()) {
+                out += *(values.begin() + index);
+                i += 3;
+                continue;
+            }
+        }
+        out += text[i];
+        ++i;
+    }
+    return out;
+}
+
+}  // namespace vitalis::settings

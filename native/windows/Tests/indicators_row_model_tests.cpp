@@ -1,0 +1,341 @@
+// Tests of the pure rules of one row of the Indicators page (Platform/IndicatorsRowModel.h): the summary line in both
+// languages, the style and network unit choices, the reorder of the rows and its patch, the availability of an indicator
+// from capabilities.json, the field path of a validation error and the reset patch. The summary texts are read from
+// Strings/<locale>/Settings.Indicators.resw, as the shell reads them, so the check covers the real wording.
+// Non-ASCII text is written with \u escapes: the test sources are not compiled as UTF-8.
+#include "TestHarness.h"
+
+#include "Platform/CoreJson.h"
+#include "Platform/IndicatorsRowModel.h"
+
+#include <windows.h>
+
+#include <cstddef>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <optional>
+#include <regex>
+#include <sstream>
+#include <string>
+#include <vector>
+
+namespace fs = std::filesystem;
+namespace settings = vitalis::settings;
+
+namespace {
+
+using Entries = std::map<std::string, std::string>;
+
+// The directory that holds native\windows\Strings, found by walking up from the test executable. Empty when there is none.
+fs::path RepositoryRoot()
+{
+    std::wstring buffer(32768, L'\0');
+    const DWORD length = GetModuleFileNameW(nullptr, buffer.data(), static_cast<DWORD>(buffer.size()));
+    buffer.resize(length);
+    for (fs::path dir = fs::path(buffer).parent_path(); !dir.empty(); dir = dir.parent_path()) {
+        if (fs::is_directory(dir / "native" / "windows" / "Strings")) {
+            return dir;
+        }
+        if (dir == dir.parent_path()) {
+            break;
+        }
+    }
+    return {};
+}
+
+// The values of one locale's Settings.Indicators.resw, keyed by resource name. Empty when the file cannot be read, so the
+// checks that need a text fail instead of passing.
+Entries ReadIndicatorStrings(const char* locale)
+{
+    Entries entries;
+    const fs::path file = RepositoryRoot() / "native" / "windows" / "Strings" / locale / "Settings.Indicators.resw";
+    std::ifstream in(file, std::ios::binary);
+    std::ostringstream text;
+    text << in.rdbuf();
+    const std::string xml = text.str();
+    static const std::regex entry(R"re(<data\s+name="([^"]*)"[^>]*>\s*<value>([\s\S]*?)</value>)re");
+    for (std::sregex_iterator it(xml.begin(), xml.end(), entry), end; it != end; ++it) {
+        entries.emplace((*it)[1].str(), (*it)[2].str());
+    }
+    return entries;
+}
+
+std::wstring ToWide(const std::string& utf8)
+{
+    if (utf8.empty()) {
+        return {};
+    }
+    const int length = MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), nullptr, 0);
+    std::wstring out(static_cast<std::size_t>(length), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), out.data(), length);
+    return out;
+}
+
+std::wstring Text(const Entries& entries, const char* key)
+{
+    const auto found = entries.find(key);
+    return found == entries.end() ? std::wstring() : ToWide(found->second);
+}
+
+// The row texts of one locale, as the shell fills them from its resources.
+settings::RowTexts TextsOf(const Entries& entries)
+{
+    settings::RowTexts texts;
+    texts.hidden = Text(entries, "settings.indicators.hidden");
+    texts.unavailable = Text(entries, "settings.indicators.unavailable");
+    texts.thresholds = Text(entries, "settings.indicators.summary.thresholds");
+    texts.rate = Text(entries, "settings.indicators.summary.rate");
+    texts.styleNames[0] = Text(entries, "settings.indicators.style.number");
+    texts.styleNames[1] = Text(entries, "settings.indicators.style.bar");
+    texts.styleNames[2] = Text(entries, "settings.indicators.style.columns");
+    texts.rateUnitNames[0] = Text(entries, "settings.indicators.unit.auto");
+    texts.rateUnitNames[1] = Text(entries, "settings.indicators.unit.kib");
+    texts.rateUnitNames[2] = Text(entries, "settings.indicators.unit.mib");
+    return texts;
+}
+
+settings::RowSummaryInput Thresholds(std::string style, bool visible, std::wstring warn, std::wstring crit)
+{
+    settings::RowSummaryInput input;
+    input.style = std::move(style);
+    input.visible = visible;
+    input.available = true;
+    input.thresholds = true;
+    input.warn = std::move(warn);
+    input.crit = std::move(crit);
+    return input;
+}
+
+settings::RowSummaryInput Rate(bool visible, settings::RateUnit unit)
+{
+    settings::RowSummaryInput input;
+    input.style = "number";
+    input.visible = visible;
+    input.available = true;
+    input.thresholds = false;
+    input.rateUnit = unit;
+    return input;
+}
+
+}  // namespace
+
+TEST(indicators_row_summary_thresholds_both_languages)
+{
+    const Entries pt = ReadIndicatorStrings("pt-BR");
+    const Entries en = ReadIndicatorStrings("en-US");
+    CHECK(!pt.empty());
+    CHECK(!en.empty());
+
+    // Number, bar and columns with percent limits, and a temperature with degrees Celsius.
+    CHECK_EQ(settings::RowSummary(Thresholds("number", true, L"70%", L"90%"), TextsOf(pt)),
+             std::wstring(L"N\u00FAmero \u00B7 aten\u00E7\u00E3o em 70% \u00B7 cr\u00EDtico em 90%"));
+    CHECK_EQ(settings::RowSummary(Thresholds("bar", true, L"80%", L"95%"), TextsOf(pt)),
+             std::wstring(L"Barra \u00B7 aten\u00E7\u00E3o em 80% \u00B7 cr\u00EDtico em 95%"));
+    CHECK_EQ(settings::RowSummary(Thresholds("columns", true, L"70%", L"90%"), TextsOf(pt)),
+             std::wstring(L"Colunas \u00B7 aten\u00E7\u00E3o em 70% \u00B7 cr\u00EDtico em 90%"));
+    CHECK_EQ(settings::RowSummary(Thresholds("number", true, L"80\u00B0C", L"90\u00B0C"), TextsOf(pt)),
+             std::wstring(L"N\u00FAmero \u00B7 aten\u00E7\u00E3o em 80\u00B0C \u00B7 cr\u00EDtico em 90\u00B0C"));
+
+    CHECK_EQ(settings::RowSummary(Thresholds("number", true, L"70%", L"90%"), TextsOf(en)),
+             std::wstring(L"Number \u00B7 warning at 70% \u00B7 critical at 90%"));
+    CHECK_EQ(settings::RowSummary(Thresholds("bar", true, L"80%", L"95%"), TextsOf(en)),
+             std::wstring(L"Bar \u00B7 warning at 80% \u00B7 critical at 95%"));
+    CHECK_EQ(settings::RowSummary(Thresholds("columns", true, L"70%", L"90%"), TextsOf(en)),
+             std::wstring(L"Columns \u00B7 warning at 70% \u00B7 critical at 90%"));
+    CHECK_EQ(settings::RowSummary(Thresholds("number", true, L"80\u00B0C", L"90\u00B0C"), TextsOf(en)),
+             std::wstring(L"Number \u00B7 warning at 80\u00B0C \u00B7 critical at 90\u00B0C"));
+}
+
+TEST(indicators_row_summary_hidden_and_unavailable_both_languages)
+{
+    const Entries pt = ReadIndicatorStrings("pt-BR");
+    const Entries en = ReadIndicatorStrings("en-US");
+
+    // A hidden row reads hidden, whatever its style and limits.
+    CHECK_EQ(settings::RowSummary(Thresholds("number", false, L"70%", L"90%"), TextsOf(pt)), std::wstring(L"Oculto na bandeja"));
+    CHECK_EQ(settings::RowSummary(Thresholds("number", false, L"70%", L"90%"), TextsOf(en)), std::wstring(L"Hidden in the tray"));
+    CHECK_EQ(settings::RowSummary(Rate(false, settings::RateUnit::Mib), TextsOf(pt)), std::wstring(L"Oculto na bandeja"));
+    CHECK_EQ(settings::RowSummary(Rate(false, settings::RateUnit::Mib), TextsOf(en)), std::wstring(L"Hidden in the tray"));
+
+    // An unavailable row says so before anything else, hidden or not.
+    settings::RowSummaryInput unavailable = Thresholds("number", true, L"70%", L"90%");
+    unavailable.available = false;
+    CHECK_EQ(settings::RowSummary(unavailable, TextsOf(pt)), std::wstring(L"Indispon\u00EDvel neste computador"));
+    CHECK_EQ(settings::RowSummary(unavailable, TextsOf(en)), std::wstring(L"Not available on this computer"));
+    unavailable.visible = false;
+    CHECK_EQ(settings::RowSummary(unavailable, TextsOf(pt)), std::wstring(L"Indispon\u00EDvel neste computador"));
+    CHECK_EQ(settings::RowSummary(unavailable, TextsOf(en)), std::wstring(L"Not available on this computer"));
+}
+
+TEST(indicators_row_summary_rate_units_both_languages)
+{
+    const Entries pt = ReadIndicatorStrings("pt-BR");
+    const Entries en = ReadIndicatorStrings("en-US");
+
+    // Rates have no thresholds: the line names the style and the unit choice.
+    CHECK_EQ(settings::RowSummary(Rate(true, settings::RateUnit::Auto), TextsOf(pt)),
+             std::wstring(L"N\u00FAmero \u00B7 Autom\u00E1tica"));
+    CHECK_EQ(settings::RowSummary(Rate(true, settings::RateUnit::Kib), TextsOf(pt)), std::wstring(L"N\u00FAmero \u00B7 KiB/s"));
+    CHECK_EQ(settings::RowSummary(Rate(true, settings::RateUnit::Mib), TextsOf(pt)), std::wstring(L"N\u00FAmero \u00B7 MiB/s"));
+    CHECK_EQ(settings::RowSummary(Rate(true, settings::RateUnit::Auto), TextsOf(en)), std::wstring(L"Number \u00B7 Automatic"));
+    CHECK_EQ(settings::RowSummary(Rate(true, settings::RateUnit::Kib), TextsOf(en)), std::wstring(L"Number \u00B7 KiB/s"));
+    CHECK_EQ(settings::RowSummary(Rate(true, settings::RateUnit::Mib), TextsOf(en)), std::wstring(L"Number \u00B7 MiB/s"));
+}
+
+TEST(indicators_row_summary_without_thresholds_is_the_style_only)
+{
+    const Entries pt = ReadIndicatorStrings("pt-BR");
+    const Entries en = ReadIndicatorStrings("en-US");
+
+    // A threshold row whose limits the file does not hold shows its style and nothing else.
+    settings::RowSummaryInput input = Thresholds("bar", true, L"", L"");
+    input.warn.reset();
+    input.crit.reset();
+    CHECK_EQ(settings::RowSummary(input, TextsOf(pt)), std::wstring(L"Barra"));
+    CHECK_EQ(settings::RowSummary(input, TextsOf(en)), std::wstring(L"Bar"));
+}
+
+TEST(indicators_row_style_choices)
+{
+    CHECK_EQ(settings::kStyleValues[0], std::string_view("number"));
+    CHECK_EQ(settings::kStyleValues[1], std::string_view("bar"));
+    CHECK_EQ(settings::kStyleValues[2], std::string_view("columns"));
+    CHECK_EQ(settings::StyleIndexOf("number").value_or(99), std::size_t{0});
+    CHECK_EQ(settings::StyleIndexOf("bar").value_or(99), std::size_t{1});
+    CHECK_EQ(settings::StyleIndexOf("columns").value_or(99), std::size_t{2});
+    CHECK(!settings::StyleIndexOf("spark").has_value());
+    CHECK(!settings::StyleIndexOf("").has_value());
+}
+
+TEST(indicators_row_rate_unit_choices_and_values)
+{
+    // The ComboBox items are Automatic, KiB/s and MiB/s, in that order.
+    CHECK_EQ(std::size(settings::kRateUnitChoices), std::size_t{3});
+    CHECK(settings::kRateUnitChoices[0] == settings::RateUnit::Auto);
+    CHECK(settings::kRateUnitChoices[1] == settings::RateUnit::Kib);
+    CHECK(settings::kRateUnitChoices[2] == settings::RateUnit::Mib);
+
+    // The stored values of the contract: auto, kib and mib, and nothing else.
+    CHECK_EQ(settings::RateUnitValue(settings::RateUnit::Auto), std::string_view("auto"));
+    CHECK_EQ(settings::RateUnitValue(settings::RateUnit::Kib), std::string_view("kib"));
+    CHECK_EQ(settings::RateUnitValue(settings::RateUnit::Mib), std::string_view("mib"));
+    for (const settings::RateUnit unit : settings::kRateUnitChoices) {
+        const auto back = settings::RateUnitOf(settings::RateUnitValue(unit));
+        CHECK(back.has_value());
+        CHECK(back.value_or(settings::RateUnit::Mib) == unit);
+    }
+    CHECK(!settings::RateUnitOf("gib").has_value());
+    CHECK(!settings::RateUnitOf("KIB").has_value());
+    CHECK(!settings::RateUnitOf("").has_value());
+}
+
+TEST(indicators_row_reorder_moves_and_clamps_at_the_ends)
+{
+    using settings::MoveTo;
+    using settings::MovedOrder;
+    const std::vector<std::size_t> none;
+
+    CHECK(MovedOrder(3, 1, MoveTo::Up) == (std::vector<std::size_t>{1, 0, 2}));
+    CHECK(MovedOrder(3, 1, MoveTo::Down) == (std::vector<std::size_t>{0, 2, 1}));
+    CHECK(MovedOrder(3, 2, MoveTo::Start) == (std::vector<std::size_t>{2, 0, 1}));
+    CHECK(MovedOrder(3, 0, MoveTo::End) == (std::vector<std::size_t>{1, 2, 0}));
+
+    // Clamp: a row at the end it moves toward does not move, and nothing changes.
+    CHECK(MovedOrder(3, 0, MoveTo::Up) == none);
+    CHECK(MovedOrder(3, 2, MoveTo::Down) == none);
+    CHECK(MovedOrder(3, 0, MoveTo::Start) == none);
+    CHECK(MovedOrder(3, 2, MoveTo::End) == none);
+    // A single row, an empty list and an index outside the list do not move either.
+    CHECK(MovedOrder(1, 0, MoveTo::Up) == none);
+    CHECK(MovedOrder(1, 0, MoveTo::Down) == none);
+    CHECK(MovedOrder(0, 0, MoveTo::End) == none);
+    CHECK(MovedOrder(3, 5, MoveTo::Up) == none);
+}
+
+TEST(indicators_row_reorder_to_any_position)
+{
+    // A drag ends at any position: the row leaves its place and is put at the target of the shorter list.
+    CHECK(settings::MovedOrderTo(3, 0, 2) == (std::vector<std::size_t>{1, 2, 0}));
+    CHECK(settings::MovedOrderTo(3, 2, 0) == (std::vector<std::size_t>{2, 0, 1}));
+    CHECK(settings::MovedOrderTo(4, 1, 2) == (std::vector<std::size_t>{0, 2, 1, 3}));
+    // The same place, or a place outside the list, changes nothing.
+    CHECK(settings::MovedOrderTo(3, 1, 1) == std::vector<std::size_t>{});
+    CHECK(settings::MovedOrderTo(3, 1, 3) == std::vector<std::size_t>{});
+    CHECK(settings::MovedOrderTo(3, 3, 0) == std::vector<std::size_t>{});
+}
+
+TEST(indicators_row_reorder_gives_the_order_and_the_patch)
+{
+    const std::vector<std::string> ids{ "cpu", "gpu", "mem" };
+    // Moving mem up gives cpu, mem, gpu.
+    const std::vector<std::size_t> order = settings::MovedOrder(ids.size(), 2, settings::MoveTo::Up);
+    CHECK(settings::InOrder(ids, order) == (std::vector<std::string>{ "cpu", "mem", "gpu" }));
+
+    // The patch carries the entries in that order (each entry is its JSON text).
+    // The entries are the JSON text of each row, in the same original order as ids.
+    const std::vector<std::string> entries{ R"({"id":"cpu"})", R"({"id":"gpu"})", R"({"id":"mem"})" };
+    CHECK_EQ(settings::IndicatorsPatchOf(settings::InOrder(entries, order)),
+             std::string(R"({"indicators":[{"id":"cpu"},{"id":"mem"},{"id":"gpu"}]})"));
+
+    // No move: the order is kept as it was.
+    CHECK(settings::InOrder(ids, std::vector<std::size_t>{}) == ids);
+}
+
+TEST(indicators_row_reset_patch_text)
+{
+    // contracts.md: a reset of the section is a null member (Reset a section).
+    CHECK_EQ(settings::ResetIndicatorsPatch(), std::string(R"({"indicators":null})"));
+}
+
+TEST(indicators_row_unavailable_from_capabilities_json)
+{
+    const std::optional<vitalis::Capabilities> caps = vitalis::ParseCapabilities(
+        R"json({"schema": 1, "written_at_ms": 5, "modules": {"gpu": {"available": false, "reason": "no_hardware"}, "cpu": {"available": true}, "tmp": {"available": false, "reason": "no_sensor"}}, "gpus": [], "volumes": [], "fps": {"available": false}})json");
+    CHECK(caps.has_value());
+
+    const settings::ModuleState gpu = settings::ModuleStateOf("gpu", caps);
+    CHECK(!gpu.available);
+    CHECK_EQ(gpu.reason, std::string("no_hardware"));
+
+    const settings::ModuleState tmp = settings::ModuleStateOf("tmp", caps);
+    CHECK(!tmp.available);
+    CHECK_EQ(tmp.reason, std::string("no_sensor"));
+
+    const settings::ModuleState cpu = settings::ModuleStateOf("cpu", caps);
+    CHECK(cpu.available);
+    CHECK(cpu.reason.empty());
+
+    // A module the file does not list, and a missing file, are available.
+    CHECK(settings::ModuleStateOf("net", caps).available);
+    CHECK(settings::ModuleStateOf("gpu", std::nullopt).available);
+}
+
+TEST(indicators_row_field_path_of_validation_error)
+{
+    // The core names the first invalid field as indicators[n].member (contracts.md, validation errors).
+    const auto warn = settings::ParseIndicatorField("indicators[2].warn");
+    CHECK(warn.has_value());
+    if (warn) {
+        CHECK_EQ(warn->index, std::size_t{2});
+        CHECK_EQ(warn->member, std::string("warn"));
+    }
+    const auto ten = settings::ParseIndicatorField("indicators[10].crit");
+    CHECK(ten.has_value());
+    if (ten) {
+        CHECK_EQ(ten->index, std::size_t{10});
+        CHECK_EQ(ten->member, std::string("crit"));
+    }
+    CHECK(!settings::ParseIndicatorField("disks[0].label").has_value());
+    CHECK(!settings::ParseIndicatorField("indicators[x].warn").has_value());
+    CHECK(!settings::ParseIndicatorField("indicators[2]").has_value());
+    CHECK(!settings::ParseIndicatorField("").has_value());
+}
+
+TEST(indicators_row_format_text_replaces_placeholders)
+{
+    CHECK_EQ(settings::FormatText(L"{0} \u00B7 {1}", { L"a", L"b" }), std::wstring(L"a \u00B7 b"));
+    // A placeholder without a value stays as it is.
+    CHECK_EQ(settings::FormatText(L"{0} {1}", { L"a" }), std::wstring(L"a {1}"));
+    CHECK_EQ(settings::FormatText(L"no placeholder", {}), std::wstring(L"no placeholder"));
+}

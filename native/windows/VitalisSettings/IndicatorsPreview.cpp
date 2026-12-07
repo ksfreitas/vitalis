@@ -19,6 +19,11 @@ namespace xc = winrt::Microsoft::UI::Xaml::Controls;
 namespace imaging = winrt::Windows::Graphics::Imaging;
 namespace streams = winrt::Windows::Storage::Streams;
 
+// The preview bars: icons at 24 px in 36 x 56 cells, as the design package draws them (preview.html:52-53).
+constexpr std::uint32_t kBarIconPx = 24;
+constexpr double kBarCellWidthDip = 36.0;
+constexpr double kBarCellHeightDip = 56.0;
+
 // An Image that shows one rendered icon (premultiplied BGRA, size x size pixels) at its pixel size.
 xc::Image MakeIcon(const std::vector<std::uint8_t>& pixels, std::uint32_t sizePx, const winrt::hstring& name)
 {
@@ -40,40 +45,61 @@ xc::Image MakeIcon(const std::vector<std::uint8_t>& pixels, std::uint32_t sizePx
     image.Width(sizePx);
     image.Height(sizePx);
     image.Stretch(xaml::Media::Stretch::None);
+    image.HorizontalAlignment(xaml::HorizontalAlignment::Center);
+    image.VerticalAlignment(xaml::VerticalAlignment::Center);
     xaml::Automation::AutomationProperties::SetName(image, name);
     return image;
 }
 
 }  // namespace
 
-IndicatorsPreview::IndicatorsPreview(xc::StackPanel light16, xc::StackPanel light32, xc::StackPanel dark16,
-                                     xc::StackPanel dark32)
-    : light16_(std::move(light16)), light32_(std::move(light32)), dark16_(std::move(dark16)), dark32_(std::move(dark32))
+IndicatorsPreview::IndicatorsPreview(xc::StackPanel light, xc::StackPanel dark)
+    : light_(std::move(light)), dark_(std::move(dark))
 {
 }
 
 void IndicatorsPreview::Show(const std::vector<TrayIconSpec>& specs)
 {
-    Fill(light16_, specs, true, 16);
-    Fill(light32_, specs, true, 32);
-    Fill(dark16_, specs, false, 16);
-    Fill(dark32_, specs, false, 32);
+    Fill(light_, specs, true);
+    Fill(dark_, specs, false);
 }
 
-void IndicatorsPreview::Fill(const xc::StackPanel& row, const std::vector<TrayIconSpec>& specs, bool lightTaskbar,
-                             std::uint32_t sizePx)
+void IndicatorsPreview::Fill(const xc::StackPanel& row, const std::vector<TrayIconSpec>& specs, bool lightTaskbar)
 {
     row.Children().Clear();
-    for (TrayIconSpec spec : specs) {
-        spec.lightTaskbar = lightTaskbar;
-        spec.sizePx = sizePx;
-        std::vector<std::uint8_t> pixels;
-        if (!renderer_.Render(spec, pixels)) {
+    for (const TrayIconSpec& spec : specs) {
+        const xc::Image image = Icon(spec, lightTaskbar, kBarIconPx);
+        if (!image) {
             continue;
         }
-        const std::wstring name = spec.label + L" " + spec.text;
-        row.Children().Append(MakeIcon(pixels, sizePx, winrt::hstring{ name }));
+        xc::Border cell;
+        cell.Width(kBarCellWidthDip);
+        cell.Height(kBarCellHeightDip);
+        cell.Child(image);
+        row.Children().Append(cell);
     }
+}
+
+xc::Image IndicatorsPreview::Icon(const TrayIconSpec& spec, bool lightTaskbar, std::uint32_t sizePx)
+{
+    TrayIconSpec drawn = spec;
+    drawn.lightTaskbar = lightTaskbar;
+    drawn.sizePx = sizePx;
+    std::vector<std::uint8_t> pixels;
+    if (!renderer_.Render(drawn, pixels)) {
+        return xc::Image{ nullptr };
+    }
+    const std::wstring name = spec.label + L" " + spec.text;
+    return MakeIcon(pixels, sizePx, winrt::hstring{ name });
+}
+
+bool IndicatorsPreview::SystemUsesLightTaskbar()
+{
+    DWORD value = 0;
+    DWORD size = sizeof(value);
+    const LSTATUS status = RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                                        L"SystemUsesLightTheme", RRF_RT_REG_DWORD, nullptr, &value, &size);
+    return status == ERROR_SUCCESS && value != 0;
 }
 
 }  // namespace vitalis::settings

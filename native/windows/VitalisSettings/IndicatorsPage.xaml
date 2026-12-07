@@ -3,54 +3,66 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
-    <!-- Text is set in code from Str(id). The rows of indicators are built in code (IndicatorsPage.xaml.cpp).
-         Padding 24 is kSpace6 of Platform/Tokens.h; the card and text styles are the theme resources of the window. -->
-    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="24,8,24,24"
-                  AutomationProperties.LandmarkType="Main">
-        <StackPanel Spacing="8">
+    <!-- Text is set in code from Str(id). The indicator cards are built in code (IndicatorsPage.xaml.cpp). The page has
+         the padding of kPagePaddingDip (Platform/SettingsLayout.h); the two preview bars sit side by side from 668 DIP. -->
+    <ScrollViewer x:Name="PageScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                  Padding="24,8,24,24" AutomationProperties.LandmarkType="Main">
+        <StackPanel x:Name="PageStack" Spacing="4" HorizontalAlignment="Left">
             <TextBlock x:Name="TitleText" Style="{ThemeResource TitleTextBlockStyle}"
-                       TextWrapping="Wrap" Margin="0,0,0,8"
+                       TextWrapping="Wrap" Margin="0,0,0,16"
                        AutomationProperties.HeadingLevel="Level1" />
 
             <InfoBar x:Name="ErrorBar" Severity="Error" IsOpen="False" IsClosable="True" />
 
-            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                    BorderThickness="1" CornerRadius="4" Padding="16,12">
-                <StackPanel Spacing="12">
-                    <TextBlock x:Name="PreviewHeading" Style="{ThemeResource BodyStrongTextBlockStyle}"
-                               AutomationProperties.HeadingLevel="Level2" />
+            <!-- The preview bars: light and dark taskbar. The grid moves the dark bar below the light one when narrow. -->
+            <Grid x:Name="PreviewGrid" ColumnSpacing="8" RowSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
 
-                    <StackPanel Spacing="4">
-                        <TextBlock x:Name="LightCaption" Style="{ThemeResource CaptionTextBlockStyle}"
-                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                        <Border x:Name="LightSwatch" CornerRadius="4" Padding="12,8">
-                            <StackPanel Spacing="8">
-                                <StackPanel x:Name="LightIcons16" Orientation="Horizontal" Spacing="4" />
-                                <StackPanel x:Name="LightIcons32" Orientation="Horizontal" Spacing="4" />
-                            </StackPanel>
-                        </Border>
+                <Border x:Name="LightBar" Grid.Column="0" Grid.Row="0" Height="56" CornerRadius="6" Padding="14,0,14,0">
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Spacing="10">
+                        <StackPanel x:Name="LightIcons" Orientation="Horizontal" VerticalAlignment="Center" Spacing="4" />
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock x:Name="LightTime" Style="{ThemeResource CaptionTextBlockStyle}" HorizontalAlignment="Right" />
+                            <TextBlock x:Name="LightDate" Style="{ThemeResource CaptionTextBlockStyle}" HorizontalAlignment="Right" />
+                        </StackPanel>
                     </StackPanel>
+                </Border>
 
-                    <StackPanel Spacing="4">
-                        <TextBlock x:Name="DarkCaption" Style="{ThemeResource CaptionTextBlockStyle}"
-                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                        <Border x:Name="DarkSwatch" CornerRadius="4" Padding="12,8">
-                            <StackPanel Spacing="8">
-                                <StackPanel x:Name="DarkIcons16" Orientation="Horizontal" Spacing="4" />
-                                <StackPanel x:Name="DarkIcons32" Orientation="Horizontal" Spacing="4" />
-                            </StackPanel>
-                        </Border>
+                <Border x:Name="DarkBar" Grid.Column="1" Grid.Row="0" Height="56" CornerRadius="6" Padding="14,0,14,0">
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Spacing="10">
+                        <StackPanel x:Name="DarkIcons" Orientation="Horizontal" VerticalAlignment="Center" Spacing="4" />
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock x:Name="DarkTime" Style="{ThemeResource CaptionTextBlockStyle}" HorizontalAlignment="Right" />
+                            <TextBlock x:Name="DarkDate" Style="{ThemeResource CaptionTextBlockStyle}" HorizontalAlignment="Right" />
+                        </StackPanel>
                     </StackPanel>
+                </Border>
+            </Grid>
 
-                    <TextBlock x:Name="PreviewEmpty" Style="{ThemeResource CaptionTextBlockStyle}"
-                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" Visibility="Collapsed" />
-                </StackPanel>
-            </Border>
+            <TextBlock x:Name="PreviewCaption" Style="{ThemeResource CaptionTextBlockStyle}"
+                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" Margin="0,4,0,0" />
+            <TextBlock x:Name="PreviewEmpty" Style="{ThemeResource CaptionTextBlockStyle}"
+                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" Visibility="Collapsed" TextWrapping="Wrap" />
 
-            <TextBlock x:Name="ListHeading" Style="{ThemeResource BodyStrongTextBlockStyle}"
-                       Margin="0,16,0,0" AutomationProperties.HeadingLevel="Level2" />
-            <StackPanel x:Name="RowsPanel" Spacing="8" />
+            <!-- The section title with "Restaurar padrao" at its right. -->
+            <Grid Margin="0,20,0,4">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="ListHeading" Style="{ThemeResource BodyStrongTextBlockStyle}"
+                           VerticalAlignment="Center" AutomationProperties.HeadingLevel="Level2" />
+                <Button x:Name="RestoreButton" Grid.Column="1" VerticalAlignment="Center" />
+            </Grid>
+
+            <StackPanel x:Name="RowsPanel" Spacing="4" />
         </StackPanel>
     </ScrollViewer>
 </Page>

@@ -16,8 +16,8 @@
   <data name="settings.indicators.title" xml:space="preserve">
     <value>Indicators</value>
   </data>
-  <data name="settings.indicators.preview.heading" xml:space="preserve">
-    <value>Preview</value>
+  <data name="settings.indicators.preview.caption" xml:space="preserve">
+    <value>Preview, in the order of the list. Light and dark taskbar.</value>
   </data>
   <data name="settings.indicators.preview.light" xml:space="preserve">
     <value>Light taskbar</value>
@@ -31,11 +31,56 @@
   <data name="settings.indicators.list.heading" xml:space="preserve">
     <value>Order and appearance</value>
   </data>
+  <data name="settings.indicators.restore" xml:space="preserve">
+    <value>Restore defaults</value>
+  </data>
+  <data name="settings.indicators.restore.title" xml:space="preserve">
+    <value>Restore the default indicators?</value>
+  </data>
+  <data name="settings.indicators.restore.body" xml:space="preserve">
+    <value>The order, visibility, styles and thresholds go back to the default.</value>
+  </data>
+  <data name="settings.indicators.restore.confirm" xml:space="preserve">
+    <value>Restore</value>
+  </data>
+  <data name="settings.indicators.restore.cancel" xml:space="preserve">
+    <value>Cancel</value>
+  </data>
   <data name="settings.indicators.visible" xml:space="preserve">
     <value>Show in the tray</value>
   </data>
   <data name="settings.indicators.visible.named" xml:space="preserve">
     <value>Show {0} in the tray</value>
+  </data>
+  <data name="settings.indicators.hidden" xml:space="preserve">
+    <value>Hidden in the tray</value>
+  </data>
+  <data name="settings.indicators.unavailable" xml:space="preserve">
+    <value>Not available on this computer</value>
+  </data>
+  <data name="settings.indicators.summary.thresholds" xml:space="preserve">
+    <value>{0} · warning at {1} · critical at {2}</value>
+  </data>
+  <data name="settings.indicators.summary.rate" xml:space="preserve">
+    <value>{0} · {1}</value>
+  </data>
+  <data name="settings.indicators.drag.named" xml:space="preserve">
+    <value>Drag to reorder {0}</value>
+  </data>
+  <data name="settings.indicators.menu.up" xml:space="preserve">
+    <value>Move up</value>
+  </data>
+  <data name="settings.indicators.menu.down" xml:space="preserve">
+    <value>Move down</value>
+  </data>
+  <data name="settings.indicators.menu.start" xml:space="preserve">
+    <value>Move to the start</value>
+  </data>
+  <data name="settings.indicators.menu.end" xml:space="preserve">
+    <value>Move to the end</value>
+  </data>
+  <data name="settings.indicators.keys.hint" xml:space="preserve">
+    <value>Alt+Up or Alt+Down moves the row.</value>
   </data>
   <data name="settings.indicators.style" xml:space="preserve">
     <value>Style</value>
@@ -52,8 +97,11 @@
   <data name="settings.indicators.style.columns" xml:space="preserve">
     <value>Columns</value>
   </data>
-  <data name="settings.indicators.threshold" xml:space="preserve">
-    <value>{0} ({1})</value>
+  <data name="settings.indicators.thresholds" xml:space="preserve">
+    <value>Thresholds</value>
+  </data>
+  <data name="settings.indicators.thresholds.description" xml:space="preserve">
+    <value>The values at which the indicator enters warning and critical.</value>
   </data>
   <data name="settings.indicators.warning" xml:space="preserve">
     <value>Warning</value>
@@ -67,14 +115,38 @@
   <data name="settings.indicators.critical.named" xml:space="preserve">
     <value>Critical threshold of {0}</value>
   </data>
+  <data name="settings.indicators.rate.unit" xml:space="preserve">
+    <value>Unit</value>
+  </data>
+  <data name="settings.indicators.rate.unit.description" xml:space="preserve">
+    <value>Automatic picks KiB/s or MiB/s by the speed.</value>
+  </data>
+  <data name="settings.indicators.rate.unit.named" xml:space="preserve">
+    <value>Unit of {0}</value>
+  </data>
+  <data name="settings.indicators.unit.auto" xml:space="preserve">
+    <value>Automatic</value>
+  </data>
+  <data name="settings.indicators.unit.kib" xml:space="preserve">
+    <value>KiB/s</value>
+  </data>
+  <data name="settings.indicators.unit.mib" xml:space="preserve">
+    <value>MiB/s</value>
+  </data>
   <data name="settings.indicators.alert_color" xml:space="preserve">
     <value>Color the value on alert</value>
+  </data>
+  <data name="settings.indicators.alert_color.description" xml:space="preserve">
+    <value>The number changes color at warning and critical.</value>
   </data>
   <data name="settings.indicators.alert_color.named" xml:space="preserve">
     <value>Color the value of {0} on alert</value>
   </data>
   <data name="settings.indicators.keep_history" xml:space="preserve">
     <value>Keep history while hidden</value>
+  </data>
+  <data name="settings.indicators.keep_history.description" xml:space="preserve">
+    <value>The panel chart stays complete when it is shown again.</value>
   </data>
   <data name="settings.indicators.keep_history.named" xml:space="preserve">
     <value>Keep history of {0} while hidden</value>
@@ -84,12 +156,6 @@
   </data>
   <data name="settings.indicators.off" xml:space="preserve">
     <value>Off</value>
-  </data>
-  <data name="settings.indicators.move_up" xml:space="preserve">
-    <value>Move {0} up</value>
-  </data>
-  <data name="settings.indicators.move_down" xml:space="preserve">
-    <value>Move {0} down</value>
   </data>
   <data name="settings.indicators.unit.percent" xml:space="preserve">
     <value>%</value>

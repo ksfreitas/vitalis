@@ -4,13 +4,21 @@
 #include "CoreSettings.h"
 #include "IndicatorsModel.h"
 #include "IndicatorsPreview.h"
+#include "SettingsControls.h"
 #include "Platform/NumberFormat.h"
-#include "Platform/Strings.h"
+#include "Platform/SettingsLayout.h"
 #include "Platform/Tokens.h"
 #include "StringIds.h"
 #include "Strings.h"
 
+#include <winrt/Microsoft.UI.Input.h>
 #include <winrt/Microsoft.UI.Xaml.Automation.h>
+#include <winrt/Microsoft.UI.Xaml.Automation.Peers.h>
+#include <winrt/Microsoft.UI.Xaml.Input.h>
+#include <winrt/Microsoft.UI.Xaml.Shapes.h>
+#include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.Globalization.DateTimeFormatting.h>
+#include <winrt/Windows.System.h>
 #include <winrt/Windows.UI.h>
 
 #include <algorithm>
@@ -31,14 +39,40 @@ namespace winrt::VitalisSettings::implementation
         namespace xc = winrt::Microsoft::UI::Xaml::Controls;
         namespace json = winrt::Windows::Data::Json;
         namespace settings = vitalis::settings;
+        namespace ui = vitalis::settings::ui;
 
-        // The style values of the ComboBox, in item order: the windows_styles() of the catalog (contracts.md).
-        constexpr std::string_view kStyles[] = { "number", "bar", "columns" };
+        // The names of the style ComboBox items, in the order of settings::kStyleValues.
         constexpr unsigned kStyleNames[] = {
             vitalis::strings::IDS_SETTINGS_INDICATORS_STYLE_NUMBER,
             vitalis::strings::IDS_SETTINGS_INDICATORS_STYLE_BAR,
             vitalis::strings::IDS_SETTINGS_INDICATORS_STYLE_COLUMNS,
         };
+
+        // The names of the unit ComboBox items, in the order of settings::kRateUnitChoices.
+        constexpr unsigned kRateUnitNames[] = {
+            vitalis::strings::IDS_SETTINGS_INDICATORS_UNIT_AUTO,
+            vitalis::strings::IDS_SETTINGS_INDICATORS_UNIT_KIB,
+            vitalis::strings::IDS_SETTINGS_INDICATORS_UNIT_MIB,
+        };
+
+        // The preview bars sit side by side from this content width: two bars of 330 DIP and the 8 DIP gap between them.
+        constexpr double kSideBySideDip = 668.0;
+        // The icon of a row is drawn at 32 px, the 2x size of the 16 px tray icon, on its 40 DIP chip.
+        constexpr std::uint32_t kChipIconPx = 32;
+        // Opacity of a hidden indicator's chip, and of an unavailable indicator's card.
+        constexpr double kHiddenChipOpacity = 0.4;
+        constexpr double kUnavailableOpacity = 0.5;
+        constexpr double kDraggedOpacity = 0.4;
+        // The drag handle: a 16 DIP glyph, then the gap before the chip.
+        constexpr int kHandleDip = 16;
+        constexpr int kHandleHeightDip = 40;
+        constexpr int kHandleGapDip = 12;
+        // Width of one threshold box; its unit follows it.
+        constexpr double kLimitBoxDip = 110.0;
+        // The rows of an expander start where the header text starts: the card padding, the handle, the chip and their gaps.
+        const int kRowIndentDip = vitalis::NestedIndentDip(kHandleDip + kHandleGapDip + vitalis::kChipDip, vitalis::kControlGapDip);
+        // The two limit pairs sit side by side in a row at least this wide, and one below the other in a narrower row.
+        constexpr double kLimitsSideBySideDip = 560.0;
 
         // Text of a string id, as the window's language selects it.
         winrt::hstring Localized(unsigned id)
@@ -51,14 +85,14 @@ namespace winrt::VitalisSettings::implementation
             return settings::Str(id);
         }
 
-        // A string id with its {0} replaced by name, for example the accessible name of a button.
+        // A string id with its {0} replaced by name, for example the accessible name of a control.
         winrt::hstring Named(unsigned id, std::wstring const& name)
         {
             return winrt::hstring{ settings::FormatText(Wide(id), { name }) };
         }
 
-        // Theme resources of the window, looked up the way TelaViva's SettingRow does, so rows follow light, dark and
-        // high contrast without a palette of their own.
+        // Theme resources of the window, looked up the way the settings controls look them up, so rows follow light, dark
+        // and high contrast without a palette of their own.
         xaml::Media::Brush ThemeBrush(std::wstring_view key)
         {
             return xaml::Application::Current().Resources().Lookup(winrt::box_value(winrt::hstring{ key })).as<xaml::Media::Brush>();
@@ -69,10 +103,34 @@ namespace winrt::VitalisSettings::implementation
             return xaml::Application::Current().Resources().Lookup(winrt::box_value(winrt::hstring{ key })).as<xaml::Style>();
         }
 
-        // The taskbar colors of the swatches are fixed, not the theme of the app: the preview shows both taskbars.
+        // A UiIcon.* geometry of App.xaml (the view box of 16 units, filled).
+        xaml::Media::Geometry ThemeGeometry(std::wstring_view key)
+        {
+            return xaml::Application::Current().Resources().Lookup(winrt::box_value(winrt::hstring{ key })).as<xaml::Media::Geometry>();
+        }
+
+        // The taskbar colors of the chips and the preview bars are fixed, not the theme of the app: the preview shows both.
         winrt::Windows::UI::Color ToColor(vitalis::tokens::Rgba const& color)
         {
             return winrt::Windows::UI::Color{ color.a, color.r, color.g, color.b };
+        }
+
+        xaml::Media::SolidColorBrush SolidBrush(vitalis::tokens::Rgba const& color)
+        {
+            return xaml::Media::SolidColorBrush{ ToColor(color) };
+        }
+
+        xaml::Thickness Edges(int left, int top, int right, int bottom)
+        {
+            return xaml::Thickness{ static_cast<double>(left), static_cast<double>(top), static_cast<double>(right),
+                                    static_cast<double>(bottom) };
+        }
+
+        xc::ColumnDefinition Column(xaml::GridUnitType unit, double value)
+        {
+            xc::ColumnDefinition column;
+            column.Width(xaml::GridLength{ value, unit });
+            return column;
         }
 
         // The name of an indicator. A disk shows its slot, since its label is chosen in the Disks page.
@@ -85,25 +143,22 @@ namespace winrt::VitalisSettings::implementation
             return Wide(policy.nameId);
         }
 
-        // Header of a threshold box, e.g. "Warning (%)" or "Critical, at or below (degrees C)".
-        std::wstring ThresholdHeader(settings::IndicatorPolicy const& policy, bool warning)
+        // A limit as the user reads it: an integer with the regional grouping, or one decimal, and its unit (5% or 80 C).
+        std::wstring Limit(double value, std::wstring const& unit)
         {
-            unsigned label = 0;
-            if (warning) {
-                label = vitalis::strings::IDS_SETTINGS_INDICATORS_WARNING;
-            } else {
-                label = vitalis::strings::IDS_SETTINGS_INDICATORS_CRITICAL;
-            }
-            const unsigned unit = policy.maxThreshold > 100.0 ? vitalis::strings::IDS_SETTINGS_INDICATORS_UNIT_CELSIUS
-                                                              : vitalis::strings::IDS_SETTINGS_INDICATORS_UNIT_PERCENT;
-            return settings::FormatText(Wide(vitalis::strings::IDS_SETTINGS_INDICATORS_THRESHOLD), { Wide(label), Wide(unit) });
+            const vitalis::NumberStyle& style = vitalis::CurrentNumberStyle();
+            std::wstring number = std::floor(value) == value
+                                      ? vitalis::FormatInteger(static_cast<std::int64_t>(value), style)
+                                      : vitalis::FormatNumber(value, 1, style);
+            return number + unit;
         }
 
-        int StyleIndex(std::string_view style)
+        // Position of a unit in the unit ComboBox, which lists settings::kRateUnitChoices in order.
+        std::size_t PositionOfUnit(settings::RateUnit unit)
         {
-            for (std::size_t i = 0; i < std::size(kStyles); ++i) {
-                if (kStyles[i] == style) {
-                    return static_cast<int>(i);
+            for (std::size_t i = 0; i < std::size(settings::kRateUnitChoices); ++i) {
+                if (settings::kRateUnitChoices[i] == unit) {
+                    return i;
                 }
             }
             return 0;
@@ -129,33 +184,23 @@ namespace winrt::VitalisSettings::implementation
             return std::nullopt;
         }
 
-        // The index and member of a validation field path such as "indicators[2].warn". Nullopt for any other path.
-        struct FieldPath {
-            std::size_t index = 0;
-            std::string member;
-        };
-
-        std::optional<FieldPath> ParseFieldPath(std::string_view field)
+        // Puts the items of the array in the order of an order from settings::MovedOrder or MovedOrderTo. False when the
+        // order is empty, which is a move that changes nothing.
+        bool PermuteArray(json::JsonArray& array, std::vector<std::size_t> const& order)
         {
-            constexpr std::string_view prefix = "indicators[";
-            if (field.substr(0, prefix.size()) != prefix) {
-                return std::nullopt;
+            if (order.empty()) {
+                return false;
             }
-            std::size_t pos = prefix.size();
-            std::size_t index = 0;
-            bool digits = false;
-            while (pos < field.size() && field[pos] >= '0' && field[pos] <= '9') {
-                index = index * 10 + static_cast<std::size_t>(field[pos] - '0');
-                digits = true;
-                ++pos;
-                if (index > 1000000) {
-                    return std::nullopt;
-                }
+            std::vector<json::IJsonValue> items;
+            items.reserve(array.Size());
+            for (std::uint32_t i = 0; i < array.Size(); ++i) {
+                items.push_back(array.GetAt(i));
             }
-            if (!digits || field.substr(pos, 2) != "].") {
-                return std::nullopt;
+            const std::vector<json::IJsonValue> moved = settings::InOrder(items, order);
+            for (std::uint32_t i = 0; i < array.Size(); ++i) {
+                array.SetAt(i, moved[i]);
             }
-            return FieldPath{ index, std::string(field.substr(pos + 2)) };
+            return true;
         }
 
         // Raises a counter for the scope of the object, so that the page's own control changes are not written back.
@@ -176,30 +221,142 @@ namespace winrt::VitalisSettings::implementation
             int& counter_;
         };
 
-        xc::ToggleSwitch MakeToggle(winrt::hstring const& header, winrt::hstring const& accessibleName)
+        // The header switch of a row: its state words are the on and off texts, its name names the indicator.
+        xc::ToggleSwitch MakeToggle(winrt::hstring const& accessibleName, winrt::hstring const& tooltip)
         {
             xc::ToggleSwitch toggle;
-            toggle.Header(winrt::box_value(header));
             toggle.OnContent(winrt::box_value(Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_ON)));
             toggle.OffContent(winrt::box_value(Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_OFF)));
             // The default template reserves a wide track, which would crowd the row.
             toggle.MinWidth(0);
             xaml::Automation::AutomationProperties::SetName(toggle, accessibleName);
+            xc::ToolTipService::SetToolTip(toggle, winrt::box_value(tooltip));
             return toggle;
         }
 
-        xc::NumberBox MakeThresholdBox(winrt::hstring const& header, winrt::hstring const& accessibleName, double maximum)
+        // A limit box (Atencao or Critico). Its label and its unit are beside it, see LimitPair.
+        xc::NumberBox MakeLimitBox(winrt::hstring const& accessibleName, double maximum)
         {
             xc::NumberBox box;
-            box.Header(winrt::box_value(header));
             box.Minimum(0.0);
             box.Maximum(maximum);
             box.SmallChange(1.0);
             box.LargeChange(10.0);
             box.SpinButtonPlacementMode(xc::NumberBoxSpinButtonPlacementMode::Compact);
-            box.Width(150);
+            box.Width(kLimitBoxDip);
             xaml::Automation::AutomationProperties::SetName(box, accessibleName);
             return box;
+        }
+
+        // A label, its limit box and the unit, in one line that wraps as a whole: the label never leaves its field.
+        xc::StackPanel LimitPair(winrt::hstring const& label, xc::NumberBox const& box, winrt::hstring const& unit)
+        {
+            xc::TextBlock labelText;
+            labelText.Text(label);
+            labelText.Style(ThemeStyle(L"CaptionTextBlockStyle"));
+            labelText.VerticalAlignment(xaml::VerticalAlignment::Center);
+
+            xc::StackPanel pair;
+            pair.Orientation(xc::Orientation::Horizontal);
+            pair.Spacing(8);
+            pair.VerticalAlignment(xaml::VerticalAlignment::Center);
+            pair.Children().Append(labelText);
+            pair.Children().Append(box);
+            if (!unit.empty()) {
+                xc::TextBlock unitText;
+                unitText.Text(unit);
+                unitText.Style(ThemeStyle(L"CaptionTextBlockStyle"));
+                unitText.Foreground(ThemeBrush(L"TextFillColorSecondaryBrush"));
+                unitText.VerticalAlignment(xaml::VerticalAlignment::Center);
+                pair.Children().Append(unitText);
+            }
+            return pair;
+        }
+
+        // One row of an expander: a divider above it, the indent that aligns it with the header text, and the card padding.
+        xc::Border MakeRowFrame(xaml::UIElement const& item)
+        {
+            xc::Border frame;
+            frame.BorderThickness(xaml::Thickness{ 0, 1, 0, 0 });
+            frame.BorderBrush(ThemeBrush(L"DividerStrokeColorDefaultBrush"));
+            frame.Padding(Edges(kRowIndentDip, vitalis::kCardPaddingYDip, vitalis::kCardPaddingXDip, vitalis::kCardPaddingYDip));
+            frame.MinHeight(vitalis::kNestedRowMinHeightDip);
+            frame.Child(item);
+            return frame;
+        }
+
+        // The drag handle: six dots of 16 DIP (UiIcon.ui.drag), dimmed, with no background of its own. The handle is the
+        // only place that starts a drag, so the switches and the expander keep their clicks.
+        xc::Border MakeHandle(std::wstring const& name)
+        {
+            xc::Border handle;
+            handle.Width(kHandleDip);
+            handle.Height(kHandleHeightDip);
+            handle.Background(xaml::Media::SolidColorBrush{ winrt::Windows::UI::Colors::Transparent() });
+            handle.Margin(Edges(0, 0, kHandleGapDip, 0));
+            handle.VerticalAlignment(xaml::VerticalAlignment::Center);
+
+            xaml::Shapes::Path dots;
+            dots.Data(ThemeGeometry(L"UiIcon.ui.drag"));
+            dots.Width(kHandleDip);
+            dots.Height(kHandleDip);
+            dots.Fill(ThemeBrush(L"TextFillColorTertiaryBrush"));
+            dots.HorizontalAlignment(xaml::HorizontalAlignment::Center);
+            dots.VerticalAlignment(xaml::VerticalAlignment::Center);
+            handle.Child(dots);
+
+            xaml::Automation::AutomationProperties::SetName(handle, Named(vitalis::strings::IDS_SETTINGS_INDICATORS_DRAG_NAMED, name));
+            xc::ToolTipService::SetToolTip(handle, winrt::box_value(Named(vitalis::strings::IDS_SETTINGS_INDICATORS_DRAG_NAMED, name)));
+            return handle;
+        }
+
+        // The "Restaurar padrao" button: the refresh glyph (UiIcon.ui.refresh) at 14 DIP, then the text.
+        xc::StackPanel MakeRestoreContent()
+        {
+            xc::Viewbox glyph;
+            glyph.Width(14);
+            glyph.Height(14);
+            xc::Canvas canvas;
+            canvas.Width(16);
+            canvas.Height(16);
+            xaml::Shapes::Path path;
+            path.Data(ThemeGeometry(L"UiIcon.ui.refresh"));
+            path.Fill(ThemeBrush(L"TextFillColorPrimaryBrush"));
+            canvas.Children().Append(path);
+            glyph.Child(canvas);
+
+            xc::TextBlock text;
+            text.Text(Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_RESTORE));
+
+            xc::StackPanel content;
+            content.Orientation(xc::Orientation::Horizontal);
+            content.Spacing(8);
+            content.Children().Append(glyph);
+            content.Children().Append(text);
+            return content;
+        }
+
+        xc::MenuFlyoutItem MakeMenuItem(winrt::hstring const& text, std::function<void()> onClick)
+        {
+            xc::MenuFlyoutItem item;
+            item.Text(text);
+            item.Click([onClick](auto const&, auto const&) { onClick(); });
+            return item;
+        }
+
+        // Text of a rejected change: its field and its indicator are named by the core's field path.
+        std::wstring FieldText(std::string const& member)
+        {
+            if (member == "warn") {
+                return Wide(vitalis::strings::IDS_SETTINGS_INDICATORS_FIELD_WARN);
+            }
+            if (member == "crit") {
+                return Wide(vitalis::strings::IDS_SETTINGS_INDICATORS_FIELD_CRIT);
+            }
+            if (member == "style_windows") {
+                return Wide(vitalis::strings::IDS_SETTINGS_INDICATORS_FIELD_STYLE);
+            }
+            return Wide(vitalis::strings::IDS_SETTINGS_INDICATORS_FIELD_OTHER);
         }
     }
 
@@ -207,23 +364,67 @@ namespace winrt::VitalisSettings::implementation
     {
         InitializeComponent();
 
+        texts_.hidden = Wide(vitalis::strings::IDS_SETTINGS_INDICATORS_HIDDEN);
+        texts_.unavailable = Wide(vitalis::strings::IDS_SETTINGS_INDICATORS_UNAVAILABLE);
+        texts_.thresholds = Wide(vitalis::strings::IDS_SETTINGS_INDICATORS_SUMMARY_THRESHOLDS);
+        texts_.rate = Wide(vitalis::strings::IDS_SETTINGS_INDICATORS_SUMMARY_RATE);
+        for (std::size_t i = 0; i < std::size(kStyleNames); ++i) {
+            texts_.styleNames[i] = Wide(kStyleNames[i]);
+        }
+        for (std::size_t i = 0; i < std::size(kRateUnitNames); ++i) {
+            texts_.rateUnitNames[i] = Wide(kRateUnitNames[i]);
+        }
+
         TitleText().Text(Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_TITLE));
-        PreviewHeading().Text(Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_PREVIEW_HEADING));
-        LightCaption().Text(Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_PREVIEW_LIGHT));
-        DarkCaption().Text(Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_PREVIEW_DARK));
+        PreviewCaption().Text(Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_PREVIEW_CAPTION));
         PreviewEmpty().Text(Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_PREVIEW_EMPTY));
         ListHeading().Text(Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_LIST_HEADING));
-        LightSwatch().Background(xaml::Media::SolidColorBrush{ ToColor(vitalis::tokens::kLight.kTaskbar) });
-        DarkSwatch().Background(xaml::Media::SolidColorBrush{ ToColor(vitalis::tokens::kDark.kTaskbar) });
 
-        preview_ = std::make_unique<settings::IndicatorsPreview>(LightIcons16(), LightIcons32(), DarkIcons16(),
-                                                                 DarkIcons32());
-        Reload();
+        // The bars take the taskbar colors of their theme, with the clock in the tray ink of that taskbar.
+        LightBar().Background(SolidBrush(vitalis::tokens::kLight.kTaskbar));
+        DarkBar().Background(SolidBrush(vitalis::tokens::kDark.kTaskbar));
+        xaml::Automation::AutomationProperties::SetName(LightBar(), Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_PREVIEW_LIGHT));
+        xaml::Automation::AutomationProperties::SetName(DarkBar(), Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_PREVIEW_DARK));
+        LightTime().Foreground(SolidBrush(vitalis::tokens::kLight.kTrayInk));
+        LightDate().Foreground(SolidBrush(vitalis::tokens::kLight.kTrayInk));
+        DarkTime().Foreground(SolidBrush(vitalis::tokens::kDark.kTrayInk));
+        DarkDate().Foreground(SolidBrush(vitalis::tokens::kDark.kTrayInk));
+
+        // The clock is read once here, with the regional short formats (no timer on the settings page).
+        const winrt::Windows::Foundation::DateTime now = winrt::clock::now();
+        const winrt::Windows::Globalization::DateTimeFormatting::DateTimeFormatter timeFormat{ L"shorttime" };
+        const winrt::Windows::Globalization::DateTimeFormatting::DateTimeFormatter dateFormat{ L"shortdate" };
+        LightTime().Text(timeFormat.Format(now));
+        LightDate().Text(dateFormat.Format(now));
+        DarkTime().Text(timeFormat.Format(now));
+        DarkDate().Text(dateFormat.Format(now));
+
+        RestoreButton().Content(MakeRestoreContent());
+        RestoreButton().Click([this](auto const&, auto const&) { ConfirmRestore(); });
+
+        PageScroll().SizeChanged([this](auto const&, xaml::SizeChangedEventArgs const& args) {
+            LayoutWidth(args.NewSize().Width);
+        });
+
+        preview_ = std::make_unique<settings::IndicatorsPreview>(LightIcons(), DarkIcons()); Reload();
     }
 
     void IndicatorsPage::OnCapabilitiesChanged()
     {
         Reload();
+    }
+
+    void IndicatorsPage::LayoutWidth(double scrollWidth)
+    {
+        const double content = std::clamp(scrollWidth - 2.0 * vitalis::kPagePaddingDip, 0.0,
+                                          static_cast<double>(vitalis::kPageMaxWidthDip));
+        PageStack().Width(content);
+        // Side by side when the content is wide enough for two bars; otherwise the dark bar goes below the light one.
+        const bool sideBySide = content >= kSideBySideDip;
+        xc::Grid::SetColumn(DarkBar(), sideBySide ? 1 : 0);
+        xc::Grid::SetRow(DarkBar(), sideBySide ? 0 : 1);
+        PreviewGrid().ColumnDefinitions().GetAt(1).Width(
+            sideBySide ? xaml::GridLength{ 1.0, xaml::GridUnitType::Star } : xaml::GridLength{ 0.0, xaml::GridUnitType::Pixel });
     }
 
     void IndicatorsPage::Reload()
@@ -247,6 +448,7 @@ namespace winrt::VitalisSettings::implementation
     {
         QuietScope quiet{ quiet_ };
         capabilities_ = std::move(capabilities);
+        taskbarLight_ = settings::IndicatorsPreview::SystemUsesLightTaskbar();
         const json::JsonArray indicators = ArrayOf(stored, L"indicators");
         const json::JsonArray disks = ArrayOf(stored, L"disks");
 
@@ -268,7 +470,7 @@ namespace winrt::VitalisSettings::implementation
             }
         }
 
-        // Cards of indicators that are gone leave the list; the others are put in the stored order.
+        // Rows of indicators that are gone leave the list; the others are put in the stored order.
         const auto children = RowsPanel().Children();
         for (IndicatorRow const& row : previous) {
             std::uint32_t index = 0;
@@ -291,54 +493,98 @@ namespace winrt::VitalisSettings::implementation
         const auto count = static_cast<std::uint32_t>(rows_.size());
         std::uint32_t position = 0;
         for (std::uint32_t i = 0; i < indicators.Size(); ++i) {
-            const settings::IndicatorView view = settings::ReadIndicator(indicators.GetObjectAt(i));
+            const json::JsonObject entry = indicators.GetObjectAt(i);
+            const settings::IndicatorView view = settings::ReadIndicator(entry);
             IndicatorRow* row = FindRow(view.id);
             if (row == nullptr) {
                 continue;
             }
-            ApplyRow(*row, view, position, count);
+            ApplyRow(*row, entry, view, disks, position, count);
             ++position;
         }
         ShowPreview(indicators, disks);
     }
 
-    void IndicatorsPage::ApplyRow(IndicatorRow& row, settings::IndicatorView const& view, std::uint32_t position,
-                                  std::uint32_t count)
+    void IndicatorsPage::ApplyRow(IndicatorRow& row, json::JsonObject const& entry, settings::IndicatorView const& view,
+                                  json::JsonArray const& disks, std::uint32_t position, std::uint32_t count)
     {
         const settings::IndicatorPolicy* policy = settings::FindIndicatorPolicy(view.id);
         if (policy == nullptr) {
             return;
         }
-        const settings::Availability availability = settings::AvailabilityOf(*policy, capabilities_);
-        const bool available = availability.available;
+        const bool available = settings::AvailabilityOf(*policy, capabilities_).available;
 
         row.visible.IsOn(view.visible);
-        row.style.SelectedIndex(StyleIndex(view.style));
-        row.alert.IsOn(view.alertColor);
+        row.visible.IsEnabled(available);
+        row.style.SelectedIndex(static_cast<int>(settings::StyleIndexOf(view.style).value_or(0)));
+        row.style.IsEnabled(available);
         row.keepHistory.IsOn(view.keepHistory);
-        if (policy->thresholds) {
+        row.keepHistory.IsEnabled(available);
+        if (row.alert) {
+            row.alert.IsOn(view.alertColor);
+            row.alert.IsEnabled(available);
+        }
+        if (row.rateUnit) {
+            const settings::RateUnit unit = settings::RateUnitOf(view.unit).value_or(settings::RateUnit::Auto);
+            row.rateUnit.SelectedIndex(static_cast<int>(PositionOfUnit(unit)));
+            row.rateUnit.IsEnabled(available);
+        }
+        if (row.warn) {
             constexpr double kNoValue = std::numeric_limits<double>::quiet_NaN();
             row.warn.Value(view.warn.value_or(kNoValue));
             row.crit.Value(view.crit.value_or(kNoValue));
+            row.warn.IsEnabled(available);
+            row.crit.IsEnabled(available);
         }
 
-        // An unavailable indicator keeps its stored settings and shows why it is not available.
-        row.visible.IsEnabled(available);
-        row.style.IsEnabled(available);
-        row.alert.IsEnabled(available);
-        row.keepHistory.IsEnabled(available);
-        row.warn.IsEnabled(available);
-        row.crit.IsEnabled(available);
-        row.up.IsEnabled(available && position > 0);
-        row.down.IsEnabled(available && position + 1 < count);
-        row.reason.Visibility(available ? xaml::Visibility::Collapsed : xaml::Visibility::Visible);
-        if (!available) {
-            unsigned reasonId = settings::ReasonStringId(availability.reason);
-            if (reasonId == 0) {
-                reasonId = vitalis::strings::IDS_STATE_UNAVAILABLE;
-            }
-            row.reason.Text(Localized(reasonId));
+        // Reordering is allowed for every row; a command is off where it would not move the row.
+        const bool canUp = position > 0;
+        const bool canDown = position + 1 < count;
+        row.menuUp.IsEnabled(canUp);
+        row.menuStart.IsEnabled(canUp);
+        row.menuDown.IsEnabled(canDown);
+        row.menuEnd.IsEnabled(canDown);
+
+        UpdateLive(row, entry, disks);
+        RestoreOpacity(row);
+    }
+
+    void IndicatorsPage::UpdateLive(IndicatorRow& row, json::JsonObject const& entry, json::JsonArray const& disks)
+    {
+        const settings::IndicatorView view = settings::ReadIndicator(entry);
+        const settings::IndicatorPolicy* policy = settings::FindIndicatorPolicy(view.id);
+        if (policy == nullptr) {
+            return;
         }
+        const bool available = settings::AvailabilityOf(*policy, capabilities_).available;
+
+        // The chip is the live tray icon of the indicator, drawn by the renderer on the system taskbar.
+        if (const auto spec = settings::IndicatorSpec(entry, disks, capabilities_)) {
+            const xc::Image image = preview_->Icon(*spec, taskbarLight_, kChipIconPx);
+            if (image) {
+                row.chip.Child(image);
+            }
+        }
+        row.chip.Opacity(view.visible ? 1.0 : kHiddenChipOpacity);
+
+        settings::RowSummaryInput input;
+        input.style = view.style;
+        input.visible = view.visible;
+        input.available = available;
+        input.thresholds = policy->thresholds;
+        if (policy->thresholds) {
+            const std::wstring unit = Wide(policy->maxThreshold > 100.0 ? vitalis::strings::IDS_SETTINGS_INDICATORS_UNIT_CELSIUS
+                                                                       : vitalis::strings::IDS_SETTINGS_INDICATORS_UNIT_PERCENT);
+            if (view.warn) {
+                input.warn = Limit(*view.warn, unit);
+            }
+            if (view.crit) {
+                input.crit = Limit(*view.crit, unit);
+            }
+        } else {
+            input.rateUnit = settings::RateUnitOf(view.unit).value_or(settings::RateUnit::Auto);
+        }
+        row.summary.Text(winrt::hstring{ settings::RowSummary(input, texts_) });
     }
 
     IndicatorsPage::IndicatorRow IndicatorsPage::CreateRow(std::string const& id)
@@ -350,58 +596,62 @@ namespace winrt::VitalisSettings::implementation
         IndicatorRow row;
         row.id = id;
 
-        // Header: the name, the reason when unavailable, and the two order buttons.
+        // Header: the drag handle, the live chip, the name with its summary, and the "Mostrar na bandeja" switch.
+        row.handle = MakeHandle(name);
+        row.handle.PointerPressed([this, id](auto const& sender, xaml::Input::PointerRoutedEventArgs const& args) {
+            if (!args.GetCurrentPoint(RowsPanel()).Properties().IsLeftButtonPressed()) {
+                return;
+            }
+            sender.as<xaml::UIElement>().CapturePointer(args.Pointer());
+            BeginDrag(id);
+            args.Handled(true);
+        });
+        row.handle.PointerReleased([this, id](auto const& sender, xaml::Input::PointerRoutedEventArgs const& args) {
+            if (dragId_ != id) {
+                return;
+            }
+            const double y = args.GetCurrentPoint(RowsPanel()).Position().Y;
+            sender.as<xaml::UIElement>().ReleasePointerCapture(args.Pointer());
+            const std::size_t target = DropPosition(id, y);
+            EndDrag();
+            DropAt(id, target);
+            args.Handled(true);
+        });
+        row.handle.PointerCaptureLost([this, id](auto const&, xaml::Input::PointerRoutedEventArgs const&) {
+            if (dragId_ == id) {
+                EndDrag();
+            }
+        });
+        row.handle.PointerCanceled([this, id](auto const&, xaml::Input::PointerRoutedEventArgs const&) {
+            if (dragId_ == id) {
+                EndDrag();
+            }
+        });
+
+        row.chip = ui::MakeChip(xaml::UIElement{ nullptr }, SolidBrush(taskbarLight_ ? vitalis::tokens::kLight.kTaskbar
+                                                                                    : vitalis::tokens::kDark.kTaskbar));
+        // The chip repeats the summary line for a screen reader, so it is decorative there.
+        xaml::Automation::AutomationProperties::SetAccessibilityView(row.chip, xaml::Automation::Peers::AccessibilityView::Raw);
+
         xc::TextBlock title;
         title.Text(nameText);
         title.Style(ThemeStyle(L"BodyStrongTextBlockStyle"));
         title.TextWrapping(xaml::TextWrapping::Wrap);
 
-        row.reason = xc::TextBlock{};
-        row.reason.Style(ThemeStyle(L"CaptionTextBlockStyle"));
-        row.reason.Foreground(ThemeBrush(L"TextFillColorSecondaryBrush"));
-        row.reason.TextWrapping(xaml::TextWrapping::Wrap);
-        row.reason.Visibility(xaml::Visibility::Collapsed);
+        row.summary = xc::TextBlock{};
+        row.summary.Style(ThemeStyle(L"CaptionTextBlockStyle"));
+        row.summary.Foreground(ThemeBrush(L"TextFillColorSecondaryBrush"));
+        row.summary.TextWrapping(xaml::TextWrapping::Wrap);
 
-        xc::StackPanel labels;
-        labels.Children().Append(title);
-        labels.Children().Append(row.reason);
+        xc::StackPanel text;
+        text.VerticalAlignment(xaml::VerticalAlignment::Center);
+        text.Children().Append(title);
+        text.Children().Append(row.summary);
 
-        const winrt::hstring upName = Named(vitalis::strings::IDS_SETTINGS_INDICATORS_MOVE_UP, name);
-        const winrt::hstring downName = Named(vitalis::strings::IDS_SETTINGS_INDICATORS_MOVE_DOWN, name);
-        // The arrows are symbols, not words: the accessible names carry the meaning (no translated text needed).
-        row.up = xc::Button{};
-        row.up.Content(winrt::box_value(winrt::hstring{ L"\u25B2" }));
-        row.up.Click([this, id](auto const&, auto const&) { Move(id, -1); });
-        xaml::Automation::AutomationProperties::SetName(row.up, upName);
-        xc::ToolTipService::SetToolTip(row.up, winrt::box_value(upName));
-
-        row.down = xc::Button{};
-        row.down.Content(winrt::box_value(winrt::hstring{ L"\u25BC" }));
-        row.down.Click([this, id](auto const&, auto const&) { Move(id, 1); });
-        xaml::Automation::AutomationProperties::SetName(row.down, downName);
-        xc::ToolTipService::SetToolTip(row.down, winrt::box_value(downName));
-
-        xc::StackPanel buttons;
-        buttons.Orientation(xc::Orientation::Horizontal);
-        buttons.Spacing(4);
-        buttons.Children().Append(row.up);
-        buttons.Children().Append(row.down);
-
-        xc::ColumnDefinition textColumn;
-        textColumn.Width(xaml::GridLength{ 1, xaml::GridUnitType::Star });
-        xc::ColumnDefinition buttonColumn;
-        buttonColumn.Width(xaml::GridLength{ 0, xaml::GridUnitType::Auto });
-        xc::Grid header;
-        header.ColumnDefinitions().Append(textColumn);
-        header.ColumnDefinitions().Append(buttonColumn);
-        xc::Grid::SetColumn(labels, 0);
-        xc::Grid::SetColumn(buttons, 1);
-        header.Children().Append(labels);
-        header.Children().Append(buttons);
-
-        // First line of controls: visibility, style and alert color.
-        row.visible = MakeToggle(Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_VISIBLE),
-                                 Named(vitalis::strings::IDS_SETTINGS_INDICATORS_VISIBLE_NAMED, name));
+        row.visible = MakeToggle(Named(vitalis::strings::IDS_SETTINGS_INDICATORS_VISIBLE_NAMED, name),
+                                 Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_VISIBLE));
+        row.visible.Margin(Edges(vitalis::kControlGapDip, 0, 0, 0));
+        row.visible.VerticalAlignment(xaml::VerticalAlignment::Center);
         row.visible.Toggled([this, id](auto const&, auto const&) {
             if (quiet_ > 0) {
                 return;
@@ -416,8 +666,24 @@ namespace winrt::VitalisSettings::implementation
             });
         });
 
+        xc::Grid header;
+        header.Margin(Edges(0, vitalis::kCardPaddingYDip, vitalis::kCardPaddingXDip / 2, vitalis::kCardPaddingYDip));
+        header.ColumnDefinitions().Append(Column(xaml::GridUnitType::Auto, 0));
+        header.ColumnDefinitions().Append(Column(xaml::GridUnitType::Auto, 0));
+        header.ColumnDefinitions().Append(Column(xaml::GridUnitType::Star, 1));
+        header.ColumnDefinitions().Append(Column(xaml::GridUnitType::Auto, 0));
+        xc::Grid::SetColumn(row.handle, 0);
+        xc::Grid::SetColumn(row.chip, 1);
+        xc::Grid::SetColumn(text, 2);
+        xc::Grid::SetColumn(row.visible, 3);
+        header.Children().Append(row.handle);
+        header.Children().Append(row.chip);
+        header.Children().Append(text);
+        header.Children().Append(row.visible);
+
+        // The expanded rows: style, then thresholds (or the unit of a rate), the alert color and the history.
+        xc::StackPanel body;
         row.style = xc::ComboBox{};
-        row.style.Header(winrt::box_value(Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_STYLE)));
         row.style.Width(160);
         for (const unsigned styleName : kStyleNames) {
             xc::ComboBoxItem item;
@@ -434,72 +700,107 @@ namespace winrt::VitalisSettings::implementation
                 return;
             }
             const int index = current->style.SelectedIndex();
-            if (index < 0 || static_cast<std::size_t>(index) >= std::size(kStyles)) {
+            if (index < 0 || static_cast<std::size_t>(index) >= std::size(settings::kStyleValues)) {
                 return;
             }
-            const winrt::hstring style = winrt::to_hstring(kStyles[static_cast<std::size_t>(index)]);
+            const winrt::hstring style = winrt::to_hstring(settings::kStyleValues[static_cast<std::size_t>(index)]);
             Change(id, [style](json::JsonObject& entry) {
                 entry.SetNamedValue(L"style_windows", json::JsonValue::CreateStringValue(style));
             });
         });
+        body.Children().Append(MakeRowFrame(ui::MakeSettingsRow(Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_STYLE),
+                                                                 winrt::hstring{}, row.style)));
 
-        row.alert = MakeToggle(Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_ALERT_COLOR),
-                               Named(vitalis::strings::IDS_SETTINGS_INDICATORS_ALERT_COLOR_NAMED, name));
-        row.alert.Toggled([this, id](auto const&, auto const&) {
-            if (quiet_ > 0) {
-                return;
-            }
-            const IndicatorRow* current = FindRow(id);
-            if (current == nullptr) {
-                return;
-            }
-            const bool on = current->alert.IsOn();
-            Change(id, [on](json::JsonObject& entry) {
-                entry.SetNamedValue(L"alert_color", json::JsonValue::CreateBooleanValue(on));
+        if (policy->thresholds) {
+            const winrt::hstring unit = Localized(policy->maxThreshold > 100.0 ? vitalis::strings::IDS_SETTINGS_INDICATORS_UNIT_CELSIUS
+                                                                              : vitalis::strings::IDS_SETTINGS_INDICATORS_UNIT_PERCENT);
+            row.warn = MakeLimitBox(Named(vitalis::strings::IDS_SETTINGS_INDICATORS_WARNING_NAMED, name), policy->maxThreshold);
+            row.warn.ValueChanged([this, id](xc::NumberBox const&, xc::NumberBoxValueChangedEventArgs const& args) {
+                const double value = args.NewValue();
+                if (quiet_ > 0 || std::isnan(value)) {
+                    return;
+                }
+                Change(id, [value](json::JsonObject& entry) {
+                    entry.SetNamedValue(L"warn", json::JsonValue::CreateNumberValue(value));
+                });
             });
-        });
-
-        xc::StackPanel firstLine;
-        firstLine.Orientation(xc::Orientation::Horizontal);
-        firstLine.Spacing(16);
-        firstLine.Margin(xaml::Thickness{ 0, 8, 0, 0 });
-        firstLine.Children().Append(row.visible);
-        firstLine.Children().Append(row.style);
-        firstLine.Children().Append(row.alert);
-
-        // Second line: the thresholds (none for rates) and the history while hidden.
-        row.warn = MakeThresholdBox(winrt::hstring{ ThresholdHeader(*policy, true) },
-                                    Named(vitalis::strings::IDS_SETTINGS_INDICATORS_WARNING_NAMED, name),
-                                    policy->maxThreshold);
-        row.warn.ValueChanged([this, id](xc::NumberBox const&, xc::NumberBoxValueChangedEventArgs const& args) {
-            const double value = args.NewValue();
-            if (quiet_ > 0 || std::isnan(value)) {
-                return;
-            }
-            Change(id, [value](json::JsonObject& entry) {
-                entry.SetNamedValue(L"warn", json::JsonValue::CreateNumberValue(value));
+            row.crit = MakeLimitBox(Named(vitalis::strings::IDS_SETTINGS_INDICATORS_CRITICAL_NAMED, name), policy->maxThreshold);
+            row.crit.ValueChanged([this, id](xc::NumberBox const&, xc::NumberBoxValueChangedEventArgs const& args) {
+                const double value = args.NewValue();
+                if (quiet_ > 0 || std::isnan(value)) {
+                    return;
+                }
+                Change(id, [value](json::JsonObject& entry) {
+                    entry.SetNamedValue(L"crit", json::JsonValue::CreateNumberValue(value));
+                });
             });
-        });
 
-        row.crit = MakeThresholdBox(winrt::hstring{ ThresholdHeader(*policy, false) },
-                                    Named(vitalis::strings::IDS_SETTINGS_INDICATORS_CRITICAL_NAMED, name),
-                                    policy->maxThreshold);
-        row.crit.ValueChanged([this, id](xc::NumberBox const&, xc::NumberBoxValueChangedEventArgs const& args) {
-            const double value = args.NewValue();
-            if (quiet_ > 0 || std::isnan(value)) {
-                return;
-            }
-            Change(id, [value](json::JsonObject& entry) {
-                entry.SetNamedValue(L"crit", json::JsonValue::CreateNumberValue(value));
+            // The pairs (label with its field) stay whole: side by side in a wide row, one below the other in a narrow one.
+            xc::StackPanel limits;
+            limits.Orientation(xc::Orientation::Horizontal);
+            limits.Spacing(16);
+            limits.Children().Append(LimitPair(Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_WARNING), row.warn, unit));
+            limits.Children().Append(LimitPair(Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_CRITICAL), row.crit, unit));
+            xc::Border limitsRow = MakeRowFrame(ui::MakeSettingsRow(Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_THRESHOLDS),
+                                                                    Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_THRESHOLDS_DESCRIPTION),
+                                                                    limits));
+            limitsRow.SizeChanged([limits](auto const&, xaml::SizeChangedEventArgs const& args) {
+                limits.Orientation(args.NewSize().Width < kLimitsSideBySideDip ? xc::Orientation::Vertical : xc::Orientation::Horizontal);
             });
-        });
-        if (!policy->thresholds) {
-            row.warn.Visibility(xaml::Visibility::Collapsed);
-            row.crit.Visibility(xaml::Visibility::Collapsed);
+            body.Children().Append(limitsRow);
+
+            row.alert = MakeToggle(Named(vitalis::strings::IDS_SETTINGS_INDICATORS_ALERT_COLOR_NAMED, name),
+                                   Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_ALERT_COLOR));
+            row.alert.Toggled([this, id](auto const&, auto const&) {
+                if (quiet_ > 0) {
+                    return;
+                }
+                const IndicatorRow* current = FindRow(id);
+                if (current == nullptr) {
+                    return;
+                }
+                const bool on = current->alert.IsOn();
+                Change(id, [on](json::JsonObject& entry) {
+                    entry.SetNamedValue(L"alert_color", json::JsonValue::CreateBooleanValue(on));
+                });
+            });
+            body.Children().Append(MakeRowFrame(ui::MakeSettingsRow(Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_ALERT_COLOR),
+                                                                     Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_ALERT_COLOR_DESCRIPTION),
+                                                                     row.alert)));
+        } else {
+            // A rate has no thresholds: its unit is the choice instead.
+            row.rateUnit = xc::ComboBox{};
+            row.rateUnit.Width(160);
+            for (const unsigned unitName : kRateUnitNames) {
+                xc::ComboBoxItem item;
+                item.Content(winrt::box_value(Localized(unitName)));
+                row.rateUnit.Items().Append(item);
+            }
+            xaml::Automation::AutomationProperties::SetName(row.rateUnit, Named(vitalis::strings::IDS_SETTINGS_INDICATORS_RATE_UNIT_NAMED, name));
+            row.rateUnit.SelectionChanged([this, id](auto const&, auto const&) {
+                if (quiet_ > 0) {
+                    return;
+                }
+                const IndicatorRow* current = FindRow(id);
+                if (current == nullptr) {
+                    return;
+                }
+                const int index = current->rateUnit.SelectedIndex();
+                if (index < 0 || static_cast<std::size_t>(index) >= std::size(settings::kRateUnitChoices)) {
+                    return;
+                }
+                const winrt::hstring unit = winrt::to_hstring(settings::RateUnitValue(settings::kRateUnitChoices[static_cast<std::size_t>(index)]));
+                Change(id, [unit](json::JsonObject& entry) {
+                    entry.SetNamedValue(L"unit", json::JsonValue::CreateStringValue(unit));
+                });
+            });
+            body.Children().Append(MakeRowFrame(ui::MakeSettingsRow(Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_RATE_UNIT),
+                                                                     Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_RATE_UNIT_DESCRIPTION),
+                                                                     row.rateUnit)));
         }
 
-        row.keepHistory = MakeToggle(Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_KEEP_HISTORY),
-                                     Named(vitalis::strings::IDS_SETTINGS_INDICATORS_KEEP_HISTORY_NAMED, name));
+        row.keepHistory = MakeToggle(Named(vitalis::strings::IDS_SETTINGS_INDICATORS_KEEP_HISTORY_NAMED, name),
+                                     Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_KEEP_HISTORY));
         row.keepHistory.Toggled([this, id](auto const&, auto const&) {
             if (quiet_ > 0) {
                 return;
@@ -513,30 +814,58 @@ namespace winrt::VitalisSettings::implementation
                 entry.SetNamedValue(L"keep_history_hidden", json::JsonValue::CreateBooleanValue(on));
             });
         });
+        body.Children().Append(MakeRowFrame(ui::MakeSettingsRow(Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_KEEP_HISTORY),
+                                                                 Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_KEEP_HISTORY_DESCRIPTION),
+                                                                 row.keepHistory)));
 
-        xc::StackPanel secondLine;
-        secondLine.Orientation(xc::Orientation::Horizontal);
-        secondLine.Spacing(16);
-        secondLine.Margin(xaml::Thickness{ 0, 8, 0, 0 });
-        secondLine.Children().Append(row.warn);
-        secondLine.Children().Append(row.crit);
-        secondLine.Children().Append(row.keepHistory);
+        row.expander = xc::Expander{};
+        row.expander.Style(ThemeStyle(L"SettingsExpanderStyle"));
+        row.expander.Header(header);
+        row.expander.Content(body);
+        row.expander.IsExpanded(false);
+        xaml::Automation::AutomationProperties::SetName(row.expander, nameText);
+        xaml::Automation::AutomationProperties::SetHelpText(row.expander, Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_KEYS_HINT));
 
-        xc::StackPanel body;
-        body.Spacing(4);
-        body.Children().Append(header);
-        body.Children().Append(firstLine);
-        body.Children().Append(secondLine);
-
+        // The card of the row: the frame of the expander. It carries the menu and the Alt+Up and Alt+Down keys of the row.
         xc::Border card;
         card.Background(ThemeBrush(L"CardBackgroundFillColorDefaultBrush"));
         card.BorderBrush(ThemeBrush(L"CardStrokeColorDefaultBrush"));
         card.BorderThickness(xaml::Thickness{ 1, 1, 1, 1 });
-        card.CornerRadius(xaml::CornerRadius{ 4, 4, 4, 4 });
-        card.Padding(xaml::Thickness{ 16, 12, 16, 12 });
-        card.Child(body);
-        xaml::Automation::AutomationProperties::SetName(card, nameText);
+        card.CornerRadius(xaml::CornerRadius{ static_cast<double>(vitalis::kCardRadiusDip), static_cast<double>(vitalis::kCardRadiusDip),
+                                              static_cast<double>(vitalis::kCardRadiusDip), static_cast<double>(vitalis::kCardRadiusDip) });
+        card.Child(row.expander);
         row.root = card;
+
+        row.menuUp = MakeMenuItem(Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_MENU_UP),
+                                  [this, id] { Reorder(id, settings::MoveTo::Up); });
+        row.menuDown = MakeMenuItem(Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_MENU_DOWN),
+                                    [this, id] { Reorder(id, settings::MoveTo::Down); });
+        row.menuStart = MakeMenuItem(Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_MENU_START),
+                                     [this, id] { Reorder(id, settings::MoveTo::Start); });
+        row.menuEnd = MakeMenuItem(Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_MENU_END),
+                                   [this, id] { Reorder(id, settings::MoveTo::End); });
+        xc::MenuFlyout menu;
+        menu.Items().Append(row.menuUp);
+        menu.Items().Append(row.menuDown);
+        menu.Items().Append(row.menuStart);
+        menu.Items().Append(row.menuEnd);
+        card.ContextFlyout(menu);
+
+        const auto addKey = [this, &row, &id](winrt::Windows::System::VirtualKey key, settings::MoveTo move) {
+            xaml::Input::KeyboardAccelerator accelerator;
+            accelerator.Key(key);
+            accelerator.Modifiers(winrt::Windows::System::VirtualKeyModifiers::Menu);
+            accelerator.Invoked([this, id, move](xaml::Input::KeyboardAccelerator const&,
+                                                 xaml::Input::KeyboardAcceleratorInvokedEventArgs const& args) {
+                Reorder(id, move);
+                args.Handled(true);
+            });
+            row.root.KeyboardAccelerators().Append(accelerator);
+        };
+        addKey(winrt::Windows::System::VirtualKey::Up, settings::MoveTo::Up);
+        addKey(winrt::Windows::System::VirtualKey::Down, settings::MoveTo::Down);
+        xaml::Automation::AutomationProperties::SetHelpText(row.root, Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_KEYS_HINT));
+
         return row;
     }
 
@@ -585,32 +914,123 @@ namespace winrt::VitalisSettings::implementation
         });
     }
 
-    void IndicatorsPage::Move(std::string const& id, int delta)
+    void IndicatorsPage::Reorder(std::string const& id, settings::MoveTo move)
     {
-        Edit([&id, delta](json::JsonArray& next) {
+        Edit([&id, move](json::JsonArray& next) {
             const auto index = IndexOfId(next, id);
-            if (!index) {
-                return false;
-            }
-            const std::int64_t target = static_cast<std::int64_t>(*index) + delta;
-            if (target < 0 || target >= static_cast<std::int64_t>(next.Size())) {
-                return false;
-            }
-            const auto other = static_cast<std::uint32_t>(target);
-            const json::IJsonValue moved = next.GetAt(*index);
-            next.SetAt(*index, next.GetAt(other));
-            next.SetAt(other, moved);
-            return true;
+            return index.has_value() && PermuteArray(next, settings::MovedOrder(next.Size(), *index, move));
         });
-        // The row moved, so its controls were rebuilt in place: the focus goes back to the button that still works.
-        FocusMoveButton(id, delta);
+        // The rows were rebuilt in their new order, so the focus goes to the row that moved.
+        FocusRow(id);
     }
 
-    void IndicatorsPage::Commit(settings::CoreSettings& core, json::JsonObject const& stored,
-                                json::JsonArray const& next)
+    void IndicatorsPage::DropAt(std::string const& id, std::size_t target)
     {
-        // The preview shows the change before the write; a rejected write shows the stored state again.
-        ShowPreview(next, ArrayOf(stored, L"disks"));
+        Edit([&id, target](json::JsonArray& next) {
+            const auto index = IndexOfId(next, id);
+            return index.has_value() && PermuteArray(next, settings::MovedOrderTo(next.Size(), *index, target));
+        });
+    }
+
+    std::size_t IndicatorsPage::DropPosition(std::string const& id, double y)
+    {
+        // A drop goes before the first row whose center lies below the pointer; the dragged row does not count.
+        std::size_t above = 0;
+        for (IndicatorRow const& row : rows_) {
+            if (row.id == id) {
+                continue;
+            }
+            const winrt::Windows::Foundation::Point top =
+                row.root.TransformToVisual(RowsPanel()).TransformPoint(winrt::Windows::Foundation::Point{ 0.0f, 0.0f });
+            const double center = static_cast<double>(top.Y) + row.root.ActualHeight() / 2.0;
+            if (center < y) {
+                ++above;
+            }
+        }
+        return above;
+    }
+
+    void IndicatorsPage::BeginDrag(std::string const& id)
+    {
+        dragId_ = id;
+        if (const IndicatorRow* row = FindRow(id)) {
+            row->root.Opacity(kDraggedOpacity);
+        }
+    }
+
+    void IndicatorsPage::EndDrag()
+    {
+        if (dragId_.empty()) {
+            return;
+        }
+        const std::string id = std::move(dragId_);
+        dragId_.clear();
+        if (const IndicatorRow* row = FindRow(id)) {
+            RestoreOpacity(*row);
+        }
+    }
+
+    void IndicatorsPage::RestoreOpacity(IndicatorRow const& row)
+    {
+        const settings::IndicatorPolicy* policy = settings::FindIndicatorPolicy(row.id);
+        const bool available = policy == nullptr || settings::AvailabilityOf(*policy, capabilities_).available;
+        row.root.Opacity(available ? 1.0 : kUnavailableOpacity);
+    }
+
+    void IndicatorsPage::FocusRow(std::string const& id)
+    {
+        if (const IndicatorRow* row = FindRow(id)) {
+            (void)row->expander.Focus(xaml::FocusState::Keyboard);
+        }
+    }
+
+    void IndicatorsPage::ConfirmRestore()
+    {
+        xc::ContentDialog dialog;
+        dialog.Title(winrt::box_value(Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_RESTORE_TITLE)));
+        dialog.Content(winrt::box_value(Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_RESTORE_BODY)));
+        dialog.PrimaryButtonText(Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_RESTORE_CONFIRM));
+        dialog.CloseButtonText(Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_RESTORE_CANCEL));
+        dialog.DefaultButton(xc::ContentDialogButton::Close);
+        dialog.XamlRoot(XamlRoot());
+        auto self = get_strong();
+        dialog.ShowAsync().Completed([self](auto const& operation, auto const&) {
+            if (operation.GetResults() == xc::ContentDialogResult::Primary) {
+                self->ResetDefaults();
+            }
+        });
+    }
+
+    void IndicatorsPage::ResetDefaults()
+    {
+        // The null member of the patch takes the default: the catalog list, its order and its values (contracts.md).
+        auto core = settings::CoreSettings::Create();
+        if (!core) {
+            ShowError(Wide(vitalis::strings::IDS_SETTINGS_INDICATORS_ERROR_READ));
+            return;
+        }
+        const settings::UpdateResult result = core->Update(settings::ResetIndicatorsPatch());
+        if (result.ok) {
+            HideError();
+        } else {
+            ShowError(Wide(vitalis::strings::IDS_SETTINGS_INDICATORS_ERROR_GENERIC));
+        }
+        if (const auto settled = core->Get()) {
+            Apply(*settled, core->Capabilities());
+        }
+    }
+
+    void IndicatorsPage::Commit(settings::CoreSettings& core, json::JsonObject const& stored, json::JsonArray const& next)
+    {
+        // The preview and the chips show the change before the write; a rejected write shows the stored state again.
+        const json::JsonArray disks = ArrayOf(stored, L"disks");
+        ShowPreview(next, disks);
+        for (std::uint32_t i = 0; i < next.Size(); ++i) {
+            const json::JsonObject entry = next.GetObjectAt(i);
+            if (IndicatorRow* row = FindRow(settings::ReadIndicator(entry).id)) {
+                UpdateLive(*row, entry, disks);
+            }
+        }
         const settings::UpdateResult result = core.Update(settings::IndicatorsPatch(next));
         if (result.ok) {
             HideError();
@@ -619,21 +1039,6 @@ namespace winrt::VitalisSettings::implementation
         }
         if (const auto settled = core.Get()) {
             Apply(*settled, core.Capabilities());
-        }
-    }
-
-    void IndicatorsPage::FocusMoveButton(std::string const& id, int delta)
-    {
-        const IndicatorRow* row = FindRow(id);
-        if (row == nullptr) {
-            return;
-        }
-        const xc::Button primary = delta < 0 ? row->up : row->down;
-        const xc::Button secondary = delta < 0 ? row->down : row->up;
-        if (primary.IsEnabled()) {
-            primary.Focus(xaml::FocusState::Keyboard);
-        } else if (secondary.IsEnabled()) {
-            secondary.Focus(xaml::FocusState::Keyboard);
         }
     }
 
@@ -656,10 +1061,9 @@ namespace winrt::VitalisSettings::implementation
         ErrorBar().IsOpen(false);
     }
 
-    std::wstring IndicatorsPage::ValidationText(vitalis::ValidationError const& error,
-                                                json::JsonArray const& indicators)
+    std::wstring IndicatorsPage::ValidationText(vitalis::ValidationError const& error, json::JsonArray const& indicators)
     {
-        const auto path = ParseFieldPath(error.field);
+        const auto path = settings::ParseIndicatorField(error.field);
         if (path && path->index < indicators.Size()) {
             const settings::IndicatorView view = settings::ReadIndicator(indicators.GetObjectAt(static_cast<std::uint32_t>(path->index)));
             const settings::IndicatorPolicy* policy = settings::FindIndicatorPolicy(view.id);
@@ -667,21 +1071,13 @@ namespace winrt::VitalisSettings::implementation
                 const std::wstring name = IndicatorName(view.id, *policy);
                 const bool warn = path->member == "warn";
                 const bool crit = path->member == "crit";
-                std::wstring field = Wide(vitalis::strings::IDS_SETTINGS_INDICATORS_FIELD_OTHER);
-                if (warn) {
-                    field = Wide(vitalis::strings::IDS_SETTINGS_INDICATORS_FIELD_WARN);
-                } else if (crit) {
-                    field = Wide(vitalis::strings::IDS_SETTINGS_INDICATORS_FIELD_CRIT);
-                } else if (path->member == "style_windows") {
-                    field = Wide(vitalis::strings::IDS_SETTINGS_INDICATORS_FIELD_STYLE);
-                }
+                const std::wstring field = FieldText(path->member);
                 if (error.code == "out_of_range" && (warn || crit)) {
                     const auto low = static_cast<long long>(std::llround(error.min.value_or(0.0)));
                     const auto high = static_cast<long long>(std::llround(error.max.value_or(policy->maxThreshold)));
                     const vitalis::NumberStyle& style = vitalis::CurrentNumberStyle();
                     return settings::FormatText(Wide(vitalis::strings::IDS_SETTINGS_INDICATORS_ERROR_RANGE),
-                                                { field, name, vitalis::FormatInteger(low, style),
-                                                  vitalis::FormatInteger(high, style) });
+                                                { field, name, vitalis::FormatInteger(low, style), vitalis::FormatInteger(high, style) });
                 }
                 if (error.code == "invalid_value" && crit && policy->thresholds) {
                     return settings::FormatText(Wide(vitalis::strings::IDS_SETTINGS_INDICATORS_ERROR_CRITICAL), { name });

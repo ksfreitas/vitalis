@@ -1,6 +1,8 @@
-// The Indicators page of the settings window: a live preview of the tray icons, then one card per indicator of
-// settings.json (visibility, style, thresholds, alert color, history while hidden, order). Every change is written
-// through CoreSettings::Update as the whole "indicators" array. A rejected change is shown as an InfoBar and reverted.
+// The Indicators page of the settings window: a live preview of the tray icons on a light and a dark taskbar, then one
+// expander per indicator of settings.json (its order, visibility, style, thresholds or unit, alert color and history
+// while hidden). Every change is written through CoreSettings::Update as the whole "indicators" array. A rejected change
+// is shown as an InfoBar and reverted. The order is changed by dragging the handle, by the context menu of a row, or by
+// Alt+Up and Alt+Down on the focused row.
 #pragma once
 #include "IndicatorsPage.g.h"
 #include "IRefreshablePage.h"
@@ -9,6 +11,7 @@
 #include "pch.h"
 #include <winrt/VitalisSettings.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -31,20 +34,27 @@ namespace winrt::VitalisSettings::implementation
         void OnCapabilitiesChanged() override;
 
     private:
-        // One card of the list: an indicator of settings.json and the controls that show it.
+        // One expander of the list: an indicator of settings.json and the controls that show it. The thresholds exist for
+        // the indicators that have them, the unit for the rates; the others stay null.
         struct IndicatorRow
         {
             std::string id;
             winrt::Microsoft::UI::Xaml::Controls::Border root{ nullptr };
-            winrt::Microsoft::UI::Xaml::Controls::TextBlock reason{ nullptr };
-            winrt::Microsoft::UI::Xaml::Controls::Button up{ nullptr };
-            winrt::Microsoft::UI::Xaml::Controls::Button down{ nullptr };
+            winrt::Microsoft::UI::Xaml::Controls::Expander expander{ nullptr };
+            winrt::Microsoft::UI::Xaml::Controls::Border handle{ nullptr };
+            winrt::Microsoft::UI::Xaml::Controls::Border chip{ nullptr };
+            winrt::Microsoft::UI::Xaml::Controls::TextBlock summary{ nullptr };
             winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch visible{ nullptr };
             winrt::Microsoft::UI::Xaml::Controls::ComboBox style{ nullptr };
-            winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch alert{ nullptr };
+            winrt::Microsoft::UI::Xaml::Controls::ComboBox rateUnit{ nullptr };
             winrt::Microsoft::UI::Xaml::Controls::NumberBox warn{ nullptr };
             winrt::Microsoft::UI::Xaml::Controls::NumberBox crit{ nullptr };
+            winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch alert{ nullptr };
             winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch keepHistory{ nullptr };
+            winrt::Microsoft::UI::Xaml::Controls::MenuFlyoutItem menuUp{ nullptr };
+            winrt::Microsoft::UI::Xaml::Controls::MenuFlyoutItem menuDown{ nullptr };
+            winrt::Microsoft::UI::Xaml::Controls::MenuFlyoutItem menuStart{ nullptr };
+            winrt::Microsoft::UI::Xaml::Controls::MenuFlyoutItem menuEnd{ nullptr };
         };
 
         // Reads settings and capabilities from a fresh core handle and shows them.
@@ -52,22 +62,40 @@ namespace winrt::VitalisSettings::implementation
         // Shows the stored settings: rows by id, their order, their values, availability and the preview.
         void Apply(winrt::Windows::Data::Json::JsonObject const& settings,
                    std::optional<vitalis::Capabilities> capabilities);
-        void ApplyRow(IndicatorRow& row, vitalis::settings::IndicatorView const& view, std::uint32_t position,
-                      std::uint32_t count);
+        void ApplyRow(IndicatorRow& row, winrt::Windows::Data::Json::JsonObject const& entry,
+                      vitalis::settings::IndicatorView const& view, winrt::Windows::Data::Json::JsonArray const& disks,
+                      std::uint32_t position, std::uint32_t count);
+        // The live parts of a row: its tray icon (rendered from the entry, not from the core) and its summary line.
+        void UpdateLive(IndicatorRow& row, winrt::Windows::Data::Json::JsonObject const& entry,
+                        winrt::Windows::Data::Json::JsonArray const& disks);
         IndicatorRow CreateRow(std::string const& id);
         IndicatorRow* FindRow(std::string_view id);
+        // Lays the page out for its width: the preview bars side by side from 668 DIP, the content at most 1000 DIP.
+        void LayoutWidth(double scrollWidth);
 
         // Builds the complete "indicators" array from a copy of the stored one and lets edit change it. Nothing is
         // written when edit returns false.
         void Edit(std::function<bool(winrt::Windows::Data::Json::JsonArray&)> const& edit);
         // Changes the entry of one indicator.
         void Change(std::string const& id, std::function<void(winrt::Windows::Data::Json::JsonObject&)> const& change);
-        // Swaps the indicator with its neighbour: delta -1 moves it up, +1 moves it down.
-        void Move(std::string const& id, int delta);
-        // Shows the preview of next, writes it, and then shows the stored settings whatever the outcome.
+        // Moves the row by a keyboard or menu command (up, down, to the start or to the end), then focuses it.
+        void Reorder(std::string const& id, vitalis::settings::MoveTo move);
+        // Puts the row at position target, as a drop of the drag handle does.
+        void DropAt(std::string const& id, std::size_t target);
+        // The position of a drop: the number of other rows whose center lies above y (relative to the rows panel).
+        std::size_t DropPosition(std::string const& id, double y);
+        // Starts or ends the drag of a row: the card is dimmed while it is dragged.
+        void BeginDrag(std::string const& id);
+        void EndDrag();
+        // Restores the opacity of a row: dimmed when its indicator is unavailable.
+        void RestoreOpacity(IndicatorRow const& row);
+        void FocusRow(std::string const& id);
+        // Asks for confirmation, then resets the indicators to the catalog list.
+        void ConfirmRestore();
+        void ResetDefaults();
+        // Shows the preview of next and its live parts, writes it, and then shows the stored settings whatever the outcome.
         void Commit(vitalis::settings::CoreSettings& core, winrt::Windows::Data::Json::JsonObject const& stored,
                     winrt::Windows::Data::Json::JsonArray const& next);
-        void FocusMoveButton(std::string const& id, int delta);
         void ShowPreview(winrt::Windows::Data::Json::JsonArray const& indicators,
                          winrt::Windows::Data::Json::JsonArray const& disks);
         void ShowError(std::wstring const& message);
@@ -79,6 +107,12 @@ namespace winrt::VitalisSettings::implementation
         std::vector<IndicatorRow> rows_;
         std::unique_ptr<vitalis::settings::IndicatorsPreview> preview_;
         std::optional<vitalis::Capabilities> capabilities_;
+        // The texts of the rows (summary line), in the language of the window.
+        vitalis::settings::RowTexts texts_;
+        // The taskbar theme of the system, read at each Apply: the chips are drawn on that taskbar.
+        bool taskbarLight_ = false;
+        // The row whose handle is dragged, empty when no drag is running.
+        std::string dragId_;
         // Above zero while the page sets its own controls: their change events must not write settings.
         int quiet_ = 0;
     };

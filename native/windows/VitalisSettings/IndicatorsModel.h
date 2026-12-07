@@ -1,18 +1,19 @@
 #pragma once
 // Model of the Indicators page of VitalisSettings.exe, free of XAML: the catalog facts of each indicator, the reading
-// of one entry of settings.json, the sample icons of the live preview, and the text of a typed validation error.
+// of one entry of settings.json, the sample icons of the live preview and the tray icon of one row. The rules that need
+// no WinRT (the summary line, the order, the patches, the availability) are in Platform/IndicatorsRowModel.h.
 //
 // The catalog facts mirror crates/vitalis-core/src/catalog.rs and contracts.md; the core stays the authority for
 // every rule (the page only shows what it stores). A settings patch replaces arrays as a whole, so the page writes the
 // complete "indicators" array built by CopyArray and IndicatorsPatch.
 
 #include "Platform/CoreJson.h"
+#include "Platform/IndicatorsRowModel.h"
 #include "Platform/TrayRenderer.h"
 #include "StringIds.h"
 
 #include <winrt/Windows.Data.Json.h>
 
-#include <initializer_list>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -45,20 +46,13 @@ struct IndicatorView {
     std::optional<double> crit;
     bool alertColor = true;
     bool keepHistory = false;
+    std::string unit = "auto";  // net.down and net.up only: "auto", "kib" or "mib" (absent means auto)
 };
 
 IndicatorView ReadIndicator(const winrt::Windows::Data::Json::JsonObject& object);
 
-// Whether the module of an indicator is available (capabilities.json). Without capabilities, every module is available.
-struct Availability {
-    bool available = true;
-    std::string reason;  // reason code of the contract ("no_sensor", ...), empty when available
-};
-
-Availability AvailabilityOf(const IndicatorPolicy& policy, const std::optional<vitalis::Capabilities>& capabilities);
-
-// The string id of a reason code (reason.* in Resources.resw), or 0 for a code the page does not know.
-unsigned ReasonStringId(std::string_view reason);
+// The state of the module of an indicator (capabilities.json). Without capabilities, every module is available.
+ModuleState AvailabilityOf(const IndicatorPolicy& policy, const std::optional<vitalis::Capabilities>& capabilities);
 
 // The icons of the visible indicators, in display order, for TrayRenderer. The specs carry no taskbar theme and no size:
 // the preview sets both. Sample values stand in for the readings. An unavailable indicator is drawn in state 3, the
@@ -67,13 +61,16 @@ std::vector<TrayIconSpec> PreviewSpecs(const winrt::Windows::Data::Json::JsonArr
                                        const winrt::Windows::Data::Json::JsonArray& disks,
                                        const std::optional<vitalis::Capabilities>& capabilities);
 
+// The icon of one indicator with its sample reading, whatever its visibility: the chip of its row draws it. Nullopt for
+// an id the catalog does not know.
+std::optional<TrayIconSpec> IndicatorSpec(const winrt::Windows::Data::Json::JsonObject& entry,
+                                          const winrt::Windows::Data::Json::JsonArray& disks,
+                                          const std::optional<vitalis::Capabilities>& capabilities);
+
 // A deep copy of a JSON array, so that an edit never changes the array it was copied from.
 winrt::Windows::Data::Json::JsonArray CopyArray(const winrt::Windows::Data::Json::JsonArray& array);
 
 // The merge patch that replaces the indicators: {"indicators": [...]}.
 std::string IndicatorsPatch(const winrt::Windows::Data::Json::JsonArray& indicators);
-
-// Replaces each {n} in text with the n-th value. A placeholder without a value stays as it is.
-std::wstring FormatText(std::wstring_view text, std::initializer_list<std::wstring> values);
 
 }  // namespace vitalis::settings
