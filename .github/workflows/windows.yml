@@ -6,6 +6,7 @@
 # What the native job covers:
 # - scripts\build-windows.ps1 -Configuration Release: MSBuild of Vitalis, VitalisSettings and Tests, then tests.exe
 # - packaging\windows\build-app.ps1: dist\Vitalis and the release zip with its .sha256 file, uploaded as an artifact
+# - the zip check step: the zip entries, the files that must not ship and the SHA-256 against the .sha256 file
 # - packaging\windows\Test-InstallRoundTrip.ps1: install and uninstall round trip, with a fake package and then with dist\Vitalis
 #
 # What this workflow does NOT cover:
@@ -34,6 +35,9 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The job never pushes, so the token that checkout would keep in the git config is not needed.
+          persist-credentials: false
 
       - name: Install Rust toolchain
         shell: pwsh
@@ -76,6 +80,9 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The job never pushes, so the token that checkout would keep in the git config is not needed.
+          persist-credentials: false
 
       # Same toolchain setup as the rust job. The repository has no rust-toolchain.toml.
       - name: Install Rust toolchain
@@ -123,14 +130,62 @@ jobs:
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File packaging\windows\build-app.ps1 -Configuration Release
           if ($LASTEXITCODE -ne 0) { throw "build-app.ps1 failed with exit code $LASTEXITCODE" }
 
+      # The round trips below run on the folder, so the release zip itself is checked here: the required entries, the files
+      # that must not ship (markers, .sha256 files and font files) and the SHA-256 against the .sha256 file. Entry names use
+      # forward slashes, as build-app.ps1 writes them.
+      - name: Check release zip entries and SHA-256
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zips = @(Get-ChildItem -LiteralPath dist -Filter 'Vitalis-*-win-x64.zip' -File)
+          if ($zips.Count -ne 1) { throw "Expected one release zip in dist, found $($zips.Count)" }
+          $zipPath = $zips[0].FullName
+          $shaPath = $zipPath + '.sha256'
+          if (-not (Test-Path -LiteralPath $shaPath -PathType Leaf)) { throw "SHA-256 file is missing: $shaPath" }
+
+          $archive = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
+          try {
+              $entries = @($archive.Entries | ForEach-Object { $_.FullName })
+          }
+          finally { $archive.Dispose() }
+
+          $problems = @()
+          foreach ($name in @('LICENSE', 'Vitalis.exe', 'VitalisSettings.exe', 'Install-Vitalis.ps1', 'Uninstall-Vitalis.ps1')) {
+              if ($entries -cnotcontains $name) { $problems += "missing entry: $name" }
+          }
+          if (@($entries | Where-Object { $_ -clike 'licenses/*' }).Count -eq 0) { $problems += 'missing entries: licenses/' }
+
+          $forbiddenNames = @('.vitalis-dist', '.vitalis-installed')
+          $forbiddenExtensions = @('.sha256', '.ttf', '.otf', '.ttc', '.woff', '.woff2', '.eot', '.fon')
+          foreach ($entry in $entries) {
+              $leaf = @($entry -split '/')[-1]
+              $extension = [System.IO.Path]::GetExtension($leaf).ToLowerInvariant()
+              if (($forbiddenNames -contains $leaf) -or ($forbiddenExtensions -contains $extension)) { $problems += "forbidden entry: $entry" }
+          }
+
+          $actualHash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          $shaParts = @((Get-Content -LiteralPath $shaPath -TotalCount 1) -split '\s+' | Where-Object { $_ -ne '' })
+          if ($shaParts.Count -ne 2) {
+              $problems += "SHA-256 file is not in sha256sum format: $shaPath"
+          }
+          else {
+              if ($shaParts[1] -cne $zips[0].Name) { $problems += "SHA-256 file names $($shaParts[1]), not $($zips[0].Name)" }
+              if ($shaParts[0] -cne $actualHash) { $problems += "SHA-256 differs: zip $actualHash, .sha256 file $($shaParts[0])" }
+          }
+
+          if ($problems.Count -gt 0) { throw ('Release zip check failed: ' + ($problems -join '; ')) }
+          Write-Host "Release zip OK: $($entries.Count) entries, SHA-256 $actualHash"
+
       # Test-InstallRoundTrip.ps1 without a parameter builds its own fake package in %TEMP% (a copy of ping.exe stands
       # in for Vitalis.exe) and runs the install and uninstall with scratch folders and a scratch Run key. It exits 1
-      # when an assertion fails. Its own final assertions check that the real HKCU Run key has no Vitalis value.
+      # when an assertion fails. It compares the real HKCU Run key before and after. -RequireTaskChecks turns a skipped
+      # elevated mode task check into a failure, so CI cannot pass with those checks skipped.
       - name: Install and uninstall round trip (fake package)
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File packaging\windows\Test-InstallRoundTrip.ps1
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File packaging\windows\Test-InstallRoundTrip.ps1 -RequireTaskChecks
           if ($LASTEXITCODE -ne 0) { throw "Test-InstallRoundTrip.ps1 failed with exit code $LASTEXITCODE" }
 
       # The same round trip on the packaged folder. The test copies dist\Vitalis to %TEMP% and never starts the installed
@@ -140,7 +195,7 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File packaging\windows\Test-InstallRoundTrip.ps1 -PackageDir dist\Vitalis
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File packaging\windows\Test-InstallRoundTrip.ps1 -PackageDir dist\Vitalis -RequireTaskChecks
           if ($LASTEXITCODE -ne 0) { throw "Test-InstallRoundTrip.ps1 -PackageDir dist\Vitalis failed with exit code $LASTEXITCODE" }
 
       # Only the zip and its SHA-256 file are uploaded, not the app folder. The step fails when neither file exists.
@@ -155,7 +210,7 @@ jobs:
           retention-days: 14
 
       # Runs even when an earlier step failed, so a failed run cannot leave the runner state unchecked. The HKCU Run value
-      # is asserted by Test-InstallRoundTrip.ps1 itself, so only the settings folder is checked here.
+      # is compared before and after by Test-InstallRoundTrip.ps1 itself, so only the settings folder is checked here.
       - name: Check that the settings folder was not created
         if: always()
         shell: powershell

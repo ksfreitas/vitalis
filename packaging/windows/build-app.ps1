@@ -23,6 +23,9 @@ Pruning: the Windows App SDK runtime carries AI, vision, imaging, search and wor
 not load. Only the names in $unusedComponents are removed, and the step fails when the list matches nothing, so a
 changed runtime layout is noticed. -KeepAllComponents skips the step, for diagnosis.
 
+Fonts: AGENTS.md forbids shipping font files. After the copies, the step fails when the app folder holds a font file
+(.ttf, .otf, .ttc, .woff, .woff2, .eot, .fon) and names the files. Nothing is removed silently.
+
 Zip: the entries sit at the root: the app folder content, then Install-Vitalis.ps1 and Uninstall-Vitalis.ps1 from
 packaging\windows when they exist. The marker is not shipped. Entries are sorted ordinally, with forward slashes and a
 fixed timestamp of 2000-01-01 00:00:00, so the same folder always gives the same bytes.
@@ -176,6 +179,15 @@ if (-not (Test-Path -LiteralPath $licensesSource -PathType Container)) { Fail "L
 foreach ($file in @(Get-ChildItem -LiteralPath $licensesSource -File -Recurse -Force)) {
     $relative = $file.FullName.Substring($licensesSource.Length).TrimStart('\')
     Copy-RequiredFile -Source $file.FullName -Destination (Join-Path (Join-Path $distDir 'licenses') $relative)
+}
+
+# Step 2b: Font guard. AGENTS.md forbids shipping font files. The check runs on the whole app folder after the copies, so a
+# font from any build subfolder (the Windows App SDK runtime included) stops the packaging and is named.
+$fontExtensions = @('.ttf', '.otf', '.ttc', '.woff', '.woff2', '.eot', '.fon')
+$fontFiles = @(Get-ChildItem -LiteralPath $distDir -File -Recurse -Force | Where-Object { $fontExtensions -contains $_.Extension.ToLowerInvariant() })
+if ($fontFiles.Count -gt 0) {
+    $fontNames = @($fontFiles | ForEach-Object { $_.FullName.Substring($distDir.Length).TrimStart('\') })
+    Fail ('Font files must not be shipped (AGENTS.md). Remove them from the build output: ' + ($fontNames -join ', '))
 }
 
 # Size before pruning, from the files copied so far.

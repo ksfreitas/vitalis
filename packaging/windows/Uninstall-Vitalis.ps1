@@ -10,12 +10,18 @@ a task that needs elevation asks for it once (UAC), only when the script runs in
 The settings and logs folder, %LOCALAPPDATA%\Vitalis, is kept unless -RemoveUserData is given.
 Nothing else is changed.
 
+The install folder is removed only when it holds the install marker .vitalis-installed, which
+Install-Vitalis.ps1 writes. Any other folder is refused before a step runs, so a folder of the user's own, or the
+folder of an extracted zip, is never deleted. A folder of an install made before the marker existed is upgraded with
+Install-Vitalis.ps1 first, which adds the marker.
+
 This script can run from inside the install folder. It moves its own working folder out of the
 install folder before it deletes it.
 
 .PARAMETER InstallDir
 Install folder. Default: the folder this script is in when it contains Vitalis.exe, otherwise
-%LOCALAPPDATA%\Programs\Vitalis. It must be inside the user profile and must contain Vitalis.exe.
+%LOCALAPPDATA%\Programs\Vitalis. It must be inside the user profile and must hold the install marker .vitalis-installed.
+When the script runs from its own folder without a marker, pass -InstallDir to name the install folder.
 
 .PARAMETER RemoveUserData
 Also delete the settings and logs folder (see -DataDir). Without this switch the folder is kept.
@@ -64,6 +70,7 @@ $ErrorActionPreference = 'Stop'
 # These names must match the app and the installer. See Install-Vitalis.ps1 and LoginItem.cpp.
 $runValueName = 'Vitalis'
 $exeName = 'Vitalis.exe'
+$markerName = '.vitalis-installed'
 $processNames = @('Vitalis', 'VitalisSettings')
 $shortcutName = 'Vitalis.lnk'
 
@@ -199,16 +206,18 @@ try {
 
     $scriptDir = Resolve-FullPath $PSScriptRoot
     $targetInstall = $InstallDir
+    $targetFromScriptDir = $false
     if ([string]::IsNullOrEmpty($targetInstall)) {
         if (Test-Path -LiteralPath (Join-Path $scriptDir $exeName) -PathType Leaf) {
             $targetInstall = $scriptDir
+            $targetFromScriptDir = $true
         }
         else {
             $targetInstall = Join-Path $env:LOCALAPPDATA 'Programs\Vitalis'
         }
     }
     $installFull = Resolve-FullPath $targetInstall
-    $exePath = Join-Path $installFull $exeName
+    $markerPath = Join-Path $installFull $markerName
     $shortcutPath = Join-Path $StartMenuDir $shortcutName
     $dataFull = Resolve-FullPath $DataDir
 
@@ -218,13 +227,16 @@ try {
     if (-not (Test-IsInsideProfile -Path $installFull)) {
         Fail "Refusing to remove a folder outside your user profile: $installFull"
     }
-    # Only a folder that is clearly an install of this app is removed. Anything else is refused before any step runs.
+    # Only a folder that Install-Vitalis.ps1 made (it holds the marker) is removed. Anything else is refused before any step runs.
     if (Test-Path -LiteralPath $installFull) {
         if (-not (Test-Path -LiteralPath $installFull -PathType Container)) {
             Fail "The install path is a file, nothing was removed: $installFull"
         }
-        if (-not (Test-Path -LiteralPath $exePath -PathType Leaf)) {
-            Fail "The folder does not contain $exeName, so nothing was removed: $installFull"
+        if (-not (Test-Path -LiteralPath $markerPath -PathType Leaf)) {
+            if ($targetFromScriptDir) {
+                Fail "Refusing to remove the folder this script runs from: $installFull has no install marker ($markerName), so nothing was removed. Pass -InstallDir with the install folder to name it explicitly."
+            }
+            Fail "Refusing to remove ${installFull}: it has no install marker ($markerName), so Install-Vitalis.ps1 did not make it. Nothing was removed."
         }
     }
     $installExists = Test-Path -LiteralPath $installFull -PathType Container

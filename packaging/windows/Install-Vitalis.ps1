@@ -5,7 +5,13 @@ Installs Vitalis for the current user. Administrator rights are not needed.
 .DESCRIPTION
 Run this script from the extracted package folder, the one that contains Vitalis.exe.
 It copies the package to the install folder, creates a Start menu shortcut and writes the
-launch-at-login Run value. Running it again upgrades the files in place.
+launch-at-login Run value. Running it again upgrades the install folder.
+
+Install folder rules. The folder is used when it is missing or empty, or when it is an earlier install of this
+app. An earlier install holds the marker file .vitalis-installed, which this script writes after the copy. An install
+made before the marker existed is also accepted when it holds Vitalis.exe and this user's launch-at-login value or
+Start menu shortcut points at that Vitalis.exe. An upgrade replaces the install folder as a whole, so keep other files
+out of it. Any other non-empty folder is refused with exit code 1, and nothing in it is changed.
 
 It writes only these: the install folder, a temporary sibling folder while the files are copied,
 the Start menu shortcut and the HKCU Run value named Vitalis. It stops only Vitalis.exe and
@@ -71,6 +77,8 @@ $shortcutName = 'Vitalis.lnk'
 $shortcutDescription = 'Vitalis'
 $requiredFiles = @($exeName, $settingsExeName, 'Install-Vitalis.ps1', 'Uninstall-Vitalis.ps1')
 $requiredFolders = @('licenses')
+# Written after the copy into the install folder. The uninstaller removes only a folder that holds it (see the header).
+$markerName = '.vitalis-installed'
 
 function Fail {
     param([string]$Message)
@@ -193,6 +201,30 @@ function Test-ElevatedTask {
     return ((Invoke-Schtasks "/Query /TN $Name") -eq 0)
 }
 
+# True when this user's launch-at-login value or Start menu shortcut points at $ExePath. It is used only for a folder that
+# holds Vitalis.exe and no marker, which is an install of an older version. Nothing else counts as an earlier install.
+function Test-LegacyInstall {
+    param([string]$ExePath)
+    $runCommand = Get-RunValue -KeyPath $RunKeyPath
+    if (($null -ne $runCommand) -and $runCommand.StartsWith('"' + $ExePath + '"', [StringComparison]::OrdinalIgnoreCase)) {
+        return $true
+    }
+    $shortcut = Join-Path $StartMenuDir $shortcutName
+    if (Test-Path -LiteralPath $shortcut -PathType Leaf) {
+        $target = ''
+        $shell = New-Object -ComObject WScript.Shell
+        try {
+            $link = $shell.CreateShortcut($shortcut)
+            $target = [string]$link.TargetPath
+        }
+        finally {
+            [System.Runtime.InteropServices.Marshal]::ReleaseComObject($shell) | Out-Null
+        }
+        if ($target -ieq $ExePath) { return $true }
+    }
+    return $false
+}
+
 try {
     $sourceDir = Resolve-FullPath $PSScriptRoot
     $installFull = Resolve-FullPath $InstallDir
@@ -221,14 +253,25 @@ try {
         }
     }
 
-    # An existing install folder must be an earlier install of this app, or empty. Anything else is left alone.
-    $isUpgrade = Test-Path -LiteralPath $exePath -PathType Leaf
-    if ((Test-Path -LiteralPath $installFull) -and (-not $isUpgrade)) {
+    # An existing install folder must be empty or an earlier install of this app (see the header). Anything else is left alone.
+    $markerPath = Join-Path $installFull $markerName
+    if (Test-Path -LiteralPath $installFull) {
         if (-not (Test-Path -LiteralPath $installFull -PathType Container)) {
             Fail "The install path is a file: $installFull"
         }
+    }
+    $isUpgrade = $false
+    if (Test-Path -LiteralPath $installFull -PathType Container) {
         if (@(Get-ChildItem -LiteralPath $installFull -Force).Count -gt 0) {
-            Fail "The folder is not empty and does not contain ${exeName}: $installFull. Choose another -InstallDir."
+            if (Test-Path -LiteralPath $markerPath -PathType Leaf) {
+                $isUpgrade = $true
+            }
+            elseif ((Test-Path -LiteralPath $exePath -PathType Leaf) -and (Test-LegacyInstall -ExePath $exePath)) {
+                $isUpgrade = $true
+            }
+            else {
+                Fail "The folder is not empty and is not an earlier Vitalis install (it has no install marker, $markerName): $installFull. Choose another -InstallDir, or move the folder aside."
+            }
         }
     }
 
@@ -269,6 +312,9 @@ try {
         if (Test-Path -LiteralPath $backupDir) { $hint = "The previous files are in $backupDir." }
         Fail "Could not install into $installFull ($($_.Exception.Message)). $hint Quit Vitalis and run the installer again."
     }
+    # The marker is written after the swap, so it is never part of the package and the uninstaller can tell this folder
+    # from a folder of the user's own. It is ASCII text, one line.
+    Set-Content -LiteralPath $markerPath -Value 'Vitalis install marker. Written by Install-Vitalis.ps1; Uninstall-Vitalis.ps1 removes the folder only when this file is present.' -Encoding ASCII
     if (Test-Path -LiteralPath $backupDir) {
         try {
             Remove-Item -LiteralPath $backupDir -Recurse -Force -ErrorAction Stop

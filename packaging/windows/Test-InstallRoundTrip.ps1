@@ -24,13 +24,23 @@ only compared before and after. The task handling of Install and Uninstall runs 
 registered with a least-privilege copy of the logon task XML. If the account may not register that task without
 elevation, those checks are skipped and the run says so.
 
+The refusals are checked on stderr, where the scripts write their ERROR lines. A folder that holds Vitalis.exe but no
+install marker (.vitalis-installed) is refused by both scripts, and its files stay. Uninstall 1 also stops a stand-in
+copy of ping.exe that runs from the install folder, and the test asserts that it exited.
+
 .PARAMETER PackageDir
 Package folder to install and uninstall instead of the fake package, for example dist\Vitalis. It must
 contain Vitalis.exe, VitalisSettings.exe and licenses\. A relative path resolves from the current folder.
+
+.PARAMETER RequireTaskChecks
+Count a skipped elevated mode task check as a failed check. The CI workflow passes it, so the task checks cannot be
+skipped there without the run failing.
 #>
 [CmdletBinding()]
 param(
-    [string]$PackageDir = ''
+    [string]$PackageDir = '',
+
+    [switch]$RequireTaskChecks
 )
 
 Set-StrictMode -Version Latest
@@ -49,9 +59,12 @@ $scratchTaskName = '\Vitalis-Test\Task'
 $scratchTaskFolderName = 'Vitalis-Test'
 # Written by build-app.ps1 into dist\Vitalis; the release zip does not hold it.
 $buildMarkerName = '.vitalis-dist'
+# Written by Install-Vitalis.ps1 into the install folder after the copy; it is not part of the package.
+$installMarkerName = '.vitalis-installed'
 
 $passedCount = 0
 $failedCount = 0
+$skippedCount = 0
 
 function Assert-Check {
     param([string]$Name, [bool]$Passed, [string]$Detail = '')
@@ -72,11 +85,22 @@ function Quote-Arg {
     return '"' + $Value + '"'
 }
 
+# Runs a script in its own powershell.exe and returns the exit code, stdout lines and stderr lines. The two streams go to
+# separate temporary files: under $ErrorActionPreference = 'Stop', a native command's stderr would become an error record.
 function Invoke-Script {
     param([string]$ScriptPath, [string[]]$Arguments)
     $argList = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (Quote-Arg $ScriptPath)) + $Arguments
-    $output = & powershell.exe $argList
-    return [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = @($output) }
+    $outFile = [System.IO.Path]::GetTempFileName()
+    $errFile = [System.IO.Path]::GetTempFileName()
+    try {
+        $proc = Start-Process -FilePath 'powershell.exe' -ArgumentList $argList -NoNewWindow -Wait -PassThru -RedirectStandardOutput $outFile -RedirectStandardError $errFile
+        $stdout = @(Get-Content -LiteralPath $outFile -ErrorAction SilentlyContinue)
+        $stderr = @(Get-Content -LiteralPath $errFile -ErrorAction SilentlyContinue)
+        return [pscustomobject]@{ ExitCode = $proc.ExitCode; Output = $stdout; Error = $stderr }
+    }
+    finally {
+        Remove-Item -LiteralPath $outFile, $errFile -Force -ErrorAction SilentlyContinue
+    }
 }
 
 function Get-RunValueData {
@@ -100,10 +124,10 @@ function Invoke-Schtasks {
     return $LASTEXITCODE
 }
 
-# True when a task with that full path exists. Read-only.
+# True when a task with that full path exists. Read-only. The name is quoted for cmd.exe, so a path with spaces survives.
 function Test-TaskPresent {
     param([string]$Name)
-    return ((Invoke-Schtasks "/Query /TN $Name") -eq 0)
+    return ((Invoke-Schtasks "/Query /TN $(Quote-Arg $Name)") -eq 0)
 }
 
 # The least-privilege copy of the logon task XML (ADR 0010): the shape of BuildLogonTaskXml in
@@ -182,7 +206,8 @@ function Get-TreeMismatches {
         return $problems
     }
     $sourceFiles = @(Get-ChildItem -LiteralPath $Source -Recurse -File -Force)
-    $copyFiles = @(Get-ChildItem -LiteralPath $Copy -Recurse -File -Force)
+    # The install marker is written into the copy only, so it is left out of the count.
+    $copyFiles = @(Get-ChildItem -LiteralPath $Copy -Recurse -File -Force | Where-Object { $_.Name -ne $installMarkerName })
     if ($copyFiles.Count -ne $sourceFiles.Count) {
         $problems += "file count differs: $($copyFiles.Count) installed, $($sourceFiles.Count) in the package"
     }
@@ -279,6 +304,7 @@ $installArgs = @('-InstallDir', (Quote-Arg $installDir), '-StartMenuDir', (Quote
 # -NoElevationPrompt keeps any UAC prompt out of the test.
 $uninstallArgs = @('-InstallDir', (Quote-Arg $installDir), '-DataDir', (Quote-Arg $dataDir), '-StartMenuDir', (Quote-Arg $startMenu), '-RunKeyPath', (Quote-Arg $scratchRunKey), '-TaskName', (Quote-Arg $scratchTaskName), '-NoElevationPrompt')
 $pingProcess = $null
+$standInProcess = $null
 
 # State of the real machine before the test. The final checks compare with it.
 $realRunBefore = Get-RunValueData -KeyPath $realRunKey
@@ -328,6 +354,7 @@ try {
     $runNow = Get-RunValueData -KeyPath $scratchRunKey
     Assert-Check 'install 1: launch-at-login value has the form the app writes' ($runNow -ceq $expectedRunValue) ("value '" + $runNow + "'")
     Assert-Check 'install 1: no staging or backup folder left beside the install folder' (-not (Test-LeftoverFolders -Parent (Split-Path -Parent $installDir)))
+    Assert-Check 'install 1: install marker written in the install folder' (Test-Path -LiteralPath (Join-Path $installDir $installMarkerName) -PathType Leaf)
 
     # A running copy of Vitalis.exe from the install folder. The next install must stop it. With a real package the
     # installed Vitalis.exe is never started: a copy of ping.exe in a subfolder of the install folder stands in for it.
@@ -368,10 +395,17 @@ try {
     Assert-Check 'install 4 (-NoRunValue): launch-at-login value removed' ($null -eq (Get-RunValueData -KeyPath $scratchRunKey))
     Set-ScratchRunValue -Command $expectedRunValue
 
-    # Uninstall 1: run from the install folder, as a user would. Settings and logs must stay.
+    # Uninstall 1: run from the install folder, as a user would. Settings and logs must stay. Before it runs, a stand-in
+    # copy of ping.exe is started from a subfolder of the install folder: the uninstaller must stop it before the delete.
+    # The real Vitalis.exe is never started, also with -PackageDir.
+    $standInExe = Join-Path $installDir 'standin-uninstall\Vitalis.exe'
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $standInExe) | Out-Null
+    Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\ping.exe') -Destination $standInExe
+    $standInProcess = Start-Process -FilePath $standInExe -ArgumentList '-n 600 127.0.0.1' -WindowStyle Hidden -PassThru
     New-FakeDataFolder -Path $dataDir
     $r = Invoke-Script -ScriptPath $installedUninstall -Arguments $uninstallArgs
-    Assert-Check 'uninstall 1 (run from the install folder): exit code 0' ($r.ExitCode -eq 0) ("exit code $($r.ExitCode): " + ($r.Output -join ' | '))
+    Assert-Check 'uninstall 1 (run from the install folder): exit code 0' ($r.ExitCode -eq 0) ("exit code $($r.ExitCode): " + ($r.Output -join ' | ') + ' ' + ($r.Error -join ' | '))
+    Assert-Check 'uninstall 1: the running copy from the install folder was stopped' ($standInProcess.HasExited)
     Assert-Check 'uninstall 1: install folder removed' (-not (Test-Path -LiteralPath $installDir))
     Assert-Check 'uninstall 1: Start menu shortcut removed' (-not (Test-Path -LiteralPath $shortcutPath))
     Assert-Check 'uninstall 1: launch-at-login value removed' ($null -eq (Get-RunValueData -KeyPath $scratchRunKey))
@@ -387,21 +421,43 @@ try {
     Assert-Check 'uninstall 2 (-RemoveUserData): exit code 0' ($r.ExitCode -eq 0) ("exit code $($r.ExitCode): " + ($r.Output -join ' | '))
     Assert-Check 'uninstall 2 (-RemoveUserData): settings and logs folder removed' (-not (Test-Path -LiteralPath $dataDir))
 
-    # Refusals: a folder without Vitalis.exe is not installed into and not removed.
+    # Refusals: a folder that Install-Vitalis.ps1 did not make is neither installed into nor removed. Each refusal must exit
+    # with 1 and name the cause on stderr, so a crash with another exit code cannot pass as a refusal.
     New-Item -ItemType Directory -Force -Path $declineDir | Out-Null
     Set-Content -LiteralPath (Join-Path $declineDir 'keep.txt') -Value 'keep' -Encoding ascii
     $r = Invoke-Script -ScriptPath $installScript -Arguments @('-InstallDir', (Quote-Arg $declineDir), '-StartMenuDir', (Quote-Arg $startMenu), '-RunKeyPath', (Quote-Arg $scratchRunKey), '-TaskName', (Quote-Arg $scratchTaskName))
-    Assert-Check 'install refuses a non-empty folder without Vitalis.exe and keeps its files' (($r.ExitCode -ne 0) -and (Test-Path -LiteralPath (Join-Path $declineDir 'keep.txt') -PathType Leaf))
+    Assert-Check 'install refuses a non-empty folder without an install marker and keeps its files' (($r.ExitCode -eq 1) -and (($r.Error -join ' ') -match 'no install marker') -and (Test-Path -LiteralPath (Join-Path $declineDir 'keep.txt') -PathType Leaf)) ("exit code $($r.ExitCode), stderr: " + ($r.Error -join ' | '))
     $declineUninstallArgs = @('-InstallDir', (Quote-Arg $declineDir), '-DataDir', (Quote-Arg $dataDir), '-StartMenuDir', (Quote-Arg $startMenu), '-RunKeyPath', (Quote-Arg $scratchRunKey), '-TaskName', (Quote-Arg $scratchTaskName), '-NoElevationPrompt')
     $r = Invoke-Script -ScriptPath $uninstallScript -Arguments $declineUninstallArgs
-    Assert-Check 'uninstall refuses a folder without Vitalis.exe and keeps its files' (($r.ExitCode -ne 0) -and (Test-Path -LiteralPath (Join-Path $declineDir 'keep.txt') -PathType Leaf))
+    Assert-Check 'uninstall refuses a folder without an install marker and keeps its files' (($r.ExitCode -eq 1) -and (($r.Error -join ' ') -match 'no install marker') -and (Test-Path -LiteralPath (Join-Path $declineDir 'keep.txt') -PathType Leaf)) ("exit code $($r.ExitCode), stderr: " + ($r.Error -join ' | '))
+
+    # A folder with Vitalis.exe and keep.txt but no marker: the copy of an older install that no run value or shortcut
+    # points at. Install and uninstall both refuse it, and both files stay.
+    $foreignDir = Join-Path $root 'Programs\Foreign'
+    New-Item -ItemType Directory -Force -Path $foreignDir | Out-Null
+    Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\ping.exe') -Destination (Join-Path $foreignDir 'Vitalis.exe')
+    Set-Content -LiteralPath (Join-Path $foreignDir 'keep.txt') -Value 'keep' -Encoding ascii
+    $r = Invoke-Script -ScriptPath $installScript -Arguments @('-InstallDir', (Quote-Arg $foreignDir), '-StartMenuDir', (Quote-Arg $startMenu), '-RunKeyPath', (Quote-Arg $scratchRunKey), '-TaskName', (Quote-Arg $scratchTaskName))
+    $foreignKept = (Test-Path -LiteralPath (Join-Path $foreignDir 'keep.txt') -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path $foreignDir 'Vitalis.exe') -PathType Leaf)
+    Assert-Check 'install refuses a folder with Vitalis.exe and no install marker, and keeps its files' (($r.ExitCode -eq 1) -and (($r.Error -join ' ') -match 'no install marker') -and $foreignKept) ("exit code $($r.ExitCode), stderr: " + ($r.Error -join ' | '))
+    $foreignUninstallArgs = @('-InstallDir', (Quote-Arg $foreignDir), '-DataDir', (Quote-Arg $dataDir), '-StartMenuDir', (Quote-Arg $startMenu), '-RunKeyPath', (Quote-Arg $scratchRunKey), '-TaskName', (Quote-Arg $scratchTaskName), '-NoElevationPrompt')
+    $r = Invoke-Script -ScriptPath $uninstallScript -Arguments $foreignUninstallArgs
+    $foreignKept = (Test-Path -LiteralPath (Join-Path $foreignDir 'keep.txt') -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path $foreignDir 'Vitalis.exe') -PathType Leaf)
+    Assert-Check 'uninstall refuses a folder with Vitalis.exe and no install marker, and keeps its files' (($r.ExitCode -eq 1) -and (($r.Error -join ' ') -match 'no install marker') -and $foreignKept) ("exit code $($r.ExitCode), stderr: " + ($r.Error -join ' | '))
+
+    # Run from its own folder without -InstallDir: the package folder holds Vitalis.exe and no marker, so the uninstaller
+    # refuses, names -InstallDir on stderr and removes nothing.
+    $ownFolderArgs = @('-DataDir', (Quote-Arg $dataDir), '-StartMenuDir', (Quote-Arg $startMenu), '-RunKeyPath', (Quote-Arg $scratchRunKey), '-TaskName', (Quote-Arg $scratchTaskName), '-NoElevationPrompt')
+    $r = Invoke-Script -ScriptPath $uninstallScript -Arguments $ownFolderArgs
+    $packageKept = (Test-Path -LiteralPath (Join-Path $pkg 'Vitalis.exe') -PathType Leaf) -and (Test-Path -LiteralPath $uninstallScript -PathType Leaf)
+    Assert-Check 'uninstall run from its own folder refuses, names -InstallDir and keeps the folder' (($r.ExitCode -eq 1) -and (($r.Error -join ' ') -match '-InstallDir') -and $packageKept) ("exit code $($r.ExitCode), stderr: " + ($r.Error -join ' | '))
 
     # Elevated mode task (ADR 0010) on the scratch name. A least-privilege copy of the logon task is registered; on a
     # normal account that needs no elevation. If it is refused, these checks are skipped and the run says so.
-    Invoke-Schtasks "/Delete /TN $scratchTaskName /F" | Out-Null
+    Invoke-Schtasks "/Delete /TN $(Quote-Arg $scratchTaskName) /F" | Out-Null
     $scratchXml = Join-Path $root 'scratch-task.xml'
     New-ScratchTaskXml -Path $scratchXml -User ($env:USERDOMAIN + '\' + $env:USERNAME)
-    $createCode = Invoke-Schtasks "/Create /TN $scratchTaskName /XML $scratchXml /F"
+    $createCode = Invoke-Schtasks "/Create /TN $(Quote-Arg $scratchTaskName) /XML $(Quote-Arg $scratchXml) /F"
     $scratchRegistered = (($createCode -eq 0) -and (Test-TaskPresent -Name $scratchTaskName))
     if ($scratchRegistered) {
         # Install with the task present: no Run value is written, the install says so, and the task is left alone.
@@ -419,20 +475,26 @@ try {
         Assert-Check 'task uninstall: install folder removed' (-not (Test-Path -LiteralPath $installDir))
     }
     else {
+        $skippedCount++
         Write-Host 'SKIP elevated mode task checks: a least-privilege scratch task could not be registered without elevation on this account, so the task handling of Install and Uninstall is not exercised in this run.'
+        if ($RequireTaskChecks) {
+            Assert-Check 'elevated mode task checks ran (-RequireTaskChecks)' $false 'the scratch task could not be registered, so the task checks were skipped'
+        }
     }
 }
 catch {
     Assert-Check 'the test ran without an unexpected error' $false $_.Exception.Message
 }
 finally {
-    if ($null -ne $pingProcess) {
-        try { if (-not $pingProcess.HasExited) { Stop-Process -Id $pingProcess.Id -Force } } catch { }
+    foreach ($standIn in @($pingProcess, $standInProcess)) {
+        if ($null -ne $standIn) {
+            try { if (-not $standIn.HasExited) { Stop-Process -Id $standIn.Id -Force } } catch { }
+        }
     }
 
-    # The real machine must be unchanged by the test.
+    # The real machine must be unchanged by the test. The real Run value may exist (start at login is on); only its
+    # change counts, so the check compares the value before and after.
     $realRunAfter = Get-RunValueData -KeyPath $realRunKey
-    Assert-Check 'real HKCU Run key has no Vitalis value' ($null -eq $realRunAfter)
     $realRunUnchanged = (($null -eq $realRunBefore) -and ($null -eq $realRunAfter)) -or ($realRunBefore -ceq $realRunAfter)
     Assert-Check 'real HKCU Run key is unchanged by the test' $realRunUnchanged
     $realDataNow = Test-Path -LiteralPath $realDataDir
@@ -443,7 +505,7 @@ finally {
     Assert-Check 'real elevated mode task (\Vitalis\Vitalis) is unchanged by the test' ($realTaskNow -eq $realTaskExisted) ("present before: $realTaskExisted, after: $realTaskNow")
 
     # The scratch task and its folder are removed. Only the scratch name is ever passed to schtasks here.
-    if (Test-TaskPresent -Name $scratchTaskName) { Invoke-Schtasks "/Delete /TN $scratchTaskName /F" | Out-Null }
+    if (Test-TaskPresent -Name $scratchTaskName) { Invoke-Schtasks "/Delete /TN $(Quote-Arg $scratchTaskName) /F" | Out-Null }
     Remove-ScratchTaskFolder
     Assert-Check 'scratch task removed' (-not (Test-TaskPresent -Name $scratchTaskName))
 
@@ -452,6 +514,6 @@ finally {
     if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
-Write-Host ('Result: ' + $passedCount + ' passed, ' + $failedCount + ' failed')
+Write-Host ('Result: ' + $passedCount + ' passed, ' + $failedCount + ' failed, ' + $skippedCount + ' skipped')
 if ($failedCount -gt 0) { exit 1 }
 exit 0
