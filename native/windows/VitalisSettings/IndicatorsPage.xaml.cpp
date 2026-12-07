@@ -3,6 +3,7 @@
 #include "IndicatorsPage.xaml.h"
 #include "CoreSettings.h"
 #include "IndicatorsModel.h"
+#include "IconGeometry.h"
 #include "IndicatorsPreview.h"
 #include "SettingsControls.h"
 #include "Platform/NumberFormat.h"
@@ -91,22 +92,17 @@ namespace winrt::VitalisSettings::implementation
             return winrt::hstring{ settings::FormatText(Wide(id), { name }) };
         }
 
-        // Theme resources of the window, looked up the way the settings controls look them up, so rows follow light, dark
-        // and high contrast without a palette of their own.
-        xaml::Media::Brush ThemeBrush(std::wstring_view key)
+        // A style of the page (IndicatorsPage.xaml, Page.Resources). Its ThemeResource brushes follow the theme of the element
+        // that uses it, so the rows look right in light and dark windows alike.
+        xaml::Style PageStyle(xaml::ResourceDictionary const& styles, std::wstring_view key)
         {
-            return xaml::Application::Current().Resources().Lookup(winrt::box_value(winrt::hstring{ key })).as<xaml::Media::Brush>();
+            return styles.Lookup(winrt::box_value(winrt::hstring{ key })).as<xaml::Style>();
         }
 
+        // A style of the application (the text styles of the window's theme).
         xaml::Style ThemeStyle(std::wstring_view key)
         {
             return xaml::Application::Current().Resources().Lookup(winrt::box_value(winrt::hstring{ key })).as<xaml::Style>();
-        }
-
-        // A UiIcon.* geometry of App.xaml (the view box of 16 units, filled).
-        xaml::Media::Geometry ThemeGeometry(std::wstring_view key)
-        {
-            return xaml::Application::Current().Resources().Lookup(winrt::box_value(winrt::hstring{ key })).as<xaml::Media::Geometry>();
         }
 
         // The taskbar colors of the chips and the preview bars are fixed, not the theme of the app: the preview shows both.
@@ -249,7 +245,8 @@ namespace winrt::VitalisSettings::implementation
         }
 
         // A label, its limit box and the unit, in one line that wraps as a whole: the label never leaves its field.
-        xc::StackPanel LimitPair(winrt::hstring const& label, xc::NumberBox const& box, winrt::hstring const& unit)
+        xc::StackPanel LimitPair(xaml::ResourceDictionary const& styles, winrt::hstring const& label, xc::NumberBox const& box,
+                                 winrt::hstring const& unit)
         {
             xc::TextBlock labelText;
             labelText.Text(label);
@@ -265,8 +262,7 @@ namespace winrt::VitalisSettings::implementation
             if (!unit.empty()) {
                 xc::TextBlock unitText;
                 unitText.Text(unit);
-                unitText.Style(ThemeStyle(L"CaptionTextBlockStyle"));
-                unitText.Foreground(ThemeBrush(L"TextFillColorSecondaryBrush"));
+                unitText.Style(PageStyle(styles, L"IndicatorSecondaryTextStyle"));
                 unitText.VerticalAlignment(xaml::VerticalAlignment::Center);
                 pair.Children().Append(unitText);
             }
@@ -274,11 +270,10 @@ namespace winrt::VitalisSettings::implementation
         }
 
         // One row of an expander: a divider above it, the indent that aligns it with the header text, and the card padding.
-        xc::Border MakeRowFrame(xaml::UIElement const& item)
+        xc::Border MakeRowFrame(xaml::ResourceDictionary const& styles, xaml::UIElement const& item)
         {
             xc::Border frame;
-            frame.BorderThickness(xaml::Thickness{ 0, 1, 0, 0 });
-            frame.BorderBrush(ThemeBrush(L"DividerStrokeColorDefaultBrush"));
+            frame.Style(PageStyle(styles, L"IndicatorRowStyle"));
             frame.Padding(Edges(kRowIndentDip, vitalis::kCardPaddingYDip, vitalis::kCardPaddingXDip, vitalis::kCardPaddingYDip));
             frame.MinHeight(vitalis::kNestedRowMinHeightDip);
             frame.Child(item);
@@ -287,7 +282,7 @@ namespace winrt::VitalisSettings::implementation
 
         // The drag handle: six dots of 16 DIP (UiIcon.ui.drag), dimmed, with no background of its own. The handle is the
         // only place that starts a drag, so the switches and the expander keep their clicks.
-        xc::Border MakeHandle(std::wstring const& name)
+        xc::Border MakeHandle(std::wstring const& name, xaml::ResourceDictionary const& styles)
         {
             xc::Border handle;
             handle.Width(kHandleDip);
@@ -297,10 +292,11 @@ namespace winrt::VitalisSettings::implementation
             handle.VerticalAlignment(xaml::VerticalAlignment::Center);
 
             xaml::Shapes::Path dots;
-            dots.Data(ThemeGeometry(L"UiIcon.ui.drag"));
+            // A resource geometry cannot be set as Data (E_INVALIDARG): IconGeometryOf gives a copy with the same figures.
+            dots.Data(ui::IconGeometryOf(L"UiIcon.ui.drag"));
             dots.Width(kHandleDip);
             dots.Height(kHandleDip);
-            dots.Fill(ThemeBrush(L"TextFillColorTertiaryBrush"));
+            dots.Style(PageStyle(styles, L"IndicatorHandleStyle"));
             dots.HorizontalAlignment(xaml::HorizontalAlignment::Center);
             dots.VerticalAlignment(xaml::VerticalAlignment::Center);
             handle.Child(dots);
@@ -311,7 +307,7 @@ namespace winrt::VitalisSettings::implementation
         }
 
         // The "Restaurar padrao" button: the refresh glyph (UiIcon.ui.refresh) at 14 DIP, then the text.
-        xc::StackPanel MakeRestoreContent()
+        xc::StackPanel MakeRestoreContent(xaml::ResourceDictionary const& styles)
         {
             xc::Viewbox glyph;
             glyph.Width(14);
@@ -320,8 +316,8 @@ namespace winrt::VitalisSettings::implementation
             canvas.Width(16);
             canvas.Height(16);
             xaml::Shapes::Path path;
-            path.Data(ThemeGeometry(L"UiIcon.ui.refresh"));
-            path.Fill(ThemeBrush(L"TextFillColorPrimaryBrush"));
+            path.Data(ui::IconGeometryOf(L"UiIcon.ui.refresh"));
+            path.Style(PageStyle(styles, L"IndicatorGlyphStyle"));
             canvas.Children().Append(path);
             glyph.Child(canvas);
 
@@ -399,7 +395,7 @@ namespace winrt::VitalisSettings::implementation
         DarkTime().Text(timeFormat.Format(now));
         DarkDate().Text(dateFormat.Format(now));
 
-        RestoreButton().Content(MakeRestoreContent());
+        RestoreButton().Content(MakeRestoreContent(Resources()));
         RestoreButton().Click([this](auto const&, auto const&) { ConfirmRestore(); });
 
         PageScroll().SizeChanged([this](auto const&, xaml::SizeChangedEventArgs const& args) {
@@ -595,9 +591,11 @@ namespace winrt::VitalisSettings::implementation
 
         IndicatorRow row;
         row.id = id;
+        // The page's style dictionary: the colors of the row follow the theme of the page (see IndicatorsPage.xaml).
+        const xaml::ResourceDictionary styles = Resources();
 
         // Header: the drag handle, the live chip, the name with its summary, and the "Mostrar na bandeja" switch.
-        row.handle = MakeHandle(name);
+        row.handle = MakeHandle(name, styles);
         row.handle.PointerPressed([this, id](auto const& sender, xaml::Input::PointerRoutedEventArgs const& args) {
             if (!args.GetCurrentPoint(RowsPanel()).Properties().IsLeftButtonPressed()) {
                 return;
@@ -630,6 +628,8 @@ namespace winrt::VitalisSettings::implementation
 
         row.chip = ui::MakeChip(xaml::UIElement{ nullptr }, SolidBrush(taskbarLight_ ? vitalis::tokens::kLight.kTaskbar
                                                                                     : vitalis::tokens::kDark.kTaskbar));
+        // The gap between the chip and the name is the control gap of the design (16 DIP), as in the other rows.
+        row.chip.Margin(Edges(0, 0, vitalis::kControlGapDip, 0));
         // The chip repeats the summary line for a screen reader, so it is decorative there.
         xaml::Automation::AutomationProperties::SetAccessibilityView(row.chip, xaml::Automation::Peers::AccessibilityView::Raw);
 
@@ -639,9 +639,7 @@ namespace winrt::VitalisSettings::implementation
         title.TextWrapping(xaml::TextWrapping::Wrap);
 
         row.summary = xc::TextBlock{};
-        row.summary.Style(ThemeStyle(L"CaptionTextBlockStyle"));
-        row.summary.Foreground(ThemeBrush(L"TextFillColorSecondaryBrush"));
-        row.summary.TextWrapping(xaml::TextWrapping::Wrap);
+        row.summary.Style(PageStyle(styles, L"IndicatorSecondaryTextStyle"));
 
         xc::StackPanel text;
         text.VerticalAlignment(xaml::VerticalAlignment::Center);
@@ -708,7 +706,7 @@ namespace winrt::VitalisSettings::implementation
                 entry.SetNamedValue(L"style_windows", json::JsonValue::CreateStringValue(style));
             });
         });
-        body.Children().Append(MakeRowFrame(ui::MakeSettingsRow(Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_STYLE),
+        body.Children().Append(MakeRowFrame(styles, ui::MakeSettingsRow(Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_STYLE),
                                                                  winrt::hstring{}, row.style)));
 
         if (policy->thresholds) {
@@ -739,9 +737,9 @@ namespace winrt::VitalisSettings::implementation
             xc::StackPanel limits;
             limits.Orientation(xc::Orientation::Horizontal);
             limits.Spacing(16);
-            limits.Children().Append(LimitPair(Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_WARNING), row.warn, unit));
-            limits.Children().Append(LimitPair(Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_CRITICAL), row.crit, unit));
-            xc::Border limitsRow = MakeRowFrame(ui::MakeSettingsRow(Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_THRESHOLDS),
+            limits.Children().Append(LimitPair(styles, Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_WARNING), row.warn, unit));
+            limits.Children().Append(LimitPair(styles, Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_CRITICAL), row.crit, unit));
+            xc::Border limitsRow = MakeRowFrame(styles, ui::MakeSettingsRow(Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_THRESHOLDS),
                                                                     Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_THRESHOLDS_DESCRIPTION),
                                                                     limits));
             limitsRow.SizeChanged([limits](auto const&, xaml::SizeChangedEventArgs const& args) {
@@ -764,7 +762,7 @@ namespace winrt::VitalisSettings::implementation
                     entry.SetNamedValue(L"alert_color", json::JsonValue::CreateBooleanValue(on));
                 });
             });
-            body.Children().Append(MakeRowFrame(ui::MakeSettingsRow(Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_ALERT_COLOR),
+            body.Children().Append(MakeRowFrame(styles, ui::MakeSettingsRow(Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_ALERT_COLOR),
                                                                      Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_ALERT_COLOR_DESCRIPTION),
                                                                      row.alert)));
         } else {
@@ -794,7 +792,7 @@ namespace winrt::VitalisSettings::implementation
                     entry.SetNamedValue(L"unit", json::JsonValue::CreateStringValue(unit));
                 });
             });
-            body.Children().Append(MakeRowFrame(ui::MakeSettingsRow(Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_RATE_UNIT),
+            body.Children().Append(MakeRowFrame(styles, ui::MakeSettingsRow(Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_RATE_UNIT),
                                                                      Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_RATE_UNIT_DESCRIPTION),
                                                                      row.rateUnit)));
         }
@@ -814,7 +812,7 @@ namespace winrt::VitalisSettings::implementation
                 entry.SetNamedValue(L"keep_history_hidden", json::JsonValue::CreateBooleanValue(on));
             });
         });
-        body.Children().Append(MakeRowFrame(ui::MakeSettingsRow(Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_KEEP_HISTORY),
+        body.Children().Append(MakeRowFrame(styles, ui::MakeSettingsRow(Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_KEEP_HISTORY),
                                                                  Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_KEEP_HISTORY_DESCRIPTION),
                                                                  row.keepHistory)));
 
@@ -828,11 +826,7 @@ namespace winrt::VitalisSettings::implementation
 
         // The card of the row: the frame of the expander. It carries the menu and the Alt+Up and Alt+Down keys of the row.
         xc::Border card;
-        card.Background(ThemeBrush(L"CardBackgroundFillColorDefaultBrush"));
-        card.BorderBrush(ThemeBrush(L"CardStrokeColorDefaultBrush"));
-        card.BorderThickness(xaml::Thickness{ 1, 1, 1, 1 });
-        card.CornerRadius(xaml::CornerRadius{ static_cast<double>(vitalis::kCardRadiusDip), static_cast<double>(vitalis::kCardRadiusDip),
-                                              static_cast<double>(vitalis::kCardRadiusDip), static_cast<double>(vitalis::kCardRadiusDip) });
+        card.Style(PageStyle(styles, L"IndicatorCardStyle"));
         card.Child(row.expander);
         row.root = card;
 

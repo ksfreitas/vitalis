@@ -332,6 +332,30 @@ TEST(indicators_row_field_path_of_validation_error)
     CHECK(!settings::ParseIndicatorField("").has_value());
 }
 
+// Regression guard for E_INVALIDARG (0x80070057): Windows App SDK 2.5.1 refuses a geometry taken from the application resources
+// as the Data of a Path (found 2026-12-07). The page may set Data only with a copy from IconGeometryOf. The XAML runtime
+// cannot be run in tests.exe, so this checks the source of the page.
+TEST(indicators_row_page_sets_path_data_only_from_copies)
+{
+    const fs::path file = RepositoryRoot() / "native" / "windows" / "VitalisSettings" / "IndicatorsPage.xaml.cpp";
+    std::ifstream in(file, std::ios::binary);
+    std::ostringstream text;
+    text << in.rdbuf();
+    const std::string source = text.str();
+    CHECK(!source.empty());
+
+    std::size_t calls = 0;
+    std::size_t copies = 0;
+    for (std::size_t at = source.find("Data("); at != std::string::npos; at = source.find("Data(", at + 1)) {
+        ++calls;
+        if (source.compare(at, std::string("Data(ui::IconGeometryOf(").size(), "Data(ui::IconGeometryOf(") == 0) {
+            ++copies;
+        }
+    }
+    CHECK_EQ(calls, copies);
+    CHECK_EQ(copies, std::size_t{ 2 });
+}
+
 TEST(indicators_row_format_text_replaces_placeholders)
 {
     CHECK_EQ(settings::FormatText(L"{0} \u00B7 {1}", { L"a", L"b" }), std::wstring(L"a \u00B7 b"));
