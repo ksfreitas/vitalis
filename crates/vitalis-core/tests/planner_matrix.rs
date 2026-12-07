@@ -2,7 +2,7 @@
 //! the open panel, for the optional readings and for disk space. Each test names the rule it checks.
 //! They use only the public API.
 
-use vitalis_core::catalog::{default_indicator_ids, Module};
+use vitalis_core::catalog::{default_indicator_ids, indicator, Module};
 use vitalis_core::planner::{sources_for_indicator, Planner};
 use vitalis_core::settings::{DiskSetting, IndicatorSetting, Settings};
 use vitalis_sensors::SourceSet;
@@ -76,6 +76,8 @@ fn expected_panel(module: Module) -> SourceSet {
     match module {
         Module::Cpu => set(&[
             SourceSet::CPU_DETAIL,
+            SourceSet::CPU_CORES,
+            SourceSet::CPU_MODEL,
             SourceSet::PROCESSES,
             SourceSet::THERMAL,
         ]),
@@ -86,13 +88,17 @@ fn expected_panel(module: Module) -> SourceSet {
             SourceSet::GPU_DETAIL,
             SourceSet::PROCESSES,
         ]),
-        Module::Mem => set(&[SourceSet::MEMORY, SourceSet::PROCESSES]),
+        Module::Mem => set(&[
+            SourceSet::MEMORY,
+            SourceSet::PROCESSES,
+            SourceSet::MEMORY_INFO,
+        ]),
         Module::Disk => set(&[
             SourceSet::DISK_SPACE,
             SourceSet::DISK_IO,
             SourceSet::PROCESSES,
         ]),
-        Module::Net => SourceSet::NETWORK,
+        Module::Net => SourceSet::NETWORK.union(SourceSet::NET_PROCESSES),
         Module::Tmp => SourceSet::THERMAL,
         Module::Bat => SourceSet::BATTERY,
     }
@@ -174,6 +180,14 @@ fn keep_history_hidden_keeps_value_sources_only() {
         assert!(!plan.contains(SourceSet::CPU_DETAIL), "detail of {id}");
         assert!(!plan.contains(SourceSet::GPU_DETAIL), "detail of {id}");
         assert!(!plan.contains(SourceSet::PROCESSES), "processes of {id}");
+        assert!(
+            !plan.contains(SourceSet::CPU_CORES),
+            "per-CPU usage of {id}"
+        );
+        assert!(
+            !plan.contains(SourceSet::CPU_MODEL),
+            "processor model of {id}"
+        );
     }
 }
 
@@ -231,6 +245,8 @@ fn open_panel_adds_to_visible_sources_and_leaves_them_when_closed() {
         set(&[
             SourceSet::CPU,
             SourceSet::CPU_DETAIL,
+            SourceSet::CPU_CORES,
+            SourceSet::CPU_MODEL,
             SourceSet::PROCESSES,
             SourceSet::THERMAL
         ])
@@ -250,6 +266,8 @@ fn sources_for_indicator_adds_panel_sources_only_with_detail() {
         set(&[
             SourceSet::CPU,
             SourceSet::CPU_DETAIL,
+            SourceSet::CPU_CORES,
+            SourceSet::CPU_MODEL,
             SourceSet::PROCESSES,
             SourceSet::THERMAL
         ])
@@ -260,8 +278,8 @@ fn sources_for_indicator_adds_panel_sources_only_with_detail() {
     );
     assert_eq!(
         sources_for_indicator("net.up", true),
-        SourceSet::NETWORK,
-        "network has no process list"
+        SourceSet::NETWORK.union(SourceSet::NET_PROCESSES),
+        "the network panel lists its processes (ADR 0009)"
     );
     // `weather` was removed from the catalog, so it is an unknown id that needs no source.
     for unknown in ["", "sensors", "disk:8", "disk:", "CPU", "weather"] {
@@ -271,6 +289,26 @@ fn sources_for_indicator_adds_panel_sources_only_with_detail() {
             "unknown {unknown:?}"
         );
     }
+}
+
+#[test]
+fn net_processes_are_requested_only_while_the_network_panel_is_open() {
+    // ADR 0009: the per-process network reading runs only while the Network panel is open, so a visible
+    // network indicator or another panel does not request it.
+    let visible = settings_with(&["net.down", "net.up", "cpu"], &[]);
+    let mut planner = Planner::new();
+    assert!(!planner
+        .plan(&visible, None, 0)
+        .contains(SourceSet::NET_PROCESSES));
+    assert!(!planner
+        .plan(&visible, Some(Module::Cpu), 1_000)
+        .contains(SourceSet::NET_PROCESSES));
+    assert!(planner
+        .plan(&visible, Some(Module::Net), 2_000)
+        .contains(SourceSet::NET_PROCESSES));
+    assert!(!planner
+        .plan(&visible, None, 3_000)
+        .contains(SourceSet::NET_PROCESSES));
 }
 
 #[test]
@@ -407,6 +445,119 @@ fn all_hidden_and_no_optional_reading_samples_nothing() {
 }
 
 #[test]
+fn default_settings_keep_the_history_of_every_indicator_in_the_plan() {
+    // Owner decision (2026-12-06): every indicator keeps its history while hidden, so the first tick
+    // of the default settings reads the value source of every default indicator. Panel-only sources
+    // stay out while no panel is open.
+    let settings = Settings::default();
+    let all: Vec<SourceSet> = default_indicator_ids()
+        .iter()
+        .map(|id| expected_value(id))
+        .collect();
+    let plan = first_tick(&settings, None);
+    assert_eq!(plan, set(&all));
+    for panel_only in [
+        SourceSet::CPU_DETAIL,
+        SourceSet::CPU_CORES,
+        SourceSet::CPU_MODEL,
+        SourceSet::GPU_DETAIL,
+        SourceSet::PROCESSES,
+    ] {
+        assert!(
+            !plan.contains(panel_only),
+            "{panel_only:?} needs an open panel"
+        );
+    }
+}
+
+#[test]
+fn hidden_by_default_indicators_are_sampled_for_their_history() {
+    // gtp, vram and tmp are the catalog indicators with no default visibility.
+    let settings = Settings::default();
+    let plan = first_tick(&settings, None);
+    let mut hidden: Vec<&str> = Vec::new();
+    for id in default_indicator_ids() {
+        let def = indicator(id).expect("a catalog indicator");
+        if def.default_visible {
+            continue;
+        }
+        let item = settings
+            .indicators
+            .iter()
+            .find(|item| item.id == id)
+            .expect("a default indicator");
+        assert!(!item.visible, "{id} is hidden by default");
+        assert!(
+            item.keep_history_hidden,
+            "{id} keeps its history by default"
+        );
+        assert!(
+            plan.contains(expected_value(id)),
+            "{id} is sampled for its history"
+        );
+        hidden.push(id);
+    }
+    assert_eq!(
+        hidden,
+        ["gtp", "vram", "tmp"],
+        "the hidden-by-default indicators"
+    );
+}
+
+#[test]
+fn turning_history_off_removes_the_sources_of_a_hidden_indicator() {
+    // Disabled means free (FR-022d): with its history off, a hidden indicator asks for no source,
+    // and every other default indicator keeps its own.
+    for id in ["gtp", "vram", "tmp"] {
+        let mut settings = Settings::default();
+        for item in &mut settings.indicators {
+            if item.id == id {
+                item.keep_history_hidden = false;
+            }
+        }
+        let others: Vec<SourceSet> = default_indicator_ids()
+            .iter()
+            .copied()
+            .filter(|other| *other != id)
+            .map(expected_value)
+            .collect();
+        assert_eq!(
+            first_tick(&settings, None),
+            set(&others),
+            "history of {id} off"
+        );
+    }
+}
+
+#[test]
+fn turning_history_off_for_every_hidden_indicator_leaves_only_the_visible_sources() {
+    let mut settings = Settings::default();
+    for item in &mut settings.indicators {
+        if !item.visible {
+            item.keep_history_hidden = false;
+        }
+    }
+    let visible: Vec<SourceSet> = default_indicator_ids()
+        .iter()
+        .copied()
+        .filter(|id| indicator(id).is_some_and(|def| def.default_visible))
+        .map(expected_value)
+        .collect();
+    assert_eq!(first_tick(&settings, None), set(&visible));
+}
+
+#[test]
+fn default_settings_keep_history_without_sampling_gpu_fps_or_latency() {
+    // The keep rule covers the value sources only. The frame rate and the latency need their own
+    // switches, which are off by default.
+    let settings = Settings::default();
+    assert!(!settings.latency.enabled && !settings.fps.enabled);
+    let plan = first_tick(&settings, None);
+    assert!(!plan.contains(SourceSet::FPS), "gpu.fps");
+    assert!(!plan.contains(SourceSet::LATENCY), "net.latency");
+}
+
+#[test]
 fn disk_slot_seven_selects_the_same_sources_as_slot_zero() {
     let mut settings = settings_with(&[], &[]);
     settings.disks.push(DiskSetting {
@@ -472,4 +623,133 @@ fn every_combination_selects_a_subset_of_what_is_enabled() {
             }
         }
     }
+}
+
+#[test]
+fn cpu_cores_is_requested_only_while_the_cpu_panel_is_open() {
+    // The per-processor usage is panel-only (FR-021, Decision 11): no panel, no request. The open CPU panel
+    // asks on every tick, and closing the panel stops the request.
+    let hidden = settings_with(&[], &[]);
+    let mut planner = Planner::new();
+    assert!(
+        !planner
+            .plan(&hidden, None, 0)
+            .contains(SourceSet::CPU_CORES),
+        "no panel"
+    );
+    assert!(
+        planner
+            .plan(&hidden, Some(Module::Cpu), 1_000)
+            .contains(SourceSet::CPU_CORES),
+        "the CPU panel is open"
+    );
+    assert!(
+        planner
+            .plan(&hidden, Some(Module::Cpu), 2_000)
+            .contains(SourceSet::CPU_CORES),
+        "the CPU panel asks on every tick"
+    );
+    assert!(
+        !planner
+            .plan(&hidden, None, 3_000)
+            .contains(SourceSet::CPU_CORES),
+        "the panel is closed again"
+    );
+}
+
+#[test]
+fn cpu_model_is_requested_only_while_the_cpu_panel_is_open() {
+    // The processor model is panel-only (FR-021): no request with no panel or another panel, and the open
+    // CPU panel asks for it on the tick.
+    let hidden = settings_with(&[], &[]);
+    let mut planner = Planner::new();
+    assert!(
+        !planner
+            .plan(&hidden, None, 0)
+            .contains(SourceSet::CPU_MODEL),
+        "no panel"
+    );
+    assert!(
+        planner
+            .plan(&hidden, Some(Module::Cpu), 1_000)
+            .contains(SourceSet::CPU_MODEL),
+        "the CPU panel is open"
+    );
+    assert!(
+        !planner
+            .plan(&hidden, None, 2_000)
+            .contains(SourceSet::CPU_MODEL),
+        "the panel is closed again"
+    );
+    for module in ALL_MODULES
+        .into_iter()
+        .filter(|module| *module != Module::Cpu)
+    {
+        assert!(
+            !first_tick(&hidden, Some(module)).contains(SourceSet::CPU_MODEL),
+            "panel {module:?}"
+        );
+    }
+    assert!(!sources_for_indicator("cpu", false).contains(SourceSet::CPU_MODEL));
+}
+
+#[test]
+fn memory_info_is_requested_only_while_the_memory_panel_is_open() {
+    // The installed memory modules are panel-only (FR-021): read while the Memory panel is open, and not
+    // for another panel, for a visible memory indicator or with no panel.
+    let hidden = settings_with(&[], &[]);
+    let mut planner = Planner::new();
+    assert!(
+        !planner
+            .plan(&hidden, None, 0)
+            .contains(SourceSet::MEMORY_INFO),
+        "no panel"
+    );
+    assert!(
+        planner
+            .plan(&hidden, Some(Module::Mem), 1_000)
+            .contains(SourceSet::MEMORY_INFO),
+        "the Memory panel is open"
+    );
+    assert!(
+        !planner
+            .plan(&hidden, None, 2_000)
+            .contains(SourceSet::MEMORY_INFO),
+        "the panel is closed again"
+    );
+    for module in ALL_MODULES
+        .into_iter()
+        .filter(|module| *module != Module::Mem)
+    {
+        assert!(
+            !first_tick(&hidden, Some(module)).contains(SourceSet::MEMORY_INFO),
+            "panel {module:?}"
+        );
+    }
+    let visible_mem = settings_with(&["mem"], &[]);
+    assert!(
+        !first_tick(&visible_mem, None).contains(SourceSet::MEMORY_INFO),
+        "a visible memory indicator needs the usage only"
+    );
+    assert!(!sources_for_indicator("mem", false).contains(SourceSet::MEMORY_INFO));
+}
+
+#[test]
+fn cpu_cores_is_not_requested_by_other_panels_or_by_a_visible_cpu_indicator() {
+    let hidden = settings_with(&[], &[]);
+    for module in ALL_MODULES
+        .into_iter()
+        .filter(|module| *module != Module::Cpu)
+    {
+        assert!(
+            !first_tick(&hidden, Some(module)).contains(SourceSet::CPU_CORES),
+            "panel {module:?}"
+        );
+    }
+    let visible_cpu = settings_with(&["cpu"], &[]);
+    assert!(
+        !first_tick(&visible_cpu, None).contains(SourceSet::CPU_CORES),
+        "a visible cpu indicator needs the totals only"
+    );
+    assert!(!sources_for_indicator("cpu", false).contains(SourceSet::CPU_CORES));
 }

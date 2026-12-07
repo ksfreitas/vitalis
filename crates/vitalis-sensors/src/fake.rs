@@ -5,9 +5,10 @@
 //! source that is not requested is `None` in the result and its script does not advance.
 
 use crate::{
-    BatteryReading, ConnectionKind, CpuReading, DiskReading, FpsReading, GpuInfo, GpuReading,
-    InterfaceCounters, LatencyReading, MemoryReading, NetworkReading, ProbeResult, ProcessReading,
-    Reason, Sample, Sampled, Sampler, SourceSet, ThermalReading, VolumeInfo,
+    BatteryReading, ConnectionKind, CoreReadings, CpuReading, DiskReading, FpsReading, GpuInfo,
+    GpuReading, InterfaceCounters, LatencyReading, MemoryInfo, MemoryReading, NetProcessRow,
+    NetworkReading, ProbeResult, ProcessReading, Reason, Sample, Sampled, Sampler, SourceSet,
+    ThermalReading, VolumeInfo,
 };
 
 /// What a source reports when nothing was scripted for it. A test that forgets a script sees this
@@ -63,13 +64,17 @@ impl<T: Clone> Script<T> {
 pub struct FakeSampler {
     probe: ProbeResult,
     cpu: Script<CpuReading>,
+    cpu_cores: Script<CoreReadings>,
+    cpu_model: Script<String>,
     memory: Script<MemoryReading>,
+    memory_info: Script<MemoryInfo>,
     disk: Script<DiskReading>,
     network: Script<NetworkReading>,
     gpu: Script<GpuReading>,
     thermal: Script<ThermalReading>,
     battery: Script<BatteryReading>,
     processes: Script<ProcessReading>,
+    net_processes: Script<Vec<NetProcessRow>>,
     latency: Script<LatencyReading>,
     fps: Script<FpsReading>,
     /// Interfaces removed with `remove_interface` and not yet added back.
@@ -100,9 +105,28 @@ impl FakeSampler {
         self
     }
 
+    /// Scripts the per-logical-processor readings of `CPU_CORES`, one entry per requested tick.
+    pub fn script_cpu_cores(&mut self, entries: Vec<Sampled<CoreReadings>>) -> &mut Self {
+        self.cpu_cores.replace(entries);
+        self
+    }
+
+    /// Scripts the processor model of `CPU_MODEL`, one entry per requested tick. `Err` is an unreadable name
+    /// and `Ok("")` an empty one.
+    pub fn script_cpu_model(&mut self, entries: Vec<Sampled<String>>) -> &mut Self {
+        self.cpu_model.replace(entries);
+        self
+    }
+
     /// Scripts the memory readings, one entry per requested tick.
     pub fn script_memory(&mut self, entries: Vec<Sampled<MemoryReading>>) -> &mut Self {
         self.memory.replace(entries);
+        self
+    }
+
+    /// Scripts the installed-memory summary of `MEMORY_INFO`, one entry per requested tick.
+    pub fn script_memory_info(&mut self, entries: Vec<Sampled<MemoryInfo>>) -> &mut Self {
+        self.memory_info.replace(entries);
         self
     }
 
@@ -139,6 +163,13 @@ impl FakeSampler {
     /// Scripts the process readings, one entry per requested tick.
     pub fn script_processes(&mut self, entries: Vec<Sampled<ProcessReading>>) -> &mut Self {
         self.processes.replace(entries);
+        self
+    }
+
+    /// Scripts the per-process network lists (`NET_PROCESSES`), one entry per requested tick. `Err` is a reason, such
+    /// as `NeedsElevation`, and `Ok(vec![])` is a gap.
+    pub fn script_net_processes(&mut self, entries: Vec<Sampled<Vec<NetProcessRow>>>) -> &mut Self {
+        self.net_processes.replace(entries);
         self
     }
 
@@ -271,8 +302,17 @@ impl Sampler for FakeSampler {
         if wanted.contains(SourceSet::CPU) || wanted.contains(SourceSet::CPU_DETAIL) {
             sample.cpu = Some(self.cpu.next_or_unscripted());
         }
+        if wanted.contains(SourceSet::CPU_CORES) {
+            sample.cpu_cores = Some(self.cpu_cores.next_or_unscripted());
+        }
+        if wanted.contains(SourceSet::CPU_MODEL) {
+            sample.cpu_model = Some(self.cpu_model.next_or_unscripted());
+        }
         if wanted.contains(SourceSet::MEMORY) {
             sample.memory = Some(self.memory.next_or_unscripted());
+        }
+        if wanted.contains(SourceSet::MEMORY_INFO) {
+            sample.memory_info = Some(self.memory_info.next_or_unscripted());
         }
         if wanted.contains(SourceSet::DISK_SPACE) || wanted.contains(SourceSet::DISK_IO) {
             sample.disk = Some(self.disk.next_or_unscripted());
@@ -296,6 +336,9 @@ impl Sampler for FakeSampler {
         }
         if wanted.contains(SourceSet::PROCESSES) {
             sample.processes = Some(self.processes.next_or_unscripted());
+        }
+        if wanted.contains(SourceSet::NET_PROCESSES) {
+            sample.net_processes = Some(self.net_processes.next_or_unscripted());
         }
         if wanted.contains(SourceSet::LATENCY) {
             sample.latency = Some(self.latency.next_or_unscripted());
@@ -326,7 +369,7 @@ pub fn counter_series(start: u64, step: u64, count: usize) -> Vec<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{CoreTimes, DiskIoCounters, GpuKind};
+    use crate::{CoreClass, CoreReading, CoreTimes, DiskIoCounters, GpuKind};
 
     fn cpu(idle: u64) -> CpuReading {
         CpuReading {
@@ -715,5 +758,89 @@ mod tests {
         fake.script_cpu(vec![Ok(reading.clone())]);
 
         assert_eq!(fake.sample(SourceSet::CPU_DETAIL, 0).cpu, Some(Ok(reading)));
+    }
+
+    #[test]
+    fn scripted_cpu_cores_follow_their_flag_and_advance_only_when_requested() {
+        let mut fake = FakeSampler::new();
+        let first = vec![CoreReading {
+            usage_percent: 12.5,
+            class: CoreClass::Performance,
+        }];
+        let second = vec![CoreReading {
+            usage_percent: 80.0,
+            class: CoreClass::Efficiency,
+        }];
+        fake.script_cpu_cores(vec![Ok(Vec::new()), Ok(first.clone()), Ok(second.clone())]);
+
+        // CPU_DETAIL alone reads no per-processor usage, and the script does not advance.
+        assert_eq!(fake.sample(SourceSet::CPU_DETAIL, 0).cpu_cores, None);
+        // The first reading after the flag is requested is a gap: an empty list.
+        assert_eq!(
+            fake.sample(SourceSet::CPU_CORES, 1_000).cpu_cores,
+            Some(Ok(Vec::new()))
+        );
+        let both = SourceSet::CPU_DETAIL.union(SourceSet::CPU_CORES);
+        assert_eq!(fake.sample(both, 2_000).cpu_cores, Some(Ok(first)));
+        assert_eq!(
+            fake.sample(SourceSet::CPU_CORES, 3_000).cpu_cores,
+            Some(Ok(second.clone()))
+        );
+        assert_eq!(
+            fake.sample(SourceSet::CPU_CORES, 4_000).cpu_cores,
+            Some(Ok(second)),
+            "the last entry repeats"
+        );
+    }
+
+    #[test]
+    fn scripted_cpu_model_follows_its_flag() {
+        let mut fake = FakeSampler::new();
+        fake.script_cpu_model(vec![
+            Ok("AMD Ryzen 7 9800X3D".to_owned()),
+            Err(Reason::NoSensor),
+        ]);
+        assert_eq!(fake.sample(SourceSet::CPU_CORES, 0).cpu_model, None);
+        assert_eq!(
+            fake.sample(SourceSet::CPU_MODEL, 1_000).cpu_model,
+            Some(Ok("AMD Ryzen 7 9800X3D".to_owned()))
+        );
+        assert_eq!(
+            fake.sample(SourceSet::CPU_MODEL, 2_000).cpu_model,
+            Some(Err(Reason::NoSensor)),
+            "the script advances only on a requested tick"
+        );
+    }
+
+    #[test]
+    fn scripted_memory_info_follows_its_flag() {
+        let mut fake = FakeSampler::new();
+        let info = crate::MemoryInfo {
+            installed_bytes: 64 * (1 << 30),
+            module_count: 2,
+            kind: Some(crate::MemoryKind::Ddr5),
+            speed_mts: Some(6000),
+        };
+        fake.script_memory_info(vec![Ok(info.clone()), Err(Reason::NoSensor)]);
+        assert_eq!(fake.sample(SourceSet::MEMORY, 0).memory_info, None);
+        assert_eq!(
+            fake.sample(SourceSet::MEMORY_INFO, 1_000).memory_info,
+            Some(Ok(info))
+        );
+        assert_eq!(
+            fake.sample(SourceSet::MEMORY_INFO, 2_000).memory_info,
+            Some(Err(Reason::NoSensor)),
+            "the script advances only on a requested tick"
+        );
+    }
+
+    #[test]
+    fn scripted_cpu_cores_can_report_a_reason() {
+        let mut fake = FakeSampler::new();
+        fake.script_cpu_cores(vec![Err(Reason::NoSensor)]);
+        assert_eq!(
+            fake.sample(SourceSet::CPU_CORES, 0).cpu_cores,
+            Some(Err(Reason::NoSensor))
+        );
     }
 }

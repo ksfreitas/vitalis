@@ -1,4 +1,5 @@
-//! Rasterizes the design assets (app icon, glyph masks) and embeds the pixel master data at build time.
+//! Rasterizes the design assets (app icon, glyph masks), embeds the pixel master data at build time and
+//! writes the vector geometry of the module icons as a C++ header and a XAML resource dictionary.
 //!
 //! Usage: `gen-assets [--root <repo-root>] [--check]`
 //!
@@ -7,6 +8,7 @@
 //! status 1 when any of them is missing or differs from the file on disk.
 
 mod ico;
+mod icon_paths;
 mod net_glyphs;
 mod pixel_master;
 mod raster;
@@ -32,6 +34,8 @@ const NET_GLYPHS_JSON: &str = "tools/gen-assets/data/net-glyphs.json";
 const ICO_OUT: &str = "native/windows/Vitalis/Resources/Vitalis.ico";
 const GLYPH_DIR: &str = "native/windows/Vitalis/Resources/glyphs";
 const PIXEL_MASTER_OUT: &str = "native/windows/Platform/PixelMasterData.h";
+const MODULE_ICON_HEADER_OUT: &str = "native/windows/Platform/ModuleIconData.h";
+const MODULE_ICON_XAML_OUT: &str = "native/windows/VitalisSettings/ModuleIcons.xaml";
 
 /// Image sizes stored in the .ico, in header order.
 const ICO_SIZES: [u32; 9] = [16, 20, 24, 32, 40, 48, 64, 128, 256];
@@ -125,8 +129,9 @@ fn generate(root: &Path) -> Result<Vec<Output>> {
         bytes: ico::encode_ico(&images),
     }];
 
-    for icon in icon_svgs(root)? {
-        let svg = fs::read(&icon)?;
+    let icon_files = icon_svgs(root)?;
+    for icon in &icon_files {
+        let svg = fs::read(icon)?;
         let name = icon
             .file_stem()
             .and_then(|stem| stem.to_str())
@@ -144,6 +149,16 @@ fn generate(root: &Path) -> Result<Vec<Output>> {
     outputs.push(Output {
         path: PathBuf::from(PIXEL_MASTER_OUT),
         bytes: pixel_master::render_header(&digits, &net).into_bytes(),
+    });
+
+    let module_icons = icon_paths::load_icons(&icon_files)?;
+    outputs.push(Output {
+        path: PathBuf::from(MODULE_ICON_HEADER_OUT),
+        bytes: icon_paths::render_header(&module_icons).into_bytes(),
+    });
+    outputs.push(Output {
+        path: PathBuf::from(MODULE_ICON_XAML_OUT),
+        bytes: icon_paths::render_xaml(&module_icons)?.into_bytes(),
     });
 
     Ok(outputs)
@@ -266,6 +281,36 @@ mod tests {
         assert!(
             on_disk == generated.bytes,
             "{PIXEL_MASTER_OUT} is out of date: run gen-assets from the repo root"
+        );
+    }
+
+    #[test]
+    fn committed_module_icon_header_is_current() {
+        let outputs = generate(&repo_root()).unwrap();
+        let generated = outputs
+            .iter()
+            .find(|output| output.path == Path::new(MODULE_ICON_HEADER_OUT))
+            .expect("the module icon header is generated");
+        let on_disk = fs::read(repo_root().join(MODULE_ICON_HEADER_OUT)).unwrap_or_default();
+
+        assert!(
+            on_disk == generated.bytes,
+            "{MODULE_ICON_HEADER_OUT} is out of date: run gen-assets from the repo root"
+        );
+    }
+
+    #[test]
+    fn committed_module_icon_xaml_is_current() {
+        let outputs = generate(&repo_root()).unwrap();
+        let generated = outputs
+            .iter()
+            .find(|output| output.path == Path::new(MODULE_ICON_XAML_OUT))
+            .expect("the module icon XAML is generated");
+        let on_disk = fs::read(repo_root().join(MODULE_ICON_XAML_OUT)).unwrap_or_default();
+
+        assert!(
+            on_disk == generated.bytes,
+            "{MODULE_ICON_XAML_OUT} is out of date: run gen-assets from the repo root"
         );
     }
 

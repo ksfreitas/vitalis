@@ -724,6 +724,12 @@ fn header_constants_match_rust_values() {
             8,
             i64::from(Reason::DriverMissingField.code()),
         ),
+        // ADR 0009 and ADR 0010: the per-process network reading needs an elevated process.
+        (
+            "VT_REASON_NEEDS_ELEVATION",
+            9,
+            i64::from(Reason::NeedsElevation.code()),
+        ),
         (
             "VT_FRAME_CAPABILITIES_CHANGED",
             2,

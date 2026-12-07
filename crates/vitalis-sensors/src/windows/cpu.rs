@@ -31,7 +31,8 @@ use windows_sys::Win32::System::Threading::{
     GetActiveProcessorCount, GetSystemTimes, ALL_PROCESSOR_GROUPS,
 };
 
-use crate::{CoreTimes, CpuReading, Reason, Sampled};
+use super::cpu_cores::{read_core_classes, CoreUsage};
+use crate::{CoreReadings, CoreTimes, CpuReading, Reason, Sampled};
 
 /// Bytes of one `SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION` record.
 const PROCESSOR_RECORD_BYTES: usize = 48;
@@ -56,10 +57,10 @@ fn last_error() -> u32 {
 
 /// Cumulative times of one logical processor, in 100 ns units. `kernel` includes `idle`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct ProcessorTimes {
-    idle: u64,
-    kernel: u64,
-    user: u64,
+pub(super) struct ProcessorTimes {
+    pub(super) idle: u64,
+    pub(super) kernel: u64,
+    pub(super) user: u64,
 }
 
 /// Reads the eight-byte little-endian integer at `offset` of a record.
@@ -336,13 +337,17 @@ enum Frequency {
     Open(FrequencyQuery),
 }
 
-/// Reads CPU counters. Keeps the frequency query and the efficiency classes between calls.
+/// Reads CPU counters. Keeps the frequency query, the efficiency classes and the per-processor usage
+/// between calls.
 #[derive(Debug, Default)]
 pub struct CpuSampler {
     /// Efficiency class per logical processor. Read by the first detail sample and again when the
     /// processor count changes. `None` after a failed read, which is then retried on the next sample.
     efficiency: Option<Vec<u8>>,
     frequency: Frequency,
+    /// Usage of each logical processor for `CPU_CORES`. Its previous reading is kept only while that
+    /// source is requested.
+    cores: CoreUsage,
 }
 
 impl CpuSampler {
@@ -361,33 +366,67 @@ impl CpuSampler {
     /// `cores` is empty and the totals are still returned. If the frequency is not available, both
     /// frequency fields are `None`, as the first detail sample always has them.
     pub fn sample(&mut self, detail: bool) -> Sampled<CpuReading> {
+        self.read(detail, false).0
+    }
+
+    /// Reads the CPU totals, then the per-core detail when `detail` is true and the usage of every logical
+    /// processor when `usage` is true. Both use one read of the processor times, so a tick makes one
+    /// `NtQuerySystemInformation` call however many of them are asked for. The second value is `Some`
+    /// exactly when `usage` is true.
+    pub fn read(
+        &mut self,
+        detail: bool,
+        usage: bool,
+    ) -> (Sampled<CpuReading>, Option<Sampled<CoreReadings>>) {
+        let records = if detail || usage {
+            read_processor_times()
+        } else {
+            None
+        };
         let (cores, current, maximum) = if detail {
-            self.read_detail()
+            self.read_detail(records.as_deref())
         } else {
             self.frequency = Frequency::Closed;
             (Vec::new(), None, None)
         };
-        let (idle_ticks, kernel_ticks, user_ticks) = system_times().ok_or(Reason::NoSensor)?;
-        Ok(CpuReading {
-            idle_ticks,
-            kernel_ticks,
-            user_ticks,
-            cores,
-            frequency_mhz: current,
-            max_frequency_mhz: maximum,
-        })
+        let usage_reading = if usage {
+            Some(self.cores.observe(records, read_core_classes))
+        } else {
+            self.cores.release();
+            None
+        };
+        let totals =
+            system_times()
+                .ok_or(Reason::NoSensor)
+                .map(|(idle_ticks, kernel_ticks, user_ticks)| CpuReading {
+                    idle_ticks,
+                    kernel_ticks,
+                    user_ticks,
+                    cores,
+                    frequency_mhz: current,
+                    max_frequency_mhz: maximum,
+                });
+        (totals, usage_reading)
+    }
+
+    /// Drops the previous per-processor usage, so that the next `CPU_CORES` reading is a gap.
+    pub fn release_cores(&mut self) {
+        self.cores.release();
     }
 
     /// Per-core times, efficiency classes and frequency for the open panel.
-    fn read_detail(&mut self) -> (Vec<CoreTimes>, Option<f32>, Option<f32>) {
-        let cores = self.read_cores();
+    fn read_detail(
+        &mut self,
+        records: Option<&[ProcessorTimes]>,
+    ) -> (Vec<CoreTimes>, Option<f32>, Option<f32>) {
+        let cores = self.read_cores(records);
         let (current, maximum) = self.read_frequency();
         (cores, current, maximum)
     }
 
     /// Per-core times with their efficiency classes. A failed read gives an empty list.
-    fn read_cores(&mut self) -> Vec<CoreTimes> {
-        let Some(records) = read_processor_times() else {
+    fn read_cores(&mut self, records: Option<&[ProcessorTimes]>) -> Vec<CoreTimes> {
+        let Some(records) = records else {
             return Vec::new();
         };
         let count = records.len();

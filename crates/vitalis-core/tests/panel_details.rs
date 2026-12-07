@@ -11,9 +11,10 @@ use vitalis_core::history::query::decode;
 use vitalis_core::panel::details_json;
 use vitalis_core::{Core, CoreOptions};
 use vitalis_sensors::{
-    BatteryReading, ConnectionKind, CoreTimes, CpuReading, DiskIoCounters, DiskReading, FpsReading,
-    GpuInfo, GpuKind, GpuReading, InterfaceCounters, LatencyReading, MemoryReading, NetworkReading,
-    ProcessReading, ProcessUsage, Reason, ThermalReading, VolumeInfo,
+    BatteryReading, ConnectionKind, CoreClass, CoreReading, CoreTimes, CpuReading, DiskIoCounters,
+    DiskReading, FpsReading, GpuInfo, GpuKind, GpuReading, InterfaceCounters, LatencyReading,
+    MemoryInfo, MemoryKind, MemoryReading, NetProcessRow, NetworkReading, ProcessReading,
+    ProcessUsage, Reason, Sampled, SourceSet, ThermalReading, VolumeInfo,
 };
 
 const MIB: u64 = 1 << 20;
@@ -349,6 +350,247 @@ fn cpu_efficiency_and_performance_are_left_out_on_one_kind_of_core() {
     );
 }
 
+/// One logical processor with the given usage and class, for the per-processor readings.
+fn logical(usage_percent: f32, class: CoreClass) -> CoreReading {
+    CoreReading {
+        usage_percent,
+        class,
+    }
+}
+
+/// Scripts the per-processor readings of `CPU_CORES`: one entry that repeats.
+fn script_cpu_cores(fake: &SharedFake, cores: Vec<CoreReading>) {
+    fake.with(|f| {
+        f.script_cpu_cores(vec![Ok(cores)]);
+    });
+}
+
+#[test]
+fn cpu_rings_follow_processor_order_and_average_each_class() {
+    // A 14-thread hybrid: six performance and eight efficiency processors, mixed in processor order. The
+    // performance usages average 35.0. The efficiency usages 1.25 to 8.25 average 4.75, which rounds to 4.8.
+    let dir = TempDir::new("panel-cpu-rings-hybrid");
+    let fake = SharedFake::new();
+    script_cpu(&fake);
+    let perf = |usage| logical(usage, CoreClass::Performance);
+    let eff = |usage| logical(usage, CoreClass::Efficiency);
+    script_cpu_cores(
+        &fake,
+        vec![
+            perf(10.0),
+            eff(1.25),
+            perf(20.0),
+            eff(2.25),
+            perf(30.0),
+            eff(3.25),
+            perf(40.0),
+            eff(4.25),
+            perf(50.0),
+            eff(5.25),
+            perf(60.0),
+            eff(6.25),
+            eff(7.25),
+            eff(8.25),
+        ],
+    );
+    let mut core = core_in(&dir, &fake, ",", ".");
+    let details = details_after(&mut core, Module::Cpu, 2);
+
+    let cores = details["cores"].as_array().expect("the rings");
+    assert_eq!(cores.len(), 14, "one ring per logical processor");
+    assert_eq!(cores[0], json!({"usage": 10.0, "class": "performance"}));
+    assert_eq!(
+        cores[1],
+        json!({"usage": 1.3, "class": "efficiency"}),
+        "one decimal"
+    );
+    assert_eq!(cores[13], json!({"usage": 8.3, "class": "efficiency"}));
+    assert_eq!(
+        details["core_groups"],
+        json!({"performance": 35.0, "efficiency": 4.8})
+    );
+    assert!(
+        details.get("cores_reason").is_none(),
+        "no reason when available"
+    );
+}
+
+#[test]
+fn symmetric_cpu_has_one_group_and_no_efficiency_average() {
+    // Sixteen performance processors, as on the reference machine (one class): one legend line.
+    let dir = TempDir::new("panel-cpu-rings-symmetric");
+    let fake = SharedFake::new();
+    script_cpu(&fake);
+    let cores: Vec<CoreReading> = (0..16)
+        .map(|index| logical(index as f32 * 5.0, CoreClass::Performance))
+        .collect();
+    script_cpu_cores(&fake, cores);
+    let mut core = core_in(&dir, &fake, ",", ".");
+    let details = details_after(&mut core, Module::Cpu, 2);
+
+    let rings = details["cores"].as_array().expect("the rings");
+    assert_eq!(rings.len(), 16);
+    assert!(
+        rings
+            .iter()
+            .all(|ring| ring["class"] == json!("performance")),
+        "every ring is a performance ring"
+    );
+    let groups = details["core_groups"].as_object().expect("the groups");
+    assert_eq!(groups.len(), 1, "only the performance group is present");
+    assert!(groups.get("efficiency").is_none());
+    // The average of 0, 5, ... 75 is 37.5.
+    assert_eq!(details["core_groups"]["performance"].as_f64(), Some(37.5));
+}
+
+#[test]
+fn unavailable_cpu_rings_send_the_reason_and_no_rings() {
+    let dir = TempDir::new("panel-cpu-rings-unavailable");
+    let fake = SharedFake::new();
+    script_cpu(&fake);
+    fake.with(|f| {
+        f.script_cpu_cores(vec![Err(Reason::NoSensor)]);
+    });
+    let mut core = core_in(&dir, &fake, ",", ".");
+    let details = details_after(&mut core, Module::Cpu, 2);
+
+    assert!(details.get("cores").is_none(), "no rings when unavailable");
+    assert!(details.get("core_groups").is_none());
+    assert_eq!(
+        details["cores_reason"],
+        json!(Reason::NoSensor.code()),
+        "the reason code, not text"
+    );
+    assert_eq!(
+        details["hero"]["state"],
+        json!(0),
+        "the rest of the panel is still there"
+    );
+}
+
+#[test]
+fn the_first_ring_reading_after_a_pause_is_a_gap_with_no_averages() {
+    let dir = TempDir::new("panel-cpu-rings-gap");
+    let fake = SharedFake::new();
+    script_cpu(&fake);
+    fake.with(|f| {
+        f.script_cpu_cores(vec![Ok(Vec::new())]);
+    });
+    let mut core = core_in(&dir, &fake, ",", ".");
+    let details = details_after(&mut core, Module::Cpu, 1);
+
+    assert_eq!(details["cores"], json!([]), "a gap, not a value");
+    assert_eq!(details["core_groups"], json!({}), "no class has cores");
+    assert!(details.get("cores_reason").is_none());
+}
+
+#[test]
+fn ring_data_is_produced_and_requested_only_while_the_cpu_panel_is_open() {
+    let dir = TempDir::new("panel-cpu-rings-open-only");
+    let fake = SharedFake::new();
+    script_cpu(&fake);
+    script_cpu_cores(&fake, vec![logical(50.0, CoreClass::Performance)]);
+    let mut core = core_in(&dir, &fake, ",", ".");
+
+    // The memory panel is open: the per-processor reading is not requested and the panel has no rings.
+    let memory = details_after(&mut core, Module::Mem, 2);
+    assert!(memory.get("cores").is_none());
+    assert!(memory.get("core_groups").is_none());
+    assert!(memory.get("cores_reason").is_none());
+    assert!(
+        fake.requests()
+            .iter()
+            .all(|sources| !sources.contains(SourceSet::CPU_CORES)),
+        "no request while another panel is open"
+    );
+
+    // No panel: nothing is requested.
+    core.set_panel(None);
+    tick_at(&mut core, 3);
+    assert!(
+        fake.requests()
+            .last()
+            .is_some_and(|sources| !sources.contains(SourceSet::CPU_CORES)),
+        "no request with no panel open"
+    );
+
+    // The CPU panel is open: the rings come with the request.
+    core.set_panel(Some(Module::Cpu));
+    tick_at(&mut core, 4);
+    assert!(details(&core)["cores"].is_array());
+    assert!(
+        fake.requests()
+            .last()
+            .is_some_and(|sources| sources.contains(SourceSet::CPU_CORES)),
+        "the CPU panel requests the rings"
+    );
+}
+
+/// Scripts the processor model of `CPU_MODEL`: one entry that repeats.
+fn script_cpu_model(fake: &SharedFake, model: Sampled<String>) {
+    fake.with(|f| {
+        f.script_cpu_model(vec![model]);
+    });
+}
+
+#[test]
+fn cpu_model_is_the_normalized_name_when_it_is_readable() {
+    let dir = TempDir::new("panel-cpu-model");
+    let fake = SharedFake::new();
+    script_cpu(&fake);
+    script_cpu_model(&fake, Ok("AMD Ryzen 7 9800X3D".to_owned()));
+    let mut core = core_in(&dir, &fake, ",", ".");
+    let details = details_after(&mut core, Module::Cpu, 2);
+
+    assert_eq!(details["model"], json!("AMD Ryzen 7 9800X3D"));
+}
+
+#[test]
+fn cpu_model_is_omitted_when_it_is_unreadable_or_empty() {
+    // No placeholder text: an unreadable or empty name leaves the field out.
+    for model in [Err(Reason::NoSensor), Ok(String::new())] {
+        let dir = TempDir::new("panel-cpu-model-omitted");
+        let fake = SharedFake::new();
+        script_cpu(&fake);
+        script_cpu_model(&fake, model.clone());
+        let mut core = core_in(&dir, &fake, ",", ".");
+        let details = details_after(&mut core, Module::Cpu, 2);
+
+        assert!(details.get("model").is_none(), "{model:?}: no model field");
+        assert_eq!(
+            details["hero"]["state"],
+            json!(0),
+            "the rest is still there"
+        );
+    }
+}
+
+#[test]
+fn cpu_model_is_requested_only_while_the_cpu_panel_is_open() {
+    let dir = TempDir::new("panel-cpu-model-open-only");
+    let fake = SharedFake::new();
+    script_cpu(&fake);
+    script_cpu_model(&fake, Ok("AMD Ryzen 7 9800X3D".to_owned()));
+    let mut core = core_in(&dir, &fake, ",", ".");
+
+    details_after(&mut core, Module::Mem, 1);
+    assert!(
+        fake.requests()
+            .iter()
+            .all(|sources| !sources.contains(SourceSet::CPU_MODEL)),
+        "no request while another panel is open"
+    );
+    core.set_panel(Some(Module::Cpu));
+    tick_at(&mut core, 2);
+    assert!(
+        fake.requests()
+            .last()
+            .is_some_and(|sources| sources.contains(SourceSet::CPU_MODEL)),
+        "the CPU panel requests the model"
+    );
+    assert_eq!(details(&core)["model"], json!("AMD Ryzen 7 9800X3D"));
+}
+
 #[test]
 fn memory_panel_numbers_without_commit_and_swap_when_the_platform_has_none() {
     let dir = TempDir::new("panel-mem");
@@ -455,6 +697,156 @@ fn memory_panel_commit_swap_and_top_four_processes_by_memory() {
     assert_eq!(
         details["processes"][0]["value"].as_f64(),
         Some((22.5 * GIB as f64) as u64 as f64)
+    );
+}
+
+/// Scripts the installed-memory summary of `MEMORY_INFO`: one entry that repeats.
+fn script_memory_info(fake: &SharedFake, info: Sampled<MemoryInfo>) {
+    fake.with(|f| {
+        f.script_memory_info(vec![info]);
+    });
+}
+
+/// Scripts a memory reading of 10 GiB used out of 20 GiB, so the memory hero is 50 percent.
+fn script_memory_reading(fake: &SharedFake) {
+    fake.with(|f| {
+        f.script_memory(vec![Ok(MemoryReading {
+            total_bytes: 20 * GIB,
+            used_bytes: 10 * GIB,
+            available_bytes: 10 * GIB,
+            cached_bytes: 3 * GIB,
+            commit_used_bytes: 0,
+            commit_limit_bytes: 0,
+            swap_used_bytes: 0,
+            swap_total_bytes: 0,
+        })]);
+    });
+}
+
+/// Two 32 GiB DDR5 modules, configured at 6000 MT/s.
+fn ddr5_two_by_32_gib() -> MemoryInfo {
+    MemoryInfo {
+        installed_bytes: 64 * GIB,
+        module_count: 2,
+        kind: Some(MemoryKind::Ddr5),
+        speed_mts: Some(6000),
+    }
+}
+
+#[test]
+fn memory_panel_hardware_gives_the_installed_size_type_and_configured_speed() {
+    let dir = TempDir::new("panel-mem-hardware");
+    let fake = SharedFake::new();
+    script_memory_reading(&fake);
+    script_memory_info(&fake, Ok(ddr5_two_by_32_gib()));
+    let mut core = core_in(&dir, &fake, ",", ".");
+    let details = details_after(&mut core, Module::Mem, 1);
+
+    assert_eq!(
+        details["hardware"],
+        json!({
+            "installed_bytes": 64 * GIB,
+            "modules": 2,
+            "type": "DDR5",
+            "speed_mts": 6000,
+        })
+    );
+    assert!(
+        details.get("hardware_reason").is_none(),
+        "no reason when the hardware is known"
+    );
+    assert_eq!(
+        details["hero"]["text"],
+        json!("50%"),
+        "the rest of the panel is there"
+    );
+}
+
+#[test]
+fn memory_panel_hardware_leaves_out_what_is_unknown() {
+    // No module reports its size, and the speed and type are unknown: only the module count is left. The
+    // shell then shows the total memory it already has.
+    let dir = TempDir::new("panel-mem-hardware-partial");
+    let fake = SharedFake::new();
+    script_memory_reading(&fake);
+    script_memory_info(
+        &fake,
+        Ok(MemoryInfo {
+            installed_bytes: 0,
+            module_count: 1,
+            kind: None,
+            speed_mts: None,
+        }),
+    );
+    let mut core = core_in(&dir, &fake, ",", ".");
+    let details = details_after(&mut core, Module::Mem, 1);
+
+    assert_eq!(details["hardware"], json!({ "modules": 1 }));
+    assert!(details.get("hardware_reason").is_none());
+}
+
+#[test]
+fn memory_panel_hardware_unavailable_sends_the_reason_code_and_no_hardware() {
+    let dir = TempDir::new("panel-mem-hardware-unavailable");
+    let fake = SharedFake::new();
+    script_memory_reading(&fake);
+    script_memory_info(&fake, Err(Reason::NoSensor));
+    let mut core = core_in(&dir, &fake, ",", ".");
+    let details = details_after(&mut core, Module::Mem, 1);
+
+    assert!(
+        details.get("hardware").is_none(),
+        "no hardware without a reading"
+    );
+    assert_eq!(
+        details["hardware_reason"],
+        json!(Reason::NoSensor.code()),
+        "the reason code, not text"
+    );
+    assert_eq!(
+        details["hero"]["text"],
+        json!("50%"),
+        "the rest of the panel is there"
+    );
+}
+
+#[test]
+fn memory_hardware_is_requested_and_produced_only_while_the_memory_panel_is_open() {
+    let dir = TempDir::new("panel-mem-hardware-open-only");
+    let fake = SharedFake::new();
+    script_cpu(&fake);
+    script_memory_info(&fake, Ok(ddr5_two_by_32_gib()));
+    let mut core = core_in(&dir, &fake, ",", ".");
+
+    let cpu = details_after(&mut core, Module::Cpu, 1);
+    assert!(
+        cpu.get("hardware").is_none() && cpu.get("hardware_reason").is_none(),
+        "no memory hardware on the CPU panel"
+    );
+    assert!(
+        fake.requests()
+            .iter()
+            .all(|sources| !sources.contains(SourceSet::MEMORY_INFO)),
+        "no request while another panel is open"
+    );
+
+    core.set_panel(Some(Module::Mem));
+    tick_at(&mut core, 2);
+    assert_eq!(details(&core)["hardware"]["modules"], json!(2));
+    assert!(
+        fake.requests()
+            .last()
+            .is_some_and(|sources| sources.contains(SourceSet::MEMORY_INFO)),
+        "the Memory panel requests the hardware"
+    );
+
+    core.set_panel(None);
+    tick_at(&mut core, 3);
+    assert!(
+        fake.requests()
+            .last()
+            .is_some_and(|sources| !sources.contains(SourceSet::MEMORY_INFO)),
+        "no request with no panel open"
     );
 }
 
@@ -885,7 +1277,7 @@ fn gpu_panel_sends_the_reason_when_frame_rate_is_on_and_unavailable() {
 }
 
 #[test]
-fn network_panel_has_day_totals_connection_and_no_processes() {
+fn network_panel_has_day_totals_and_connection() {
     let dir = TempDir::new("panel-net");
     let fake = SharedFake::new();
     let network = |rx_bytes: u64, tx_bytes: u64| {
@@ -906,6 +1298,7 @@ fn network_panel_has_day_totals_connection_and_no_processes() {
             network(MIB, 512 * 1024),
             network(3 * MIB, MIB),
         ]);
+        f.script_net_processes(vec![Ok(Vec::new())]);
     });
     let mut core = core_in(&dir, &fake, ",", ".");
     let details = details_after(&mut core, Module::Net, 3);
@@ -945,7 +1338,139 @@ fn network_panel_has_day_totals_connection_and_no_processes() {
     assert_eq!(
         details["processes"],
         json!([]),
-        "network has no process list"
+        "no process rows were scripted, so the list is a gap"
+    );
+}
+
+/// A per-process network row with the given down and up rates, in bytes per second.
+fn net_row(pid: u32, name: &str, down: u64, up: u64) -> NetProcessRow {
+    NetProcessRow {
+        pid,
+        name: name.to_owned(),
+        down_bytes_per_s: down as f64,
+        up_bytes_per_s: up as f64,
+    }
+}
+
+/// The names of a process list, in order.
+fn names_of(list: &Value) -> Vec<String> {
+    list.as_array()
+        .expect("a process list")
+        .iter()
+        .map(|entry| entry["name"].as_str().expect("a name").to_owned())
+        .collect()
+}
+
+/// The details of the Network panel, open at second 1, when the per-process reading gives `rows`. The
+/// network counters are scripted with one interface, so the rest of the panel is present.
+fn net_details(name: &str, rows: Sampled<Vec<NetProcessRow>>) -> Value {
+    let dir = TempDir::new(name);
+    let fake = SharedFake::new();
+    fake.with(|f| {
+        f.script_network(vec![Ok(NetworkReading {
+            interfaces: vec![InterfaceCounters {
+                id: 1,
+                rx_bytes: 0,
+                tx_bytes: 0,
+            }],
+            connection: ConnectionKind::Ethernet,
+            connected: true,
+            interface_changed: false,
+        })]);
+        f.script_net_processes(vec![rows]);
+    });
+    let mut core = core_in(&dir, &fake, ",", ".");
+    details_after(&mut core, Module::Net, 1)
+}
+
+#[test]
+fn network_processes_rank_by_total_then_name_and_keep_four() {
+    // Six rows with traffic and one without. The order is the total, then the name without case, so
+    // "alfa" and "beta" come before "Zeta" at the same total, and the fifth and sixth rows are left out.
+    let kib = 1024;
+    let rows = vec![
+        net_row(5, "Zeta", 512 * kib, 512 * kib),
+        net_row(10, "Navegador", 2 * MIB, MIB),
+        net_row(2, "beta", 512 * kib, 512 * kib),
+        net_row(4, "Parado", 0, 0),
+        net_row(9, "alfa", 512 * kib, 512 * kib),
+        net_row(11, "Sincronia", MIB, MIB),
+        net_row(3, "Cache", 256 * kib, 0),
+    ];
+    let details = net_details("panel-net-rank", Ok(rows));
+    assert_eq!(
+        names_of(&details["processes"]),
+        vec!["Navegador", "Sincronia", "alfa", "beta"]
+    );
+}
+
+#[test]
+fn network_process_entry_has_the_total_and_both_directions() {
+    let details = net_details(
+        "panel-net-entry",
+        Ok(vec![net_row(10, "Navegador", 2 * MIB, MIB)]),
+    );
+    let entry = &details["processes"][0];
+    assert_eq!(entry["name"], json!("Navegador"));
+    assert_eq!(entry["value"].as_f64(), Some((3 * MIB) as f64));
+    assert_eq!(entry["text"], json!("3 MiB/s"));
+    assert_eq!(entry["down_text"], json!("2 MiB/s"));
+    assert_eq!(entry["up_text"], json!("1 MiB/s"));
+}
+
+#[test]
+fn network_processes_without_traffic_are_dropped() {
+    let details = net_details("panel-net-zero", Ok(vec![net_row(4, "Parado", 0, 0)]));
+    assert_eq!(details["processes"], json!([]));
+}
+
+#[test]
+fn network_processes_send_the_reason_and_omit_the_list_without_elevation() {
+    // The shell hides the process card for reason 9 (needs_elevation).
+    let details = net_details("panel-net-reason", Err(Reason::NeedsElevation));
+    assert!(details.get("processes").is_none(), "the list is omitted");
+    assert_eq!(details["processes_reason"], json!(9));
+    assert_eq!(details["module"], json!("net"));
+}
+
+#[test]
+fn network_processes_gap_is_an_empty_list_without_a_reason() {
+    let details = net_details("panel-net-gap", Ok(Vec::new()));
+    assert_eq!(details["processes"], json!([]));
+    assert!(details.get("processes_reason").is_none());
+}
+
+#[test]
+fn network_processes_are_absent_while_the_network_panel_is_closed() {
+    let dir = TempDir::new("panel-net-closed");
+    let fake = SharedFake::new();
+    fake.with(|f| {
+        f.script_net_processes(vec![Ok(vec![net_row(10, "Navegador", MIB, MIB)])]);
+    });
+    let mut core = core_in(&dir, &fake, ",", ".");
+    tick_at(&mut core, 1);
+    assert_eq!(details_json(&core), r#"{"module":null}"#);
+}
+
+#[test]
+fn a_failed_network_session_is_logged_once_and_not_on_every_tick() {
+    // ADR 0009: a start that fails after elevation writes one diagnostic when it begins. The list stays empty
+    // because of the reason, and the log is not repeated on each tick while the same failure lasts.
+    let dir = TempDir::new("panel-net-log");
+    let fake = SharedFake::new();
+    fake.with(|f| {
+        f.script_net_processes(vec![Err(Reason::UnsupportedOs)]);
+    });
+    let mut core = core_in(&dir, &fake, ",", ".");
+    core.set_panel(Some(Module::Net));
+    for second in 1..=3 {
+        tick_at(&mut core, second);
+    }
+    let log = String::from_utf8(core.diagnostics_drain()).expect("diagnostic lines are UTF-8");
+    assert_eq!(log.matches("net_processes_failed").count(), 1, "{log}");
+    assert_eq!(
+        details(&core)["processes_reason"],
+        json!(Reason::UnsupportedOs.code())
     );
 }
 

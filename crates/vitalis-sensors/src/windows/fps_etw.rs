@@ -12,16 +12,20 @@
 //! are not counted, because one frame emits several of them and counting them would double the rate.
 //! The IDs come from PresentMon's generated header `PresentData/ETW/Microsoft_Windows_DxgKrnl.h`.
 //!
-//! Only the process ID in the event header counts, and only for the process that owns the foreground
-//! window. The desktop shell (`explorer.exe`) and Vitalis itself are skipped. The target process is
-//! chosen on each `latest()` call, once per tick.
+//! Only the process ID in the event header counts, and only for the processes that share the foreground
+//! app's image file name: the owner of the foreground window and its helpers. A browser or an Electron app
+//! presents from a GPU helper process, so the owner alone reads 0. The reading is the busiest of those
+//! processes, not their sum, because one process presents the frames of all its windows. The desktop shell
+//! (`explorer.exe`) and Vitalis itself are skipped. The set of processes is enumerated at most every 5 seconds
+//! (see the `APP_SET_REFRESH_MS` constant) and at once when the foreground app's image changes; `latest()` runs
+//! it once per tick.
 //!
 //! Clock: the session uses the system time clock (`ClientContext` 2), so the event timestamps are FILETIME
 //! units of 100 ns, and `latest()` reads the same clock with `GetSystemTimePreciseAsFileTime`.
 //!
 //! Threading: the callback runs on the consumer thread and updates a [`PresentWindow`] behind a mutex.
 //! The lock is held for a few nanoseconds per event. Separate atomics would race at the window
-//! roll-over, which needs the timestamp and the target process together.
+//! roll-over, which needs the timestamp and the process together.
 //!
 //! Errors: without the "Performance Log Users" group the reading reports `NeedsPerfLogUsers` and no
 //! session is started. A failed `StartTraceW` with access denied gives the same reason. Other failures
@@ -33,6 +37,7 @@ use std::mem::size_of;
 use std::ptr::{null, null_mut};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use windows_sys::core::GUID;
 use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, ERROR_ACCESS_DENIED, FILETIME};
@@ -45,6 +50,7 @@ use windows_sys::Win32::System::Diagnostics::Etw::{
     EVENT_TRACE_PROPERTIES, EVENT_TRACE_REAL_TIME_MODE, PROCESSTRACE_HANDLE,
     PROCESS_TRACE_MODE_EVENT_RECORD, PROCESS_TRACE_MODE_REAL_TIME, WNODE_FLAG_TRACED_GUID,
 };
+use windows_sys::Win32::System::ProcessStatus::EnumProcesses;
 use windows_sys::Win32::System::SystemInformation::GetSystemTimePreciseAsFileTime;
 use windows_sys::Win32::System::Threading::{
     GetCurrentProcessId, OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
@@ -86,6 +92,11 @@ const TICKS_PER_SECOND: u64 = 10_000_000;
 /// generous: a window can close late without a false 0.
 const STALE_WINDOWS: u64 = 5;
 
+/// The set of processes that share the foreground app's image name is enumerated at most this often, in
+/// milliseconds, and at once when the app's image changes. An enumeration reads every process
+/// (`EnumProcesses` and one `QueryFullProcessImageNameW` each), so it is kept to one every 5 seconds.
+const APP_SET_REFRESH_MS: u64 = 5_000;
+
 /// Desktop shell images whose windows are never counted. The names are compared without case.
 const DESKTOP_SHELL_IMAGES: [&str; 3] = ["explorer.exe", "vitalis.exe", "vitalissettings.exe"];
 
@@ -94,15 +105,13 @@ const INVALID_TRACE_HANDLE: u64 = u64::MAX;
 
 /// Counts the presents of one process in one-second windows, from the event timestamps.
 ///
-/// A window is closed by the first event at or after its end. A window with no events reads 0, and so
-/// does a process that is not the target. The reading is the count of the last closed window, and it
-/// goes stale to 0 when no window has closed for [`STALE_WINDOWS`] seconds.
+/// A window is closed by the first event at or after its end. A window with no events reads 0. The
+/// reading is the count of the last closed window, and it goes stale to 0 when no window has closed for
+/// [`STALE_WINDOWS`] seconds.
 #[derive(Debug)]
-pub(crate) struct PresentWindow {
-    /// Ticks per second of the timestamps (FILETIME units).
-    ticks_per_second: u64,
-    /// The process whose presents are counted. `None` counts nothing.
-    target: Option<u32>,
+struct PidWindow {
+    /// The process whose presents this window counts.
+    pid: u32,
     /// Start tick of the open window, or `None` before its first event.
     window_start: Option<u64>,
     /// Presents in the open window.
@@ -111,44 +120,30 @@ pub(crate) struct PresentWindow {
     last_closed: Option<(u64, f32)>,
 }
 
-impl PresentWindow {
-    /// Creates an empty window that counts nothing until a target is set.
-    pub(crate) fn new(ticks_per_second: u64) -> Self {
-        PresentWindow {
-            ticks_per_second: ticks_per_second.max(1),
-            target: None,
+impl PidWindow {
+    /// A window of `pid` that has no events yet.
+    fn new(pid: u32) -> Self {
+        PidWindow {
+            pid,
             window_start: None,
             count: 0,
             last_closed: None,
         }
     }
 
-    /// Sets the process to count. A different process drops the open window and the last reading.
-    pub(crate) fn set_target(&mut self, pid: Option<u32>) {
-        if self.target != pid {
-            self.target = pid;
-            self.window_start = None;
-            self.count = 0;
-            self.last_closed = None;
-        }
-    }
-
-    /// Adds one present of `pid` at `ticks`. Events of other processes are ignored.
-    pub(crate) fn record(&mut self, pid: u32, ticks: u64) {
-        if self.target != Some(pid) {
-            return;
-        }
+    /// Adds one present at `ticks`.
+    fn record(&mut self, ticks: u64, ticks_per_second: u64) {
         let start = *self.window_start.get_or_insert(ticks);
         if ticks < start {
             // A timestamp before the open window stays in it, so the window never rolls back.
             self.count = self.count.saturating_add(1);
             return;
         }
-        let seconds = (ticks - start) / self.ticks_per_second;
+        let seconds = (ticks - start) / ticks_per_second;
         if seconds >= 1 {
             // The window that ends at `closed_end` closed with `count` presents when it is the one
             // right before this event. Any windows before it that had no events read 0.
-            let closed_end = start + seconds * self.ticks_per_second;
+            let closed_end = start + seconds * ticks_per_second;
             let fps = if seconds == 1 { self.count } else { 0 };
             self.last_closed = Some((closed_end, fps as f32));
             self.window_start = Some(closed_end);
@@ -158,14 +153,114 @@ impl PresentWindow {
     }
 
     /// The presents of the last closed window, or 0 when no window has closed or the reading is stale.
-    pub(crate) fn reading(&self, now: u64) -> f32 {
+    fn reading(&self, now: u64, ticks_per_second: u64) -> f32 {
         match self.last_closed {
-            Some((end, fps)) if now < end.saturating_add(STALE_WINDOWS * self.ticks_per_second) => {
-                fps
-            }
+            Some((end, fps)) if now < end.saturating_add(STALE_WINDOWS * ticks_per_second) => fps,
             _ => 0.0,
         }
     }
+}
+
+/// The frame rate of the foreground app, counted per process. The app's set is the processes that share
+/// the image file name of the foreground process (see [`pids_with_image`]). A browser or an Electron app
+/// presents from a helper process, so the set holds the helpers too, and the reading is the busiest
+/// process of the set (see [`rate_of_set`]).
+///
+/// The set is replaced by [`PresentWindow::set_app`], which the sampler calls when
+/// [`PresentWindow::needs_refresh`] says so. A process outside the set is ignored by
+/// [`PresentWindow::record`].
+#[derive(Debug)]
+pub(crate) struct PresentWindow {
+    /// Ticks per second of the timestamps (FILETIME units).
+    ticks_per_second: u64,
+    /// File name of the app's image at the last refresh, or `None` when there was no app.
+    image: Option<String>,
+    /// When the set was last enumerated, or `None` before the first refresh.
+    refreshed: Option<Instant>,
+    /// The process IDs of the app at the last refresh.
+    set: Vec<u32>,
+    /// One window per process of `set`. A process without a window is not counted.
+    windows: Vec<PidWindow>,
+}
+
+impl PresentWindow {
+    /// Creates an empty window that counts nothing until an app is set.
+    pub(crate) fn new(ticks_per_second: u64) -> Self {
+        PresentWindow {
+            ticks_per_second: ticks_per_second.max(1),
+            image: None,
+            refreshed: None,
+            set: Vec::new(),
+            windows: Vec::new(),
+        }
+    }
+
+    /// True when the set must be enumerated again: it was never enumerated, the app's image file name
+    /// changed, or the last enumeration is at least [`APP_SET_REFRESH_MS`] milliseconds old.
+    pub(crate) fn needs_refresh(&self, image: Option<&str>, now: Instant) -> bool {
+        let Some(refreshed) = self.refreshed else {
+            return true;
+        };
+        !same_image(self.image.as_deref(), image)
+            || now.saturating_duration_since(refreshed) >= Duration::from_millis(APP_SET_REFRESH_MS)
+    }
+
+    /// Replaces the set with `pids`, the processes that share the image file name `image` (`None` when
+    /// there is no app). A change of image drops every counter of the old set. Otherwise the counters of
+    /// the processes that stay in the set are kept, and a new process starts with an empty window.
+    pub(crate) fn set_app(&mut self, image: Option<&str>, pids: &[u32], now: Instant) {
+        if !same_image(self.image.as_deref(), image) {
+            self.windows.clear();
+            self.image = image.map(str::to_owned);
+        }
+        self.windows.retain(|window| pids.contains(&window.pid));
+        for &pid in pids {
+            if !self.windows.iter().any(|window| window.pid == pid) {
+                self.windows.push(PidWindow::new(pid));
+            }
+        }
+        self.set.clear();
+        self.set.extend_from_slice(pids);
+        self.refreshed = Some(now);
+    }
+
+    /// Adds one present of `pid` at `ticks`. A process outside the set is ignored.
+    pub(crate) fn record(&mut self, pid: u32, ticks: u64) {
+        let ticks_per_second = self.ticks_per_second;
+        if let Some(window) = self.windows.iter_mut().find(|window| window.pid == pid) {
+            window.record(ticks, ticks_per_second);
+        }
+    }
+
+    /// The reading of the app: the busiest process of the set, see [`rate_of_set`].
+    pub(crate) fn reading(&self, now: u64) -> f32 {
+        let ticks_per_second = self.ticks_per_second;
+        rate_of_set(
+            self.windows
+                .iter()
+                .map(|window| (window.pid, window.reading(now, ticks_per_second))),
+            &self.set,
+        )
+    }
+}
+
+/// True when two image file names are the same, compared without case. Two missing names are the same.
+fn same_image(known: Option<&str>, image: Option<&str>) -> bool {
+    match (known, image) {
+        (Some(known), Some(image)) => known.eq_ignore_ascii_case(image),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+/// The reading of an app: the largest count among the processes of `set`. Counts of other processes are
+/// ignored, and an empty set reads 0. The counts are not summed: one process presents the frames of all
+/// the windows of its app, so adding a helper's count to the owner's would count the same frames twice.
+pub(crate) fn rate_of_set(counts: impl Iterator<Item = (u32, f32)>, set: &[u32]) -> f32 {
+    counts
+        .filter(|(pid, _)| set.contains(pid))
+        .map(|(_, fps)| fps)
+        .fold(0.0, f32::max)
 }
 
 /// Where the foreground window and its process come from. The Windows implementation calls the
@@ -178,25 +273,81 @@ pub(crate) trait ForegroundSource {
     fn image_name(&self, pid: u32) -> Option<String>;
 }
 
-/// The process to count for the foreground window. `None` when there is no foreground process, when
-/// it is Vitalis itself (`own_pid`) or when it is the desktop shell.
-pub(crate) fn foreground_target(source: &dyn ForegroundSource, own_pid: u32) -> Option<u32> {
+/// The foreground app: the process that owns the foreground window, with its image path when it can be
+/// read. `None` when there is no foreground process, when it is Vitalis itself (`own_pid`) or when it is
+/// the desktop shell.
+pub(crate) fn foreground_app(
+    source: &dyn ForegroundSource,
+    own_pid: u32,
+) -> Option<(u32, Option<String>)> {
     let pid = source
         .foreground_pid()
         .filter(|&pid| pid != 0 && pid != own_pid)?;
-    match source.image_name(pid) {
-        Some(path) if is_desktop_shell_image(&path) => None,
-        _ => Some(pid),
+    let path = source.image_name(pid);
+    match path.as_deref() {
+        Some(path) if is_desktop_shell_image(path) => None,
+        _ => Some((pid, path)),
     }
 }
 
 /// True when the image path belongs to the desktop shell or to Vitalis. The name is compared without
 /// case and without the directory.
 pub(crate) fn is_desktop_shell_image(path: &str) -> bool {
-    let name = path.rsplit(['\\', '/']).next().unwrap_or(path);
+    let name = file_name(path);
     DESKTOP_SHELL_IMAGES
         .iter()
         .any(|shell| name.eq_ignore_ascii_case(shell))
+}
+
+/// The file name of an image path: the part after the last `\` or `/`.
+pub(crate) fn file_name(path: &str) -> &str {
+    path.rsplit(['\\', '/']).next().unwrap_or(path)
+}
+
+/// The process IDs among `entries` (process ID and image file name) whose image has the file name of
+/// `image`, compared without case. The directory of `image` is ignored. An excluded image (see
+/// [`DESKTOP_SHELL_IMAGES`]) has no set, so the result is empty.
+pub(crate) fn pids_with_image(entries: &[(u32, String)], image: &str) -> Vec<u32> {
+    let name = file_name(image);
+    if is_desktop_shell_image(name) {
+        return Vec::new();
+    }
+    entries
+        .iter()
+        .filter(|(_, entry)| entry.eq_ignore_ascii_case(name))
+        .map(|&(pid, _)| pid)
+        .collect()
+}
+
+/// The process IDs that share the image file name of `image` (a path or a file name), read now with
+/// [`enumerate_processes`]. The sampler calls it at most every 5 seconds, and the probe calls it once.
+pub fn same_image_pids(image: &str) -> Vec<u32> {
+    pids_with_image(&enumerate_processes(), image)
+}
+
+/// Every process of the machine with the file name of its image, read with `EnumProcesses` and
+/// `QueryFullProcessImageNameW`. A process whose image cannot be read, such as a protected one, is left
+/// out. It reads each process once, so it is called at most every 5 seconds.
+pub fn enumerate_processes() -> Vec<(u32, String)> {
+    let mut pids = vec![0u32; 1024];
+    loop {
+        let bytes = (pids.len() * size_of::<u32>()) as u32;
+        let mut needed: u32 = 0;
+        // SAFETY: `pids` holds `bytes` bytes of writable memory, and `needed` is a valid out pointer.
+        if unsafe { EnumProcesses(pids.as_mut_ptr(), bytes, &mut needed) } == 0 {
+            return Vec::new();
+        }
+        if needed < bytes {
+            pids.truncate(needed as usize / size_of::<u32>());
+            break;
+        }
+        // A full buffer may have cut the list short, so it grows and the call runs again.
+        pids.resize(pids.len() * 2, 0);
+    }
+    pids.into_iter()
+        .filter(|&pid| pid != 0)
+        .filter_map(|pid| image_path(pid).map(|path| (pid, file_name(&path).to_owned())))
+        .collect()
 }
 
 /// Maps a `StartTraceW` error to the reason of the reading. Access denied means the user is not in
@@ -215,9 +366,47 @@ pub(crate) fn is_missing_session(code: u32) -> bool {
     code == windows_sys::Win32::Foundation::ERROR_WMI_INSTANCE_NOT_FOUND
 }
 
-/// The session name as a NUL-terminated UTF-16 string.
+/// The default session name as a NUL-terminated UTF-16 string.
+#[cfg(test)]
 pub(crate) fn session_name_wide() -> Vec<u16> {
-    SESSION_NAME.encode_utf16().chain(once(0)).collect()
+    wide_name(SESSION_NAME)
+}
+
+/// A session name for one run of a live test: `Vitalis-FPS-test-<pid>-<tick>`, unique per run. A live test
+/// never uses the default name, because starting a session stops any session with the same name, and the
+/// owner's running Vitalis holds `Vitalis-FPS`.
+#[cfg(test)]
+pub(crate) fn live_test_session_name() -> String {
+    let tick = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_nanos());
+    format!("Vitalis-FPS-test-{}-{tick}", std::process::id())
+}
+
+/// The guard of the live tests. It runs `logman query -ets` (a query only) and prints a note when a session
+/// named `Vitalis-FPS` is listed. The live tests go on with their own names, so that session is not touched.
+#[cfg(test)]
+pub(crate) fn note_if_default_session_is_listed() {
+    let Ok(output) = std::process::Command::new("logman")
+        .args(["query", "-ets"])
+        .output()
+    else {
+        return;
+    };
+    let listed = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .any(|line| line.split_whitespace().next() == Some(SESSION_NAME));
+    if listed {
+        eprintln!(
+            "note: a session named {SESSION_NAME} is listed by logman. The live test uses its own session name, \
+             so that session is not touched."
+        );
+    }
+}
+
+/// `name` as a NUL-terminated UTF-16 string.
+pub(crate) fn wide_name(name: &str) -> Vec<u16> {
+    name.encode_utf16().chain(once(0)).collect()
 }
 
 /// `EVENT_TRACE_PROPERTIES` with the session name placed right after it, in one allocation that is
@@ -326,22 +515,27 @@ impl ForegroundSource for Win32Foreground {
     }
 
     fn image_name(&self, pid: u32) -> Option<String> {
-        // SAFETY: OpenProcess with query-limited rights returns a handle or null. The handle is closed below.
-        let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
-        if process.is_null() {
-            return None;
-        }
-        let mut buffer = vec![0u16; 1024];
-        let mut size = buffer.len() as u32;
-        // SAFETY: `process` is open, and `buffer` holds `size` UTF-16 units for the call.
-        let ok = unsafe { QueryFullProcessImageNameW(process, 0, buffer.as_mut_ptr(), &mut size) };
-        // SAFETY: `process` came from OpenProcess above and is closed once.
-        unsafe { CloseHandle(process) };
-        if ok == 0 {
-            return None;
-        }
-        Some(String::from_utf16_lossy(&buffer[..size as usize]))
+        image_path(pid)
     }
+}
+
+/// The full image path of a process, or `None` when it cannot be read.
+pub(crate) fn image_path(pid: u32) -> Option<String> {
+    // SAFETY: OpenProcess with query-limited rights returns a handle or null. The handle is closed below.
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if process.is_null() {
+        return None;
+    }
+    let mut buffer = vec![0u16; 1024];
+    let mut size = buffer.len() as u32;
+    // SAFETY: `process` is open, and `buffer` holds `size` UTF-16 units for the call.
+    let ok = unsafe { QueryFullProcessImageNameW(process, 0, buffer.as_mut_ptr(), &mut size) };
+    // SAFETY: `process` came from OpenProcess above and is closed once.
+    unsafe { CloseHandle(process) };
+    if ok == 0 {
+        return None;
+    }
+    Some(String::from_utf16_lossy(&buffer[..size as usize]))
 }
 
 /// The current system time in FILETIME units (100 ns), the clock of the session timestamps.
@@ -355,8 +549,8 @@ fn system_time_now() -> u64 {
     (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime)
 }
 
-/// The state that the ETW callback updates. The consumer thread is its only writer, and the sampler
-/// reads it through the same mutex.
+/// The state that the ETW callback updates. The consumer thread records the presents, and the tick thread
+/// (`latest()`) replaces the process set and reads the reading, all through the same mutex.
 struct Shared {
     window: Mutex<PresentWindow>,
 }
@@ -375,13 +569,15 @@ struct Session {
     trace: PROCESSTRACE_HANDLE,
     consumer: Option<JoinHandle<()>>,
     shared: Arc<Shared>,
+    /// The session name, NUL-terminated, which the stop call needs.
+    name: Vec<u16>,
 }
 
 impl Drop for Session {
     fn drop(&mut self) {
         // Stopping the session ends ProcessTrace, so the thread returns and is joined before the
         // shared state that the callback points to is released.
-        stop_controller(self.controller);
+        stop_controller(self.controller, &self.name);
         if let Some(consumer) = self.consumer.take() {
             let _ = consumer.join();
         }
@@ -393,8 +589,8 @@ impl Drop for Session {
 }
 
 /// Stops the session that `controller` controls. A failure is ignored: the session may already be gone.
-fn stop_controller(controller: CONTROLTRACE_HANDLE) {
-    let mut properties = SessionProperties::new(&session_name_wide());
+pub(crate) fn stop_controller(controller: CONTROLTRACE_HANDLE, name: &[u16]) {
+    let mut properties = SessionProperties::new(name);
     // SAFETY: `properties` is a valid EVENT_TRACE_PROPERTIES for the call, and `controller` came from StartTraceW.
     unsafe {
         ControlTraceW(
@@ -430,14 +626,12 @@ unsafe extern "system" fn on_event_record(record: *mut EVENT_RECORD) {
     );
 }
 
-/// Starts the session, enables the provider and starts the consumer thread. A failure stops whatever
-/// was started, so that no session or thread remains.
-fn start_session() -> Result<Session, Reason> {
-    let name = session_name_wide();
-
+/// Starts the session `name` (NUL-terminated), enables the provider and starts the consumer thread. A
+/// failure stops whatever was started, so that no session or thread remains.
+fn start_session(name: &[u16]) -> Result<Session, Reason> {
     // A session left by an earlier crash has the same name. Stopping it lets StartTraceW succeed. The
     // result is ignored: when no such session exists, StartTraceW reports the real state.
-    let mut stale = SessionProperties::new(&name);
+    let mut stale = SessionProperties::new(name);
     // SAFETY: the name is NUL-terminated and the properties are valid for the call.
     unsafe {
         ControlTraceW(
@@ -448,7 +642,7 @@ fn start_session() -> Result<Session, Reason> {
         )
     };
 
-    let mut properties = SessionProperties::new(&name);
+    let mut properties = SessionProperties::new(name);
     let mut controller = CONTROLTRACE_HANDLE::default();
     // SAFETY: `controller` receives the handle, and the name and properties are valid for the call.
     let code = unsafe { StartTraceW(&mut controller, name.as_ptr(), properties.as_mut_ptr()) };
@@ -470,7 +664,7 @@ fn start_session() -> Result<Session, Reason> {
         )
     };
     if code != 0 {
-        stop_controller(controller);
+        stop_controller(controller, name);
         return Err(Reason::UnsupportedOs);
     }
 
@@ -492,7 +686,7 @@ fn start_session() -> Result<Session, Reason> {
     // alive until the consumer thread is joined.
     let trace = unsafe { OpenTraceW(&mut logfile) };
     if trace.Value == INVALID_TRACE_HANDLE {
-        stop_controller(controller);
+        stop_controller(controller, name);
         return Err(Reason::UnsupportedOs);
     }
 
@@ -510,9 +704,10 @@ fn start_session() -> Result<Session, Reason> {
             trace,
             consumer: Some(consumer),
             shared,
+            name: name.to_vec(),
         }),
         Err(_) => {
-            stop_controller(controller);
+            stop_controller(controller, name);
             // SAFETY: `trace` came from OpenTraceW and no thread uses it.
             unsafe { CloseTrace(trace) };
             Err(Reason::UnsupportedOs)
@@ -520,7 +715,7 @@ fn start_session() -> Result<Session, Reason> {
     }
 }
 
-/// The frame rate of the foreground process (FR-003b). See the module documentation.
+/// The frame rate of the foreground app (FR-003b). See the module documentation.
 ///
 /// The reading is off until `set_enabled(true)`. Dropping the sampler stops the session.
 pub struct FpsSampler {
@@ -530,6 +725,8 @@ pub struct FpsSampler {
     status: Sampled<()>,
     /// Process ID of Vitalis, which is never counted.
     own_pid: u32,
+    /// The session name, NUL-terminated. `Vitalis-FPS` unless a probe replaces it.
+    session_name: Vec<u16>,
 }
 
 impl Default for FpsSampler {
@@ -541,12 +738,20 @@ impl Default for FpsSampler {
 impl FpsSampler {
     /// Creates the sampler with the reading off. Nothing is opened until `set_enabled(true)`.
     pub fn new() -> Self {
+        Self::with_session_name(SESSION_NAME)
+    }
+
+    /// Creates the sampler with the reading off and the session named `name`. The application uses
+    /// [`FpsSampler::new`]. A diagnostic probe uses another name while another `Vitalis-FPS` session
+    /// runs, because starting a session stops any session with the same name.
+    pub fn with_session_name(name: &str) -> Self {
         // SAFETY: GetCurrentProcessId has no preconditions.
         let own_pid = unsafe { GetCurrentProcessId() };
         FpsSampler {
             session: None,
             status: Ok(()),
             own_pid,
+            session_name: wide_name(name),
         }
     }
 
@@ -566,7 +771,7 @@ impl FpsSampler {
             self.status = Err(Reason::NeedsPerfLogUsers);
             return;
         }
-        match start_session() {
+        match start_session(&self.session_name) {
             Ok(session) => {
                 self.session = Some(session);
                 self.status = Ok(());
@@ -580,11 +785,13 @@ impl FpsSampler {
         self.session.is_some()
     }
 
-    /// The frame rate of the foreground process, in frames per second. Call it once per tick.
+    /// The frame rate of the foreground app, in frames per second: the busiest process that shares the
+    /// app's image name. Call it once per tick.
     ///
     /// Returns `NotConfigured` while the reading is off, the reason of a failed start, or `UnsupportedOs`
     /// when the consumer thread has ended. The value is 0 until the first window has closed, when there
-    /// are no presents, and when the target process is not the foreground app.
+    /// are no presents, and when there is no app to count. The set of processes is enumerated here, on the
+    /// calling thread, and only when it is due (see `PresentWindow::needs_refresh`).
     pub fn latest(&self) -> Sampled<FpsReading> {
         let Some(session) = self.session.as_ref() else {
             return Err(self.status.err().unwrap_or(Reason::NotConfigured));
@@ -594,13 +801,23 @@ impl FpsSampler {
                 return Err(Reason::UnsupportedOs);
             }
         }
-        let target = foreground_target(&Win32Foreground, self.own_pid);
-        let now = system_time_now();
-        let mut window = session.shared.window();
-        window.set_target(target);
-        Ok(FpsReading {
-            fps: window.reading(now),
-        })
+        let app = foreground_app(&Win32Foreground, self.own_pid);
+        let image = app
+            .as_ref()
+            .and_then(|(_, path)| path.as_deref())
+            .map(file_name);
+        let now = Instant::now();
+        if session.shared.window().needs_refresh(image, now) {
+            // The enumeration runs without the window lock, so the callback never waits for it.
+            let pids = match (&app, image) {
+                (Some((pid, _)), None) => vec![*pid],
+                (Some(_), Some(image)) => same_image_pids(image),
+                (None, _) => Vec::new(),
+            };
+            session.shared.window().set_app(image, &pids, now);
+        }
+        let fps = session.shared.window().reading(system_time_now());
+        Ok(FpsReading { fps })
     }
 
     /// Whether the user belongs to Performance Log Users, which the reading needs. It starts no session.
@@ -615,7 +832,7 @@ impl FpsSampler {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use windows_sys::Win32::Foundation::{
         ERROR_INVALID_PARAMETER, ERROR_SUCCESS, ERROR_WMI_INSTANCE_NOT_FOUND,
@@ -627,9 +844,10 @@ mod tests {
     /// Ticks per second used by the window tests.
     const TPS: u64 = 1_000;
 
+    /// A window that counts process 7 of the app `game.exe`.
     fn window() -> PresentWindow {
         let mut window = PresentWindow::new(TPS);
-        window.set_target(Some(7));
+        window.set_app(Some("game.exe"), &[7], Instant::now());
         window
     }
 
@@ -675,16 +893,90 @@ mod tests {
     }
 
     #[test]
-    fn a_pid_switch_starts_a_new_window() {
-        let mut window = window();
-        window.record(7, 0);
-        window.record(7, 100);
-        window.set_target(Some(9));
-        assert_eq!(window.reading(100), 0.0, "the old reading is dropped");
-        window.record(7, 1_200);
-        window.record(9, 1_300);
-        window.record(9, 2_300);
-        assert_eq!(window.reading(2_300), 1.0);
+    fn a_foreground_change_drops_the_old_counters() {
+        let mut window = PresentWindow::new(TPS);
+        window.set_app(Some("chrome.exe"), &[10], Instant::now());
+        for ticks in 0..30 {
+            window.record(10, ticks);
+        }
+        window.record(10, 1_000);
+        assert_eq!(window.reading(1_000), 30.0);
+
+        window.set_app(Some("notepad.exe"), &[20], Instant::now());
+        assert_eq!(
+            window.reading(1_000),
+            0.0,
+            "the old app's reading is dropped"
+        );
+        window.record(10, 1_100);
+        window.record(20, 1_100);
+        window.record(20, 1_200);
+        window.record(20, 2_100);
+        assert_eq!(window.reading(2_100), 2.0, "only the new app counts");
+    }
+
+    #[test]
+    fn the_reading_is_the_busiest_process_of_the_app_not_the_sum() {
+        let mut window = PresentWindow::new(TPS);
+        window.set_app(Some("chrome.exe"), &[10, 11], Instant::now());
+        for ticks in 0..30 {
+            window.record(10, ticks);
+        }
+        for ticks in [0, 300, 600, 900] {
+            window.record(11, ticks);
+        }
+        window.record(10, 1_000);
+        window.record(11, 1_000);
+        assert_eq!(window.reading(1_000), 30.0, "the GPU process, not 34");
+    }
+
+    #[test]
+    fn a_refresh_of_the_same_app_keeps_the_counters_of_the_processes_that_stay() {
+        let mut window = PresentWindow::new(TPS);
+        window.set_app(Some("chrome.exe"), &[10, 11], Instant::now());
+        for ticks in 0..20 {
+            window.record(10, ticks);
+        }
+        window.set_app(Some("CHROME.EXE"), &[10, 12], Instant::now());
+        window.record(11, 500);
+        for ticks in 20..30 {
+            window.record(10, ticks);
+        }
+        window.record(10, 1_000);
+        window.record(12, 1_000);
+        assert_eq!(
+            window.reading(1_000),
+            30.0,
+            "pid 10 kept its window, pid 11 left"
+        );
+    }
+
+    #[test]
+    fn the_set_is_refreshed_when_the_app_changes_or_five_seconds_passed() {
+        let start = Instant::now();
+        let mut window = PresentWindow::new(TPS);
+        assert!(
+            window.needs_refresh(Some("chrome.exe"), start),
+            "never refreshed"
+        );
+        window.set_app(Some("chrome.exe"), &[10], start);
+        assert!(!window.needs_refresh(Some("chrome.exe"), start + Duration::from_millis(999)));
+        assert!(
+            !window.needs_refresh(Some("chrome.exe"), start + Duration::from_millis(4_999)),
+            "four seconds and 999 ms have passed, the set is still current"
+        );
+        assert!(
+            window.needs_refresh(Some("chrome.exe"), start + Duration::from_secs(5)),
+            "five seconds have passed"
+        );
+        assert!(
+            window.needs_refresh(Some("notepad.exe"), start + Duration::from_millis(10)),
+            "the app changed"
+        );
+        assert!(
+            !window.needs_refresh(Some("Chrome.EXE"), start + Duration::from_millis(10)),
+            "the image name is compared without case"
+        );
     }
 
     #[test]
@@ -697,12 +989,70 @@ mod tests {
     }
 
     #[test]
-    fn no_target_reads_zero() {
+    fn no_app_reads_zero() {
         let mut window = PresentWindow::new(TPS);
-        window.set_target(None);
+        window.set_app(None, &[], Instant::now());
         window.record(7, 0);
         window.record(7, 1_000);
         assert_eq!(window.reading(1_000), 0.0);
+    }
+
+    #[test]
+    fn rate_of_set_is_the_largest_count_of_the_set() {
+        let counts = [(1, 30.0), (2, 133.0), (3, 60.0)];
+        assert_eq!(
+            rate_of_set(counts.into_iter(), &[1, 3]),
+            60.0,
+            "pid 2 is outside the set"
+        );
+        assert_eq!(
+            rate_of_set(counts.into_iter(), &[]),
+            0.0,
+            "an empty set reads 0"
+        );
+        assert_eq!(
+            rate_of_set(counts.into_iter(), &[9]),
+            0.0,
+            "a pid without a count reads 0"
+        );
+    }
+
+    #[test]
+    fn the_app_set_is_the_processes_with_the_same_image_file_name() {
+        let entries: [(u32, String); 3] = [
+            (10, "chrome.exe".to_owned()),
+            (11, "notepad.exe".to_owned()),
+            (12, "CHROME.EXE".to_owned()),
+        ];
+        assert_eq!(pids_with_image(&entries, "chrome.exe"), vec![10, 12]);
+        assert_eq!(
+            pids_with_image(
+                &entries,
+                r"C:\Program Files\Google\Chrome\Application\Chrome.exe"
+            ),
+            vec![10, 12],
+            "the directory is ignored"
+        );
+        assert!(pids_with_image(&entries, "code.exe").is_empty());
+    }
+
+    #[test]
+    fn an_excluded_image_has_an_empty_set() {
+        let entries: [(u32, String); 3] = [
+            (1, "explorer.exe".to_owned()),
+            (2, "Vitalis.exe".to_owned()),
+            (3, "VitalisSettings.exe".to_owned()),
+        ];
+        assert!(pids_with_image(&entries, r"C:\Windows\explorer.exe").is_empty());
+        assert!(pids_with_image(&entries, "vitalis.exe").is_empty());
+        assert!(pids_with_image(&entries, "VITALISSETTINGS.EXE").is_empty());
+    }
+
+    #[test]
+    fn the_file_name_is_the_part_after_the_last_separator() {
+        assert_eq!(file_name(r"C:\Program Files\App\app.exe"), "app.exe");
+        assert_eq!(file_name("C:/tools/app.exe"), "app.exe");
+        assert_eq!(file_name("app.exe"), "app.exe");
     }
 
     #[test]
@@ -719,10 +1069,15 @@ mod tests {
     #[test]
     fn zero_ticks_per_second_does_not_divide_by_zero() {
         let mut window = PresentWindow::new(0);
-        window.set_target(Some(7));
+        window.set_app(Some("game.exe"), &[7], Instant::now());
         window.record(7, 5);
         window.record(7, 9);
         assert_eq!(window.reading(9), 0.0);
+    }
+
+    /// The process ID of the foreground app, or `None` when there is no app to count.
+    fn foreground_target(source: &dyn ForegroundSource, own_pid: u32) -> Option<u32> {
+        foreground_app(source, own_pid).map(|(pid, _)| pid)
     }
 
     /// A fake foreground source with a fixed window owner and image path.
@@ -794,6 +1149,7 @@ mod tests {
             image: None,
         };
         assert_eq!(foreground_target(&source, 100), Some(42));
+        assert_eq!(foreground_app(&source, 100), Some((42, None)));
     }
 
     #[test]
@@ -836,6 +1192,32 @@ mod tests {
     }
 
     #[test]
+    fn a_probe_can_replace_the_session_name_and_the_default_stays() {
+        let default = FpsSampler::new();
+        assert_eq!(default.session_name, session_name_wide());
+        let probe = FpsSampler::with_session_name("Vitalis-FPS-probe");
+        assert_eq!(probe.session_name, wide_name("Vitalis-FPS-probe"));
+        assert_ne!(probe.session_name, session_name_wide());
+    }
+
+    #[test]
+    fn the_production_sampler_uses_the_vitalis_fps_session() {
+        assert_eq!(FpsSampler::new().session_name, wide_name("Vitalis-FPS"));
+        assert_eq!(FpsSampler::default().session_name, wide_name("Vitalis-FPS"));
+    }
+
+    #[test]
+    fn the_live_test_session_names_are_never_the_default() {
+        let first = live_test_session_name();
+        assert!(first.starts_with("Vitalis-FPS-test-"), "{first}");
+        assert_ne!(first, SESSION_NAME);
+        assert!(
+            first.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'),
+            "a session name uses ASCII letters, digits and '-': {first}"
+        );
+    }
+
+    #[test]
     fn the_name_sits_right_after_the_properties_header() {
         let name = session_name_wide();
         let props = SessionProperties::new(&name);
@@ -850,10 +1232,9 @@ mod tests {
         assert_eq!(props.header().Wnode.ClientContext, 2, "system time clock");
     }
 
-    /// True when a session named `Vitalis-FPS` is registered. Only queries; nothing is changed.
-    fn session_registered() -> bool {
-        let name = session_name_wide();
-        let mut properties = SessionProperties::new(&name);
+    /// True when a session named `name` (NUL-terminated) is registered. Only queries; nothing is changed.
+    fn session_registered(name: &[u16]) -> bool {
+        let mut properties = SessionProperties::new(name);
         // SAFETY: the name is NUL-terminated and the properties are valid for the call.
         let code = unsafe {
             ControlTraceW(
@@ -866,14 +1247,21 @@ mod tests {
         code == ERROR_SUCCESS
     }
 
-    /// Needs membership of Performance Log Users and starts a real ETW session for about 3 seconds.
+    /// Needs membership of Performance Log Users and starts a real ETW session for about 3 seconds. The session
+    /// has its own name (see `live_test_session_name`), so the owner's `Vitalis-FPS` session is not touched.
     #[test]
     #[ignore = "starts a real ETW session; needs Performance Log Users; run with --test-threads=1"]
     fn live_session_reads_and_leaves_no_residue() {
-        let mut sampler = FpsSampler::new();
+        note_if_default_session_is_listed();
+        let mut sampler = FpsSampler::with_session_name(&live_test_session_name());
+        assert_ne!(
+            sampler.session_name,
+            session_name_wide(),
+            "the live test must not use the default session name"
+        );
         sampler.set_enabled(true);
         assert!(
-            session_registered(),
+            session_registered(&sampler.session_name),
             "the session should run after set_enabled(true)"
         );
         std::thread::sleep(Duration::from_secs(3));
@@ -881,7 +1269,7 @@ mod tests {
         assert!(reading.is_ok(), "latest after 3 s: {reading:?}");
         sampler.set_enabled(false);
         assert!(
-            !session_registered(),
+            !session_registered(&sampler.session_name),
             "no session may remain after set_enabled(false)"
         );
         assert_eq!(sampler.latest(), Err(Reason::NotConfigured));

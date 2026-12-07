@@ -251,6 +251,30 @@ fn a_hidden_tmp_series_with_keep_history_hidden_is_recorded_while_the_cpu_panel_
 }
 
 #[test]
+fn a_hidden_tmp_series_is_recorded_by_default_while_the_cpu_panel_samples_thermal() {
+    // Owner decision (2026-12-06): no set_indicator call, so the default keep_history_hidden applies.
+    let dir = TempDir::new("panel-thermal-default");
+    let fake = SharedFake::new();
+    fake.with(|sampler| {
+        sampler
+            .script_cpu((0..=20).map(cpu).collect())
+            .script_memory(vec![memory_half_used()])
+            .script_thermal((0..=20).map(thermal).collect());
+    });
+    let mut core = Core::new(resident_options(dir.path()), fake.handle()).expect("resident core");
+    core.set_panel(Some(Module::Cpu));
+    for second in 0..=20 {
+        tick(&mut core, second);
+    }
+
+    let row = history_row(&core, "tmp.max", 20);
+    assert!(
+        row.iter().any(|value| !value.is_nan()),
+        "the default keeps the history of the hidden tmp indicator: {row:?}"
+    );
+}
+
+#[test]
 fn a_hidden_gpu_module_records_no_gpu_series_while_its_panel_is_open() {
     let dir = TempDir::new("panel-gpu-hidden");
     let fake = SharedFake::new();

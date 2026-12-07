@@ -155,6 +155,9 @@ struct Runtime {
     last_sample: Option<Sample>,
     /// What the panel details keep between ticks (see [`crate::panel`]).
     panel: PanelState,
+    /// True when the last tick reported that the per-process network session failed to start (ADR 0009). The
+    /// diagnostic is written when this becomes true, not on every tick.
+    net_processes_failed: bool,
 }
 
 impl Runtime {
@@ -270,6 +273,7 @@ impl Core {
             reprobe_requested: false,
             last_sample: None,
             panel: PanelState::default(),
+            net_processes_failed: false,
         }
     }
 
@@ -380,6 +384,22 @@ impl Core {
             }
         }
         rt.panel.observe(&sample);
+
+        // A failed start of the per-process network session is logged once, when it begins (ADR 0009). The list
+        // shows nothing for it, so the log is the only trace. `NeedsElevation` is the normal case and is not logged.
+        let net_processes_failed = matches!(
+            sample.net_processes,
+            Some(Err(vitalis_sensors::Reason::UnsupportedOs))
+        );
+        if net_processes_failed && !rt.net_processes_failed {
+            self.diagnostics.record(
+                Level::Warn,
+                "net_processes_failed",
+                "The per-process network session could not start or stopped; the process list is not shown",
+                wall_ms,
+            );
+        }
+        rt.net_processes_failed = net_processes_failed;
         rt.last_sample = Some(sample);
         if self.state_writer.is_dirty() {
             rt.engine.add_flags(VT_FRAME_STATE_DIRTY);

@@ -135,11 +135,15 @@ fn value_sources(id: &str, module: Module) -> SourceSet {
 }
 
 /// The sources that the open panel of `module` adds. Each panel lists the value source it shows,
-/// except memory, which the commit charge needs even when the memory indicator is hidden. The CPU
-/// panel also lists the thermal source for its temperature subtitle (FR-002), even when Tmp is hidden.
+/// except memory, which the commit charge needs even when the memory indicator is hidden, and which also
+/// lists the installed modules (`MEMORY_INFO`). The CPU
+/// panel also lists the thermal source for its temperature subtitle (FR-002), even when Tmp is hidden,
+/// the usage of each logical processor for its ring card (`CPU_CORES`) and the processor model (`CPU_MODEL`).
 fn panel_sources(module: Module) -> SourceSet {
     match module {
         Module::Cpu => SourceSet::CPU_DETAIL
+            .union(SourceSet::CPU_CORES)
+            .union(SourceSet::CPU_MODEL)
             .union(SourceSet::PROCESSES)
             .union(SourceSet::THERMAL),
         Module::Gpu => SourceSet::GPU
@@ -147,11 +151,14 @@ fn panel_sources(module: Module) -> SourceSet {
             .union(SourceSet::GPU_TEMP)
             .union(SourceSet::GPU_DETAIL)
             .union(SourceSet::PROCESSES),
-        Module::Mem => SourceSet::MEMORY.union(SourceSet::PROCESSES),
+        Module::Mem => SourceSet::MEMORY
+            .union(SourceSet::PROCESSES)
+            .union(SourceSet::MEMORY_INFO),
         Module::Disk => SourceSet::DISK_SPACE
             .union(SourceSet::DISK_IO)
             .union(SourceSet::PROCESSES),
-        Module::Net => SourceSet::NETWORK,
+        // The network panel also lists the processes that use the network, while it is open (ADR 0009).
+        Module::Net => SourceSet::NETWORK.union(SourceSet::NET_PROCESSES),
         Module::Tmp => SourceSet::THERMAL,
         Module::Bat => SourceSet::BATTERY,
     }

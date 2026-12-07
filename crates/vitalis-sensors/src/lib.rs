@@ -4,6 +4,7 @@
 //! only through the [`Sampler`] trait and the plain types below, so the core builds and tests with
 //! [`fake::FakeSampler`] on any platform. The platform modules exist only behind `cfg` attributes.
 
+pub mod cpu_model;
 pub mod fake;
 #[cfg(target_os = "macos")]
 pub mod macos;
@@ -32,10 +33,13 @@ pub enum Reason {
     NotConfigured = 7,
     /// The driver does not report a field the reading needs.
     DriverMissingField = 8,
+    /// The reading needs an elevated process (ADR 0009 and ADR 0010): the per-process network list. The
+    /// shell hides the list for this reason, and the other panel values do not depend on it.
+    NeedsElevation = 9,
 }
 
 impl Reason {
-    /// The numeric code used by the C ABI and `capabilities.json` (1 to 8).
+    /// The numeric code used by the C ABI and `capabilities.json` (1 to 9).
     pub fn code(self) -> u8 {
         self as u8
     }
@@ -51,6 +55,7 @@ impl Reason {
             6 => Some(Reason::Offline),
             7 => Some(Reason::NotConfigured),
             8 => Some(Reason::DriverMissingField),
+            9 => Some(Reason::NeedsElevation),
             _ => None,
         }
     }
@@ -95,6 +100,19 @@ impl SourceSet {
     pub const LATENCY: SourceSet = SourceSet(1 << 11);
     /// Frame rate. Its consumer runs only while this flag is requested.
     pub const FPS: SourceSet = SourceSet(1 << 12);
+    /// Usage and efficiency class of every logical processor (panel only). The previous counters are
+    /// kept only while this flag is requested, so the first reading after a pause is a gap.
+    pub const CPU_CORES: SourceSet = SourceSet(1 << 15);
+    /// The processor model name (panel only). It is read once, the first time it is requested, and kept
+    /// for the life of the sampler.
+    pub const CPU_MODEL: SourceSet = SourceSet(1 << 16);
+    /// The installed memory modules: size, memory type and speeds (panel only). It is read once, the first
+    /// time it is requested, and kept for the life of the sampler.
+    pub const MEMORY_INFO: SourceSet = SourceSet(1 << 17);
+    /// The processes that use the network, with their download and upload rates (panel only, ADR 0009).
+    /// It exists only while the Network panel is open, and only in an elevated process: otherwise the
+    /// reading reports `NeedsElevation` and starts nothing.
+    pub const NET_PROCESSES: SourceSet = SourceSet(1 << 18);
 
     /// The set with no sources.
     pub const fn empty() -> SourceSet {
@@ -155,6 +173,28 @@ pub struct CoreTimes {
     pub efficiency_class: u8,
 }
 
+/// The class of a logical processor's core. A machine with one class has only `Performance`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CoreClass {
+    /// A core of a lower efficiency class than the highest one of the machine.
+    Efficiency,
+    /// A core of the highest efficiency class of the machine, or every core of a symmetric machine.
+    Performance,
+}
+
+/// The usage of one logical processor since the previous reading.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CoreReading {
+    /// Busy share since the previous reading, in percent from 0 to 100. The value is not rounded.
+    pub usage_percent: f32,
+    /// Class of the core that holds this logical processor.
+    pub class: CoreClass,
+}
+
+/// One reading per logical processor, in processor-number order (`CPU_CORES`). An empty list is a gap:
+/// there is no earlier reading to take the change from, as on the first reading after a pause.
+pub type CoreReadings = Vec<CoreReading>;
+
 /// Memory and swap, in bytes.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MemoryReading {
@@ -174,6 +214,33 @@ pub struct MemoryReading {
     pub swap_used_bytes: u64,
     /// Swap configured.
     pub swap_total_bytes: u64,
+}
+
+/// The kind of an installed memory module, from the SMBIOS memory type. Other SMBIOS types have no kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum MemoryKind {
+    Ddr2,
+    Ddr3,
+    Ddr4,
+    Ddr5,
+    Lpddr2,
+    Lpddr3,
+    Lpddr4,
+    Lpddr5,
+}
+
+/// The installed memory of the machine, from the SMBIOS Memory Device structures (`MEMORY_INFO`). Speeds
+/// are in mega-transfers per second.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemoryInfo {
+    /// The sum of the sizes of the modules that report one, in bytes. Zero when no module reports a size.
+    pub installed_bytes: u64,
+    /// The number of installed modules.
+    pub module_count: u32,
+    /// The most common kind among the modules that report one.
+    pub kind: Option<MemoryKind>,
+    /// The configured speed when a module reports one (the most common, ties to the lowest), else the nominal speed.
+    pub speed_mts: Option<u32>,
 }
 
 /// Volumes and physical disk counters.
@@ -339,6 +406,43 @@ pub struct ProcessUsage {
     pub gpu_slot: Option<u8>,
 }
 
+/// One process of the per-process network list (`NET_PROCESSES`). The rates are bytes per second over the
+/// interval between the two last readings, and the name is the file name of the image (`System` for the
+/// system process, or the process ID as text when the image cannot be read).
+#[derive(Debug, Clone, PartialEq)]
+pub struct NetProcessRow {
+    /// Process identifier, from the `PID` property of the event.
+    pub pid: u32,
+    /// Executable file name.
+    pub name: String,
+    /// Bytes received per second.
+    pub down_bytes_per_s: f64,
+    /// Bytes sent per second.
+    pub up_bytes_per_s: f64,
+}
+
+impl NetProcessRow {
+    /// Download plus upload, in bytes per second. It is the value that ranks the row.
+    pub fn total_bytes_per_s(&self) -> f64 {
+        self.down_bytes_per_s + self.up_bytes_per_s
+    }
+}
+
+/// The order of the per-process network list, which the sampler and the panel both use: the highest total
+/// first, then the name without case, then the process ID. Ties are therefore fixed and the list does not
+/// change order between two equal readings.
+pub fn net_process_order(a: &NetProcessRow, b: &NetProcessRow) -> std::cmp::Ordering {
+    b.total_bytes_per_s()
+        .total_cmp(&a.total_bytes_per_s())
+        .then_with(|| {
+            a.name
+                .bytes()
+                .map(|byte| byte.to_ascii_lowercase())
+                .cmp(b.name.bytes().map(|byte| byte.to_ascii_lowercase()))
+        })
+        .then(a.pid.cmp(&b.pid))
+}
+
 /// Network latency to the probed host.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LatencyReading {
@@ -356,10 +460,15 @@ pub struct FpsReading {
 /// One tick's readings. Each field is `Some` exactly when its source was requested in that tick, and
 /// then holds the reading or the reason it is unavailable. `CPU` and `CPU_DETAIL` both fill `cpu`,
 /// `DISK_SPACE` and `DISK_IO` both fill `disk`, and `GPU`, `GPU_VRAM`, `GPU_TEMP` and `GPU_DETAIL`
-/// all fill `gpu`, each with its own fields of [`GpuInfo`].
+/// all fill `gpu`, each with its own fields of [`GpuInfo`]. `CPU_CORES` fills `cpu_cores` only.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Sample {
     pub cpu: Option<Sampled<CpuReading>>,
+    pub cpu_cores: Option<Sampled<CoreReadings>>,
+    /// The normalized processor model (`CPU_MODEL`). An unreadable name is `Err`, and an empty name is `Ok("")`.
+    pub cpu_model: Option<Sampled<String>>,
+    /// The installed memory modules (`MEMORY_INFO`). `Err(NoSensor)` when the table cannot be read or lists no installed module.
+    pub memory_info: Option<Sampled<MemoryInfo>>,
     pub memory: Option<Sampled<MemoryReading>>,
     pub disk: Option<Sampled<DiskReading>>,
     pub network: Option<Sampled<NetworkReading>>,
@@ -367,6 +476,9 @@ pub struct Sample {
     pub thermal: Option<Sampled<ThermalReading>>,
     pub battery: Option<Sampled<BatteryReading>>,
     pub processes: Option<Sampled<ProcessReading>>,
+    /// The processes that use the network, most first (`NET_PROCESSES`). An empty list is a gap, as on the
+    /// first reading after the source starts. `Err(NeedsElevation)` when the process is not elevated.
+    pub net_processes: Option<Sampled<Vec<NetProcessRow>>>,
     pub latency: Option<Sampled<LatencyReading>>,
     pub fps: Option<Sampled<FpsReading>>,
 }
@@ -440,7 +552,7 @@ pub trait Sampler {
 mod tests {
     use super::*;
 
-    const ALL_SOURCES: [SourceSet; 15] = [
+    const ALL_SOURCES: [SourceSet; 19] = [
         SourceSet::CPU,
         SourceSet::CPU_DETAIL,
         SourceSet::MEMORY,
@@ -456,9 +568,13 @@ mod tests {
         SourceSet::PROCESSES,
         SourceSet::LATENCY,
         SourceSet::FPS,
+        SourceSet::CPU_CORES,
+        SourceSet::CPU_MODEL,
+        SourceSet::MEMORY_INFO,
+        SourceSet::NET_PROCESSES,
     ];
 
-    const REASONS: [Reason; 8] = [
+    const REASONS: [Reason; 9] = [
         Reason::NoHardware,
         Reason::NoSensor,
         Reason::NeedsPerfLogUsers,
@@ -467,6 +583,7 @@ mod tests {
         Reason::Offline,
         Reason::NotConfigured,
         Reason::DriverMissingField,
+        Reason::NeedsElevation,
     ];
 
     #[test]
@@ -481,7 +598,11 @@ mod tests {
             );
             all.insert(source);
         }
-        assert_eq!(all.0.count_ones(), 15);
+        assert_eq!(all.0.count_ones(), 19);
+        assert_eq!(SourceSet::CPU_CORES.0, 1 << 15);
+        assert_eq!(SourceSet::NET_PROCESSES.0, 1 << 18);
+        assert_eq!(SourceSet::CPU_MODEL.0, 1 << 16);
+        assert_eq!(SourceSet::MEMORY_INFO.0, 1 << 17);
     }
 
     #[test]
@@ -542,7 +663,8 @@ mod tests {
     #[test]
     fn reason_from_code_rejects_zero_and_unknown_codes() {
         assert_eq!(Reason::from_code(0), None);
-        assert_eq!(Reason::from_code(9), None);
+        assert_eq!(Reason::from_code(10), None);
+        assert_eq!(Reason::NeedsElevation.code(), 9);
         assert_eq!(Reason::from_code(u8::MAX), None);
     }
 
@@ -560,7 +682,11 @@ mod tests {
     fn default_sample_requests_nothing() {
         let sample = Sample::default();
         assert_eq!(sample.cpu, None);
+        assert_eq!(sample.cpu_cores, None);
+        assert_eq!(sample.cpu_model, None);
+        assert_eq!(sample.memory_info, None);
         assert_eq!(sample.network, None);
         assert_eq!(sample.fps, None);
+        assert_eq!(sample.net_processes, None);
     }
 }

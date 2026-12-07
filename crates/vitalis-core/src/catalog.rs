@@ -640,7 +640,7 @@ mod tests {
     #[test]
     fn reason_codes_follow_contract_order() {
         // contracts.md order: no_hardware, no_sensor, needs_perf_log_users, unsupported_os,
-        // disk_disconnected, offline, not_configured, driver_missing_field.
+        // disk_disconnected, offline, not_configured, driver_missing_field, needs_elevation.
         let expected = [
             Reason::NoHardware,
             Reason::NoSensor,
@@ -650,6 +650,7 @@ mod tests {
             Reason::Offline,
             Reason::NotConfigured,
             Reason::DriverMissingField,
+            Reason::NeedsElevation,
         ];
         for (index, reason) in expected.iter().enumerate() {
             assert_eq!(reason.code(), index as u8 + 1, "code of {reason:?}");

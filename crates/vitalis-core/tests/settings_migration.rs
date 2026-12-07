@@ -168,7 +168,7 @@ fn defaults_match_the_contract_example() {
     assert_eq!(cpu.warn, Some(70.0));
     assert_eq!(cpu.crit, Some(90.0));
     assert!(cpu.alert_color);
-    assert!(!cpu.keep_history_hidden);
+    assert!(cpu.keep_history_hidden);
 
     let disk = find(&defaults, "disk:0");
     assert_eq!(disk.style_windows, "bar");
@@ -200,7 +200,7 @@ fn default_indicators_follow_the_catalog() {
         assert_eq!(item.warn, def.default_warn, "warn of {}", item.id);
         assert_eq!(item.crit, def.default_crit, "crit of {}", item.id);
         assert!(item.alert_color, "alert color of {}", item.id);
-        assert!(!item.keep_history_hidden, "history of {}", item.id);
+        assert!(item.keep_history_hidden, "history of {}", item.id);
 
         let windows = if def.module == Module::Disk {
             "bar"
@@ -879,6 +879,148 @@ fn older_weather_members_load_as_unknown_and_the_indicator_is_skipped() {
         .expect("indicators is an array")
         .iter()
         .all(|item| item["id"] != "weather"));
+}
+
+// Keep history while hidden (owner decision, 2026-12-06)
+
+/// Removes `keep_history_hidden` from every indicator of a settings JSON value, as a file written
+/// before the member existed has it.
+fn without_keep_history(value: &mut Value) {
+    for item in value["indicators"]
+        .as_array_mut()
+        .expect("indicators is an array")
+    {
+        item.as_object_mut()
+            .expect("an indicator object")
+            .remove("keep_history_hidden");
+    }
+}
+
+/// The `keep_history_hidden` member of the indicator `id` in a settings JSON value.
+fn keep_in(value: &Value, id: &str) -> Value {
+    value["indicators"]
+        .as_array()
+        .expect("indicators is an array")
+        .iter()
+        .find(|item| item["id"] == id)
+        .expect("the indicator is present")["keep_history_hidden"]
+        .clone()
+}
+
+#[test]
+fn a_file_without_the_keep_history_member_loads_as_true() {
+    let scratch = Scratch::new("keep-missing");
+    let mut value = default_value();
+    without_keep_history(&mut value);
+    let loaded = load_value(&scratch, &value);
+
+    assert_eq!(loaded.indicators.len(), default_indicator_ids().len());
+    for item in &loaded.indicators {
+        assert!(item.keep_history_hidden, "history of {}", item.id);
+        assert!(!item.extra.contains_key("keep_history_hidden"));
+    }
+
+    settings::store(scratch.path(), &loaded).expect("store");
+    let written: Value =
+        serde_json::from_slice(&fs::read(scratch.file()).expect("read the file")).expect("JSON");
+    assert_eq!(keep_in(&written, "cpu"), json!(true));
+    assert_eq!(keep_in(&written, "disk:0"), json!(true));
+}
+
+#[test]
+fn a_new_disk_entry_without_the_member_keeps_history_by_default() {
+    // Every disk slot is a catalog indicator: a shell that adds one without the member gets the
+    // default, which keeps its history.
+    let scratch = Scratch::new("disk-keep");
+    let mut value = default_value();
+    without_keep_history(&mut value);
+    for slot in 1..=7u8 {
+        value["disks"]
+            .as_array_mut()
+            .expect("disks is an array")
+            .push(json!({"slot": slot, "id": format!("vol{slot}"), "label": "D"}));
+        value["indicators"]
+            .as_array_mut()
+            .expect("indicators is an array")
+            .push(json!({
+                "id": format!("disk:{slot}"),
+                "visible": false,
+                "style_windows": "bar",
+                "style_macos": "read_write",
+                "warn": 70,
+                "crit": 90,
+                "alert_color": true
+            }));
+    }
+    let loaded = load_value(&scratch, &value);
+
+    for slot in 1..=7u8 {
+        let id = format!("disk:{slot}");
+        assert!(find(&loaded, &id).keep_history_hidden, "history of {id}");
+        assert!(!find(&loaded, &id).visible);
+    }
+}
+
+#[test]
+fn an_explicit_false_in_a_file_stays_false() {
+    let scratch = Scratch::new("keep-false");
+    let mut value = default_value();
+    indicator_mut(&mut value, "cpu")["keep_history_hidden"] = json!(false);
+    indicator_mut(&mut value, "tmp")["keep_history_hidden"] = json!(false);
+    let loaded = load_value(&scratch, &value);
+
+    assert!(
+        !find(&loaded, "cpu").keep_history_hidden,
+        "the user's choice"
+    );
+    assert!(
+        !find(&loaded, "tmp").keep_history_hidden,
+        "the user's choice"
+    );
+    assert!(find(&loaded, "gtp").keep_history_hidden, "the default");
+    assert!(find(&loaded, "disk:0").keep_history_hidden, "the default");
+}
+
+#[test]
+fn keep_history_round_trips_both_true_and_false() {
+    let scratch = Scratch::new("keep-round-trip");
+    let mut settings = Settings::default();
+    for item in &mut settings.indicators {
+        item.keep_history_hidden = !matches!(item.id.as_str(), "tmp" | "disk:0");
+    }
+
+    settings::store(scratch.path(), &settings).expect("store");
+    let outcome = settings::load(scratch.path());
+    assert!(!outcome.corrupt_backup);
+    assert_eq!(outcome.settings, settings);
+
+    let written: Value =
+        serde_json::from_slice(&fs::read(scratch.file()).expect("read the file")).expect("JSON");
+    assert_eq!(keep_in(&written, "cpu"), json!(true));
+    assert_eq!(keep_in(&written, "tmp"), json!(false));
+    assert_eq!(keep_in(&written, "disk:0"), json!(false));
+}
+
+#[test]
+fn a_patch_without_the_member_keeps_history_and_an_explicit_false_is_kept() {
+    let mut value = default_value();
+    without_keep_history(&mut value);
+    let patched = accepted(
+        &Settings::default(),
+        &json!({ "indicators": value["indicators"] }),
+    );
+    assert!(patched
+        .indicators
+        .iter()
+        .all(|item| item.keep_history_hidden));
+
+    indicator_mut(&mut value, "tmp")["keep_history_hidden"] = json!(false);
+    let patched = accepted(
+        &Settings::default(),
+        &json!({ "indicators": value["indicators"] }),
+    );
+    assert!(!find(&patched, "tmp").keep_history_hidden);
+    assert!(find(&patched, "cpu").keep_history_hidden);
 }
 
 // Corrupt files

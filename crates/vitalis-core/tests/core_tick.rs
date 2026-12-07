@@ -79,7 +79,22 @@ fn slot_count(core: &Core) -> usize {
     layout["slots"].as_array().expect("slots array").len()
 }
 
-/// Settings patch that hides every indicator.
+/// Sets `keep_history_hidden` of the indicator `id`. The indicators array is replaced whole by the patch.
+fn set_keep_history(core: &mut Core, id: &str, keep: bool) {
+    let mut settings: Value = serde_json::from_str(&core.settings_json()).expect("settings JSON");
+    for item in settings["indicators"]
+        .as_array_mut()
+        .expect("indicators array")
+    {
+        if item["id"] == id {
+            item["keep_history_hidden"] = json!(keep);
+        }
+    }
+    set_settings(core, json!({ "indicators": settings["indicators"] }));
+}
+
+/// Settings patch that hides every indicator and turns off the history of every one, so that
+/// nothing is read (the default keeps the history of a hidden indicator).
 fn hide_all(core: &mut Core) {
     let mut settings: Value = serde_json::from_str(&core.settings_json()).expect("settings JSON");
     for item in settings["indicators"]
@@ -87,6 +102,7 @@ fn hide_all(core: &mut Core) {
         .expect("indicators array")
     {
         item["visible"] = json!(false);
+        item["keep_history_hidden"] = json!(false);
     }
     set_settings(core, json!({ "indicators": settings["indicators"] }));
 }
@@ -148,18 +164,67 @@ fn hiding_an_indicator_stops_its_source_on_the_next_tick_and_bumps_the_layout_re
     let revision = core.layout_revision();
 
     set_visible(&mut core, "mem", false);
+    // The history of a hidden mem is off too: with it on (the default) the memory is still read.
+    set_keep_history(&mut core, "mem", false);
     assert!(core.layout_revision() > revision, "the layout changed");
     assert_eq!(slot_of(&core, "mem"), None);
 
     tick(&mut core, 1);
     assert!(
         !last_request(&fake).contains(SourceSet::MEMORY),
-        "a hidden indicator reads nothing"
+        "a hidden indicator without its history reads nothing"
     );
     assert!(
         last_request(&fake).contains(SourceSet::CPU),
         "CPU is still shown"
     );
+}
+
+#[test]
+fn a_hidden_indicator_keeps_reading_its_source_while_its_history_is_kept_by_default() {
+    // Owner decision (2026-12-06): the default keeps the history of a hidden indicator, so it still
+    // reads its value source. The layout leaves it out.
+    let dir = TempDir::new("keep-default");
+    let fake = SharedFake::new();
+    fake.with(|sampler| {
+        sampler
+            .script_cpu(vec![cpu(0), cpu(1)])
+            .script_memory(vec![memory_half_used()]);
+    });
+    let mut core = resident(&dir, &fake);
+    set_visible(&mut core, "mem", false);
+
+    tick(&mut core, 0);
+
+    assert!(
+        last_request(&fake).contains(SourceSet::MEMORY),
+        "the default keeps the history of a hidden mem: {:?}",
+        last_request(&fake)
+    );
+    assert_eq!(slot_of(&core, "mem"), None, "hidden: not in the layout");
+}
+
+#[test]
+fn turning_history_off_makes_a_hidden_indicator_free() {
+    // Disabled means free: once the history of a hidden tmp is off, no tick asks for thermal data.
+    let dir = TempDir::new("history-off");
+    let fake = SharedFake::new();
+    let mut core = resident(&dir, &fake);
+
+    tick(&mut core, 0);
+    assert!(
+        last_request(&fake).contains(SourceSet::THERMAL),
+        "the default keeps the history of a hidden tmp"
+    );
+
+    set_keep_history(&mut core, "tmp", false);
+    let before = fake.requests().len();
+    for second in 1..=3 {
+        tick(&mut core, second);
+    }
+    for wanted in &fake.requests()[before..] {
+        assert!(!wanted.contains(SourceSet::THERMAL), "{wanted:?}");
+    }
 }
 
 #[test]

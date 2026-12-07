@@ -7,22 +7,29 @@
 
 pub mod battery;
 pub mod cpu;
+mod cpu_cores;
+mod cpu_model;
 pub mod disk;
 pub mod fps_etw;
 pub mod gpu;
 pub mod latency;
 pub mod memory;
+mod memory_info;
+pub mod net_processes;
 pub mod network;
 pub mod processes;
 pub mod thermal;
 
 use self::battery::BatterySampler;
 use self::cpu::CpuSampler;
+use self::cpu_model::CpuModelSampler;
 use self::disk::DiskSampler;
 use self::fps_etw::{is_performance_log_users_member, FpsSampler};
 use self::gpu::GpuSampler;
 use self::latency::LatencySampler;
 use self::memory::MemorySampler;
+use self::memory_info::MemoryInfoSampler;
+use self::net_processes::NetProcessSampler;
 use self::network::NetworkSampler;
 use self::processes::ProcessSampler;
 use self::thermal::ThermalSampler;
@@ -34,13 +41,20 @@ pub struct WindowsSampler {
     cpu: CpuSampler,
     /// True when the last CPU call asked for the detail, so that the frequency query is open.
     cpu_detail_open: bool,
+    /// The processor model, read once by the first request of `CPU_MODEL` (panel only).
+    cpu_model: CpuModelSampler,
     memory: MemorySampler,
+    /// The installed memory modules, read once by the first request of `MEMORY_INFO` (panel only).
+    memory_info: MemoryInfoSampler,
     disk: DiskSampler,
     network: NetworkSampler,
     gpu: GpuSampler,
     thermal: ThermalSampler,
     battery: BatterySampler,
     processes: ProcessSampler,
+    /// The per-process network list (T149, ADR 0009). Its ETW session runs only while NET_PROCESSES is requested
+    /// and the process is elevated.
+    net_processes: NetProcessSampler,
     /// The latency probe (T109). Its worker thread runs only while LATENCY is requested with a valid target.
     latency: LatencySampler,
     /// True while the latency probe is started. A tick without the source then makes no call.
@@ -71,13 +85,16 @@ impl WindowsSampler {
         WindowsSampler {
             cpu: CpuSampler::new(),
             cpu_detail_open: false,
+            cpu_model: CpuModelSampler::default(),
             memory: MemorySampler::new(),
+            memory_info: MemoryInfoSampler::default(),
             disk: DiskSampler::new(),
             network: NetworkSampler::new(),
             gpu: GpuSampler::new(),
             thermal: ThermalSampler::new(),
             battery: BatterySampler::new(),
             processes: ProcessSampler::new(),
+            net_processes: NetProcessSampler::new(),
             latency: LatencySampler::new(),
             latency_running: false,
             fps: FpsSampler::new(),
@@ -182,20 +199,41 @@ impl Sampler for WindowsSampler {
     fn sample(&mut self, wanted: SourceSet, now_mono_ms: u64) -> Sample {
         let mut sample = Sample::default();
 
-        // CPU totals on every tick. The per-core times and the frequency only while the panel asks.
+        // CPU totals on every tick. The per-core times and the frequency only while the panel asks, and the
+        // usage of each logical processor (CPU_CORES) from the same processor-times read.
         let cpu_detail = wanted.contains(SourceSet::CPU_DETAIL);
-        if cpu_detail || wanted.contains(SourceSet::CPU) {
-            sample.cpu = Some(self.cpu.sample(cpu_detail));
+        let cpu_cores = wanted.contains(SourceSet::CPU_CORES);
+        let cpu_totals = cpu_detail || wanted.contains(SourceSet::CPU);
+        if cpu_totals || cpu_cores {
+            let (totals, usage) = self.cpu.read(cpu_detail, cpu_cores);
+            if cpu_totals {
+                sample.cpu = Some(totals);
+            }
+            sample.cpu_cores = usage;
             self.cpu_detail_open = cpu_detail;
-        } else if self.cpu_detail_open {
-            // cpu.rs keeps the frequency query open until a sample without detail. Take that sample
-            // now and drop it, so the query closes when no CPU reading is wanted any more.
-            let _ = self.cpu.sample(false);
-            self.cpu_detail_open = false;
+        } else {
+            if self.cpu_detail_open {
+                // cpu.rs keeps the frequency query open until a sample without detail. Take that sample
+                // now and drop it, so the query closes when no CPU reading is wanted any more.
+                let _ = self.cpu.sample(false);
+                self.cpu_detail_open = false;
+            }
+            // No CPU source is wanted, so the previous per-processor usage is dropped (disabled means free).
+            self.cpu.release_cores();
+        }
+
+        // The processor model is read by the first request only and kept (panel only, see cpu_model.rs).
+        if wanted.contains(SourceSet::CPU_MODEL) {
+            sample.cpu_model = Some(self.cpu_model.sample());
         }
 
         if wanted.contains(SourceSet::MEMORY) {
             sample.memory = Some(self.memory.sample());
+        }
+
+        // The installed modules are read by the first request only and kept (panel only, see memory_info.rs).
+        if wanted.contains(SourceSet::MEMORY_INFO) {
+            sample.memory_info = Some(self.memory_info.sample());
         }
 
         let want_space = wanted.contains(SourceSet::DISK_SPACE);
@@ -237,6 +275,14 @@ impl Sampler for WindowsSampler {
             sample.processes = Some(self.processes.sample(with_gpu, now_mono_ms));
         } else {
             self.processes.release();
+        }
+
+        // The per-process network list runs only while the Network panel asks for it, and only in an elevated
+        // process (ADR 0009). Without the request its session and thread are released.
+        if wanted.contains(SourceSet::NET_PROCESSES) {
+            sample.net_processes = Some(self.net_processes.sample(now_mono_ms));
+        } else {
+            self.net_processes.release();
         }
 
         // The optional readings run only while the plan requests them (FR-029). A latency target that is
@@ -336,12 +382,23 @@ mod tests {
         assert!(!sampler.fps.is_running());
     }
 
+    /// A sampler whose frame-rate session has the name `name`. The production constructor keeps the default
+    /// name `Vitalis-FPS`; a test uses its own name, so that it never stops the owner's running session.
+    fn sampler_with_fps_session(name: &str) -> WindowsSampler {
+        let mut sampler = WindowsSampler::new();
+        sampler.fps = FpsSampler::with_session_name(name);
+        sampler
+    }
+
     /// Starts the real frame-rate session through the sampler. It needs Performance Log Users, so it
-    /// is not part of a normal run.
+    /// is not part of a normal run. The session has a name of its own for this run, and the guard prints a
+    /// note when the owner's `Vitalis-FPS` session is listed.
     #[test]
     #[ignore = "starts a real ETW session; needs Performance Log Users; run with --test-threads=1"]
     fn live_frame_rate_session_follows_the_tick_plan() {
-        let mut sampler = WindowsSampler::new();
+        fps_etw::note_if_default_session_is_listed();
+        let name = fps_etw::live_test_session_name();
+        let mut sampler = sampler_with_fps_session(&name);
         sampler.set_fps_enabled(true);
         sampler.sample(SourceSet::CPU, 0);
         assert!(
@@ -361,5 +418,21 @@ mod tests {
             !sampler.fps.is_running(),
             "the session stops when FPS is not requested"
         );
+    }
+
+    /// Without elevation the per-process list starts no session and no thread, and reports the reason (ADR 0009).
+    /// The check is replaced by one that answers "not elevated", so the test makes no ETW call on any machine.
+    #[test]
+    fn net_processes_start_nothing_without_elevation() {
+        let mut sampler = WindowsSampler::new();
+        sampler.net_processes =
+            net_processes::NetProcessSampler::with_elevation_check("Vitalis-NET-unit", || false);
+        let sample = sampler.sample(SourceSet::NET_PROCESSES, 0);
+        assert_eq!(sample.net_processes, Some(Err(Reason::NeedsElevation)));
+        assert!(!sampler.net_processes.is_running());
+
+        // Not requested: no list and nothing held.
+        let sample = sampler.sample(SourceSet::CPU, 1_000);
+        assert_eq!(sample.net_processes, None);
     }
 }

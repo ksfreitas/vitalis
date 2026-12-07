@@ -11,7 +11,8 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use vitalis_sensors::windows::WindowsSampler;
-use vitalis_sensors::{Reason, Sample, Sampler, SourceSet};
+use vitalis_sensors::{CoreClass, Reason, Sample, Sampler, SourceSet};
+use windows_sys::Win32::System::Threading::{GetActiveProcessorCount, ALL_PROCESSOR_GROUPS};
 
 /// Gap between two samples, so that the rate sources (CPU, GPU, processes) have an interval.
 const INTERVAL: Duration = Duration::from_millis(300);
@@ -104,6 +105,16 @@ fn assert_shape(sample: &Sample, wanted: SourceSet) {
             "fps",
             sample.fps.is_some(),
             wants(wanted, &[SourceSet::FPS]),
+        ),
+        (
+            "cpu_cores",
+            sample.cpu_cores.is_some(),
+            wants(wanted, &[SourceSet::CPU_CORES]),
+        ),
+        (
+            "cpu_model",
+            sample.cpu_model.is_some(),
+            wants(wanted, &[SourceSet::CPU_MODEL]),
         ),
     ];
     for (field, present, requested) in fields {
@@ -440,4 +451,115 @@ fn latency_target_and_frame_rate_switch_are_stored() {
 
     sampler.set_fps_enabled(false);
     assert!(!sampler.fps_enabled());
+}
+
+/// CPU_MODEL reads the processor name of this machine from the registry, normalized. The name is read by
+/// the first request only, so a second request gives the same name. The name is printed.
+#[test]
+fn cpu_model_reads_the_processor_name_once() {
+    let _serial = serial();
+    let start = Instant::now();
+    let mut sampler = WindowsSampler::new();
+    let first = sampler.sample(SourceSet::CPU_MODEL, now_ms(start));
+    assert_shape(&first, SourceSet::CPU_MODEL);
+    let Some(Ok(model)) = &first.cpu_model else {
+        panic!("cpu_model: {:?}", first.cpu_model);
+    };
+    assert!(!model.is_empty(), "the processor name is not empty");
+    assert!(
+        !model.contains("(R)") && !model.contains("(TM)"),
+        "trademark marks are removed: {model}"
+    );
+
+    let second = sampler.sample(SourceSet::CPU_MODEL, now_ms(start));
+    assert_eq!(second.cpu_model, first.cpu_model, "the same name again");
+    println!("cpu_model: {model:?}");
+}
+
+/// CPU_CORES gives one reading per logical processor on this machine. The first reading after the source
+/// is requested is a gap (an empty list), so the test takes a second reading 200 ms later. The class
+/// counts and the first usages are printed, not asserted.
+#[test]
+fn cpu_cores_reads_one_ring_per_logical_processor() {
+    let _serial = serial();
+    let start = Instant::now();
+    let mut sampler = WindowsSampler::new();
+    let first = sampler.sample(SourceSet::CPU_CORES, now_ms(start));
+    assert_shape(&first, SourceSet::CPU_CORES);
+    assert_eq!(
+        first.cpu_cores,
+        Some(Ok(Vec::new())),
+        "the first reading is a gap"
+    );
+
+    sleep(Duration::from_millis(200));
+    let second = sampler.sample(SourceSet::CPU_CORES, now_ms(start));
+    assert_shape(&second, SourceSet::CPU_CORES);
+    let Some(Ok(cores)) = &second.cpu_cores else {
+        panic!("cpu_cores: {:?}", second.cpu_cores);
+    };
+
+    // SAFETY: GetActiveProcessorCount takes a group number and no pointers.
+    let active = unsafe { GetActiveProcessorCount(ALL_PROCESSOR_GROUPS) } as usize;
+    assert_eq!(cores.len(), active, "one ring per logical processor");
+    for (index, core) in cores.iter().enumerate() {
+        assert!(
+            (0.0..=100.0).contains(&core.usage_percent),
+            "processor {index}: usage {}",
+            core.usage_percent
+        );
+    }
+    let performance = cores
+        .iter()
+        .filter(|core| core.class == CoreClass::Performance)
+        .count();
+    assert!(performance >= 1, "at least one performance processor");
+
+    println!(
+        "cpu_cores: {} logical processors, {} performance, {} efficiency",
+        cores.len(),
+        performance,
+        cores.len() - performance
+    );
+    let usages: Vec<String> = cores
+        .iter()
+        .take(8)
+        .map(|core| format!("{:.1}", core.usage_percent))
+        .collect();
+    println!("cpu_cores: first usages {}", usages.join(", "));
+}
+
+/// MEMORY_INFO reads the installed memory modules of this machine from SMBIOS, once. The values are printed,
+/// not asserted. An available reading must report at least one module and some installed bytes.
+#[test]
+fn memory_info_reads_the_installed_modules_once() {
+    let _serial = serial();
+    let start = Instant::now();
+    let mut sampler = WindowsSampler::new();
+    let first = sampler.sample(SourceSet::MEMORY_INFO, now_ms(start));
+    assert_eq!(first.memory, None, "only MEMORY_INFO is read");
+    assert!(first.memory_info.is_some(), "memory_info was requested");
+
+    let second = sampler.sample(SourceSet::MEMORY_INFO, now_ms(start));
+    assert_eq!(
+        second.memory_info, first.memory_info,
+        "the table is kept, not read again"
+    );
+
+    match &first.memory_info {
+        Some(Ok(info)) => {
+            let gib = info.installed_bytes as f64 / (1u64 << 30) as f64;
+            println!(
+                "memory_info: {} modules, {gib:.1} GiB installed, kind {:?}, speed {:?} MT/s",
+                info.module_count, info.kind, info.speed_mts
+            );
+            assert!(
+                info.installed_bytes > 0,
+                "installed_bytes is {}",
+                info.installed_bytes
+            );
+            assert!(info.module_count > 0, "module_count is 0");
+        }
+        other => println!("memory_info: unavailable: {other:?}"),
+    }
 }

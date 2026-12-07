@@ -149,6 +149,7 @@ pub fn reason_name(reason: Reason) -> &'static str {
         Reason::Offline => "offline",
         Reason::NotConfigured => "not_configured",
         Reason::DriverMissingField => "driver_missing_field",
+        Reason::NeedsElevation => "needs_elevation",
     }
 }
 
@@ -163,6 +164,7 @@ pub fn reason_from_name(name: &str) -> Option<Reason> {
         "offline" => Some(Reason::Offline),
         "not_configured" => Some(Reason::NotConfigured),
         "driver_missing_field" => Some(Reason::DriverMissingField),
+        "needs_elevation" => Some(Reason::NeedsElevation),
         _ => None,
     }
 }
@@ -498,7 +500,7 @@ mod tests {
     }
 
     #[test]
-    fn reason_names_round_trip_for_all_eight_reasons() {
+    fn reason_names_round_trip_for_all_nine_reasons() {
         let names = [
             (Reason::NoHardware, "no_hardware"),
             (Reason::NoSensor, "no_sensor"),
@@ -508,6 +510,7 @@ mod tests {
             (Reason::Offline, "offline"),
             (Reason::NotConfigured, "not_configured"),
             (Reason::DriverMissingField, "driver_missing_field"),
+            (Reason::NeedsElevation, "needs_elevation"),
         ];
         for (reason, name) in names {
             assert_eq!(reason_name(reason), name);

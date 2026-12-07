@@ -107,7 +107,9 @@ pub struct IndicatorSetting {
     pub crit: Option<f32>,
     /// Color the value when it reaches a threshold.
     pub alert_color: bool,
-    /// Keep the indicator out of the history file.
+    /// Record the history while the indicator is hidden. Off means a hidden indicator is free: no
+    /// sampling and no history write. On by default for every indicator, and a stored value is kept.
+    #[serde(default = "keep_history_by_default")]
     pub keep_history_hidden: bool,
     /// Members this version does not know, kept for the next writer.
     #[serde(flatten)]
@@ -236,7 +238,7 @@ impl Default for IndicatorSetting {
             warn: None,
             crit: None,
             alert_color: true,
-            keep_history_hidden: false,
+            keep_history_hidden: keep_history_by_default(),
             extra: Map::new(),
         }
     }
@@ -516,9 +518,15 @@ fn default_indicator(id: &str) -> IndicatorSetting {
         warn: def.default_warn,
         crit: def.default_crit,
         alert_color: true,
-        keep_history_hidden: false,
+        keep_history_hidden: keep_history_by_default(),
         extra: Map::new(),
     }
+}
+
+/// Default of `keep_history_hidden`: every indicator keeps its history while it is hidden (owner
+/// decision, 2026-12-06). A file that stores the member keeps its own value.
+fn keep_history_by_default() -> bool {
+    true
 }
 
 /// Windows style of a new indicator: `bar` for disks, `number` for everything else.
@@ -828,6 +836,34 @@ mod tests {
             error.to_json(),
             r#"{"field":"example.value","code":"out_of_range","min":-90,"max":90.5}"#
         );
+    }
+
+    #[test]
+    fn every_catalog_indicator_keeps_history_by_default() {
+        // Owner decision (2026-12-06): every indicator keeps its history while hidden, the disk
+        // slots included. Unknown ids get the struct default, which is the same.
+        let mut ids: Vec<String> = default_indicator_ids()
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        ids.extend((0..8u8).map(|slot| format!("disk:{slot}")));
+        for id in &ids {
+            assert!(default_indicator(id).keep_history_hidden, "history of {id}");
+        }
+        assert!(IndicatorSetting::default().keep_history_hidden);
+        assert!(default_indicator("sensors").keep_history_hidden);
+    }
+
+    #[test]
+    fn a_missing_keep_history_member_reads_as_true_and_an_explicit_false_stays() {
+        // The field default comes from the new default, not from bool::default().
+        let missing: IndicatorSetting =
+            serde_json::from_str(r#"{"id": "tmp"}"#).expect("a partial entry reads");
+        assert!(missing.keep_history_hidden);
+        let explicit: IndicatorSetting =
+            serde_json::from_str(r#"{"id": "tmp", "keep_history_hidden": false}"#)
+                .expect("an explicit false reads");
+        assert!(!explicit.keep_history_hidden);
     }
 
     #[test]

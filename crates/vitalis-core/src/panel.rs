@@ -9,7 +9,9 @@
 
 use serde_json::{json, Value};
 use vitalis_sensors::{
-    ConnectionKind, CoreTimes, GpuInfo, GpuKind, ProcessUsage, Reason, Sample, VolumeInfo,
+    net_process_order, ConnectionKind, CoreClass, CoreReading, CoreReadings, CoreTimes, GpuInfo,
+    GpuKind, MemoryInfo, MemoryKind, NetProcessRow, ProcessUsage, Reason, Sample, Sampled,
+    VolumeInfo,
 };
 
 use crate::catalog::{
@@ -235,7 +237,8 @@ fn finite(value: Option<f32>) -> Option<f32> {
     value.filter(|value| value.is_finite())
 }
 
-/// The CPU panel: total usage, user and system, the kinds of core, frequency and temperature.
+/// The CPU panel: total usage, user and system, the kinds of core, the ring of each logical processor,
+/// frequency and temperature.
 fn cpu_panel(core: &Core) -> Value {
     let settings = core.current_settings();
     let locale = core.current_locale();
@@ -305,7 +308,69 @@ fn cpu_panel(core: &Core) -> Value {
             )
         })
         .collect();
-    envelope(Module::Cpu, hero, subtitle, numbers, processes)
+    let mut panel = envelope(Module::Cpu, hero, subtitle, numbers, processes);
+    cpu_ring_fields(
+        &mut panel,
+        sample.and_then(|sample| sample.cpu_cores.as_ref()),
+    );
+    // The processor model is hardware data: a name that is unreadable or empty leaves the field out.
+    if let Some(Ok(model)) = sample.and_then(|sample| sample.cpu_model.as_ref()) {
+        if !model.trim().is_empty() {
+            panel["model"] = json!(model);
+        }
+    }
+    panel
+}
+
+/// Adds the rings of the CPU panel: `cores` in processor order, each with its usage and class, and
+/// `core_groups` with the mean usage of each class that has cores. An unavailable reading sends
+/// `cores_reason` with its code instead of the rings. Before the first reading nothing is added.
+fn cpu_ring_fields(panel: &mut Value, reading: Option<&Sampled<CoreReadings>>) {
+    match reading {
+        None => {}
+        Some(Err(reason)) => {
+            panel["cores_reason"] = json!(reason.code());
+        }
+        Some(Ok(cores)) => {
+            let rings: Vec<Value> = cores
+                .iter()
+                .map(|core| {
+                    json!({
+                        "usage": round1(f64::from(core.usage_percent)),
+                        "class": class_code(core.class),
+                    })
+                })
+                .collect();
+            let mut groups = serde_json::Map::new();
+            for class in [CoreClass::Performance, CoreClass::Efficiency] {
+                if let Some(mean) = class_mean(cores, class) {
+                    groups.insert(class_code(class).to_owned(), json!(round1(mean)));
+                }
+            }
+            panel["cores"] = json!(rings);
+            panel["core_groups"] = Value::Object(groups);
+        }
+    }
+}
+
+/// The mean usage in percent of the processors of `class`, over the finite values. `None` when no
+/// processor of that class has one.
+fn class_mean(cores: &[CoreReading], class: CoreClass) -> Option<f64> {
+    let (sum, count) = cores
+        .iter()
+        .filter(|core| core.class == class && core.usage_percent.is_finite())
+        .fold((0.0_f64, 0_usize), |(sum, count), core| {
+            (sum + f64::from(core.usage_percent), count + 1)
+        });
+    (count > 0).then(|| sum / count as f64)
+}
+
+/// The code of a core class, which the shell maps to a word.
+fn class_code(class: CoreClass) -> &'static str {
+    match class {
+        CoreClass::Performance => "performance",
+        CoreClass::Efficiency => "efficiency",
+    }
 }
 
 /// The GPU panel: the busiest GPU as the hero, one entry per GPU, the frame rate when it is on, and
@@ -435,7 +500,7 @@ fn gpu_entry(gpu: &GpuInfo, locale: &Locale) -> Value {
 }
 
 /// The memory panel: used percentage as the hero; the app, cached and free memory; commit and swap
-/// only where the platform reports them; the processes by memory.
+/// only where the platform reports them; the installed hardware (`hardware`) and the processes by memory.
 fn memory_panel(core: &Core) -> Value {
     let settings = core.current_settings();
     let locale = core.current_locale();
@@ -490,7 +555,52 @@ fn memory_panel(core: &Core) -> Value {
             )
         })
         .collect();
-    envelope(Module::Mem, hero, Vec::new(), numbers, processes)
+    let mut panel = envelope(Module::Mem, hero, Vec::new(), numbers, processes);
+    memory_hardware_fields(
+        &mut panel,
+        sample.and_then(|sample| sample.memory_info.as_ref()),
+    );
+    panel
+}
+
+/// Adds the installed-memory fields of the Memory panel. `hardware` holds the module count, and the size,
+/// the type and the configured speed when they are known. When the hardware cannot be read, `hardware_reason`
+/// holds the reason code instead. Nothing is added before a reading exists with the panel open.
+fn memory_hardware_fields(panel: &mut Value, reading: Option<&Sampled<MemoryInfo>>) {
+    match reading {
+        None => {}
+        Some(Err(reason)) => {
+            panel["hardware_reason"] = json!(reason.code());
+        }
+        Some(Ok(info)) => {
+            let mut hardware = serde_json::Map::new();
+            hardware.insert("modules".to_owned(), json!(info.module_count));
+            if info.installed_bytes > 0 {
+                hardware.insert("installed_bytes".to_owned(), json!(info.installed_bytes));
+            }
+            if let Some(kind) = info.kind {
+                hardware.insert("type".to_owned(), json!(memory_kind_code(kind)));
+            }
+            if let Some(mts) = info.speed_mts {
+                hardware.insert("speed_mts".to_owned(), json!(mts));
+            }
+            panel["hardware"] = Value::Object(hardware);
+        }
+    }
+}
+
+/// The code of a memory kind: the name of the module type, which the shell shows as it is.
+fn memory_kind_code(kind: MemoryKind) -> &'static str {
+    match kind {
+        MemoryKind::Ddr2 => "DDR2",
+        MemoryKind::Ddr3 => "DDR3",
+        MemoryKind::Ddr4 => "DDR4",
+        MemoryKind::Ddr5 => "DDR5",
+        MemoryKind::Lpddr2 => "LPDDR2",
+        MemoryKind::Lpddr3 => "LPDDR3",
+        MemoryKind::Lpddr4 => "LPDDR4",
+        MemoryKind::Lpddr5 => "LPDDR5",
+    }
 }
 
 /// The disk panel: the occupied percentage of the first monitored disk as the hero, its free space,
@@ -643,7 +753,9 @@ fn volume_of<'v>(volumes: &'v [VolumeInfo], id: &str) -> Option<&'v VolumeInfo> 
 }
 
 /// The network panel: the download rate as the hero, the connection kind and the connected flag,
-/// the rates, the day totals and latency when enabled. It has no process list.
+/// the rates, the day totals and latency when enabled. Its process list (ADR 0009) is the processes that use the
+/// network. Without elevation the source reports `NeedsElevation`: the `processes` key is then left out and
+/// `processes_reason` carries the code, so the shell hides that card.
 fn network_panel(core: &Core) -> Value {
     let settings = core.current_settings();
     let locale = core.current_locale();
@@ -692,7 +804,44 @@ fn network_panel(core: &Core) -> Value {
             (hero, subtitle, numbers)
         }
     };
-    envelope(Module::Net, hero, subtitle, numbers, Vec::new())
+    let processes = net_process_entries(sample, locale);
+    let mut panel = envelope(Module::Net, hero, subtitle, numbers, processes);
+    if let Some(Err(reason)) = sample.and_then(|sample| sample.net_processes.as_ref()) {
+        // The list is not shown: the key is left out and the reason tells the shell why.
+        if let Some(object) = panel.as_object_mut() {
+            object.remove("processes");
+        }
+        panel["processes_reason"] = json!(reason.code());
+    }
+    panel
+}
+
+/// The entries of the per-process network list: the rows with traffic, most first, at most [`PROCESS_LIMIT`]. An
+/// entry has its name, its total and the text of the total, and the texts of the download and the upload. The list
+/// is empty for a gap (no earlier reading), an unavailable reading and a tick without the reading.
+fn net_process_entries(sample: Option<&Sample>, locale: &Locale) -> Vec<Value> {
+    let Some(Ok(rows)) = sample.and_then(|sample| sample.net_processes.as_ref()) else {
+        return Vec::new();
+    };
+    let mut ranked: Vec<&NetProcessRow> = rows
+        .iter()
+        .filter(|row| {
+            let total = row.total_bytes_per_s();
+            total.is_finite() && total > 0.0
+        })
+        .collect();
+    ranked.sort_by(|a, b| net_process_order(a, b));
+    ranked
+        .into_iter()
+        .take(PROCESS_LIMIT)
+        .map(|row| {
+            let total = row.total_bytes_per_s();
+            let mut entry = process_entry(&row.name, total, format::format_rate(total, locale));
+            entry["down_text"] = json!(format::format_rate(row.down_bytes_per_s, locale));
+            entry["up_text"] = json!(format::format_rate(row.up_bytes_per_s, locale));
+            entry
+        })
+        .collect()
 }
 
 /// The latency text: milliseconds, or the em dash while no reading exists.
@@ -805,4 +954,47 @@ fn battery_panel(core: &Core) -> Value {
         }
     };
     envelope(Module::Bat, hero, subtitle, numbers, Vec::new())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PERFORMANCE: CoreClass = CoreClass::Performance;
+    const EFFICIENCY: CoreClass = CoreClass::Efficiency;
+
+    fn logical(usage_percent: f32, class: CoreClass) -> CoreReading {
+        CoreReading {
+            usage_percent,
+            class,
+        }
+    }
+
+    #[test]
+    fn class_mean_averages_only_the_processors_of_that_class() {
+        let cores = [
+            logical(10.0, PERFORMANCE),
+            logical(90.0, EFFICIENCY),
+            logical(30.0, PERFORMANCE),
+        ];
+        assert_eq!(class_mean(&cores, PERFORMANCE), Some(20.0));
+        assert_eq!(class_mean(&cores, EFFICIENCY), Some(90.0));
+    }
+
+    #[test]
+    fn class_mean_is_none_without_processors_of_the_class() {
+        let cores = [logical(10.0, PERFORMANCE), logical(20.0, PERFORMANCE)];
+        assert_eq!(class_mean(&cores, EFFICIENCY), None);
+        assert_eq!(class_mean(&[], PERFORMANCE), None);
+    }
+
+    #[test]
+    fn class_mean_skips_a_value_that_is_not_a_number() {
+        let cores = [
+            logical(10.0, PERFORMANCE),
+            logical(f32::NAN, PERFORMANCE),
+            logical(30.0, PERFORMANCE),
+        ];
+        assert_eq!(class_mean(&cores, PERFORMANCE), Some(20.0));
+    }
 }
