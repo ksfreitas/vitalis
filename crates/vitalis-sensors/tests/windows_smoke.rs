@@ -128,6 +128,11 @@ fn assert_shape(sample: &Sample, wanted: SourceSet) {
             sample.net_processes.is_some(),
             wants(wanted, &[SourceSet::NET_PROCESSES]),
         ),
+        (
+            "uptime_seconds",
+            sample.uptime_seconds.is_some(),
+            wants(wanted, &[SourceSet::UPTIME]),
+        ),
     ];
     for (field, present, requested) in fields {
         assert_eq!(
@@ -576,4 +581,21 @@ fn memory_info_reads_the_installed_modules_once() {
         }
         other => println!("memory_info: unavailable: {other:?}"),
     }
+}
+
+/// UPTIME reads the seconds since the system started (panel only). The read is one call and keeps nothing,
+/// so the test asks for UPTIME alone, checks the shape and requires a positive value.
+#[test]
+fn uptime_reads_the_seconds_since_the_system_started() {
+    let _serial = serial();
+    let start = Instant::now();
+    let mut sampler = WindowsSampler::new();
+    let sample = sampler.sample(SourceSet::UPTIME, now_ms(start));
+
+    assert_shape(&sample, SourceSet::UPTIME);
+    let Some(Ok(seconds)) = sample.uptime_seconds else {
+        panic!("uptime_seconds: {:?}", sample.uptime_seconds);
+    };
+    assert!(seconds > 0, "uptime is {seconds} s");
+    println!("uptime: {seconds} s");
 }

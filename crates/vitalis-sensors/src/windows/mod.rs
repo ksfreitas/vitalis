@@ -18,6 +18,7 @@ pub mod net_processes;
 pub mod network;
 pub mod processes;
 pub mod thermal;
+mod uptime;
 
 use self::cpu::CpuSampler;
 use self::cpu_model::CpuModelSampler;
@@ -31,6 +32,7 @@ use self::net_processes::NetProcessSampler;
 use self::network::NetworkSampler;
 use self::processes::ProcessSampler;
 use self::thermal::ThermalSampler;
+use self::uptime::UptimeSampler;
 use crate::{FpsReading, ProbeResult, Reason, Sample, Sampled, Sampler, SourceSet};
 
 /// The Windows sampler: one sampler per source, the capability probe, and the settings of the
@@ -52,6 +54,8 @@ pub struct WindowsSampler {
     /// The per-process network list (T149, ADR 0009). Its ETW session runs only while NET_PROCESSES is requested
     /// and the process is elevated.
     net_processes: NetProcessSampler,
+    /// The system uptime (panel only). Each request is one counter read, and nothing is kept between them.
+    uptime: UptimeSampler,
     /// The latency probe (T109). Its worker thread runs only while LATENCY is requested with a valid target.
     latency: LatencySampler,
     /// True while the latency probe is started. A tick without the source then makes no call.
@@ -94,6 +98,7 @@ impl WindowsSampler {
             thermal: ThermalSampler::new(),
             processes: ProcessSampler::new(),
             net_processes: NetProcessSampler::new(),
+            uptime: UptimeSampler,
             latency: LatencySampler::new(),
             latency_running: false,
             fps: FpsSampler::new(),
@@ -227,6 +232,11 @@ impl Sampler for WindowsSampler {
         // The processor model is read by the first request only and kept (panel only, see cpu_model.rs).
         if wanted.contains(SourceSet::CPU_MODEL) {
             sample.cpu_model = Some(self.cpu_model.sample());
+        }
+
+        // The uptime is one counter read per request and nothing is kept (panel only, see uptime.rs).
+        if wanted.contains(SourceSet::UPTIME) {
+            sample.uptime_seconds = Some(self.uptime.sample());
         }
 
         if wanted.contains(SourceSet::MEMORY) {

@@ -112,6 +112,8 @@ impl SourceSet {
     /// It exists only while the Network panel is open, and only in an elevated process: otherwise the
     /// reading reports `NeedsElevation` and starts nothing.
     pub const NET_PROCESSES: SourceSet = SourceSet(1 << 18);
+    /// Seconds since the system started (panel only). One cheap read per request, nothing is kept.
+    pub const UPTIME: SourceSet = SourceSet(1 << 19);
 
     /// The set with no sources.
     pub const fn empty() -> SourceSet {
@@ -464,6 +466,9 @@ pub struct Sample {
     /// The processes that use the network, most first (`NET_PROCESSES`). An empty list is a gap, as on the
     /// first reading after the source starts. `Err(NeedsElevation)` when the process is not elevated.
     pub net_processes: Option<Sampled<Vec<NetProcessRow>>>,
+    /// Seconds since the system started (`UPTIME`). `Some` exactly when `UPTIME` was requested, and `Err` when
+    /// the reading is unavailable.
+    pub uptime_seconds: Option<Sampled<u64>>,
     pub latency: Option<Sampled<LatencyReading>>,
     pub fps: Option<Sampled<FpsReading>>,
 }
@@ -535,7 +540,7 @@ pub trait Sampler {
 mod tests {
     use super::*;
 
-    const ALL_SOURCES: [SourceSet; 18] = [
+    const ALL_SOURCES: [SourceSet; 19] = [
         SourceSet::CPU,
         SourceSet::CPU_DETAIL,
         SourceSet::MEMORY,
@@ -554,6 +559,7 @@ mod tests {
         SourceSet::CPU_MODEL,
         SourceSet::MEMORY_INFO,
         SourceSet::NET_PROCESSES,
+        SourceSet::UPTIME,
     ];
 
     const REASONS: [Reason; 9] = [
@@ -580,11 +586,12 @@ mod tests {
             );
             all.insert(source);
         }
-        assert_eq!(all.0.count_ones(), 18);
+        assert_eq!(all.0.count_ones(), 19);
         // Bit 9 (the removed battery source) is not used by any source, so the other flags keep their values.
         assert_eq!(all.0 & (1 << 9), 0, "bit 9 is reserved");
         assert_eq!(SourceSet::CPU_CORES.0, 1 << 15);
         assert_eq!(SourceSet::NET_PROCESSES.0, 1 << 18);
+        assert_eq!(SourceSet::UPTIME.0, 1 << 19);
         assert_eq!(SourceSet::CPU_MODEL.0, 1 << 16);
         assert_eq!(SourceSet::MEMORY_INFO.0, 1 << 17);
     }
@@ -672,5 +679,6 @@ mod tests {
         assert_eq!(sample.network, None);
         assert_eq!(sample.fps, None);
         assert_eq!(sample.net_processes, None);
+        assert_eq!(sample.uptime_seconds, None);
     }
 }

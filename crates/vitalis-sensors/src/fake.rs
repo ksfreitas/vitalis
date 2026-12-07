@@ -74,6 +74,7 @@ pub struct FakeSampler {
     thermal: Script<ThermalReading>,
     processes: Script<ProcessReading>,
     net_processes: Script<Vec<NetProcessRow>>,
+    uptime: Script<u64>,
     latency: Script<LatencyReading>,
     fps: Script<FpsReading>,
     /// Interfaces removed with `remove_interface` and not yet added back.
@@ -163,6 +164,12 @@ impl FakeSampler {
     /// as `NeedsElevation`, and `Ok(vec![])` is a gap.
     pub fn script_net_processes(&mut self, entries: Vec<Sampled<Vec<NetProcessRow>>>) -> &mut Self {
         self.net_processes.replace(entries);
+        self
+    }
+
+    /// Scripts the system uptime of `UPTIME` in seconds, one entry per requested tick.
+    pub fn script_uptime(&mut self, entries: Vec<Sampled<u64>>) -> &mut Self {
+        self.uptime.replace(entries);
         self
     }
 
@@ -329,6 +336,9 @@ impl Sampler for FakeSampler {
         }
         if wanted.contains(SourceSet::NET_PROCESSES) {
             sample.net_processes = Some(self.net_processes.next_or_unscripted());
+        }
+        if wanted.contains(SourceSet::UPTIME) {
+            sample.uptime_seconds = Some(self.uptime.next_or_unscripted());
         }
         if wanted.contains(SourceSet::LATENCY) {
             sample.latency = Some(self.latency.next_or_unscripted());
@@ -796,6 +806,22 @@ mod tests {
         );
         assert_eq!(
             fake.sample(SourceSet::CPU_MODEL, 2_000).cpu_model,
+            Some(Err(Reason::NoSensor)),
+            "the script advances only on a requested tick"
+        );
+    }
+
+    #[test]
+    fn scripted_uptime_follows_its_flag() {
+        let mut fake = FakeSampler::new();
+        fake.script_uptime(vec![Ok(90_061), Err(Reason::NoSensor)]);
+        assert_eq!(fake.sample(SourceSet::CPU, 0).uptime_seconds, None);
+        assert_eq!(
+            fake.sample(SourceSet::UPTIME, 1_000).uptime_seconds,
+            Some(Ok(90_061))
+        );
+        assert_eq!(
+            fake.sample(SourceSet::UPTIME, 2_000).uptime_seconds,
             Some(Err(Reason::NoSensor)),
             "the script advances only on a requested tick"
         );
