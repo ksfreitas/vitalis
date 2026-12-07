@@ -635,9 +635,10 @@ namespace winrt::VitalisSettings::implementation
             if (dragId_ != id) {
                 return;
             }
-            sender.as<xaml::UIElement>().ReleasePointerCapture(args.Pointer());
-            // The drop goes where the gap was shown: the target of the last move, not a new measure of the rows.
+            // The drop goes where the gap was shown: the target of the last move, not a new measure of the rows. It is read
+            // before the capture is released, because releasing it raises PointerCaptureLost, which ends the drag and clears drag_.
             const std::size_t target = drag_.target;
+            sender.as<xaml::UIElement>().ReleasePointerCapture(args.Pointer());
             EndDrag();
             DropAt(id, target);
             args.Handled(true);
