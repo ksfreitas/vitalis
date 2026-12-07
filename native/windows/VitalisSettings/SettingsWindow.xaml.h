@@ -23,6 +23,9 @@ namespace winrt::VitalisSettings::implementation
         void PlaceOnTrayMonitor();
 
     private:
+        // Switches the navigation to icons only (LeftCompact) below kNavCompactBelowDip (Platform/SettingsLayout.h). Called on
+        // each size change of the window; it sets the pane mode only when the mode changes.
+        void ApplyNavigationWidth(int widthDip);
         void SelectPage(vitalis::ipc::SettingsPage page);
         winrt::Microsoft::UI::Xaml::Controls::NavigationViewItem ItemFor(vitalis::ipc::SettingsPage page);
         winrt::Windows::Foundation::IInspectable ContentFor(vitalis::ipc::SettingsPage page);
@@ -43,6 +46,8 @@ namespace winrt::VitalisSettings::implementation
         // The page that is shown. Vitalis.CapabilitiesChanged goes to this page.
         vitalis::ipc::SettingsPage current_ = vitalis::ipc::SettingsPage::General;
         HWND hwnd_ = nullptr;
+        // True while the navigation shows only its icons (LeftCompact); the pane starts open, as Left.
+        bool compactNav_ = false;
     };
 }
 

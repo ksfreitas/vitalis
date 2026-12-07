@@ -16,23 +16,35 @@
   <data name="settings.general.title" xml:space="preserve">
     <value>General</value>
   </data>
-  <data name="settings.general.group" xml:space="preserve">
-    <value>Startup and tray</value>
+  <data name="settings.general.section.startup" xml:space="preserve">
+    <value>Startup</value>
+  </data>
+  <data name="settings.general.section.tray" xml:space="preserve">
+    <value>Tray</value>
+  </data>
+  <data name="settings.general.section.elevated" xml:space="preserve">
+    <value>Administrator mode</value>
+  </data>
+  <data name="settings.general.reset.name" xml:space="preserve">
+    <value>Restore defaults</value>
+  </data>
+  <data name="settings.general.reset.help" xml:space="preserve">
+    <value>Resets the update interval, start with Windows, the graphics cards and the crisp icon to their defaults. Administrator mode does not change.</value>
   </data>
   <data name="settings.general.start_at_login.name" xml:space="preserve">
     <value>Start with Windows</value>
   </data>
   <data name="settings.general.start_at_login.help" xml:space="preserve">
-    <value>The app adds or removes its Windows startup entry the next time it starts or reloads its settings.</value>
+    <value>Vitalis opens in the tray when you sign in to your account.</value>
   </data>
   <data name="settings.general.update_interval.name" xml:space="preserve">
     <value>Update interval</value>
   </data>
   <data name="settings.general.update_interval.help" xml:space="preserve">
-    <value>A higher interval makes the app lighter. The tray values refresh at this rate.</value>
+    <value>Longer intervals make the app lighter.</value>
   </data>
-  <data name="settings.general.update_interval.unit" xml:space="preserve">
-    <value>s</value>
+  <data name="settings.general.update_interval.seconds" xml:space="preserve">
+    <value>{0} s</value>
   </data>
   <data name="settings.general.crisp_icon.name" xml:space="preserve">
     <value>Crisp icon (100% scale)</value>
@@ -41,19 +53,55 @@
     <value>Applies only at 100% scale. Values with three digits use the vector drawing.</value>
   </data>
   <data name="settings.general.gpu_mode.name" xml:space="preserve">
-    <value>GPU tray mode</value>
+    <value>Multiple graphics cards</value>
   </data>
   <data name="settings.general.gpu_mode.help" xml:space="preserve">
-    <value>Choose how the GPU indicator appears in the tray.</value>
+    <value>How the GPU indicator appears when there is more than one.</value>
   </data>
   <data name="settings.general.gpu_mode.busiest" xml:space="preserve">
-    <value>Busiest GPU in one icon</value>
+    <value>One icon, the busiest</value>
   </data>
   <data name="settings.general.gpu_mode.per_gpu" xml:space="preserve">
     <value>One icon per GPU</value>
   </data>
   <data name="settings.general.gpu_mode.per_gpu_unavailable" xml:space="preserve">
     <value>Available with two or more GPUs.</value>
+  </data>
+  <data name="settings.general.elevated.name" xml:space="preserve">
+    <value>Run as administrator</value>
+  </data>
+  <data name="settings.general.elevated.description" xml:space="preserve">
+    <value>Needed to list the processes that use the network. Windows asks for confirmation once, and Vitalis starts from Task Scheduler when you sign in to your account.</value>
+  </data>
+  <data name="settings.general.elevated.off_note" xml:space="preserve">
+    <value>Without administrator mode, the network process list does not appear.</value>
+  </data>
+  <data name="settings.general.elevated.enable.title" xml:space="preserve">
+    <value>Turn on administrator mode?</value>
+  </data>
+  <data name="settings.general.elevated.enable.body" xml:space="preserve">
+    <value>Vitalis will start with administrator rights from Task Scheduler when you sign in to your account. Windows asks for your confirmation once. The Vitalis icons in the tray will restart.</value>
+  </data>
+  <data name="settings.general.elevated.disable.title" xml:space="preserve">
+    <value>Turn off administrator mode?</value>
+  </data>
+  <data name="settings.general.elevated.disable.body" xml:space="preserve">
+    <value>Vitalis will stop starting with administrator rights, and its Task Scheduler task will be removed. Windows asks for your confirmation once. The Vitalis icons in the tray will restart.</value>
+  </data>
+  <data name="settings.general.elevated.working" xml:space="preserve">
+    <value>Waiting for Windows to confirm</value>
+  </data>
+  <data name="settings.general.elevated.enabled" xml:space="preserve">
+    <value>Administrator mode on</value>
+  </data>
+  <data name="settings.general.elevated.disabled" xml:space="preserve">
+    <value>Administrator mode off</value>
+  </data>
+  <data name="settings.general.elevated.cancelled" xml:space="preserve">
+    <value>Cancelled: Windows was not confirmed</value>
+  </data>
+  <data name="settings.general.elevated.failed" xml:space="preserve">
+    <value>Could not change administrator mode (code {0})</value>
   </data>
   <data name="settings.general.error.title" xml:space="preserve">
     <value>Setting not saved</value>

@@ -1,24 +1,32 @@
-// The General page of the settings window. It reads settings.json through its own settings core and writes each
-// change as a minimal JSON merge patch (CoreSettings::Update), which validates it, writes it atomically and tells the
-// resident process to reload.
+// The General page of the settings window. It reads settings.json through its own settings core and writes each change as
+// a minimal JSON merge patch (CoreSettings::Update), which validates it, writes it atomically and tells the resident process
+// to reload. The elevated mode (ADR 0010) is read and changed through Platform/ElevatedMode.h on background threads.
 #include "pch.h"
 
 #include "GeneralPage.xaml.h"
+#include "ElevatedModeCard.h"
+#include "IconGeometry.h"
+#include "Platform/ElevatedMode.h"
+#include "Platform/GeneralPageModel.h"
 #include "Platform/NumberFormat.h"
-#include "Platform/Strings.h"
+#include "Platform/SettingsLayout.h"
+#include "SettingsControls.h"
 #include "StringIds.h"
 #include "Strings.h"
 
 #include <winrt/Microsoft.UI.Xaml.Automation.h>
 #include <winrt/Microsoft.UI.Xaml.Controls.h>
+#include <winrt/Microsoft.UI.Xaml.Shapes.h>
 #include <winrt/Windows.Data.Json.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #if __has_include("GeneralPage.g.cpp")
 #include "GeneralPage.g.cpp"
@@ -29,16 +37,14 @@ namespace {
 namespace xaml = winrt::Microsoft::UI::Xaml;
 namespace xc = winrt::Microsoft::UI::Xaml::Controls;
 namespace json = winrt::Windows::Data::Json;
+namespace general = vitalis::general;
 
 // Range and default of update_interval_s (contracts.md, settings.json). The core validates the same range.
-constexpr int kIntervalMin = 1;
-constexpr int kIntervalMax = 10;
+constexpr int kIntervalMin = general::kIntervalMinS;
+constexpr int kIntervalMax = general::kIntervalMaxS;
 constexpr int kIntervalDefault = 1;
 // The per-GPU tray mode needs at least this many GPUs in capabilities.json.
 constexpr std::size_t kMinGpusForPerGpu = 2;
-// A typed number is clamped to this magnitude before it is sent, so the rounding stays defined. The core rejects
-// every value outside 1 to 10 anyway.
-constexpr double kPatchLimit = 1.0e6;
 
 // Sets a flag for the length of one scope and restores its previous value afterwards.
 class ScopedFlag {
@@ -58,18 +64,6 @@ winrt::hstring Loc(unsigned id)
     return winrt::hstring{ vitalis::settings::Str(id) };
 }
 
-// Sets the title and helper text of a row, and the accessible name and help text of its control.
-void FillRow(xc::TextBlock const& title, xc::TextBlock const& help, xaml::DependencyObject const& control,
-             unsigned titleId, unsigned helpId)
-{
-    const winrt::hstring titleText = Loc(titleId);
-    const winrt::hstring helpText = Loc(helpId);
-    title.Text(titleText);
-    help.Text(helpText);
-    xaml::Automation::AutomationProperties::SetName(control, titleText);
-    xaml::Automation::AutomationProperties::SetHelpText(control, helpText);
-}
-
 // Replaces every occurrence of a placeholder such as "{0}" in a localized text with a value.
 std::wstring ReplaceToken(std::wstring text, std::wstring_view token, std::wstring const& value)
 {
@@ -77,6 +71,14 @@ std::wstring ReplaceToken(std::wstring text, std::wstring_view token, std::wstri
         text.replace(at, token.size(), value);
     }
     return text;
+}
+
+// The interval as the list shows it: the number in the user's format and the unit, e.g. "5 s" (Settings.General.resw).
+winrt::hstring IntervalText(int seconds)
+{
+    const std::wstring text = ReplaceToken(vitalis::settings::Str(vitalis::strings::IDS_SETTINGS_GENERAL_UPDATE_INTERVAL_SECONDS),
+                                           L"{0}", vitalis::FormatInteger(seconds, vitalis::CurrentNumberStyle()));
+    return winrt::hstring{ text };
 }
 
 // The value of a member of settings.json, or nullopt when the member is missing.
@@ -125,29 +127,95 @@ bool PerGpuMember(json::JsonObject const& object)
     return std::wstring_view(mode) == L"per_gpu";
 }
 
-// The JSON merge patch that sets one field of settings.json, e.g. {"crisp_icon": true}. The field names and the
-// value tokens are plain ASCII, so they are not escaped.
-std::string BoolPatch(std::string_view field, bool value)
+// The application resources resolve the theme keys (SettingsControls.cpp, ElevatedModeCard.cpp). Looked up at each use, so
+// a theme change is seen.
+xaml::Style StyleOf(xaml::ResourceDictionary const& resources, std::wstring_view key)
 {
-    std::string patch = "{\"";
-    patch += field;
-    patch += value ? "\": true}" : "\": false}";
-    return patch;
+    return resources.Lookup(winrt::box_value(winrt::hstring{ key })).as<xaml::Style>();
 }
 
-std::string IntPatch(std::string_view field, int value)
+// A header icon of a card: a Canvas of 16 view box units holding one path per kind of ink, scaled to the icon size by a
+// Viewbox (the pattern of UiIcons.xaml). A stroke takes the width of its own key; a fill takes no width. An empty key
+// leaves that path out. The geometries come from IconGeometry.h, the colour from the styles of the page.
+xaml::UIElement HeaderIcon(xaml::ResourceDictionary const& resources, std::wstring_view strokeKey,
+                           std::wstring_view strokeWidthKey, std::wstring_view fillKey)
 {
-    std::string patch = "{\"";
-    patch += field;
-    patch += "\": ";
-    patch += std::to_string(value);
-    patch += '}';
-    return patch;
+    xc::Canvas canvas;
+    canvas.Width(16);
+    canvas.Height(16);
+    if (!strokeKey.empty()) {
+        xaml::Shapes::Path stroke;
+            stroke.Data(vitalis::settings::ui::IconGeometryOf(strokeKey));
+        stroke.Style(StyleOf(resources, L"GeneralIconStrokeStyle"));
+        stroke.StrokeThickness(vitalis::settings::ui::IconNumberOf(strokeWidthKey));
+        canvas.Children().Append(stroke);
+    }
+    if (!fillKey.empty()) {
+        xaml::Shapes::Path fill;
+        fill.Data(vitalis::settings::ui::IconGeometryOf(fillKey));
+        fill.Style(StyleOf(resources, L"GeneralIconFillStyle"));
+        canvas.Children().Append(fill);
+    }
+    xc::Viewbox viewbox;
+    viewbox.Child(canvas);
+    return viewbox;
 }
 
-std::string GpuModePatch(bool perGpu)
+// One card of the page: the icon, the header and the description, and the control at the right (SettingsCard).
+xc::Border Card(xaml::UIElement const& icon, winrt::hstring const& header, winrt::hstring const& description,
+                xaml::UIElement const& control)
 {
-    return perGpu ? "{\"gpu_tray_mode\": \"per_gpu\"}" : "{\"gpu_tray_mode\": \"busiest\"}";
+    vitalis::settings::ui::SettingsCardSpec spec;
+    spec.headerIcon = icon;
+    spec.headerIconDip = vitalis::kHeaderIconDip;
+    spec.header = header;
+    spec.description = description;
+    spec.control = control;
+    return vitalis::settings::ui::MakeSettingsCard(spec);
+}
+
+// The accessible name and help of a control. A card is not focusable, so the control carries the name.
+void NameControl(xaml::DependencyObject const& control, winrt::hstring const& name, winrt::hstring const& help)
+{
+    xaml::Automation::AutomationProperties::SetName(control, name);
+    xaml::Automation::AutomationProperties::SetHelpText(control, help);
+}
+
+// A short line under a card: the caption style of the page (secondary text colour, wrapped), indented to the header text of
+// the card above it (NestedIndentDip). It starts collapsed; the caller shows it when it applies.
+xc::TextBlock MakeNote(winrt::hstring const& text, xaml::Style const& style)
+{
+    xc::TextBlock note;
+    note.Text(text);
+    note.Style(style);
+    const double indent = static_cast<double>(vitalis::NestedIndentDip(vitalis::kHeaderIconDip, vitalis::kControlGapDip));
+    note.Margin(xaml::Thickness{ indent, 0, 0, 0 });
+    note.Visibility(xaml::Visibility::Collapsed);
+    return note;
+}
+
+// A section title with an optional control at its right, on one row. The title keeps its own margins from
+// MakeSectionTitle; the control is centered on the row.
+xc::Grid SectionRow(xc::TextBlock const& title, xaml::UIElement const& trailing)
+{
+    xc::Grid row;
+    xc::ColumnDefinition titleColumn;
+    titleColumn.Width(xaml::GridLength{ 1, xaml::GridUnitType::Star });
+    xc::ColumnDefinition trailingColumn;
+    trailingColumn.Width(xaml::GridLength{ 0, xaml::GridUnitType::Auto });
+    row.ColumnDefinitions().Append(titleColumn);
+    row.ColumnDefinitions().Append(trailingColumn);
+
+    xc::Grid::SetColumn(title, 0);
+    title.VerticalAlignment(xaml::VerticalAlignment::Center);
+    row.Children().Append(title);
+    if (trailing) {
+        const auto element = trailing.as<xaml::FrameworkElement>();
+        xc::Grid::SetColumn(element, 1);
+        element.VerticalAlignment(xaml::VerticalAlignment::Center);
+        row.Children().Append(element);
+    }
+    return row;
 }
 
 }  // namespace
@@ -157,40 +225,113 @@ namespace winrt::VitalisSettings::implementation
     GeneralPage::GeneralPage()
     {
         InitializeComponent();
+        BuildLayout();
+        // The page shows settings.json and the elevated mode each time it is shown, so a change saved elsewhere is picked up.
+        Loaded([this](auto const&, auto const&) { OnLoaded(); });
+    }
 
-        // Every text comes from the string table (Strings/<locale>/Settings.General.resw).
-        PageTitle().Text(Loc(vitalis::strings::IDS_SETTINGS_GENERAL_TITLE));
-        GroupHeader().Text(Loc(vitalis::strings::IDS_SETTINGS_GENERAL_GROUP));
-        FillRow(StartAtLoginTitle(), StartAtLoginHelp(), StartAtLoginToggle(),
-                vitalis::strings::IDS_SETTINGS_GENERAL_START_AT_LOGIN_NAME,
-                vitalis::strings::IDS_SETTINGS_GENERAL_START_AT_LOGIN_HELP);
-        FillRow(UpdateIntervalTitle(), UpdateIntervalHelp(), UpdateIntervalBox(),
-                vitalis::strings::IDS_SETTINGS_GENERAL_UPDATE_INTERVAL_NAME,
-                vitalis::strings::IDS_SETTINGS_GENERAL_UPDATE_INTERVAL_HELP);
-        UpdateIntervalUnit().Text(Loc(vitalis::strings::IDS_SETTINGS_GENERAL_UPDATE_INTERVAL_UNIT));
-        FillRow(CrispIconTitle(), CrispIconHelp(), CrispIconToggle(),
-                vitalis::strings::IDS_SETTINGS_GENERAL_CRISP_ICON_NAME,
-                vitalis::strings::IDS_SETTINGS_GENERAL_CRISP_ICON_HELP);
-        GpuModeTitle().Text(Loc(vitalis::strings::IDS_SETTINGS_GENERAL_GPU_MODE_NAME));
-        GpuModeHelp().Text(Loc(vitalis::strings::IDS_SETTINGS_GENERAL_GPU_MODE_HELP));
-        GpuBusiestRadio().Content(winrt::box_value(Loc(vitalis::strings::IDS_SETTINGS_GENERAL_GPU_MODE_BUSIEST)));
-        GpuPerGpuRadio().Content(winrt::box_value(Loc(vitalis::strings::IDS_SETTINGS_GENERAL_GPU_MODE_PER_GPU)));
-        const winrt::hstring perGpuUnavailable = Loc(vitalis::strings::IDS_SETTINGS_GENERAL_GPU_MODE_PER_GPU_UNAVAILABLE);
-        GpuPerGpuUnavailable().Text(perGpuUnavailable);
-        xaml::Automation::AutomationProperties::SetHelpText(GpuPerGpuRadio(), perGpuUnavailable);
+    void GeneralPage::BuildLayout()
+    {
+        // The colours of the page come from its own styles (GeneralPage.xaml), so they follow the theme of the page.
+        const xaml::ResourceDictionary pageResources = Resources();
+        const xaml::Style captionStyle = StyleOf(pageResources, L"GeneralCaptionStyle");
 
-        // The page shows settings.json each time it is shown, so a change saved elsewhere is picked up.
-        Loaded([this](auto const&, auto const&) {
-            ErrorBar().IsOpen(false);
-            ShowStoredSettings();
+        // The save error bar sits under the title; the user closes it.
+        saveBar_ = xc::InfoBar();
+        saveBar_.Severity(xc::InfoBarSeverity::Error);
+        saveBar_.IsClosable(true);
+        saveBar_.IsOpen(false);
+
+        // Startup: start with Windows, and the update interval.
+        startAtLoginToggle_ = xc::ToggleSwitch();
+        NameControl(startAtLoginToggle_, Loc(vitalis::strings::IDS_SETTINGS_GENERAL_START_AT_LOGIN_NAME),
+                    Loc(vitalis::strings::IDS_SETTINGS_GENERAL_START_AT_LOGIN_HELP));
+        startAtLoginToggle_.Toggled([this](auto const&, auto const&) { OnStartAtLoginToggled(); });
+
+        intervalBox_ = xc::ComboBox();
+        intervalBox_.MinWidth(160);
+        NameControl(intervalBox_, Loc(vitalis::strings::IDS_SETTINGS_GENERAL_UPDATE_INTERVAL_NAME),
+                    Loc(vitalis::strings::IDS_SETTINGS_GENERAL_UPDATE_INTERVAL_HELP));
+        intervalBox_.SelectionChanged([this](auto const&, xc::SelectionChangedEventArgs const&) {
+            OnIntervalSelected(intervalBox_.SelectedIndex());
         });
-        StartAtLoginToggle().Toggled([this](auto const&, auto const&) { OnStartAtLoginToggled(); });
-        CrispIconToggle().Toggled([this](auto const&, auto const&) { OnCrispIconToggled(); });
-        UpdateIntervalBox().ValueChanged([this](xc::NumberBox const&, xc::NumberBoxValueChangedEventArgs const& args) {
-            OnUpdateIntervalChanged(args.NewValue());
+
+        resetButton_ = xc::Button();
+        resetButton_.Content(winrt::box_value(Loc(vitalis::strings::IDS_SETTINGS_GENERAL_RESET_NAME)));
+        NameControl(resetButton_, Loc(vitalis::strings::IDS_SETTINGS_GENERAL_RESET_NAME),
+                    Loc(vitalis::strings::IDS_SETTINGS_GENERAL_RESET_HELP));
+        resetButton_.Click([this](auto const&, auto const&) { OnResetClicked(); });
+
+        // Tray: the GPU tray mode, and the crisp icon. The per-GPU option is disabled with fewer than two GPUs.
+        gpuModeBox_ = xc::ComboBox();
+        gpuModeBox_.MinWidth(160);
+        xc::ComboBoxItem busiestItem;
+        busiestItem.Content(winrt::box_value(Loc(vitalis::strings::IDS_SETTINGS_GENERAL_GPU_MODE_BUSIEST)));
+        perGpuItem_ = xc::ComboBoxItem();
+        perGpuItem_.Content(winrt::box_value(Loc(vitalis::strings::IDS_SETTINGS_GENERAL_GPU_MODE_PER_GPU)));
+        gpuModeBox_.Items().Append(busiestItem);
+        gpuModeBox_.Items().Append(perGpuItem_);
+        NameControl(gpuModeBox_, Loc(vitalis::strings::IDS_SETTINGS_GENERAL_GPU_MODE_NAME),
+                    Loc(vitalis::strings::IDS_SETTINGS_GENERAL_GPU_MODE_HELP));
+        gpuModeBox_.SelectionChanged([this](auto const&, xc::SelectionChangedEventArgs const&) {
+            OnGpuModeSelected(gpuModeBox_.SelectedIndex());
         });
-        GpuBusiestRadio().Checked([this](auto const&, auto const&) { OnGpuModeChecked(false); });
-        GpuPerGpuRadio().Checked([this](auto const&, auto const&) { OnGpuModeChecked(true); });
+        gpuModeUnavailable_ = MakeNote(Loc(vitalis::strings::IDS_SETTINGS_GENERAL_GPU_MODE_PER_GPU_UNAVAILABLE), captionStyle);
+
+        crispIconToggle_ = xc::ToggleSwitch();
+        NameControl(crispIconToggle_, Loc(vitalis::strings::IDS_SETTINGS_GENERAL_CRISP_ICON_NAME),
+                    Loc(vitalis::strings::IDS_SETTINGS_GENERAL_CRISP_ICON_HELP));
+        crispIconToggle_.Toggled([this](auto const&, auto const&) { OnCrispIconToggled(); });
+
+        // Administrator mode: the state is read when the page loads, so the switch starts off and disabled until then.
+        elevatedBar_ = xc::InfoBar();
+        elevatedBar_.IsClosable(true);
+        elevatedBar_.IsOpen(false);
+        elevated_ = vitalis::settings::ui::MakeElevatedModeControl(
+            Loc(vitalis::strings::IDS_SETTINGS_GENERAL_ELEVATED_NAME),
+            Loc(vitalis::strings::IDS_SETTINGS_GENERAL_ELEVATED_DESCRIPTION),
+            Loc(vitalis::strings::IDS_SETTINGS_GENERAL_ELEVATED_WORKING));
+        elevated_.toggle.IsEnabled(false);
+        elevated_.toggle.Toggled([this](auto const&, auto const&) { OnElevatedToggled(); });
+        elevatedOffNote_ = MakeNote(Loc(vitalis::strings::IDS_SETTINGS_GENERAL_ELEVATED_OFF_NOTE), captionStyle);
+
+        // The cards, in the order of the page. Each section title has 24 DIP above it with the card gap of the page.
+        std::vector<xaml::UIElement> children;
+        children.push_back(vitalis::settings::ui::MakePageTitle(Loc(vitalis::strings::IDS_SETTINGS_GENERAL_TITLE)));
+        children.push_back(saveBar_);
+        children.push_back(SectionRow(vitalis::settings::ui::MakeSectionTitle(
+                                          Loc(vitalis::strings::IDS_SETTINGS_GENERAL_SECTION_STARTUP)),
+                                      resetButton_));
+        children.push_back(Card(HeaderIcon(pageResources, L"", L"", L"Icon.Power"),
+                                Loc(vitalis::strings::IDS_SETTINGS_GENERAL_START_AT_LOGIN_NAME),
+                                Loc(vitalis::strings::IDS_SETTINGS_GENERAL_START_AT_LOGIN_HELP), startAtLoginToggle_));
+        children.push_back(Card(HeaderIcon(pageResources, L"Icon.Clock", L"Icon.Clock.StrokeWidth", L""),
+                                Loc(vitalis::strings::IDS_SETTINGS_GENERAL_UPDATE_INTERVAL_NAME),
+                                Loc(vitalis::strings::IDS_SETTINGS_GENERAL_UPDATE_INTERVAL_HELP), intervalBox_));
+        children.push_back(vitalis::settings::ui::MakeSectionTitle(
+            Loc(vitalis::strings::IDS_SETTINGS_GENERAL_SECTION_TRAY)));
+        children.push_back(Card(HeaderIcon(pageResources, L"Icon.Gpu.Stroke", L"Icon.Gpu.StrokeWidth", L"Icon.Gpu.Fill"),
+                                Loc(vitalis::strings::IDS_SETTINGS_GENERAL_GPU_MODE_NAME),
+                                Loc(vitalis::strings::IDS_SETTINGS_GENERAL_GPU_MODE_HELP), gpuModeBox_));
+        children.push_back(gpuModeUnavailable_);
+        children.push_back(Card(HeaderIcon(pageResources, L"", L"", L"UiIcon.ui.pixel"),
+                                Loc(vitalis::strings::IDS_SETTINGS_GENERAL_CRISP_ICON_NAME),
+                                Loc(vitalis::strings::IDS_SETTINGS_GENERAL_CRISP_ICON_HELP), crispIconToggle_));
+        children.push_back(vitalis::settings::ui::MakeSectionTitle(
+            Loc(vitalis::strings::IDS_SETTINGS_GENERAL_SECTION_ELEVATED)));
+        children.push_back(elevatedBar_);
+        children.push_back(Card(HeaderIcon(pageResources, L"Icon.Network", L"Icon.Network.StrokeWidth", L""),
+                                Loc(vitalis::strings::IDS_SETTINGS_GENERAL_ELEVATED_NAME),
+                                Loc(vitalis::strings::IDS_SETTINGS_GENERAL_ELEVATED_DESCRIPTION), elevated_.panel));
+        children.push_back(elevatedOffNote_);
+        Content(vitalis::settings::ui::MakeSettingsPage(children));
+    }
+
+    void GeneralPage::OnLoaded()
+    {
+        saveBar_.IsOpen(false);
+        ShowStoredSettings();
+        ReadElevatedState();
     }
 
     void GeneralPage::OnCapabilitiesChanged()
@@ -227,22 +368,35 @@ namespace winrt::VitalisSettings::implementation
 
         // The controls take the stored values with their change events suppressed, so nothing is saved back.
         const ScopedFlag populating(populating_, true);
-        StartAtLoginToggle().IsOn(stored_.startAtLogin);
-        CrispIconToggle().IsOn(stored_.crispIcon);
-        UpdateIntervalBox().Value(stored_.updateIntervalS);
-        GpuBusiestRadio().IsChecked(!stored_.perGpu);
-        GpuPerGpuRadio().IsChecked(stored_.perGpu);
+        startAtLoginToggle_.IsOn(stored_.startAtLogin);
+        crispIconToggle_.IsOn(stored_.crispIcon);
+        PopulateIntervalChoices(stored_.updateIntervalS);
+        gpuModeBox_.SelectedIndex(general::GpuModeIndex(stored_.perGpu));
         UpdateGpuAvailability();
+    }
+
+    void GeneralPage::PopulateIntervalChoices(int storedSeconds)
+    {
+        const ScopedFlag populating(populating_, true);
+        intervalChoices_ = general::IntervalChoices(storedSeconds);
+        intervalBox_.Items().Clear();
+        for (const int seconds : intervalChoices_) {
+            xc::ComboBoxItem item;
+            item.Content(winrt::box_value(IntervalText(seconds)));
+            intervalBox_.Items().Append(item);
+        }
+        intervalBox_.SelectedIndex(general::SelectedIntervalIndex(storedSeconds));
     }
 
     void GeneralPage::SetAvailable(bool available)
     {
         available_ = available;
-        StartAtLoginToggle().IsEnabled(available);
-        CrispIconToggle().IsEnabled(available);
-        UpdateIntervalBox().IsEnabled(available);
-        GpuBusiestRadio().IsEnabled(available);
-        GpuPerGpuRadio().IsEnabled(available && perGpuSupported_);
+        startAtLoginToggle_.IsEnabled(available);
+        crispIconToggle_.IsEnabled(available);
+        intervalBox_.IsEnabled(available);
+        gpuModeBox_.IsEnabled(available);
+        resetButton_.IsEnabled(available);
+        perGpuItem_.IsEnabled(available && perGpuSupported_);
     }
 
     void GeneralPage::UpdateGpuAvailability()
@@ -254,8 +408,8 @@ namespace winrt::VitalisSettings::implementation
         if (const std::optional<vitalis::Capabilities> capabilities = core_->Capabilities()) {
             perGpuSupported_ = capabilities->gpus.size() >= kMinGpusForPerGpu;
         }
-        GpuPerGpuUnavailable().Visibility(perGpuSupported_ ? xaml::Visibility::Collapsed : xaml::Visibility::Visible);
-        GpuPerGpuRadio().IsEnabled(available_ && perGpuSupported_);
+        gpuModeUnavailable_.Visibility(perGpuSupported_ ? xaml::Visibility::Collapsed : xaml::Visibility::Visible);
+        perGpuItem_.IsEnabled(available_ && perGpuSupported_);
     }
 
     bool GeneralPage::SavePatch(std::string const& patchJson)
@@ -267,7 +421,7 @@ namespace winrt::VitalisSettings::implementation
         }
         const vitalis::settings::UpdateResult result = core_->Update(patchJson);
         if (result.ok) {
-            ErrorBar().IsOpen(false);
+            saveBar_.IsOpen(false);
             return true;
         }
         ShowError(result);
@@ -298,55 +452,218 @@ namespace winrt::VitalisSettings::implementation
 
     void GeneralPage::ShowErrorMessage(winrt::hstring const& message)
     {
-        ErrorBar().Title(Loc(vitalis::strings::IDS_SETTINGS_GENERAL_ERROR_TITLE));
-        ErrorBar().Message(message);
-        ErrorBar().IsOpen(true);
+        saveBar_.Title(Loc(vitalis::strings::IDS_SETTINGS_GENERAL_ERROR_TITLE));
+        saveBar_.Message(message);
+        saveBar_.IsOpen(true);
     }
 
     void GeneralPage::OnStartAtLoginToggled()
     {
-        const bool value = StartAtLoginToggle().IsOn();
+        const bool value = startAtLoginToggle_.IsOn();
         if (populating_ || value == stored_.startAtLogin) {
             return;
         }
-        if (SavePatch(BoolPatch("start_at_login", value))) {
+        if (SavePatch(general::BoolPatch("start_at_login", value))) {
             stored_.startAtLogin = value;
         }
     }
 
     void GeneralPage::OnCrispIconToggled()
     {
-        const bool value = CrispIconToggle().IsOn();
+        const bool value = crispIconToggle_.IsOn();
         if (populating_ || value == stored_.crispIcon) {
             return;
         }
-        if (SavePatch(BoolPatch("crisp_icon", value))) {
+        if (SavePatch(general::BoolPatch("crisp_icon", value))) {
             stored_.crispIcon = value;
         }
     }
 
-    void GeneralPage::OnUpdateIntervalChanged(double value)
+    void GeneralPage::OnIntervalSelected(int index)
     {
-        // NaN while the box is empty: nothing is saved until a number is entered.
-        if (populating_ || !std::isfinite(value)) {
+        if (populating_) {
             return;
         }
-        const int seconds = static_cast<int>(std::clamp(std::round(value), -kPatchLimit, kPatchLimit));
-        if (seconds == stored_.updateIntervalS) {
+        const int seconds = general::IntervalAt(intervalChoices_, index);
+        if (seconds < 0 || seconds == stored_.updateIntervalS) {
             return;
         }
-        if (SavePatch(IntPatch("update_interval_s", seconds))) {
+        if (SavePatch(general::IntervalPatch(seconds))) {
             stored_.updateIntervalS = seconds;
+            // Once another value is stored, a stored value that was outside the fixed choices is no longer listed.
+            PopulateIntervalChoices(seconds);
         }
     }
 
-    void GeneralPage::OnGpuModeChecked(bool perGpu)
+    void GeneralPage::OnGpuModeSelected(int index)
     {
-        if (populating_ || perGpu == stored_.perGpu) {
+        if (populating_) {
             return;
         }
-        if (SavePatch(GpuModePatch(perGpu))) {
+        const bool perGpu = general::GpuModeIsPerGpu(index);
+        if (perGpu == stored_.perGpu) {
+            return;
+        }
+        if (SavePatch(general::GpuModePatch(perGpu))) {
             stored_.perGpu = perGpu;
         }
+    }
+
+    void GeneralPage::OnResetClicked()
+    {
+        // A rejected patch has shown its error and reloaded the controls. A saved reset reloads them to the defaults.
+        if (SavePatch(general::ResetGeneralPatch())) {
+            ShowStoredSettings();
+        }
+    }
+
+    winrt::fire_and_forget GeneralPage::ReadElevatedState()
+    {
+        // The page stays alive while the query runs.
+        const auto strong = get_strong();
+        winrt::apartment_context uiThread;
+        co_await winrt::resume_background();
+        const bool installed = vitalis::elevated::QueryElevationState().taskInstalled;
+        co_await uiThread;
+        // A request in progress or an open confirmation owns the switch; its result sets the state.
+        if (!elevatedBusy_ && !confirming_) {
+            ShowElevatedInstalled(installed);
+        }
+    }
+
+    void GeneralPage::ShowElevatedInstalled(bool installed)
+    {
+        {
+            const ScopedFlag populating(populating_, true);
+            elevated_.toggle.IsOn(installed);
+        }
+        elevated_.toggle.IsEnabled(true);
+        UpdateElevatedNote();
+    }
+
+    void GeneralPage::OnElevatedToggled()
+    {
+        if (populating_ || elevatedBusy_ || confirming_) {
+            return;
+        }
+        ConfirmElevatedChange(elevated_.toggle.IsOn());
+    }
+
+    winrt::fire_and_forget GeneralPage::ConfirmElevatedChange(bool enable)
+    {
+        const auto strong = get_strong();
+        confirming_ = true;
+
+        xc::TextBlock body;
+        body.Text(Loc(enable ? vitalis::strings::IDS_SETTINGS_GENERAL_ELEVATED_ENABLE_BODY
+                             : vitalis::strings::IDS_SETTINGS_GENERAL_ELEVATED_DISABLE_BODY));
+        body.TextWrapping(xaml::TextWrapping::Wrap);
+
+        xc::ContentDialog dialog;
+        dialog.XamlRoot(XamlRoot());
+        dialog.Title(winrt::box_value(Loc(enable ? vitalis::strings::IDS_SETTINGS_GENERAL_ELEVATED_ENABLE_TITLE
+                                                 : vitalis::strings::IDS_SETTINGS_GENERAL_ELEVATED_DISABLE_TITLE)));
+        dialog.Content(body);
+        dialog.PrimaryButtonText(Loc(vitalis::strings::IDS_SETTINGS_WINDOW_DIALOG_CONTINUE));
+        dialog.CloseButtonText(Loc(vitalis::strings::IDS_SETTINGS_WINDOW_DIALOG_CANCEL));
+        dialog.DefaultButton(xc::ContentDialogButton::Primary);
+
+        xc::ContentDialogResult answer = xc::ContentDialogResult::None;
+        try {
+            answer = co_await dialog.ShowAsync();
+        }
+        catch (winrt::hresult_error const&) {
+            // The dialog could not be shown: no change is made.
+            answer = xc::ContentDialogResult::None;
+        }
+        confirming_ = false;
+
+        if (answer == xc::ContentDialogResult::Primary) {
+            RunElevatedChange(enable);
+            co_return;
+        }
+        // Declined or closed: the switch goes back to the stored state, without a message.
+        const ScopedFlag populating(populating_, true);
+        elevated_.toggle.IsOn(!enable);
+    }
+
+    winrt::fire_and_forget GeneralPage::RunElevatedChange(bool enable)
+    {
+        const auto strong = get_strong();
+        elevatedBusy_ = true;
+        vitalis::settings::ui::SetElevatedModeBusy(elevated_, true);
+
+        winrt::apartment_context uiThread;
+        vitalis::elevated::ElevatedResult result;
+        result.status = vitalis::elevated::ElevatedResult::Status::Failed;
+        result.exitCode = vitalis::elevated::kExitNotStarted;
+        co_await winrt::resume_background();
+        try {
+            // The request blocks up to 60 s while the Windows prompt is open, so it runs off the UI thread.
+            result = enable ? vitalis::elevated::RequestEnableElevatedMode() : vitalis::elevated::RequestDisableElevatedMode();
+        }
+        catch (...) {
+            // A failure is reported as the start failure, never left spinning.
+            result.status = vitalis::elevated::ElevatedResult::Status::Failed;
+            result.exitCode = vitalis::elevated::kExitNotStarted;
+        }
+        co_await uiThread;
+
+        elevatedBusy_ = false;
+        vitalis::settings::ui::SetElevatedModeBusy(elevated_, false);
+        ShowElevatedOutcome(general::ElevatedOutcomeFor(enable, result));
+    }
+
+    void GeneralPage::ShowElevatedOutcome(vitalis::general::ElevatedOutcome const& outcome)
+    {
+        {
+            const ScopedFlag populating(populating_, true);
+            elevated_.toggle.IsOn(outcome.toggleOn);
+        }
+        ShowElevatedNotice(outcome);
+        UpdateElevatedNote();
+    }
+
+    void GeneralPage::ShowElevatedNotice(vitalis::general::ElevatedOutcome const& outcome)
+    {
+        winrt::hstring message;
+        switch (outcome.notice) {
+        case general::ElevatedNotice::Enabled:
+            message = Loc(vitalis::strings::IDS_SETTINGS_GENERAL_ELEVATED_ENABLED);
+            break;
+        case general::ElevatedNotice::Disabled:
+            message = Loc(vitalis::strings::IDS_SETTINGS_GENERAL_ELEVATED_DISABLED);
+            break;
+        case general::ElevatedNotice::Cancelled:
+            message = Loc(vitalis::strings::IDS_SETTINGS_GENERAL_ELEVATED_CANCELLED);
+            break;
+        case general::ElevatedNotice::Failed: {
+            const std::wstring text = ReplaceToken(
+                vitalis::settings::Str(vitalis::strings::IDS_SETTINGS_GENERAL_ELEVATED_FAILED), L"{0}",
+                vitalis::FormatInteger(static_cast<std::int64_t>(outcome.exitCode), vitalis::CurrentNumberStyle()));
+            message = winrt::hstring{ text };
+            break;
+        }
+        }
+
+        switch (outcome.severity) {
+        case general::NoticeSeverity::Success:
+            elevatedBar_.Severity(xc::InfoBarSeverity::Success);
+            break;
+        case general::NoticeSeverity::Informational:
+            elevatedBar_.Severity(xc::InfoBarSeverity::Informational);
+            break;
+        case general::NoticeSeverity::Error:
+            elevatedBar_.Severity(xc::InfoBarSeverity::Error);
+            break;
+        }
+        elevatedBar_.Title(message);
+        elevatedBar_.IsOpen(true);
+    }
+
+    void GeneralPage::UpdateElevatedNote()
+    {
+        // The note explains the switch when it is off; it is not needed while the mode is on.
+        elevatedOffNote_.Visibility(elevated_.toggle.IsOn() ? xaml::Visibility::Collapsed : xaml::Visibility::Visible);
     }
 }

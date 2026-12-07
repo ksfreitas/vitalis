@@ -4,10 +4,12 @@
 #include "AboutPage.xaml.h"
 #include "DisksPage.xaml.h"
 #include "GeneralPage.xaml.h"
+#include "IconGeometry.h"
 #include "IndicatorsPage.xaml.h"
 #include "OptionalPage.xaml.h"
 #include "StringIds.h"
 #include "Strings.h"
+#include "Platform/SettingsLayout.h"
 #include "Platform/WindowSizing.h"
 
 #include <microsoft.ui.xaml.window.h>
@@ -20,6 +22,7 @@
 #include <commctrl.h>
 
 #include <algorithm>
+#include <string_view>
 
 // SetWindowSubclass and DefSubclassProc are in Common Controls 6 (the manifest of VitalisSettings.exe declares it).
 #pragma comment(lib, "comctl32.lib")
@@ -48,6 +51,15 @@ namespace winrt::VitalisSettings::implementation
         {
             return winrt::hstring{ vitalis::settings::Str(id) };
         }
+
+        // The icon of a navigation item: the path of a UiIcon.nav.* key (a copy of the geometry, see IconGeometry.h), 16 view
+        // box units, as a PathIcon, which NavigationViewItem.Icon takes.
+        winrt::Microsoft::UI::Xaml::Controls::IconElement NavigationIcon(std::wstring_view key)
+        {
+            winrt::Microsoft::UI::Xaml::Controls::PathIcon icon;
+            icon.Data(vitalis::settings::ui::IconGeometryOf(key));
+            return icon;
+        }
     }
 
     SettingsWindow::SettingsWindow()
@@ -57,11 +69,23 @@ namespace winrt::VitalisSettings::implementation
         const winrt::hstring title = localized(vitalis::strings::IDS_MENU_SETTINGS);
         Title(title);
         AppTitleBar().Title(title);
-        GeneralItem().Content(winrt::box_value(localized(vitalis::strings::IDS_SETTINGS_GENERAL_TITLE)));
-        IndicatorsItem().Content(winrt::box_value(localized(vitalis::strings::IDS_SETTINGS_INDICATORS_TITLE)));
-        DisksItem().Content(winrt::box_value(localized(vitalis::strings::IDS_SETTINGS_DISKS_TITLE)));
-        OptionalItem().Content(winrt::box_value(localized(vitalis::strings::IDS_SETTINGS_OPTIONAL_TITLE)));
-        AboutItem().Content(winrt::box_value(localized(vitalis::strings::IDS_SETTINGS_ABOUT_TITLE)));
+        // Each item shows its label as its content and as its tooltip, so the label is still named when the pane is compact.
+        const auto labelItem = [](winrt::Microsoft::UI::Xaml::Controls::NavigationViewItem const& item, winrt::hstring const& label,
+                                  std::wstring_view iconKey) {
+            item.Content(winrt::box_value(label));
+            winrt::Microsoft::UI::Xaml::Controls::ToolTipService::SetToolTip(item, winrt::box_value(label));
+            item.Icon(NavigationIcon(iconKey));
+        };
+        labelItem(GeneralItem(), localized(vitalis::strings::IDS_SETTINGS_GENERAL_TITLE), L"UiIcon.nav.general");
+        labelItem(IndicatorsItem(), localized(vitalis::strings::IDS_SETTINGS_INDICATORS_TITLE), L"UiIcon.nav.indicators");
+        labelItem(DisksItem(), localized(vitalis::strings::IDS_SETTINGS_DISKS_TITLE), L"UiIcon.nav.disks");
+        labelItem(OptionalItem(), localized(vitalis::strings::IDS_SETTINGS_OPTIONAL_TITLE), L"UiIcon.nav.optional");
+        labelItem(AboutItem(), localized(vitalis::strings::IDS_SETTINGS_ABOUT_TITLE), L"UiIcon.nav.about");
+
+        // The navigation shows icons only below kNavCompactBelowDip. The window reports each size change, so no timer is needed.
+        SizeChanged([this](auto const&, winrt::Microsoft::UI::Xaml::WindowSizeChangedEventArgs const& args) {
+            ApplyNavigationWidth(static_cast<int>(args.Size().Width));
+        });
 
         // The title bar is part of the content, so the Mica backdrop shows through it, as in Windows Settings.
         ExtendsContentIntoTitleBar(true);
@@ -162,6 +186,17 @@ namespace winrt::VitalisSettings::implementation
         const int left = work.left + (workWidth - size.width) / 2;
         const int top = work.top + (workHeight - size.height) / 2;
         appWindow.MoveAndResize(winrt::Windows::Graphics::RectInt32{ left, top, size.width, size.height });
+    }
+
+    void SettingsWindow::ApplyNavigationWidth(int widthDip)
+    {
+        const bool compact = vitalis::ShouldUseCompactNav(widthDip);
+        if (compact == compactNav_) {
+            return;
+        }
+        compactNav_ = compact;
+        Nav().PaneDisplayMode(compact ? winrt::Microsoft::UI::Xaml::Controls::NavigationViewPaneDisplayMode::LeftCompact
+                                      : winrt::Microsoft::UI::Xaml::Controls::NavigationViewPaneDisplayMode::Left);
     }
 
     void SettingsWindow::SelectPage(vitalis::ipc::SettingsPage page)

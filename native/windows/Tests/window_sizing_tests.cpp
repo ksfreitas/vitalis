@@ -1,7 +1,10 @@
 // Tests of the settings window size (VitalisSettings.exe): the default size and the minimum size in DIP, scaled to the
 // DPI of the window and kept inside the work area of its monitor. The functions are pure, so no window is created.
+// The minimum width is below the compact navigation limit (Platform/SettingsLayout.h), so the icon-only navigation is
+// reachable.
 #include "TestHarness.h"
 
+#include "Platform/SettingsLayout.h"
 #include "Platform/WindowSizing.h"
 
 namespace {
@@ -73,44 +76,62 @@ TEST(settings_default_size_fits_a_work_area_smaller_than_itself)
     CHECK_EQ(size.height, 400);
 }
 
+TEST(settings_minimum_size_is_640_by_560_dip)
+{
+    CHECK_EQ(vitalis::kSettingsMinimumDip.width, 640);
+    CHECK_EQ(vitalis::kSettingsMinimumDip.height, 560);
+}
+
 TEST(settings_minimum_size_scales_by_dpi)
 {
     const PixelSize at96 = vitalis::SettingsMinimumSize(96, kLargeWorkArea);
-    CHECK_EQ(at96.width, 880);
-    CHECK_EQ(at96.height, 640);
+    CHECK_EQ(at96.width, 640);
+    CHECK_EQ(at96.height, 560);
 
     const PixelSize at144 = vitalis::SettingsMinimumSize(144, kLargeWorkArea);
-    CHECK_EQ(at144.width, 1320);
-    CHECK_EQ(at144.height, 960);
+    CHECK_EQ(at144.width, 960);
+    CHECK_EQ(at144.height, 840);
 
+    // 640 x 560 at 110 DPI: 733.33 and 641.67, rounded to 733 and 642.
     const PixelSize at110 = vitalis::SettingsMinimumSize(110, kLargeWorkArea);
-    CHECK_EQ(at110.width, 1008);
-    CHECK_EQ(at110.height, 733);
+    CHECK_EQ(at110.width, 733);
+    CHECK_EQ(at110.height, 642);
 }
 
 TEST(settings_minimum_size_treats_an_unknown_dpi_as_96)
 {
     const PixelSize size = vitalis::SettingsMinimumSize(0, kLargeWorkArea);
-    CHECK_EQ(size.width, 880);
-    CHECK_EQ(size.height, 640);
+    CHECK_EQ(size.width, 640);
+    CHECK_EQ(size.height, 560);
 }
 
 TEST(settings_minimum_size_is_clamped_to_the_work_area)
 {
     // A work area smaller than the minimum in both directions: the window fills it.
-    const PixelSize small = vitalis::SettingsMinimumSize(96, PixelSize{800, 600});
-    CHECK_EQ(small.width, 800);
-    CHECK_EQ(small.height, 600);
+    const PixelSize small = vitalis::SettingsMinimumSize(96, PixelSize{500, 400});
+    CHECK_EQ(small.width, 500);
+    CHECK_EQ(small.height, 400);
 
     // Only the height is short.
     const PixelSize flat = vitalis::SettingsMinimumSize(96, PixelSize{1000, 500});
-    CHECK_EQ(flat.width, 880);
+    CHECK_EQ(flat.width, 640);
     CHECK_EQ(flat.height, 500);
 
-    // 1320 x 960 at 144 DPI, clamped to 1024 x 768.
+    // 960 x 840 at 144 DPI, clamped to 1024 x 768: only the height is clamped.
     const PixelSize scaled = vitalis::SettingsMinimumSize(144, PixelSize{1024, 768});
-    CHECK_EQ(scaled.width, 1024);
+    CHECK_EQ(scaled.width, 960);
     CHECK_EQ(scaled.height, 768);
+}
+
+TEST(settings_minimum_width_uses_the_compact_navigation)
+{
+    // The icon-only navigation must be reachable at the minimum width, or its rule never applies.
+    CHECK(vitalis::ShouldUseCompactNav(vitalis::kSettingsMinimumDip.width));
+}
+
+TEST(settings_default_width_uses_the_full_navigation)
+{
+    CHECK(!vitalis::ShouldUseCompactNav(vitalis::kSettingsDefaultDip.width));
 }
 
 TEST(settings_minimum_size_is_never_larger_than_the_default)

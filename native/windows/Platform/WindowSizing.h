@@ -12,8 +12,9 @@ struct PixelSize {
 // Default size of the settings window in DIP. It is used when the window opens, clamped to the work area.
 inline constexpr PixelSize kSettingsDefaultDip{1040, 760};
 
-// Smallest size the user can resize the settings window to, in DIP. The layout does not hold below it.
-inline constexpr PixelSize kSettingsMinimumDip{880, 640};
+// Smallest size the user can resize the settings window to, in DIP. Below the width of kNavCompactBelowDip (780) the
+// navigation shows only its icons, and the cards wrap their controls (SettingsLayout.h), so the layout holds here.
+inline constexpr PixelSize kSettingsMinimumDip{640, 560};
 
 // A length in DIP scaled to dpi and rounded to the nearest pixel, as MulDiv does. A dpi of 0 counts as 96.
 int ScaleDip(int dip, unsigned dpi);

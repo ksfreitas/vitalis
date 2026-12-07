@@ -1,0 +1,105 @@
+// Pure rules of the General page of the settings window. See GeneralPageModel.h.
+#include "GeneralPageModel.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <iterator>
+
+namespace vitalis::general {
+
+std::vector<int> IntervalChoices(int storedSeconds)
+{
+    const int stored = std::clamp(storedSeconds, kIntervalMinS, kIntervalMaxS);
+    std::vector<int> choices(std::begin(kIntervalChoicesS), std::end(kIntervalChoicesS));
+    if (std::find(choices.begin(), choices.end(), stored) == choices.end()) {
+        // The list is sorted, so the stored value goes in front of the first larger choice.
+        choices.insert(std::upper_bound(choices.begin(), choices.end(), stored), stored);
+    }
+    return choices;
+}
+
+int SelectedIntervalIndex(int storedSeconds)
+{
+    const int stored = std::clamp(storedSeconds, kIntervalMinS, kIntervalMaxS);
+    const std::vector<int> choices = IntervalChoices(stored);
+    const auto found = std::find(choices.begin(), choices.end(), stored);
+    return static_cast<int>(std::distance(choices.begin(), found));
+}
+
+int IntervalAt(const std::vector<int>& choices, int index)
+{
+    if (index < 0 || static_cast<std::size_t>(index) >= choices.size()) {
+        return -1;
+    }
+    return choices[static_cast<std::size_t>(index)];
+}
+
+int GpuModeIndex(bool perGpu)
+{
+    return perGpu ? kGpuModePerGpuIndex : kGpuModeBusiestIndex;
+}
+
+bool GpuModeIsPerGpu(int index)
+{
+    return index == kGpuModePerGpuIndex;
+}
+
+std::string BoolPatch(std::string_view field, bool value)
+{
+    std::string patch = "{\"";
+    patch += field;
+    patch += value ? "\": true}" : "\": false}";
+    return patch;
+}
+
+std::string IntervalPatch(int seconds)
+{
+    return "{\"update_interval_s\": " + std::to_string(seconds) + "}";
+}
+
+std::string GpuModePatch(bool perGpu)
+{
+    return perGpu ? "{\"gpu_tray_mode\": \"per_gpu\"}" : "{\"gpu_tray_mode\": \"busiest\"}";
+}
+
+std::string ResetGeneralPatch()
+{
+    return "{\"update_interval_s\": null, \"start_at_login\": null, \"crisp_icon\": null, \"gpu_tray_mode\": null}";
+}
+
+ElevatedOutcome ElevatedOutcomeFor(bool enableRequested, const elevated::ElevatedResult& result)
+{
+    ElevatedOutcome outcome;
+    switch (result.status) {
+    case elevated::ElevatedResult::Status::Ok:
+        outcome.toggleOn = enableRequested;
+        outcome.notice = enableRequested ? ElevatedNotice::Enabled : ElevatedNotice::Disabled;
+        outcome.severity = NoticeSeverity::Success;
+        return outcome;
+    case elevated::ElevatedResult::Status::Cancelled:
+        outcome.toggleOn = !enableRequested;
+        outcome.notice = ElevatedNotice::Cancelled;
+        outcome.severity = NoticeSeverity::Informational;
+        return outcome;
+    case elevated::ElevatedResult::Status::Failed:
+        break;
+    }
+    outcome.toggleOn = !enableRequested;
+    outcome.notice = ElevatedNotice::Failed;
+    outcome.severity = NoticeSeverity::Error;
+    outcome.exitCode = result.exitCode;
+    return outcome;
+}
+
+std::string_view NoticeKey(ElevatedNotice notice)
+{
+    switch (notice) {
+    case ElevatedNotice::Enabled: return "settings.general.elevated.enabled";
+    case ElevatedNotice::Disabled: return "settings.general.elevated.disabled";
+    case ElevatedNotice::Cancelled: return "settings.general.elevated.cancelled";
+    case ElevatedNotice::Failed: return "settings.general.elevated.failed";
+    }
+    return "settings.general.elevated.failed";
+}
+
+}  // namespace vitalis::general

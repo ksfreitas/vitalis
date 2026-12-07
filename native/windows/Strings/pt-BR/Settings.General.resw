@@ -16,23 +16,35 @@
   <data name="settings.general.title" xml:space="preserve">
     <value>Geral</value>
   </data>
-  <data name="settings.general.group" xml:space="preserve">
-    <value>Inicialização e bandeja</value>
+  <data name="settings.general.section.startup" xml:space="preserve">
+    <value>Inicialização</value>
+  </data>
+  <data name="settings.general.section.tray" xml:space="preserve">
+    <value>Bandeja</value>
+  </data>
+  <data name="settings.general.section.elevated" xml:space="preserve">
+    <value>Modo administrador</value>
+  </data>
+  <data name="settings.general.reset.name" xml:space="preserve">
+    <value>Restaurar padrão</value>
+  </data>
+  <data name="settings.general.reset.help" xml:space="preserve">
+    <value>Volta o intervalo, a inicialização, as placas gráficas e o ícone nítido ao padrão. O modo administrador não muda.</value>
   </data>
   <data name="settings.general.start_at_login.name" xml:space="preserve">
     <value>Iniciar com o Windows</value>
   </data>
   <data name="settings.general.start_at_login.help" xml:space="preserve">
-    <value>O aplicativo adiciona ou remove a entrada de inicialização do Windows na próxima vez que iniciar ou recarregar as configurações.</value>
+    <value>O Vitalis abre na bandeja quando você entra na sua conta.</value>
   </data>
   <data name="settings.general.update_interval.name" xml:space="preserve">
     <value>Intervalo de atualização</value>
   </data>
   <data name="settings.general.update_interval.help" xml:space="preserve">
-    <value>Um intervalo maior deixa o aplicativo mais leve. Os valores da bandeja são atualizados nesse ritmo.</value>
+    <value>Intervalos maiores deixam o aplicativo mais leve.</value>
   </data>
-  <data name="settings.general.update_interval.unit" xml:space="preserve">
-    <value>s</value>
+  <data name="settings.general.update_interval.seconds" xml:space="preserve">
+    <value>{0} s</value>
   </data>
   <data name="settings.general.crisp_icon.name" xml:space="preserve">
     <value>Ícone nítido (escala de 100%)</value>
@@ -41,19 +53,55 @@
     <value>Vale apenas na escala de 100%. Valores de três dígitos usam o desenho vetorial.</value>
   </data>
   <data name="settings.general.gpu_mode.name" xml:space="preserve">
-    <value>Modo de GPU na bandeja</value>
+    <value>Várias placas gráficas</value>
   </data>
   <data name="settings.general.gpu_mode.help" xml:space="preserve">
-    <value>Escolha como o indicador de GPU aparece na bandeja.</value>
+    <value>Como o indicador de GPU aparece quando há mais de uma.</value>
   </data>
   <data name="settings.general.gpu_mode.busiest" xml:space="preserve">
-    <value>GPU mais ocupada em um ícone</value>
+    <value>Um ícone, a mais ocupada</value>
   </data>
   <data name="settings.general.gpu_mode.per_gpu" xml:space="preserve">
     <value>Um ícone por GPU</value>
   </data>
   <data name="settings.general.gpu_mode.per_gpu_unavailable" xml:space="preserve">
     <value>Disponível com duas ou mais GPUs.</value>
+  </data>
+  <data name="settings.general.elevated.name" xml:space="preserve">
+    <value>Executar como administrador</value>
+  </data>
+  <data name="settings.general.elevated.description" xml:space="preserve">
+    <value>Necessário para listar os processos que usam a rede. Pede confirmação do Windows uma vez e inicia o Vitalis pelo Agendador de Tarefas ao entrar na conta.</value>
+  </data>
+  <data name="settings.general.elevated.off_note" xml:space="preserve">
+    <value>Sem o modo administrador a lista de processos da rede não aparece.</value>
+  </data>
+  <data name="settings.general.elevated.enable.title" xml:space="preserve">
+    <value>Ligar o modo administrador?</value>
+  </data>
+  <data name="settings.general.elevated.enable.body" xml:space="preserve">
+    <value>O Vitalis passa a iniciar com privilégios de administrador pelo Agendador de Tarefas, ao entrar na sua conta. O Windows pede a sua confirmação uma vez. Os ícones do Vitalis na bandeja vão reiniciar.</value>
+  </data>
+  <data name="settings.general.elevated.disable.title" xml:space="preserve">
+    <value>Desligar o modo administrador?</value>
+  </data>
+  <data name="settings.general.elevated.disable.body" xml:space="preserve">
+    <value>O Vitalis deixa de iniciar com privilégios de administrador e a tarefa do Agendador de Tarefas é removida. O Windows pede a sua confirmação uma vez. Os ícones do Vitalis na bandeja vão reiniciar.</value>
+  </data>
+  <data name="settings.general.elevated.working" xml:space="preserve">
+    <value>Aguardando a confirmação do Windows</value>
+  </data>
+  <data name="settings.general.elevated.enabled" xml:space="preserve">
+    <value>Modo administrador ligado</value>
+  </data>
+  <data name="settings.general.elevated.disabled" xml:space="preserve">
+    <value>Modo administrador desligado</value>
+  </data>
+  <data name="settings.general.elevated.cancelled" xml:space="preserve">
+    <value>Cancelado: o Windows não foi confirmado</value>
+  </data>
+  <data name="settings.general.elevated.failed" xml:space="preserve">
+    <value>Não foi possível alterar o modo administrador (código {0})</value>
   </data>
   <data name="settings.general.error.title" xml:space="preserve">
     <value>Configuração não salva</value>

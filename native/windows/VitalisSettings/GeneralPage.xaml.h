@@ -1,15 +1,20 @@
-// The General page of the settings window: start with Windows, update interval, crisp icon and GPU tray mode.
-// The page reads settings.json through its own settings core. Each change is saved as a minimal JSON merge patch
-// through CoreSettings::Update; a rejected patch shows an inline message and reverts the control.
+// The General page of the settings window: start with Windows, the update interval, the GPU tray mode, the crisp icon and
+// the elevated mode (ADR 0010). The page reads settings.json through its own settings core. Each change is saved as a
+// minimal JSON merge patch through CoreSettings::Update; a rejected patch shows an inline message and reverts the control.
+// The elevated mode is a Task Scheduler task. Its state is read when the page opens, and a change asks for confirmation,
+// then runs the helper on a background thread while the Windows prompt is open.
 #pragma once
 #include "GeneralPage.g.h"
 #include "CoreSettings.h"
+#include "ElevatedModeCard.h"
 #include "IRefreshablePage.h"
+#include "Platform/GeneralPageModel.h"
 #include "pch.h"
 #include <winrt/VitalisSettings.h>
 
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace winrt::VitalisSettings::implementation
 {
@@ -30,11 +35,18 @@ namespace winrt::VitalisSettings::implementation
             bool perGpu = false;
         };
 
+        // Builds the title, the three sections and their cards, and sets the page content.
+        void BuildLayout();
+        // Runs when the page is loaded: reads the settings and the elevated mode again.
+        void OnLoaded();
+
         // Creates the settings core on first use. False when it cannot be created.
         bool EnsureCore();
         // Reads settings.json into the controls. Without a readable file the controls are disabled.
         void ShowStoredSettings();
-        // Enables or disables the controls. The per-GPU option also stays disabled with fewer than two GPUs.
+        // Fills the interval list for the stored value and selects it. The list keeps a stored value outside the fixed choices.
+        void PopulateIntervalChoices(int storedSeconds);
+        // Enables or disables the settings controls. The per-GPU option also stays disabled with fewer than two GPUs.
         void SetAvailable(bool available);
         // Reads the GPU count from capabilities.json and enables the per-GPU option only with two or more GPUs.
         void UpdateGpuAvailability();
@@ -45,18 +57,48 @@ namespace winrt::VitalisSettings::implementation
 
         void OnStartAtLoginToggled();
         void OnCrispIconToggled();
-        void OnUpdateIntervalChanged(double value);
-        void OnGpuModeChecked(bool perGpu);
+        void OnIntervalSelected(int index);
+        void OnGpuModeSelected(int index);
+        void OnResetClicked();
+
+        // The elevated mode. The state is read on a background thread; a change asks for confirmation, then runs the helper
+        // on a background thread. Each coroutine holds a strong reference to the page while it waits.
+        winrt::fire_and_forget ReadElevatedState();
+        void ShowElevatedInstalled(bool installed);
+        void OnElevatedToggled();
+        winrt::fire_and_forget ConfirmElevatedChange(bool enable);
+        winrt::fire_and_forget RunElevatedChange(bool enable);
+        void ShowElevatedOutcome(vitalis::general::ElevatedOutcome const& outcome);
+        void ShowElevatedNotice(vitalis::general::ElevatedOutcome const& outcome);
+        void UpdateElevatedNote();
 
         // The settings core of this page, created on first use. Empty while it cannot be created.
         std::optional<vitalis::settings::CoreSettings> core_;
         StoredValues stored_;
+        // The interval choices in the order of the list, so a selected index maps to seconds.
+        std::vector<int> intervalChoices_;
         // Set while the controls are written from settings.json, so their change events are not saved.
         bool populating_ = false;
         // False while settings.json cannot be read.
         bool available_ = false;
         // False when capabilities.json lists fewer GPUs than the per-GPU mode needs.
         bool perGpuSupported_ = true;
+        // True while the helper runs for the elevated mode, and while the confirmation dialog is open.
+        bool elevatedBusy_ = false;
+        bool confirming_ = false;
+
+        // The controls, created by BuildLayout.
+        winrt::Microsoft::UI::Xaml::Controls::InfoBar saveBar_{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch startAtLoginToggle_{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::ComboBox intervalBox_{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::Button resetButton_{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::ComboBox gpuModeBox_{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::ComboBoxItem perGpuItem_{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::TextBlock gpuModeUnavailable_{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch crispIconToggle_{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::InfoBar elevatedBar_{ nullptr };
+        vitalis::settings::ui::ElevatedModeControl elevated_;
+        winrt::Microsoft::UI::Xaml::Controls::TextBlock elevatedOffNote_{ nullptr };
     };
 }
 

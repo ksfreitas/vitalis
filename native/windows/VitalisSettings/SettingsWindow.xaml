@@ -4,7 +4,10 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
     <!-- Text is set in code from Str(id) (Strings.h). The pages are shown as the NavigationView content.
-         Only the layout lives here; the default and minimum window sizes are set in SettingsWindow.xaml.cpp. -->
+         Only the layout lives here; the default and minimum window sizes are set in SettingsWindow.xaml.cpp.
+         The pane is 240 DIP wide and switches to icons only (LeftCompact) below 780 DIP of window width, in code.
+         The UiIcon.nav.* icons are set in code (SettingsWindow.xaml.cpp), from copies of the geometries (IconGeometry.h). -->
+
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -16,7 +19,7 @@
 
         <NavigationView x:Name="Nav" Grid.Row="1"
                         PaneDisplayMode="Left"
-                        OpenPaneLength="200"
+                        OpenPaneLength="240"
                         IsSettingsVisible="False"
                         IsBackButtonVisible="Collapsed"
                         IsPaneToggleButtonVisible="False"
