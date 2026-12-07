@@ -126,9 +126,9 @@ std::wstring DiskLabel(const json::JsonArray& disks, int slot)
 
 // The state word of the icon (VtState): 1 warning, 2 critical, 3 unavailable, 4 no thresholds. Warning and critical
 // are reached at or above the thresholds (contracts.md, "States").
-std::uint8_t StateOf(const IndicatorPolicy& policy, const IndicatorView& view, double value, bool available)
+std::uint8_t StateOf(const IndicatorPolicy& policy, const IndicatorView& view, double value, bool unavailable)
 {
-    if (!available) {
+    if (unavailable) {
         return 3;
     }
     if (!policy.thresholds) {
@@ -183,7 +183,7 @@ TrayIconSpec SpecOf(const IndicatorView& view, const IndicatorPolicy& policy, co
     for (std::size_t i = 0; i < 5; ++i) {
         spec.columns[i] = sample.columns[i];
     }
-    spec.state = StateOf(policy, view, sample.value, availability.available);
+    spec.state = StateOf(policy, view, sample.value, availability.unavailable());
     spec.alertColor = view.alertColor;
     return spec;
 }

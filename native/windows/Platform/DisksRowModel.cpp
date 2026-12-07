@@ -111,15 +111,28 @@ std::wstring LivePreviewLabel(std::wstring_view typed, std::wstring_view stored)
     return std::wstring(stored);
 }
 
-AddState AddAvailability(std::size_t disks, bool freeVolume)
+AddState AddAvailabilityOf(std::size_t disks, bool anyVolume, bool freeVolume)
 {
     if (disks >= kMaxMonitoredDisks) {
         return AddState::LimitReached;
+    }
+    if (!anyVolume) {
+        return AddState::NoVolumes;
     }
     if (!freeVolume) {
         return AddState::NoFreeVolume;
     }
     return AddState::Enabled;
+}
+
+AddState AddAvailability(std::size_t disks, bool freeVolume)
+{
+    return AddAvailabilityOf(disks, true, freeVolume);
+}
+
+bool DiskVolumeDisconnected(bool volumesKnown, bool volumeListed, bool volumeIdEmpty)
+{
+    return volumesKnown && !volumeIdEmpty && !volumeListed;
 }
 
 bool CanRemoveDisk(int slot)

@@ -77,7 +77,7 @@ std::optional<RateUnit> RateUnitOf(std::string_view value)
 
 std::wstring RowSummary(const RowSummaryInput& input, const RowTexts& texts)
 {
-    if (!input.available) {
+    if (input.unavailable) {
         return texts.unavailable;
     }
     if (!input.visible) {
@@ -146,7 +146,7 @@ std::string IndicatorsPatchOf(const std::vector<std::string>& entries)
 
 ModuleState ModuleStateOf(std::string_view module, const std::optional<vitalis::Capabilities>& capabilities)
 {
-    ModuleState state;
+    ModuleState state;  // Unknown until an explicit entry says otherwise
     if (!capabilities) {
         return state;
     }
@@ -154,7 +154,11 @@ ModuleState ModuleStateOf(std::string_view module, const std::optional<vitalis::
     if (found == capabilities->modules.end()) {
         return state;
     }
-    state.available = found->second.available;
+    if (found->second.available) {
+        state.status = ModuleStatus::Available;
+        return state;
+    }
+    state.status = ModuleStatus::Unavailable;
     state.reason = found->second.reason;
     return state;
 }

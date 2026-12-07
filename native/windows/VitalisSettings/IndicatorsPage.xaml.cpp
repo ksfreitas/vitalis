@@ -508,7 +508,8 @@ namespace winrt::VitalisSettings::implementation
         if (policy == nullptr) {
             return;
         }
-        const bool available = settings::AvailabilityOf(*policy, capabilities_).available;
+        // Unknown counts as available: only an explicit unavailable module dims the row (see ModuleStatus).
+        const bool available = !settings::AvailabilityOf(*policy, capabilities_).unavailable();
 
         row.visible.IsOn(view.visible);
         row.visible.IsEnabled(available);
@@ -552,7 +553,7 @@ namespace winrt::VitalisSettings::implementation
         if (policy == nullptr) {
             return;
         }
-        const bool available = settings::AvailabilityOf(*policy, capabilities_).available;
+        const bool available = !settings::AvailabilityOf(*policy, capabilities_).unavailable();
 
         // The chip is the live tray icon of the indicator, drawn by the renderer on the system taskbar.
         if (const auto spec = settings::IndicatorSpec(entry, disks, capabilities_)) {
@@ -566,7 +567,7 @@ namespace winrt::VitalisSettings::implementation
         settings::RowSummaryInput input;
         input.style = view.style;
         input.visible = view.visible;
-        input.available = available;
+        input.unavailable = !available;
         input.thresholds = policy->thresholds;
         if (policy->thresholds) {
             const std::wstring unit = Wide(policy->maxThreshold > 100.0 ? vitalis::strings::IDS_SETTINGS_INDICATORS_UNIT_CELSIUS
@@ -967,8 +968,8 @@ namespace winrt::VitalisSettings::implementation
     void IndicatorsPage::RestoreOpacity(IndicatorRow const& row)
     {
         const settings::IndicatorPolicy* policy = settings::FindIndicatorPolicy(row.id);
-        const bool available = policy == nullptr || settings::AvailabilityOf(*policy, capabilities_).available;
-        row.root.Opacity(available ? 1.0 : kUnavailableOpacity);
+        const bool unavailable = policy != nullptr && settings::AvailabilityOf(*policy, capabilities_).unavailable();
+        row.root.Opacity(unavailable ? kUnavailableOpacity : 1.0);
     }
 
     void IndicatorsPage::FocusRow(std::string const& id)

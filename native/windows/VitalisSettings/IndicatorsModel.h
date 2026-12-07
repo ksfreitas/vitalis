@@ -51,7 +51,8 @@ struct IndicatorView {
 
 IndicatorView ReadIndicator(const winrt::Windows::Data::Json::JsonObject& object);
 
-// The state of the module of an indicator (capabilities.json). Without capabilities, every module is available.
+// The state of the module of an indicator (capabilities.json, see ModuleStatus). Unknown without a readable document: the
+// indicator is then normal and editable.
 ModuleState AvailabilityOf(const IndicatorPolicy& policy, const std::optional<vitalis::Capabilities>& capabilities);
 
 // The icons of the visible indicators, in display order, for TrayRenderer. The specs carry no taskbar theme and no size:

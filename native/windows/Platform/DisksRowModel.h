@@ -60,10 +60,18 @@ LabelCheck CheckLabel(std::wstring_view text);
 // mock's placeholder), and the stored label when it is too long.
 std::wstring LivePreviewLabel(std::wstring_view typed, std::wstring_view stored);
 
-// The Add button: LimitReached at kMaxMonitoredDisks disks (checked first), NoFreeVolume when every volume is monitored,
-// and Enabled otherwise.
-enum class AddState { Enabled, LimitReached, NoFreeVolume };
+// The Add button: LimitReached at kMaxMonitoredDisks disks (checked first), NoVolumes when the volume list is unknown or
+// lists no volume, NoFreeVolume when every listed volume is monitored, and Enabled otherwise.
+enum class AddState { Enabled, LimitReached, NoFreeVolume, NoVolumes };
+// anyVolume: the volume list lists at least one volume (false when it is unknown). freeVolume: a listed volume that no disk
+// monitors.
+AddState AddAvailabilityOf(std::size_t disks, bool anyVolume, bool freeVolume);
+// AddAvailabilityOf for a list that is known and not empty.
 AddState AddAvailability(std::size_t disks, bool freeVolume);
+
+// A row whose volume is not in the list is disconnected. That is said only when the list was read: an unknown list says
+// nothing about the volume. A system disk (empty volume id: the core resolves its volume at runtime) is never disconnected.
+bool DiskVolumeDisconnected(bool volumesKnown, bool volumeListed, bool volumeIdEmpty);
 
 // The Remove button: every slot except the system disk's.
 bool CanRemoveDisk(int slot);

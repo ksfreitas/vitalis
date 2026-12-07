@@ -100,7 +100,7 @@ settings::RowSummaryInput Thresholds(std::string style, bool visible, std::wstri
     settings::RowSummaryInput input;
     input.style = std::move(style);
     input.visible = visible;
-    input.available = true;
+    input.unavailable = false;
     input.thresholds = true;
     input.warn = std::move(warn);
     input.crit = std::move(crit);
@@ -112,7 +112,7 @@ settings::RowSummaryInput Rate(bool visible, settings::RateUnit unit)
     settings::RowSummaryInput input;
     input.style = "number";
     input.visible = visible;
-    input.available = true;
+    input.unavailable = false;
     input.thresholds = false;
     input.rateUnit = unit;
     return input;
@@ -158,14 +158,19 @@ TEST(indicators_row_summary_hidden_and_unavailable_both_languages)
     CHECK_EQ(settings::RowSummary(Rate(false, settings::RateUnit::Mib), TextsOf(pt)), std::wstring(L"Oculto na bandeja"));
     CHECK_EQ(settings::RowSummary(Rate(false, settings::RateUnit::Mib), TextsOf(en)), std::wstring(L"Hidden in the tray"));
 
-    // An unavailable row says so before anything else, hidden or not.
-    settings::RowSummaryInput unavailable = Thresholds("number", true, L"70%", L"90%");
-    unavailable.available = false;
-    CHECK_EQ(settings::RowSummary(unavailable, TextsOf(pt)), std::wstring(L"Indispon\u00EDvel neste computador"));
-    CHECK_EQ(settings::RowSummary(unavailable, TextsOf(en)), std::wstring(L"Not available on this computer"));
-    unavailable.visible = false;
-    CHECK_EQ(settings::RowSummary(unavailable, TextsOf(pt)), std::wstring(L"Indispon\u00EDvel neste computador"));
-    CHECK_EQ(settings::RowSummary(unavailable, TextsOf(en)), std::wstring(L"Not available on this computer"));
+    // An explicitly unavailable row says so before anything else, hidden or not.
+    settings::RowSummaryInput dimmed = Thresholds("number", true, L"70%", L"90%");
+    dimmed.unavailable = true;
+    CHECK_EQ(settings::RowSummary(dimmed, TextsOf(pt)), std::wstring(L"Indispon\u00EDvel neste computador"));
+    CHECK_EQ(settings::RowSummary(dimmed, TextsOf(en)), std::wstring(L"Not available on this computer"));
+    dimmed.visible = false;
+    CHECK_EQ(settings::RowSummary(dimmed, TextsOf(pt)), std::wstring(L"Indispon\u00EDvel neste computador"));
+    CHECK_EQ(settings::RowSummary(dimmed, TextsOf(en)), std::wstring(L"Not available on this computer"));
+
+    // An unknown state is not unavailable: the row reads as usual, with its values.
+    settings::RowSummaryInput unknown = Thresholds("number", true, L"70%", L"90%");
+    CHECK_EQ(settings::RowSummary(unknown, TextsOf(pt)), std::wstring(L"N\u00FAmero \u00B7 aten\u00E7\u00E3o em 70% \u00B7 cr\u00EDtico em 90%"));
+    CHECK_EQ(settings::RowSummary(unknown, TextsOf(en)), std::wstring(L"Number \u00B7 warning at 70% \u00B7 critical at 90%"));
 }
 
 TEST(indicators_row_summary_rate_units_both_languages)
@@ -290,25 +295,73 @@ TEST(indicators_row_reset_patch_text)
 
 TEST(indicators_row_unavailable_from_capabilities_json)
 {
+    // Only an explicit available:false dims a row (the reason is kept for the caller).
     const std::optional<vitalis::Capabilities> caps = vitalis::ParseCapabilities(
         R"json({"schema": 1, "written_at_ms": 5, "modules": {"gpu": {"available": false, "reason": "no_hardware"}, "cpu": {"available": true}, "tmp": {"available": false, "reason": "no_sensor"}}, "gpus": [], "volumes": [], "fps": {"available": false}})json");
     CHECK(caps.has_value());
 
     const settings::ModuleState gpu = settings::ModuleStateOf("gpu", caps);
-    CHECK(!gpu.available);
+    CHECK(gpu.unavailable());
     CHECK_EQ(gpu.reason, std::string("no_hardware"));
 
     const settings::ModuleState tmp = settings::ModuleStateOf("tmp", caps);
-    CHECK(!tmp.available);
+    CHECK(tmp.unavailable());
     CHECK_EQ(tmp.reason, std::string("no_sensor"));
+}
 
+TEST(indicators_row_module_state_absent_document_is_unknown)
+{
+    // No capabilities.json yet (the resident has not written it): the state is unknown, not unavailable.
+    const settings::ModuleState gpu = settings::ModuleStateOf("gpu", std::nullopt);
+    CHECK(gpu.status == settings::ModuleStatus::Unknown);
+    CHECK(!gpu.unavailable());
+    CHECK(gpu.reason.empty());
+}
+
+TEST(indicators_row_module_state_empty_or_malformed_document_is_unknown)
+{
+    // A document that cannot be parsed reaches the rule as nullopt, the same as a missing one.
+    const char* const documents[] = { "", "{", "not json", R"json({"schema": 1})json", R"json({"schema": 1, "written_at_ms": 5, "modules": {"gpu": {}}, "gpus": [], "volumes": [], "fps": {"available": false}})json" };
+    for (const char* text : documents) {
+        const std::optional<vitalis::Capabilities> caps = vitalis::ParseCapabilities(text);
+        CHECK(!caps.has_value());
+        const settings::ModuleState gpu = settings::ModuleStateOf("gpu", caps);
+        CHECK(gpu.status == settings::ModuleStatus::Unknown);
+        CHECK(!gpu.unavailable());
+    }
+}
+
+TEST(indicators_row_module_state_document_without_module_is_unknown)
+{
+    // A valid document that does not mention the module says nothing about it.
+    const std::optional<vitalis::Capabilities> caps = vitalis::ParseCapabilities(
+        R"json({"schema": 1, "written_at_ms": 5, "modules": {"cpu": {"available": true}}, "gpus": [], "volumes": [], "fps": {"available": false}})json");
+    CHECK(caps.has_value());
+    const settings::ModuleState gpu = settings::ModuleStateOf("gpu", caps);
+    CHECK(gpu.status == settings::ModuleStatus::Unknown);
+    CHECK(!gpu.unavailable());
+}
+
+TEST(indicators_row_module_state_available_true_is_available)
+{
+    const std::optional<vitalis::Capabilities> caps = vitalis::ParseCapabilities(
+        R"json({"schema": 1, "written_at_ms": 5, "modules": {"cpu": {"available": true}}, "gpus": [], "volumes": [], "fps": {"available": false}})json");
+    CHECK(caps.has_value());
     const settings::ModuleState cpu = settings::ModuleStateOf("cpu", caps);
-    CHECK(cpu.available);
+    CHECK(cpu.status == settings::ModuleStatus::Available);
+    CHECK(!cpu.unavailable());
     CHECK(cpu.reason.empty());
+}
 
-    // A module the file does not list, and a missing file, are available.
-    CHECK(settings::ModuleStateOf("net", caps).available);
-    CHECK(settings::ModuleStateOf("gpu", std::nullopt).available);
+TEST(indicators_row_module_state_explicit_unavailable_dims_the_row)
+{
+    const std::optional<vitalis::Capabilities> caps = vitalis::ParseCapabilities(
+        R"json({"schema": 1, "written_at_ms": 5, "modules": {"gpu": {"available": false, "reason": "no_hardware"}}, "gpus": [], "volumes": [], "fps": {"available": false}})json");
+    CHECK(caps.has_value());
+    const settings::ModuleState gpu = settings::ModuleStateOf("gpu", caps);
+    CHECK(gpu.status == settings::ModuleStatus::Unavailable);
+    CHECK(gpu.unavailable());
+    CHECK_EQ(gpu.reason, std::string("no_hardware"));
 }
 
 TEST(indicators_row_field_path_of_validation_error)

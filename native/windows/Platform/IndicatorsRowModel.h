@@ -55,7 +55,7 @@ struct RowTexts {
 struct RowSummaryInput {
     std::string style = "number";
     bool visible = false;
-    bool available = true;
+    bool unavailable = false;            // an explicit available:false (ModuleState::unavailable): dimmed, with its text
     bool thresholds = true;              // false for net.down and net.up
     std::optional<std::wstring> warn;    // formatted with its unit by the shell, e.g. "70%" or "80 degC"
     std::optional<std::wstring> crit;
@@ -104,13 +104,23 @@ std::string IndicatorsPatchOf(const std::vector<std::string>& entries);
 
 // ---- Availability (capabilities.json)
 
+// What capabilities.json says about a module. Unknown is the state of every module when there is no readable document, or
+// when the document does not mention the module: the indicator is normal and editable, because nothing says it is missing.
+// Only an explicit available:false is Unavailable (the row is dimmed and its controls are disabled).
+enum class ModuleStatus { Unknown, Available, Unavailable };
+
 struct ModuleState {
-    bool available = true;
-    std::string reason;  // reason code of the contract ("no_hardware", "no_sensor", ...); empty when available
+    ModuleStatus status = ModuleStatus::Unknown;
+    std::string reason;  // reason code of an unavailable module ("no_hardware", "no_sensor", ...); empty otherwise
+
+    bool unavailable() const
+    {
+        return status == ModuleStatus::Unavailable;
+    }
 };
 
-// The state of a module from capabilities.json. Without capabilities, or for a module the file does not list, the module
-// is available.
+// The state of a module from capabilities.json (see ModuleStatus). A missing, empty, malformed or unlisted document is
+// Unknown.
 ModuleState ModuleStateOf(std::string_view module, const std::optional<vitalis::Capabilities>& capabilities);
 
 // ---- Validation errors
