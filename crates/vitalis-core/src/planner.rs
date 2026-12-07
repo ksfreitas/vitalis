@@ -130,7 +130,6 @@ fn value_sources(id: &str, module: Module) -> SourceSet {
         Module::Disk => SourceSet::DISK_SPACE.union(SourceSet::DISK_IO),
         Module::Net => SourceSet::NETWORK,
         Module::Tmp => SourceSet::THERMAL,
-        Module::Bat => SourceSet::BATTERY,
     }
 }
 
@@ -160,7 +159,6 @@ fn panel_sources(module: Module) -> SourceSet {
         // The network panel also lists the processes that use the network, while it is open (ADR 0009).
         Module::Net => SourceSet::NETWORK.union(SourceSet::NET_PROCESSES),
         Module::Tmp => SourceSet::THERMAL,
-        Module::Bat => SourceSet::BATTERY,
     }
 }
 
@@ -173,7 +171,6 @@ fn module_of(id: &str) -> Option<Module> {
         "mem" => Some(Module::Mem),
         "net.down" | "net.up" => Some(Module::Net),
         "tmp" => Some(Module::Tmp),
-        "bat" => Some(Module::Bat),
         _ if is_disk_id(id) => Some(Module::Disk),
         _ => None,
     }

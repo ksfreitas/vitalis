@@ -5,10 +5,10 @@
 //! source that is not requested is `None` in the result and its script does not advance.
 
 use crate::{
-    BatteryReading, ConnectionKind, CoreReadings, CpuReading, DiskReading, FpsReading, GpuInfo,
-    GpuReading, InterfaceCounters, LatencyReading, MemoryInfo, MemoryReading, NetProcessRow,
-    NetworkReading, ProbeResult, ProcessReading, Reason, Sample, Sampled, Sampler, SourceSet,
-    ThermalReading, VolumeInfo,
+    ConnectionKind, CoreReadings, CpuReading, DiskReading, FpsReading, GpuInfo, GpuReading,
+    InterfaceCounters, LatencyReading, MemoryInfo, MemoryReading, NetProcessRow, NetworkReading,
+    ProbeResult, ProcessReading, Reason, Sample, Sampled, Sampler, SourceSet, ThermalReading,
+    VolumeInfo,
 };
 
 /// What a source reports when nothing was scripted for it. A test that forgets a script sees this
@@ -72,7 +72,6 @@ pub struct FakeSampler {
     network: Script<NetworkReading>,
     gpu: Script<GpuReading>,
     thermal: Script<ThermalReading>,
-    battery: Script<BatteryReading>,
     processes: Script<ProcessReading>,
     net_processes: Script<Vec<NetProcessRow>>,
     latency: Script<LatencyReading>,
@@ -151,12 +150,6 @@ impl FakeSampler {
     /// Scripts the thermal readings, one entry per requested tick.
     pub fn script_thermal(&mut self, entries: Vec<Sampled<ThermalReading>>) -> &mut Self {
         self.thermal.replace(entries);
-        self
-    }
-
-    /// Scripts the battery readings, one entry per requested tick.
-    pub fn script_battery(&mut self, entries: Vec<Sampled<BatteryReading>>) -> &mut Self {
-        self.battery.replace(entries);
         self
     }
 
@@ -330,9 +323,6 @@ impl Sampler for FakeSampler {
         }
         if wanted.contains(SourceSet::THERMAL) {
             sample.thermal = Some(self.thermal.next_or_unscripted());
-        }
-        if wanted.contains(SourceSet::BATTERY) {
-            sample.battery = Some(self.battery.next_or_unscripted());
         }
         if wanted.contains(SourceSet::PROCESSES) {
             sample.processes = Some(self.processes.next_or_unscripted());
@@ -616,7 +606,6 @@ mod tests {
         let probe = ProbeResult {
             fps: Err(Reason::NeedsPerfLogUsers),
             frame_rate_permission: Err(Reason::NeedsPerfLogUsers),
-            battery: Err(Reason::NoHardware),
             ..ProbeResult::default()
         };
 

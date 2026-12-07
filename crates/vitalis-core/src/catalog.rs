@@ -16,7 +16,6 @@ pub enum Module {
     Disk,
     Net,
     Tmp,
-    Bat,
 }
 
 impl Module {
@@ -29,7 +28,6 @@ impl Module {
             Module::Disk => "disk",
             Module::Net => "net",
             Module::Tmp => "tmp",
-            Module::Bat => "bat",
         }
     }
 
@@ -43,7 +41,6 @@ impl Module {
             "disk" => Some(Module::Disk),
             "net" => Some(Module::Net),
             "tmp" => Some(Module::Tmp),
-            "bat" => Some(Module::Bat),
             _ => None,
         }
     }
@@ -100,15 +97,12 @@ pub struct IndicatorDef {
     pub module: Module,
     /// Tray label on Windows, before runtime replacement (see `gpu_label` and `disk_default_label`).
     pub label: String,
-    /// Visibility in a fresh settings file. Battery is visible by default only when a battery exists;
-    /// the shell applies that condition.
+    /// Visibility in a fresh settings file.
     pub default_visible: bool,
     /// Default warning threshold, `None` for indicators without thresholds.
     pub default_warn: Option<f32>,
     /// Default critical threshold, `None` for indicators without thresholds.
     pub default_crit: Option<f32>,
-    /// `true` when lower values are worse (battery charge): thresholds are "at or below".
-    pub inverted: bool,
     /// Unit of the indicator's value.
     pub value_unit: Unit,
 }
@@ -139,8 +133,6 @@ pub const SERIES_NET_TX: &str = "net.tx";
 pub const SERIES_NET_LATENCY: &str = "net.latency";
 /// Series key `tmp.max`.
 pub const SERIES_TMP_MAX: &str = "tmp.max";
-/// Series key `bat.charge`.
-pub const SERIES_BAT_CHARGE: &str = "bat.charge";
 
 /// Catalog definition of an indicator id, or `None` for an unknown id.
 /// Accepts `disk:0` to `disk:7` as well as the fixed ids of contracts.md.
@@ -159,81 +151,64 @@ pub fn indicator(id: &str) -> Option<IndicatorDef> {
             default_visible: slot == "0",
             default_warn: Some(70.0),
             default_crit: Some(90.0),
-            inverted: false,
             value_unit: Unit::Percent,
         });
     }
-    let (module, label, default_visible, default_warn, default_crit, inverted, value_unit) =
-        match id {
-            "cpu" => (
-                Module::Cpu,
-                "CPU",
-                true,
-                Some(70.0),
-                Some(90.0),
-                false,
-                Unit::Percent,
-            ),
-            "gpu" => (
-                Module::Gpu,
-                "GPU",
-                true,
-                Some(70.0),
-                Some(90.0),
-                false,
-                Unit::Percent,
-            ),
-            "gtp" => (
-                Module::Gpu,
-                "GTP",
-                false,
-                Some(80.0),
-                Some(90.0),
-                false,
-                Unit::Celsius,
-            ),
-            "vram" => (
-                Module::Gpu,
-                "VRAM",
-                false,
-                Some(70.0),
-                Some(90.0),
-                false,
-                Unit::Percent,
-            ),
-            "mem" => (
-                Module::Mem,
-                "MEM",
-                true,
-                Some(70.0),
-                Some(90.0),
-                false,
-                Unit::Percent,
-            ),
-            // Windows tray labels (the macOS menu bar is unaffected). The shell draws the arrow for
-            // the direction and puts the unit letter in the number row, so the label is plain text.
-            "net.down" => (Module::Net, "DN", true, None, None, false, Unit::BytesPerS),
-            "net.up" => (Module::Net, "UP", true, None, None, false, Unit::BytesPerS),
-            "tmp" => (
-                Module::Tmp,
-                "TMP",
-                false,
-                Some(80.0),
-                Some(95.0),
-                false,
-                Unit::Celsius,
-            ),
-            "bat" => (
-                Module::Bat,
-                "BAT",
-                true,
-                Some(20.0),
-                Some(10.0),
-                true,
-                Unit::Percent,
-            ),
-            _ => return None,
-        };
+    let (module, label, default_visible, default_warn, default_crit, value_unit) = match id {
+        "cpu" => (
+            Module::Cpu,
+            "CPU",
+            true,
+            Some(70.0),
+            Some(90.0),
+            Unit::Percent,
+        ),
+        "gpu" => (
+            Module::Gpu,
+            "GPU",
+            true,
+            Some(70.0),
+            Some(90.0),
+            Unit::Percent,
+        ),
+        "gtp" => (
+            Module::Gpu,
+            "GTP",
+            false,
+            Some(80.0),
+            Some(90.0),
+            Unit::Celsius,
+        ),
+        "vram" => (
+            Module::Gpu,
+            "VRAM",
+            false,
+            Some(70.0),
+            Some(90.0),
+            Unit::Percent,
+        ),
+        "mem" => (
+            Module::Mem,
+            "MEM",
+            true,
+            Some(70.0),
+            Some(90.0),
+            Unit::Percent,
+        ),
+        // Windows tray labels (the macOS menu bar is unaffected). The shell draws the arrow for
+        // the direction and puts the unit letter in the number row, so the label is plain text.
+        "net.down" => (Module::Net, "DN", true, None, None, Unit::BytesPerS),
+        "net.up" => (Module::Net, "UP", true, None, None, Unit::BytesPerS),
+        "tmp" => (
+            Module::Tmp,
+            "TMP",
+            false,
+            Some(80.0),
+            Some(95.0),
+            Unit::Celsius,
+        ),
+        _ => return None,
+    };
     Some(IndicatorDef {
         id: id.to_string(),
         module,
@@ -241,7 +216,6 @@ pub fn indicator(id: &str) -> Option<IndicatorDef> {
         default_visible,
         default_warn,
         default_crit,
-        inverted,
         value_unit,
     })
 }
@@ -250,7 +224,7 @@ pub fn indicator(id: &str) -> Option<IndicatorDef> {
 /// It includes indicators hidden by default, such as `gtp`.
 pub fn default_indicator_ids() -> Vec<&'static str> {
     vec![
-        "cpu", "gpu", "gtp", "vram", "mem", "disk:0", "net.down", "net.up", "tmp", "bat",
+        "cpu", "gpu", "gtp", "vram", "mem", "disk:0", "net.down", "net.up", "tmp",
     ]
 }
 
@@ -274,7 +248,6 @@ pub fn macos_styles(module: Module) -> &'static [&'static str] {
         Module::Disk => &["read_write", "bars", "glyph", "text"],
         Module::Net => &["chart", "text"],
         Module::Tmp => &["glyph", "text"],
-        Module::Bat => &["ring", "glyph", "text"],
     }
 }
 
@@ -330,7 +303,6 @@ pub fn all_static_series() -> Vec<&'static str> {
         SERIES_NET_TX,
         SERIES_NET_LATENCY,
         SERIES_TMP_MAX,
-        SERIES_BAT_CHARGE,
     ]
 }
 
@@ -339,7 +311,7 @@ mod tests {
     use super::*;
 
     /// One row of the indicator table in contracts.md: id, module, label, default visible,
-    /// default warn, default crit, inverted, value unit.
+    /// default warn, default crit, value unit.
     type Row = (
         &'static str,
         Module,
@@ -347,7 +319,6 @@ mod tests {
         bool,
         Option<f32>,
         Option<f32>,
-        bool,
         Unit,
     );
 
@@ -359,7 +330,6 @@ mod tests {
             true,
             Some(70.0),
             Some(90.0),
-            false,
             Unit::Percent,
         ),
         (
@@ -369,7 +339,6 @@ mod tests {
             true,
             Some(70.0),
             Some(90.0),
-            false,
             Unit::Percent,
         ),
         (
@@ -379,7 +348,6 @@ mod tests {
             false,
             Some(80.0),
             Some(90.0),
-            false,
             Unit::Celsius,
         ),
         (
@@ -389,7 +357,6 @@ mod tests {
             false,
             Some(70.0),
             Some(90.0),
-            false,
             Unit::Percent,
         ),
         (
@@ -399,7 +366,6 @@ mod tests {
             true,
             Some(70.0),
             Some(90.0),
-            false,
             Unit::Percent,
         ),
         (
@@ -409,7 +375,6 @@ mod tests {
             true,
             None,
             None,
-            false,
             Unit::BytesPerS,
         ),
         (
@@ -419,7 +384,6 @@ mod tests {
             true,
             None,
             None,
-            false,
             Unit::BytesPerS,
         ),
         (
@@ -429,29 +393,17 @@ mod tests {
             false,
             Some(80.0),
             Some(95.0),
-            false,
             Unit::Celsius,
-        ),
-        (
-            "bat",
-            Module::Bat,
-            "BAT",
-            true,
-            Some(20.0),
-            Some(10.0),
-            true,
-            Unit::Percent,
         ),
     ];
 
-    const ALL_MODULES: [Module; 7] = [
+    const ALL_MODULES: [Module; 6] = [
         Module::Cpu,
         Module::Gpu,
         Module::Mem,
         Module::Disk,
         Module::Net,
         Module::Tmp,
-        Module::Bat,
     ];
 
     /// Asserts that `macos_styles(module)` contains exactly the expected styles.
@@ -468,7 +420,7 @@ mod tests {
 
     #[test]
     fn indicator_table_matches_contract() {
-        for &(id, module, label, visible, warn, crit, inverted, unit) in CONTRACT_ROWS {
+        for &(id, module, label, visible, warn, crit, unit) in CONTRACT_ROWS {
             let def = indicator(id).unwrap_or_else(|| panic!("missing indicator {id}"));
             assert_eq!(def.id, id);
             assert_eq!(def.module, module, "module of {id}");
@@ -476,9 +428,20 @@ mod tests {
             assert_eq!(def.default_visible, visible, "default visibility of {id}");
             assert_eq!(def.default_warn, warn, "default warn of {id}");
             assert_eq!(def.default_crit, crit, "default crit of {id}");
-            assert_eq!(def.inverted, inverted, "inverted flag of {id}");
             assert_eq!(def.value_unit, unit, "value unit of {id}");
         }
+    }
+
+    #[test]
+    fn removed_battery_is_not_a_catalog_indicator() {
+        // The battery indicator was removed by owner decision (2026-12-06): Windows and macOS have a native one.
+        // `bat` is an unknown id now, so no settings entry, source or series belongs to it.
+        assert!(indicator("bat").is_none());
+        assert!(!default_indicator_ids().contains(&"bat"));
+        assert!(!all_static_series()
+            .iter()
+            .any(|key| key.starts_with("bat.")));
+        assert!(Module::from_str("bat").is_none());
     }
 
     #[test]
@@ -503,7 +466,6 @@ mod tests {
             assert_eq!(def.default_visible, slot == 0, "default visibility of {id}");
             assert_eq!(def.default_warn, Some(70.0), "default warn of {id}");
             assert_eq!(def.default_crit, Some(90.0), "default crit of {id}");
-            assert!(!def.inverted, "inverted flag of {id}");
             assert_eq!(def.value_unit, Unit::Percent, "value unit of {id}");
         }
         for id in [
@@ -536,12 +498,14 @@ mod tests {
     fn default_order_and_validity() {
         assert_eq!(
             default_indicator_ids(),
-            ["cpu", "gpu", "gtp", "vram", "mem", "disk:0", "net.down", "net.up", "tmp", "bat",]
+            ["cpu", "gpu", "gtp", "vram", "mem", "disk:0", "net.down", "net.up", "tmp"]
         );
         for id in default_indicator_ids() {
             assert!(is_valid_indicator_id(id), "{id} must be valid");
         }
-        for id in ["", "CPU", "gpu0", "gpu.0", "net", "net.rx", "sensors"] {
+        for id in [
+            "", "CPU", "gpu0", "gpu.0", "net", "net.rx", "sensors", "bat",
+        ] {
             assert!(!is_valid_indicator_id(id), "{id} must be invalid");
         }
     }
@@ -559,7 +523,6 @@ mod tests {
         assert_macos_styles(Module::Disk, &["read_write", "bars", "glyph", "text"]);
         assert_macos_styles(Module::Net, &["chart", "text"]);
         assert_macos_styles(Module::Tmp, &["glyph", "text"]);
-        assert_macos_styles(Module::Bat, &["ring", "glyph", "text"]);
         for module in ALL_MODULES {
             assert!(
                 !macos_styles(module).contains(&"columns"),
@@ -578,8 +541,10 @@ mod tests {
         assert!(is_style_allowed_macos("net.down", "chart"));
         assert!(is_style_allowed_macos("net.up", "text"));
         assert!(!is_style_allowed_macos("net.up", "ring"));
-        assert!(is_style_allowed_macos("bat", "ring"));
-        assert!(!is_style_allowed_macos("bat", "chart"));
+        assert!(
+            !is_style_allowed_macos("bat", "ring"),
+            "bat is an unknown id"
+        );
         assert!(!is_style_allowed_macos("nope", "text"));
     }
 
@@ -592,13 +557,12 @@ mod tests {
             (Module::Disk, "disk"),
             (Module::Net, "net"),
             (Module::Tmp, "tmp"),
-            (Module::Bat, "bat"),
         ];
         for (module, code) in codes {
             assert_eq!(module.as_str(), code);
             assert_eq!(Module::from_str(code), Some(module));
         }
-        for bad in ["", "CPU", "gpu0", "sensors", "battery"] {
+        for bad in ["", "CPU", "gpu0", "sensors", "battery", "bat"] {
             assert_eq!(Module::from_str(bad), None, "{bad} must be unknown");
         }
     }
@@ -672,7 +636,6 @@ mod tests {
         assert_eq!(SERIES_NET_TX, "net.tx");
         assert_eq!(SERIES_NET_LATENCY, "net.latency");
         assert_eq!(SERIES_TMP_MAX, "tmp.max");
-        assert_eq!(SERIES_BAT_CHARGE, "bat.charge");
 
         let mut expected = [
             "cpu.user",
@@ -688,7 +651,6 @@ mod tests {
             "net.tx",
             "net.latency",
             "tmp.max",
-            "bat.charge",
         ];
         expected.sort_unstable();
         let mut actual = all_static_series();

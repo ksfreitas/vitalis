@@ -32,7 +32,6 @@ const VALUE_SOURCES: SourceSet = SourceSet::CPU
     .union(SourceSet::GPU)
     .union(SourceSet::GPU_DETAIL)
     .union(SourceSet::THERMAL)
-    .union(SourceSet::BATTERY)
     .union(SourceSet::PROCESSES);
 
 /// Serialises the tests of this file.
@@ -85,11 +84,6 @@ fn assert_shape(sample: &Sample, wanted: SourceSet) {
             "thermal",
             sample.thermal.is_some(),
             wants(wanted, &[SourceSet::THERMAL]),
-        ),
-        (
-            "battery",
-            sample.battery.is_some(),
-            wants(wanted, &[SourceSet::BATTERY]),
         ),
         (
             "processes",
@@ -149,7 +143,7 @@ fn probe_reports_the_sources_of_this_machine() {
     assert_eq!(slots.len(), count, "GPU slots must be distinct");
     assert!(!probe.volumes.is_empty(), "at least one volume is expected");
 
-    // Thermal and battery may be unavailable; the reason is what the settings show.
+    // Thermal may be unavailable; the reason is what the settings show.
     assert!(
         matches!(
             probe.thermal,
@@ -157,14 +151,6 @@ fn probe_reports_the_sources_of_this_machine() {
         ),
         "thermal: {:?}",
         probe.thermal
-    );
-    assert!(
-        matches!(
-            probe.battery,
-            Ok(()) | Err(Reason::NoSensor | Reason::NoHardware)
-        ),
-        "battery: {:?}",
-        probe.battery
     );
 
     // Frame rate needs the Performance Log Users group; without it the reason must say so.
@@ -205,7 +191,7 @@ fn sample_returns_a_value_or_a_reason_for_every_requested_source() {
         "processes: {:?}",
         sample.processes
     );
-    // Thermal and battery may be absent, and then the reason is NoSensor or NoHardware.
+    // Thermal may be absent, and then the reason is NoSensor or NoHardware.
     assert!(
         matches!(
             sample.thermal,
@@ -213,14 +199,6 @@ fn sample_returns_a_value_or_a_reason_for_every_requested_source() {
         ),
         "thermal: {:?}",
         sample.thermal
-    );
-    assert!(
-        matches!(
-            sample.battery,
-            Some(Ok(_)) | Some(Err(Reason::NoSensor | Reason::NoHardware))
-        ),
-        "battery: {:?}",
-        sample.battery
     );
 }
 

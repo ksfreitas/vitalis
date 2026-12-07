@@ -99,7 +99,7 @@ struct WireFile {
     fps: WireAvailability,
 }
 
-/// The seven modules, in the order of contracts.md.
+/// The six modules, in the order of contracts.md.
 #[derive(Serialize)]
 struct WireModules {
     cpu: WireAvailability,
@@ -108,7 +108,6 @@ struct WireModules {
     disk: WireAvailability,
     net: WireAvailability,
     tmp: WireAvailability,
-    bat: WireAvailability,
 }
 
 /// `{"available": bool}`, with `"reason"` added when the source is unavailable.
@@ -171,7 +170,7 @@ pub fn reason_from_name(name: &str) -> Option<Reason> {
 
 /// Renders `probe` as the JSON of `capabilities.json`, stamped with `written_at_ms`.
 pub fn probe_to_json(probe: &ProbeResult, written_at_ms: i64) -> String {
-    let [cpu, gpu, mem, disk, net, tmp, bat] = module_statuses(probe).map(wire_availability);
+    let [cpu, gpu, mem, disk, net, tmp] = module_statuses(probe).map(wire_availability);
     let file = WireFile {
         schema: SCHEMA_VERSION,
         written_at_ms,
@@ -182,7 +181,6 @@ pub fn probe_to_json(probe: &ProbeResult, written_at_ms: i64) -> String {
             disk,
             net,
             tmp,
-            bat,
         },
         gpus: gpu_rows(probe),
         volumes: volume_rows(probe),
@@ -241,8 +239,8 @@ pub fn changed(a: &ProbeResult, b: &ProbeResult) -> bool {
         || fps_status(a).is_ok() != fps_status(b).is_ok()
 }
 
-/// Availability of the seven modules, in the order of contracts.md.
-fn module_statuses(probe: &ProbeResult) -> [Sampled<()>; 7] {
+/// Availability of the six modules, in the order of contracts.md.
+fn module_statuses(probe: &ProbeResult) -> [Sampled<()>; 6] {
     [
         probe.cpu,
         probe.gpu,
@@ -250,7 +248,6 @@ fn module_statuses(probe: &ProbeResult) -> [Sampled<()>; 7] {
         probe.disk,
         probe.network,
         probe.thermal,
-        probe.battery,
     ]
 }
 
@@ -390,11 +387,10 @@ mod tests {
     }
 
     /// The two-GPU machine of the contracts.md example: an integrated AMD GPU and a discrete NVIDIA
-    /// GPU, no thermal sensor, no battery, frame rate not permitted, one system volume.
+    /// GPU, no thermal sensor, frame rate not permitted, one system volume.
     fn contract_probe() -> ProbeResult {
         ProbeResult {
             thermal: Err(Reason::NoSensor),
-            battery: Err(Reason::NoHardware),
             frame_rate_permission: Err(Reason::NeedsPerfLogUsers),
             gpus: vec![
                 GpuInfo {
@@ -464,8 +460,7 @@ mod tests {
                 "mem": {"available": true},
                 "disk": {"available": true},
                 "net": {"available": true},
-                "tmp": {"available": false, "reason": "no_sensor"},
-                "bat": {"available": false, "reason": "no_hardware"}
+                "tmp": {"available": false, "reason": "no_sensor"}
             },
             "gpus": [
                 {"slot": 0, "name": "AMD Radeon(TM) Graphics", "kind": "integrated",
@@ -592,19 +587,20 @@ mod tests {
         let tmp = parsed.module(Module::Tmp).unwrap();
         assert!(!tmp.available);
         assert_eq!(tmp.reason, None);
-        assert!(parsed.module(Module::Bat).is_none());
         assert!(parsed.fps.available);
     }
 
     #[test]
-    fn older_capabilities_with_a_weather_entry_still_parse() {
-        // A capabilities.json written before the weather feature was removed still lists `weather`.
-        // The modules are read by name, so the unknown entry is ignored and the others are read.
+    fn older_capabilities_with_removed_battery_and_weather_entries_still_parse() {
+        // A capabilities.json written before the battery indicator and the weather feature were removed
+        // still lists `bat` and `weather`. The modules are read by name, so those entries are kept as unknown
+        // names, and the modules of this version are read as before.
         let json = r#"{
             "schema": 1,
             "written_at_ms": 5,
             "modules": {
                 "cpu": {"available": true},
+                "tmp": {"available": false, "reason": "no_sensor"},
                 "bat": {"available": false, "reason": "no_hardware"},
                 "weather": {"available": true}
             },
@@ -612,11 +608,15 @@ mod tests {
             "volumes": [],
             "fps": {"available": false, "reason": "needs_perf_log_users"}
         }"#;
-        let parsed = parse(json).expect("an older file with weather still parses");
+        let parsed = parse(json).expect("an older file with bat and weather still parses");
         assert!(parsed.module(Module::Cpu).unwrap().available);
         assert_eq!(
-            parsed.module(Module::Bat).and_then(|status| status.reason),
-            Some(Reason::NoHardware)
+            parsed.module(Module::Tmp).and_then(|status| status.reason),
+            Some(Reason::NoSensor)
+        );
+        assert!(
+            parsed.modules.contains_key("bat"),
+            "the unknown name is kept"
         );
         assert_eq!(parsed.fps.reason, Some(Reason::NeedsPerfLogUsers));
     }
@@ -653,15 +653,15 @@ mod tests {
     #[test]
     fn changed_when_module_availability_or_fps_permission_differs() {
         let before = ProbeResult::default();
-        let battery_gone = ProbeResult {
-            battery: Err(Reason::NoHardware),
+        let thermal_gone = ProbeResult {
+            thermal: Err(Reason::NoSensor),
             ..ProbeResult::default()
         };
         let no_permission = ProbeResult {
             frame_rate_permission: Err(Reason::NeedsPerfLogUsers),
             ..ProbeResult::default()
         };
-        assert!(changed(&before, &battery_gone));
+        assert!(changed(&before, &thermal_gone));
         assert!(changed(&before, &no_permission));
     }
 

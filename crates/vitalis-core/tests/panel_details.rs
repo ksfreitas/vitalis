@@ -11,10 +11,10 @@ use vitalis_core::history::query::decode;
 use vitalis_core::panel::details_json;
 use vitalis_core::{Core, CoreOptions};
 use vitalis_sensors::{
-    BatteryReading, ConnectionKind, CoreClass, CoreReading, CoreTimes, CpuReading, DiskIoCounters,
-    DiskReading, FpsReading, GpuInfo, GpuKind, GpuReading, InterfaceCounters, LatencyReading,
-    MemoryInfo, MemoryKind, MemoryReading, NetProcessRow, NetworkReading, ProcessReading,
-    ProcessUsage, Reason, Sampled, SourceSet, ThermalReading, VolumeInfo,
+    ConnectionKind, CoreClass, CoreReading, CoreTimes, CpuReading, DiskIoCounters, DiskReading,
+    FpsReading, GpuInfo, GpuKind, GpuReading, InterfaceCounters, LatencyReading, MemoryInfo,
+    MemoryKind, MemoryReading, NetProcessRow, NetworkReading, ProcessReading, ProcessUsage, Reason,
+    Sampled, SourceSet, ThermalReading, VolumeInfo,
 };
 
 const MIB: u64 = 1 << 20;
@@ -1530,72 +1530,6 @@ fn temperature_panel_hero_is_the_hottest_zone_and_lists_each_zone() {
         Some("61°")
     );
     assert_eq!(details["subtitle"], json!([]));
-    assert_eq!(details["processes"], json!([]));
-}
-
-#[test]
-fn battery_panel_thresholds_are_inverted_and_show_time_remaining() {
-    let dir = TempDir::new("panel-bat");
-    let fake = SharedFake::new();
-    fake.with(|f| {
-        f.script_battery(vec![Ok(BatteryReading {
-            percent: 18.0,
-            charging: false,
-            on_ac: false,
-            seconds_remaining: Some(7500),
-        })]);
-    });
-    let mut core = core_in(&dir, &fake, ",", ".");
-    let details = details_after(&mut core, Module::Bat, 1);
-
-    assert_eq!(details["hero"]["text"], json!("18%"));
-    assert_eq!(
-        details["hero"]["state"],
-        json!(1),
-        "18 percent is at or below the 20 warning"
-    );
-    assert_eq!(
-        details["subtitle"],
-        json!([{"key": "charging", "code": "on_battery"}])
-    );
-    assert_eq!(
-        text_of(&details["numbers"], "time_remaining").as_deref(),
-        Some("2:05")
-    );
-
-    fake.with(|f| {
-        f.script_battery(vec![Ok(BatteryReading {
-            percent: 9.0,
-            charging: true,
-            on_ac: true,
-            seconds_remaining: None,
-        })]);
-    });
-    let details = details_after(&mut core, Module::Bat, 2);
-    assert_eq!(details["hero"]["state"], json!(2), "9 percent is critical");
-    assert_eq!(
-        details["subtitle"],
-        json!([{"key": "charging", "code": "charging"}])
-    );
-    assert!(text_of(&details["numbers"], "time_remaining").is_none());
-}
-
-#[test]
-fn unavailable_module_gives_the_reason_and_empty_lists() {
-    let dir = TempDir::new("panel-unavailable");
-    let fake = SharedFake::new();
-    fake.with(|f| {
-        f.script_battery(vec![Err(Reason::NoHardware)]);
-    });
-    let mut core = core_in(&dir, &fake, ",", ".");
-    let details = details_after(&mut core, Module::Bat, 1);
-
-    assert_eq!(details["hero"]["value"], json!(null));
-    assert_eq!(details["hero"]["text"], json!("\u{2014}"));
-    assert_eq!(details["hero"]["state"], json!(3));
-    assert_eq!(details["hero"]["reason"], json!(Reason::NoHardware.code()));
-    assert_eq!(details["subtitle"], json!([]));
-    assert_eq!(details["numbers"], json!([]));
     assert_eq!(details["processes"], json!([]));
 }
 

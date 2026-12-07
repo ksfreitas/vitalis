@@ -246,7 +246,7 @@ fn trim_pending(pending: &mut Vec<Bucket>) {
 mod tests {
     use super::*;
     use crate::catalog;
-    use crate::history::file::HISTORY_FILE;
+    use crate::history::file::{BucketWrite, HistoryFile, HISTORY_FILE};
     use std::fs;
     use std::path::PathBuf;
 
@@ -395,6 +395,55 @@ mod tests {
     }
 
     #[test]
+    fn a_history_file_with_a_battery_series_opens_and_that_series_is_never_written() {
+        // A history.vtr written before the battery indicator was removed lists the series `bat.charge`.
+        // The file opens without being moved aside, the other series work as before, and the store writes
+        // no battery bucket. The index keeps the old key: no slot is rebuilt and no file is migrated.
+        let dir = TempDir::new("bat-series");
+        let battery = "bat.charge";
+        let cpu = catalog::SERIES_CPU_USER;
+        {
+            let mut file = HistoryFile::open(dir.path(), 1_000)
+                .expect("create the file")
+                .file;
+            file.ensure_series(battery).expect("add the old series");
+            file.write_buckets(&[BucketWrite {
+                series: battery.to_owned(),
+                tier: 0,
+                bucket_start_s: 1_000,
+                avg: 55.0,
+                max: 60.0,
+            }])
+            .expect("write the old bucket");
+        }
+
+        let (mut store, moved_corrupt) =
+            HistoryStore::open(dir.path(), 2_000).expect("open the old file");
+        assert!(!moved_corrupt, "a readable file is not moved aside");
+        assert!(store.file().has_series(battery), "the index keeps the key");
+        assert_eq!(
+            stored(&store, battery, 0, 1_000),
+            Some((55.0, 60.0)),
+            "the old battery bucket is still readable"
+        );
+
+        for t in 2_000..2_025 {
+            store.record(cpu, t, 3.0);
+        }
+        store.flush(2_025).expect("flush");
+        assert_eq!(stored(&store, cpu, 0, 2_000), Some((3.0, 3.0)));
+        assert!(
+            store.peek_pending(battery, 0).is_empty(),
+            "nothing records the battery series any more"
+        );
+        assert_eq!(
+            stored(&store, battery, 0, 1_000),
+            Some((55.0, 60.0)),
+            "the old battery bucket is unchanged"
+        );
+    }
+
+    #[test]
     fn series_unseen_for_seven_days_are_dropped_when_the_index_is_rewritten() {
         let dir = TempDir::new("drop");
         let t0: i64 = 1_000_000;
@@ -453,8 +502,8 @@ mod tests {
             .map(|key| (*key).to_owned())
             .collect();
         keys.extend((0..5).map(|i| catalog::series_disk(&format!("d{i}"), "used")));
-        // 14 static series and 5 disk series.
-        assert_eq!(keys.len(), 19);
+        // 13 static series and 5 disk series.
+        assert_eq!(keys.len(), 18);
 
         let start: i64 = 1_800_000_000;
         let end = start + 7 * DAY_S;

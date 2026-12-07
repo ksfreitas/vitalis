@@ -636,6 +636,19 @@ fn header_frame_layout_matches_rust_struct() {
 }
 
 #[test]
+fn reserved_frame_flag_bit_is_documented_and_unused() {
+    // VtFrame.flags bit 1 was the weather flag, removed by owner decision (2026-12-06). It stays reserved:
+    // the header says so, and no flag constant uses it, so the values of the other flags do not change.
+    assert!(
+        HEADER.contains("bit 1 is reserved"),
+        "the header documents the reserved flag bit"
+    );
+    for flag in [VT_FRAME_CAPABILITIES_CHANGED, VT_FRAME_STATE_DIRTY] {
+        assert_eq!(flag & 1, 0, "no flag uses the reserved bit 1");
+    }
+}
+
+#[test]
 fn header_constants_match_rust_values() {
     let header = parse_header(HEADER);
     // (header name, value written in the header, Rust value)

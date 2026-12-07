@@ -453,14 +453,13 @@ mod imp {
         let mut sampler = WindowsSampler::new();
         let probe = sampler.probe();
         eprintln!(
-            "probe: cpu {:?}; memory {:?}; disk {:?}; network {:?}; gpu {:?}; thermal {:?}; battery {:?}; volumes {}; gpus {}",
+            "probe: cpu {:?}; memory {:?}; disk {:?}; network {:?}; gpu {:?}; thermal {:?}; volumes {}; gpus {}",
             probe.cpu,
             probe.memory,
             probe.disk,
             probe.network,
             probe.gpu,
             probe.thermal,
-            probe.battery,
             probe.volumes.len(),
             probe.gpus.len()
         );

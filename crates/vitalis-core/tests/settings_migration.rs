@@ -374,12 +374,52 @@ fn crit_below_warn_is_swapped_on_load() {
 }
 
 #[test]
-fn battery_rule_is_inverted_on_load() {
-    let scratch = Scratch::new("battery");
+fn defaults_have_no_battery_indicator() {
+    // The battery indicator was removed (owner decision, 2026-12-06): the default list has no `bat`.
+    let defaults = Settings::default();
+    assert!(defaults.indicators.iter().all(|item| item.id != "bat"));
+    assert!(!default_indicator_ids().contains(&"bat"));
+    assert_eq!(defaults.indicators.len(), 9);
+}
+
+#[test]
+fn older_battery_entry_with_inverted_thresholds_loads_and_is_dropped() {
+    // A settings.json written before the battery indicator was removed still has a `bat` entry, with the
+    // thresholds 20 and 10 of the inverted rule. It loads without error and the entry is dropped like any
+    // unknown id, so the next write has no `bat` entry and the other indicators are read as before.
+    let scratch = Scratch::new("battery-compat");
     let mut value = default_value();
-    set_thresholds(&mut value, "bat", json!(10), json!(20));
+    value["indicators"]
+        .as_array_mut()
+        .expect("indicators is an array")
+        .push(json!({
+            "id": "bat",
+            "visible": true,
+            "style_windows": "number",
+            "style_macos": "ring",
+            "warn": 20,
+            "crit": 10,
+            "alert_color": true,
+            "keep_history_hidden": true
+        }));
     let loaded = load_value(&scratch, &value);
-    assert_eq!(thresholds(&loaded, "bat"), (Some(20.0), Some(10.0)));
+
+    let ids: Vec<&str> = loaded
+        .indicators
+        .iter()
+        .map(|item| item.id.as_str())
+        .collect();
+    assert_eq!(ids, default_indicator_ids());
+    assert_eq!(thresholds(&loaded, "cpu"), (Some(70.0), Some(90.0)));
+
+    settings::store(scratch.path(), &loaded).expect("store");
+    let written: Value =
+        serde_json::from_slice(&fs::read(scratch.file()).expect("read the file")).expect("JSON");
+    assert!(written["indicators"]
+        .as_array()
+        .expect("indicators is an array")
+        .iter()
+        .all(|item| item["id"] != "bat"));
 }
 
 #[test]
@@ -561,18 +601,22 @@ fn crit_must_not_be_below_warn_on_update() {
 }
 
 #[test]
-fn battery_crit_must_not_be_above_warn_on_update() {
+fn battery_is_an_unknown_indicator_on_update() {
+    // A patch that names the removed `bat` indicator is rejected like any unknown id.
     let defaults = Settings::default();
+    let patch = json!({"indicators": [{
+        "id": "bat",
+        "visible": true,
+        "style_windows": "number",
+        "style_macos": "ring",
+        "warn": 20,
+        "crit": 10,
+        "alert_color": true,
+        "keep_history_hidden": true
+    }]});
     assert_eq!(
-        rejected(
-            &defaults,
-            &indicators_patch_with("bat", json!(20), json!(30))
-        ),
-        error("indicators[9].crit", "invalid_value", None, None)
-    );
-    accepted(
-        &defaults,
-        &indicators_patch_with("bat", json!(20), json!(10)),
+        rejected(&defaults, &patch),
+        error("indicators[0].id", "unknown_indicator", None, None)
     );
 }
 
@@ -602,7 +646,7 @@ fn unknown_and_duplicate_indicators_are_rejected_on_update() {
         .push(copy);
     assert_eq!(
         rejected(&defaults, &json!({"indicators": duplicate["indicators"]})),
-        error("indicators[10].id", "duplicate", None, None)
+        error("indicators[9].id", "duplicate", None, None)
     );
 }
 

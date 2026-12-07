@@ -8,18 +8,17 @@ use vitalis_core::settings::{DiskSetting, IndicatorSetting, Settings};
 use vitalis_sensors::SourceSet;
 
 /// Every module, in catalog order.
-const ALL_MODULES: [Module; 7] = [
+const ALL_MODULES: [Module; 6] = [
     Module::Cpu,
     Module::Gpu,
     Module::Mem,
     Module::Disk,
     Module::Net,
     Module::Tmp,
-    Module::Bat,
 ];
 
 /// Every panel choice: no panel, then each module.
-const PANELS: [Option<Module>; 8] = [
+const PANELS: [Option<Module>; 7] = [
     None,
     Some(Module::Cpu),
     Some(Module::Gpu),
@@ -27,7 +26,6 @@ const PANELS: [Option<Module>; 8] = [
     Some(Module::Disk),
     Some(Module::Net),
     Some(Module::Tmp),
-    Some(Module::Bat),
 ];
 
 /// The union of `sources`.
@@ -64,7 +62,6 @@ fn expected_value(id: &str) -> SourceSet {
         "disk:0" => set(&[SourceSet::DISK_SPACE, SourceSet::DISK_IO]),
         "net.down" | "net.up" => SourceSet::NETWORK,
         "tmp" => SourceSet::THERMAL,
-        "bat" => SourceSet::BATTERY,
         other => panic!("no expectation for indicator {other}"),
     }
 }
@@ -100,7 +97,6 @@ fn expected_panel(module: Module) -> SourceSet {
         ]),
         Module::Net => SourceSet::NETWORK.union(SourceSet::NET_PROCESSES),
         Module::Tmp => SourceSet::THERMAL,
-        Module::Bat => SourceSet::BATTERY,
     }
 }
 
@@ -281,14 +277,35 @@ fn sources_for_indicator_adds_panel_sources_only_with_detail() {
         SourceSet::NETWORK.union(SourceSet::NET_PROCESSES),
         "the network panel lists its processes (ADR 0009)"
     );
-    // `weather` was removed from the catalog, so it is an unknown id that needs no source.
-    for unknown in ["", "sensors", "disk:8", "disk:", "CPU", "weather"] {
+    // `weather` and `bat` were removed from the catalog, so they are unknown ids that need no source.
+    for unknown in ["", "sensors", "disk:8", "disk:", "CPU", "weather", "bat"] {
         assert_eq!(
             sources_for_indicator(unknown, true),
             SourceSet::empty(),
             "unknown {unknown:?}"
         );
     }
+}
+
+#[test]
+fn removed_battery_entry_selects_no_source() {
+    // A settings file written before the battery indicator was removed still lists `bat`, visible and
+    // with its history kept. The planner ignores the entry: the plan equals the plan without it.
+    let without = settings_with(&["cpu"], &[]);
+    let mut with_entry = settings_with(&["cpu"], &[]);
+    with_entry.indicators.push(IndicatorSetting {
+        id: "bat".to_string(),
+        visible: true,
+        keep_history_hidden: true,
+        ..Default::default()
+    });
+    assert_eq!(first_tick(&with_entry, None), SourceSet::CPU);
+    assert_eq!(first_tick(&with_entry, None), first_tick(&without, None));
+    assert_eq!(
+        first_tick(&with_entry, Some(Module::Cpu)),
+        first_tick(&without, Some(Module::Cpu))
+    );
+    assert!(sources_for_indicator("bat", true).is_empty());
 }
 
 #[test]
@@ -579,11 +596,11 @@ fn disk_slot_seven_selects_the_same_sources_as_slot_zero() {
 
 #[test]
 fn every_combination_selects_a_subset_of_what_is_enabled() {
-    // 10 indicators visible in every combination, 8 panel choices and the 2 optional readings on
-    // or off: 2^10 x 8 x 2^2 settings. A plan may ask only for what the enabled things need, and a
+    // 9 indicators visible in every combination, 7 panel choices and the 2 optional readings on
+    // or off: 2^9 x 7 x 2^2 settings. A plan may ask only for what the enabled things need, and a
     // fresh planner on its first tick asks for all of it.
     let ids = default_indicator_ids();
-    assert_eq!(ids.len(), 10);
+    assert_eq!(ids.len(), 9);
     for mask in 0u32..(1 << ids.len()) {
         let visible: Vec<&str> = ids
             .iter()

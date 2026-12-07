@@ -44,8 +44,9 @@ const SMALL_MASTER_MAX: u32 = 32;
 /// Glyph mask sizes in px.
 const GLYPH_SIZES: [u32; 6] = [16, 20, 24, 32, 40, 48];
 /// Icon names (file stems in `ICON_DIR`) that are not rasterized. The design package keeps the SVG;
-/// the product does not ship it. weather removed by owner decision 2026-12-06; the design package itself is NOT edited.
-const EXCLUDED_ICONS: [&str; 1] = ["weather"];
+/// the product does not ship it. `weather` and `battery` were removed by owner decision 2026-12-06 (the native
+/// shells have a battery indicator); the design package itself is NOT edited.
+const EXCLUDED_ICONS: [&str; 2] = ["weather", "battery"];
 
 /// One generated file: its path relative to the root and its exact contents.
 struct Output {
@@ -248,7 +249,8 @@ mod tests {
             .filter(|output| output.path.starts_with(GLYPH_DIR))
             .collect();
 
-        assert_eq!(glyphs.len(), 10 * GLYPH_SIZES.len());
+        // Nine glyph icons (the design icons minus the excluded weather and battery) in every glyph size.
+        assert_eq!(glyphs.len(), 9 * GLYPH_SIZES.len());
         assert!(glyphs
             .iter()
             .any(|output| output.path == Path::new(GLYPH_DIR).join("cpu-16.png")));

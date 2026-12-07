@@ -1,20 +1,16 @@
-//! Alert thresholds, inverted battery handling and state codes.
+//! Alert thresholds and state codes.
 
 use crate::catalog::{IndicatorDef, State};
 
 /// Alert thresholds of one indicator and the user's alert color flag.
 ///
 /// `warn` and `crit` are `None` for indicators without thresholds (network rates).
-/// When `inverted` is `true` (battery charge), lower values are worse and both comparisons are
-/// "at or below".
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Thresholds {
     /// Warning threshold, `None` when the indicator has none.
     pub warn: Option<f32>,
     /// Critical threshold, `None` when the indicator has none.
     pub crit: Option<f32>,
-    /// `true` when lower values are worse (battery charge).
-    pub inverted: bool,
     /// The user's alert color setting. It never changes the state returned by [`Thresholds::state`].
     pub alert_color: bool,
 }
@@ -34,17 +30,9 @@ impl Thresholds {
         if self.warn.is_none() && self.crit.is_none() {
             return State::NoThresholds;
         }
-        // Inverted indicators are worse when lower, so "reached" means at or below the threshold.
-        let reached = |threshold: f32| {
-            if self.inverted {
-                value <= threshold
-            } else {
-                value >= threshold
-            }
-        };
-        if self.crit.is_some_and(reached) {
+        if self.crit.is_some_and(|threshold| value >= threshold) {
             State::Critical
-        } else if self.warn.is_some_and(reached) {
+        } else if self.warn.is_some_and(|threshold| value >= threshold) {
             State::Warning
         } else {
             State::Normal
@@ -62,7 +50,6 @@ impl Thresholds {
         Thresholds {
             warn: def.default_warn,
             crit: def.default_crit,
-            inverted: def.inverted,
             alert_color: true,
         }
     }
@@ -84,22 +71,11 @@ mod tests {
     use super::*;
     use crate::catalog::indicator;
 
-    /// Non-inverted thresholds with the alert color on.
+    /// Thresholds with the alert color on, where a higher value is worse.
     fn upward(warn: f32, crit: f32) -> Thresholds {
         Thresholds {
             warn: Some(warn),
             crit: Some(crit),
-            inverted: false,
-            alert_color: true,
-        }
-    }
-
-    /// Battery thresholds of the catalog: warning at 20 or less, critical at 10 or less.
-    fn battery() -> Thresholds {
-        Thresholds {
-            warn: Some(20.0),
-            crit: Some(10.0),
-            inverted: true,
             alert_color: true,
         }
     }
@@ -133,18 +109,6 @@ mod tests {
     }
 
     #[test]
-    fn inverted_battery_is_at_or_below() {
-        let t = battery();
-        assert_eq!(t.state(Some(100.0)), State::Normal);
-        assert_eq!(t.state(Some(21.0)), State::Normal);
-        assert_eq!(t.state(Some(20.0)), State::Warning);
-        assert_eq!(t.state(Some(15.0)), State::Warning);
-        assert_eq!(t.state(Some(10.0)), State::Critical);
-        assert_eq!(t.state(Some(5.0)), State::Critical);
-        assert_eq!(t.state(Some(0.0)), State::Critical);
-    }
-
-    #[test]
     fn alert_color_off_keeps_state_code() {
         let t = Thresholds {
             alert_color: false,
@@ -173,8 +137,6 @@ mod tests {
         let t = upward(70.0, 90.0);
         assert_eq!(t.state(None), State::Unavailable);
         assert_eq!(t.state(Some(f32::NAN)), State::Unavailable);
-        assert_eq!(battery().state(None), State::Unavailable);
-        assert_eq!(battery().state(Some(f32::NAN)), State::Unavailable);
     }
 
     #[test]
@@ -182,7 +144,6 @@ mod tests {
         let t = Thresholds {
             warn: None,
             crit: None,
-            inverted: false,
             alert_color: true,
         };
         assert_eq!(t.state(Some(12_345.0)), State::NoThresholds);
@@ -207,7 +168,6 @@ mod tests {
         let warn_only = Thresholds {
             warn: Some(70.0),
             crit: None,
-            inverted: false,
             alert_color: true,
         };
         assert_eq!(warn_only.state(Some(69.0)), State::Normal);
@@ -217,34 +177,14 @@ mod tests {
         let crit_only = Thresholds {
             warn: None,
             crit: Some(90.0),
-            inverted: false,
             alert_color: true,
         };
         assert_eq!(crit_only.state(Some(89.0)), State::Normal);
         assert_eq!(crit_only.state(Some(90.0)), State::Critical);
-
-        let inverted_warn_only = Thresholds {
-            warn: Some(20.0),
-            crit: None,
-            inverted: true,
-            alert_color: true,
-        };
-        assert_eq!(inverted_warn_only.state(Some(21.0)), State::Normal);
-        assert_eq!(inverted_warn_only.state(Some(20.0)), State::Warning);
-        assert_eq!(inverted_warn_only.state(Some(5.0)), State::Warning);
-
-        let inverted_crit_only = Thresholds {
-            warn: None,
-            crit: Some(10.0),
-            inverted: true,
-            alert_color: true,
-        };
-        assert_eq!(inverted_crit_only.state(Some(11.0)), State::Normal);
-        assert_eq!(inverted_crit_only.state(Some(10.0)), State::Critical);
     }
 
     #[test]
-    fn non_inverted_crit_below_warn_is_defensive() {
+    fn crit_below_warn_is_defensive() {
         // Settings validation rejects crit < warn; the state logic still stays defined:
         // critical wins whenever the value reaches crit.
         let t = upward(90.0, 70.0);
@@ -262,37 +202,19 @@ mod tests {
             Thresholds {
                 warn: Some(70.0),
                 crit: Some(90.0),
-                inverted: false,
                 alert_color: true,
             }
         );
         let tmp = Thresholds::from_indicator(&indicator("tmp").unwrap());
         assert_eq!(tmp.warn, Some(80.0));
         assert_eq!(tmp.crit, Some(95.0));
-        assert!(!tmp.inverted);
         let disk = Thresholds::from_indicator(&indicator("disk:3").unwrap());
         assert_eq!(disk.warn, Some(70.0));
         assert_eq!(disk.crit, Some(90.0));
-        let bat = Thresholds::from_indicator(&indicator("bat").unwrap());
-        assert_eq!(
-            bat,
-            Thresholds {
-                warn: Some(20.0),
-                crit: Some(10.0),
-                inverted: true,
-                alert_color: true,
-            }
+        assert!(
+            indicator("bat").is_none(),
+            "the battery indicator is removed"
         );
-    }
-
-    #[test]
-    fn from_indicator_battery_follows_inverted_rule() {
-        let bat = Thresholds::from_indicator(&indicator("bat").unwrap());
-        assert_eq!(bat.state(Some(21.0)), State::Normal);
-        assert_eq!(bat.state(Some(20.0)), State::Warning);
-        assert_eq!(bat.state(Some(10.0)), State::Critical);
-        assert_eq!(bat.state(Some(5.0)), State::Critical);
-        assert_eq!(bat.state(None), State::Unavailable);
     }
 
     #[test]

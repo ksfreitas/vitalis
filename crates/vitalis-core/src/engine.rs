@@ -893,7 +893,7 @@ fn persist(
 fn default_capabilities_json() -> String {
     let unknown = r#"{"available":false}"#;
     format!(
-        r#"{{"schema":{schema},"written_at_ms":0,"modules":{{"cpu":{unknown},"gpu":{unknown},"mem":{unknown},"disk":{unknown},"net":{unknown},"tmp":{unknown},"bat":{unknown}}},"gpus":[],"volumes":[],"fps":{unknown}}}"#,
+        r#"{{"schema":{schema},"written_at_ms":0,"modules":{{"cpu":{unknown},"gpu":{unknown},"mem":{unknown},"disk":{unknown},"net":{unknown},"tmp":{unknown}}},"gpus":[],"volumes":[],"fps":{unknown}}}"#,
         schema = capabilities::SCHEMA_VERSION
     )
 }

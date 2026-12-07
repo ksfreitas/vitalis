@@ -317,6 +317,8 @@ fn invalid_arguments_are_reported_as_invalid_argument() {
     );
     assert_eq!(set_panel(core, Some("CPU")), VT_ERR_INVALID_ARGUMENT);
     assert_eq!(set_panel(core, Some("")), VT_ERR_INVALID_ARGUMENT);
+    // The battery module was removed (owner decision, 2026-12-06): its old code is an unknown module now.
+    assert_eq!(set_panel(core, Some("bat")), VT_ERR_INVALID_ARGUMENT);
     assert_eq!(
         set_locale(core, ptr::null(), c".".as_ptr()),
         VT_ERR_INVALID_ARGUMENT

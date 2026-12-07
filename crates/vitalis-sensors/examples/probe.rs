@@ -69,8 +69,7 @@ mod imp {
         PDH_FMT_DOUBLE, PDH_HCOUNTER, PDH_HQUERY, PDH_MORE_DATA,
     };
     use windows_sys::Win32::System::Power::{
-        CallNtPowerInformation, GetSystemPowerStatus, ProcessorInformation,
-        PROCESSOR_POWER_INFORMATION, SYSTEM_POWER_STATUS,
+        CallNtPowerInformation, ProcessorInformation, PROCESSOR_POWER_INFORMATION,
     };
     use windows_sys::Win32::System::ProcessStatus::{GetPerformanceInfo, PERFORMANCE_INFORMATION};
     use windows_sys::Win32::System::SystemInformation::{
@@ -1907,39 +1906,6 @@ mod imp {
     }
 
     // ---------------------------------------------------------------------------------------------
-    // (g) Battery: GetSystemPowerStatus
-    // ---------------------------------------------------------------------------------------------
-
-    fn report_battery() {
-        println!("(g) Battery");
-        let mut status: SYSTEM_POWER_STATUS = zeroed();
-        // SAFETY: the out-parameter is a valid SYSTEM_POWER_STATUS.
-        if unsafe { GetSystemPowerStatus(&mut status) } == 0 {
-            println!(
-                "  GetSystemPowerStatus: FAILED, {}",
-                last_error("GetSystemPowerStatus")
-            );
-            return;
-        }
-        let battery = match status.BatteryFlag {
-            128 => "no system battery (no_hardware)".to_string(),
-            255 => "unknown".to_string(),
-            flag => format!("flag {flag:#04X}"),
-        };
-        let ac = match status.ACLineStatus {
-            0 => "offline",
-            1 => "online",
-            _ => "unknown",
-        };
-        let percent = if status.BatteryLifePercent == 255 {
-            "unknown".to_string()
-        } else {
-            format!("{} %", status.BatteryLifePercent)
-        };
-        println!("  GetSystemPowerStatus: OK, BatteryFlag {} ({battery}), AC line {ac}, charge {percent}", status.BatteryFlag);
-    }
-
-    // ---------------------------------------------------------------------------------------------
     // (i) Latency: IcmpCreateFile and IcmpSendEcho2 (loopback and the default gateway)
     // ---------------------------------------------------------------------------------------------
 
@@ -2221,7 +2187,6 @@ mod imp {
             Ok(()) => {}
             Err(reason) => println!("  PDH collect: FAILED, {reason}"),
         }
-        report_battery();
 
         let top = report_processes(&first.processes, &second.processes, window, cpus);
         if let Ok(list) = &gpus {

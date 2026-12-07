@@ -620,12 +620,7 @@ fn clamp_thresholds(def: &IndicatorDef, item: &mut IndicatorSetting) {
             let max = threshold_max(def);
             let mut warn = clamp_threshold(item.warn, default_warn, max);
             let mut crit = clamp_threshold(item.crit, default_crit, max);
-            // Battery charge is inverted: critical is at or below warning.
-            let misordered = if def.inverted {
-                crit > warn
-            } else {
-                crit < warn
-            };
+            let misordered = crit < warn;
             if misordered {
                 std::mem::swap(&mut warn, &mut crit);
             }
@@ -741,12 +736,7 @@ fn validate_thresholds(
     let max = f64::from(threshold_max(def));
     let warn = checked_threshold(format!("{prefix}.warn"), item.warn, max)?;
     let crit = checked_threshold(format!("{prefix}.crit"), item.crit, max)?;
-    let ordered = if def.inverted {
-        crit <= warn
-    } else {
-        crit >= warn
-    };
-    if ordered {
+    if crit >= warn {
         Ok(())
     } else {
         Err(invalid_value(format!("{prefix}.crit")))

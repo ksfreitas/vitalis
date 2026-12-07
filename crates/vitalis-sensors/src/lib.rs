@@ -17,7 +17,7 @@ pub mod windows;
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Reason {
-    /// The hardware is absent, for example a battery on a desktop.
+    /// The hardware is absent, for example a GPU on a machine without one.
     NoHardware = 1,
     /// The hardware is present but exposes no usable sensor, for example no thermal zone.
     NoSensor = 2,
@@ -92,8 +92,7 @@ impl SourceSet {
     pub const GPU_TEMP: SourceSet = SourceSet(1 << 14);
     /// Temperature sensors (hottest and every zone).
     pub const THERMAL: SourceSet = SourceSet(1 << 8);
-    /// Battery charge and power source.
-    pub const BATTERY: SourceSet = SourceSet(1 << 9);
+    // Bit 9 is reserved: it was the battery source, removed by owner decision 2026-12-06. No source reuses it.
     /// Top processes by CPU, memory, I/O and GPU (panel only).
     pub const PROCESSES: SourceSet = SourceSet(1 << 10);
     /// Network latency. Its prober runs only while this flag is requested.
@@ -366,19 +365,6 @@ pub struct ThermalReading {
     pub zones: Vec<f32>,
 }
 
-/// Battery state.
-#[derive(Debug, Clone, PartialEq)]
-pub struct BatteryReading {
-    /// Charge in percent.
-    pub percent: f32,
-    /// True while the battery charges.
-    pub charging: bool,
-    /// True while the machine runs on mains power.
-    pub on_ac: bool,
-    /// Estimated time left in seconds. `None` when the platform does not estimate it.
-    pub seconds_remaining: Option<u32>,
-}
-
 /// Top processes for the open panel. The core asks for the top 4 per resource (CPU, memory, I/O and
 /// GPU). The sampler may return up to 16 entries in total so that each resource has candidates.
 #[derive(Debug, Clone, PartialEq)]
@@ -474,7 +460,6 @@ pub struct Sample {
     pub network: Option<Sampled<NetworkReading>>,
     pub gpu: Option<Sampled<GpuReading>>,
     pub thermal: Option<Sampled<ThermalReading>>,
-    pub battery: Option<Sampled<BatteryReading>>,
     pub processes: Option<Sampled<ProcessReading>>,
     /// The processes that use the network, most first (`NET_PROCESSES`). An empty list is a gap, as on the
     /// first reading after the source starts. `Err(NeedsElevation)` when the process is not elevated.
@@ -493,7 +478,6 @@ pub struct ProbeResult {
     pub network: Sampled<()>,
     pub gpu: Sampled<()>,
     pub thermal: Sampled<()>,
-    pub battery: Sampled<()>,
     pub processes: Sampled<()>,
     pub latency: Sampled<()>,
     pub fps: Sampled<()>,
@@ -515,7 +499,6 @@ impl Default for ProbeResult {
             network: Ok(()),
             gpu: Ok(()),
             thermal: Ok(()),
-            battery: Ok(()),
             processes: Ok(()),
             latency: Ok(()),
             fps: Ok(()),
@@ -552,7 +535,7 @@ pub trait Sampler {
 mod tests {
     use super::*;
 
-    const ALL_SOURCES: [SourceSet; 19] = [
+    const ALL_SOURCES: [SourceSet; 18] = [
         SourceSet::CPU,
         SourceSet::CPU_DETAIL,
         SourceSet::MEMORY,
@@ -564,7 +547,6 @@ mod tests {
         SourceSet::GPU_VRAM,
         SourceSet::GPU_TEMP,
         SourceSet::THERMAL,
-        SourceSet::BATTERY,
         SourceSet::PROCESSES,
         SourceSet::LATENCY,
         SourceSet::FPS,
@@ -598,7 +580,9 @@ mod tests {
             );
             all.insert(source);
         }
-        assert_eq!(all.0.count_ones(), 19);
+        assert_eq!(all.0.count_ones(), 18);
+        // Bit 9 (the removed battery source) is not used by any source, so the other flags keep their values.
+        assert_eq!(all.0 & (1 << 9), 0, "bit 9 is reserved");
         assert_eq!(SourceSet::CPU_CORES.0, 1 << 15);
         assert_eq!(SourceSet::NET_PROCESSES.0, 1 << 18);
         assert_eq!(SourceSet::CPU_MODEL.0, 1 << 16);

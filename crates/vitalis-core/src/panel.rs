@@ -135,7 +135,6 @@ pub fn details_json(core: &Core) -> String {
         Some(Module::Disk) => disk_panel(core),
         Some(Module::Net) => network_panel(core),
         Some(Module::Tmp) => temperature_panel(core),
-        Some(Module::Bat) => battery_panel(core),
     };
     value.to_string()
 }
@@ -904,56 +903,6 @@ fn temperature_panel(core: &Core) -> Value {
         }
     };
     envelope(Module::Tmp, hero, Vec::new(), numbers, Vec::new())
-}
-
-/// The battery panel: the charge as the hero (inverted thresholds), the charging code as the subtitle
-/// and the time remaining. It has no processes.
-fn battery_panel(core: &Core) -> Value {
-    let settings = core.current_settings();
-    let locale = core.current_locale();
-    let (hero, subtitle, numbers) = match core
-        .last_sample()
-        .and_then(|sample| sample.battery.as_ref())
-    {
-        None => (
-            hero_unavailable(Unit::Percent, Reason::NoSensor),
-            Vec::new(),
-            Vec::new(),
-        ),
-        Some(Err(reason)) => (
-            hero_unavailable(Unit::Percent, *reason),
-            Vec::new(),
-            Vec::new(),
-        ),
-        Some(Ok(battery)) => {
-            let charge = battery.percent;
-            let hero = if charge.is_finite() {
-                hero_value(
-                    Unit::Percent,
-                    charge,
-                    format::format_percent(charge, 0, locale),
-                    state_of(settings, "bat", charge),
-                )
-            } else {
-                hero_unavailable(Unit::Percent, Reason::DriverMissingField)
-            };
-            let state_code = if battery.charging {
-                "charging"
-            } else if battery.on_ac {
-                "on_ac"
-            } else {
-                "on_battery"
-            };
-            let subtitle = vec![code_entry("charging", state_code)];
-            let mut numbers = Vec::new();
-            if let Some(seconds) = battery.seconds_remaining {
-                let text = format::format_duration_s(u64::from(seconds));
-                numbers.push(text_entry("time_remaining", text));
-            }
-            (hero, subtitle, numbers)
-        }
-    };
-    envelope(Module::Bat, hero, subtitle, numbers, Vec::new())
 }
 
 #[cfg(test)]

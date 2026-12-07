@@ -5,7 +5,6 @@
 //! capability probe. The optional readings (latency and frame rate) start only while the tick plan
 //! requests them and stop when it stops requesting them (FR-029, contracts.md "Optional reading").
 
-pub mod battery;
 pub mod cpu;
 mod cpu_cores;
 mod cpu_model;
@@ -20,7 +19,6 @@ pub mod network;
 pub mod processes;
 pub mod thermal;
 
-use self::battery::BatterySampler;
 use self::cpu::CpuSampler;
 use self::cpu_model::CpuModelSampler;
 use self::disk::DiskSampler;
@@ -50,7 +48,6 @@ pub struct WindowsSampler {
     network: NetworkSampler,
     gpu: GpuSampler,
     thermal: ThermalSampler,
-    battery: BatterySampler,
     processes: ProcessSampler,
     /// The per-process network list (T149, ADR 0009). Its ETW session runs only while NET_PROCESSES is requested
     /// and the process is elevated.
@@ -92,7 +89,6 @@ impl WindowsSampler {
             network: NetworkSampler::new(),
             gpu: GpuSampler::new(),
             thermal: ThermalSampler::new(),
-            battery: BatterySampler::new(),
             processes: ProcessSampler::new(),
             net_processes: NetProcessSampler::new(),
             latency: LatencySampler::new(),
@@ -183,7 +179,6 @@ impl Sampler for WindowsSampler {
             network: self.network.probe(),
             gpu,
             thermal: self.thermal.probe(),
-            battery: self.battery.probe(),
             // The process list has no probe. A failed list query gives an empty list rather than a
             // reason (processes.rs), so the source is always available.
             processes: Ok(()),
@@ -262,10 +257,6 @@ impl Sampler for WindowsSampler {
             sample.thermal = Some(self.thermal.sample());
         } else {
             self.thermal.close();
-        }
-
-        if wanted.contains(SourceSet::BATTERY) {
-            sample.battery = Some(self.battery.sample());
         }
 
         // The process list and its history are released as soon as no panel shows them (FR-021).

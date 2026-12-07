@@ -7,9 +7,9 @@
 //! contracts.md ("C ABI") and architecture Decision 6.
 
 use crate::catalog::{
-    self, gpu_label, series_disk, series_gpu, IndicatorDef, Module, State, Unit, SERIES_BAT_CHARGE,
-    SERIES_CPU_SYSTEM, SERIES_CPU_USER, SERIES_GPU_FPS, SERIES_MEM_CACHED, SERIES_MEM_COMMIT,
-    SERIES_MEM_USED, SERIES_NET_LATENCY, SERIES_NET_RX, SERIES_NET_TX, SERIES_TMP_MAX,
+    self, gpu_label, series_disk, series_gpu, IndicatorDef, Module, State, Unit, SERIES_CPU_SYSTEM,
+    SERIES_CPU_USER, SERIES_GPU_FPS, SERIES_MEM_CACHED, SERIES_MEM_COMMIT, SERIES_MEM_USED,
+    SERIES_NET_LATENCY, SERIES_NET_RX, SERIES_NET_TX, SERIES_TMP_MAX,
 };
 use crate::format::{copy_to_fixed, long_text, net_tray, tray_text, Locale};
 use crate::settings::{DiskSetting, GpuTrayMode, Settings};
@@ -439,7 +439,6 @@ fn series_module(key: &str) -> Option<Module> {
         "disk" => Some(Module::Disk),
         "net" => Some(Module::Net),
         "tmp" => Some(Module::Tmp),
-        "bat" => Some(Module::Bat),
         _ => None,
     }
 }
@@ -459,7 +458,6 @@ struct Stage<'s> {
     net: Option<Sampled<(f32, f32)>>,
     gpu: Option<Sampled<&'s [GpuInfo]>>,
     thermal: Option<Sampled<f32>>,
-    battery: Option<Sampled<f32>>,
 }
 
 /// What a slot shows in one frame: its unit, thresholds and the value or the reason it is missing.
@@ -540,14 +538,6 @@ impl FrameEngine {
         if let Some(Ok(hottest)) = thermal {
             self.publish_series(SERIES_TMP_MAX, hottest);
         }
-        let battery = match sample.battery.as_ref() {
-            None => None,
-            Some(Err(reason)) => Some(Err(*reason)),
-            Some(Ok(reading)) => Some(Ok(reading.percent)),
-        };
-        if let Some(Ok(percent)) = battery {
-            self.publish_series(SERIES_BAT_CHARGE, percent);
-        }
         Stage {
             cpu,
             memory,
@@ -555,7 +545,6 @@ impl FrameEngine {
             net,
             gpu,
             thermal,
-            battery,
         }
     }
 
@@ -731,7 +720,6 @@ impl FrameEngine {
                 thresholds: Thresholds {
                     warn: None,
                     crit: None,
-                    inverted: false,
                     alert_color: false,
                 },
                 outcome: Err(Reason::NoSensor),
@@ -826,7 +814,6 @@ fn module_available(probe: &ProbeResult, module: Module) -> bool {
         Module::Disk => &probe.disk,
         Module::Net => &probe.network,
         Module::Tmp => &probe.thermal,
-        Module::Bat => &probe.battery,
     };
     status.is_ok()
 }
@@ -1014,7 +1001,6 @@ fn slot_source(
             .net
             .map(|net| net.map(|(rx, tx)| if slot.indicator == "net.up" { tx } else { rx })),
         Module::Tmp => stage.thermal,
-        Module::Bat => stage.battery,
     }
 }
 
@@ -1029,7 +1015,6 @@ pub(crate) fn thresholds_of(
         Some(item) => Thresholds {
             warn: item.warn,
             crit: item.crit,
-            inverted: def.inverted,
             alert_color: item.alert_color,
         },
         None => Thresholds::from_indicator(def),
@@ -1088,9 +1073,8 @@ mod tests {
     use crate::settings::{DiskSetting, GpuTrayMode, IndicatorSetting};
     use vitalis_sensors::fake::FakeSampler;
     use vitalis_sensors::{
-        BatteryReading, ConnectionKind, CpuReading, DiskReading, GpuInfo, GpuKind, GpuReading,
-        InterfaceCounters, MemoryReading, NetworkReading, Sampler, SourceSet, ThermalReading,
-        VolumeInfo,
+        ConnectionKind, CpuReading, DiskReading, GpuInfo, GpuKind, GpuReading, InterfaceCounters,
+        MemoryReading, NetworkReading, Sampler, SourceSet, ThermalReading, VolumeInfo,
     };
 
     fn gpu(slot: u8, usage: Option<f32>, temperature: Option<f32>) -> GpuInfo {
@@ -1162,37 +1146,43 @@ mod tests {
         let layout = Layout::build(&Settings::default(), &ProbeResult::default(), true, 3);
         assert_eq!(layout.revision, 3);
         let ids: Vec<&str> = layout.slots.iter().map(|s| s.indicator.as_str()).collect();
-        assert_eq!(
-            ids,
-            ["cpu", "gpu", "mem", "disk:0", "net.down", "net.up", "bat"]
-        );
-        assert_eq!(
-            labels(&layout),
-            ["CPU", "GPU", "MEM", "SSD", "DN", "UP", "BAT"]
-        );
+        assert_eq!(ids, ["cpu", "gpu", "mem", "disk:0", "net.down", "net.up"]);
+        assert_eq!(labels(&layout), ["CPU", "GPU", "MEM", "SSD", "DN", "UP"]);
         let styles: Vec<&str> = layout.slots.iter().map(|s| s.style.as_str()).collect();
         assert_eq!(
             styles,
-            ["number", "number", "number", "bar", "number", "number", "number"]
+            ["number", "number", "number", "bar", "number", "number"]
         );
         let numbers: Vec<u16> = layout.slots.iter().map(|s| s.slot).collect();
-        assert_eq!(numbers, [0, 1, 2, 3, 4, 5, 6]);
+        assert_eq!(numbers, [0, 1, 2, 3, 4, 5]);
         assert!(layout.slots.iter().all(|s| s.gpu_slot.is_none()));
         assert_eq!(layout.slots[3].disk_slot, Some(0));
         assert!(layout.slots.iter().all(|s| s.alert_color));
     }
 
     #[test]
-    fn battery_and_unavailable_modules_are_left_out() {
+    fn unavailable_modules_are_left_out() {
         let probe = ProbeResult {
-            battery: Err(Reason::NoHardware),
             memory: Err(Reason::UnsupportedOs),
             ..ProbeResult::default()
         };
         let layout = Layout::build(&Settings::default(), &probe, true, 1);
-        assert!(!layout.slots.iter().any(|s| s.indicator == "bat"));
         assert!(!layout.slots.iter().any(|s| s.indicator == "mem"));
         assert_eq!(labels(&layout), ["CPU", "GPU", "SSD", "DN", "UP"]);
+    }
+
+    #[test]
+    fn removed_battery_entry_is_ignored_by_the_layout() {
+        // A settings file written before the battery indicator was removed still lists `bat`, visible.
+        let mut settings = Settings::default();
+        settings.indicators.push(IndicatorSetting {
+            id: "bat".to_owned(),
+            visible: true,
+            ..IndicatorSetting::default()
+        });
+        let layout = Layout::build(&settings, &ProbeResult::default(), true, 1);
+        assert!(!layout.slots.iter().any(|s| s.indicator == "bat"));
+        assert_eq!(labels(&layout), ["CPU", "GPU", "MEM", "SSD", "DN", "UP"]);
     }
 
     #[test]
@@ -1201,15 +1191,7 @@ mod tests {
         let styles: Vec<&str> = layout.slots.iter().map(|s| s.style.as_str()).collect();
         assert_eq!(
             styles,
-            [
-                "chart",
-                "chart",
-                "bars",
-                "read_write",
-                "chart",
-                "chart",
-                "ring"
-            ]
+            ["chart", "chart", "bars", "read_write", "chart", "chart"]
         );
     }
 
@@ -1254,7 +1236,7 @@ mod tests {
         let layout = Layout::build(&settings, &probe, true, 1);
         assert_eq!(
             labels(&layout),
-            ["CPU", "GPU0", "GPU1", "GTP", "VRAM", "MEM", "SSD", "DN", "UP", "BAT"]
+            ["CPU", "GPU0", "GPU1", "GTP", "VRAM", "MEM", "SSD", "DN", "UP"]
         );
     }
 
@@ -1440,18 +1422,6 @@ mod tests {
             thermal: Some(Ok(ThermalReading {
                 hottest_c,
                 zones: vec![hottest_c],
-            })),
-            ..Sample::default()
-        }
-    }
-
-    fn battery_sample(percent: f32) -> Sample {
-        Sample {
-            battery: Some(Ok(BatteryReading {
-                percent,
-                charging: false,
-                on_ac: false,
-                seconds_remaining: None,
             })),
             ..Sample::default()
         }
@@ -1866,22 +1836,23 @@ mod tests {
     }
 
     #[test]
-    fn inverted_battery_reports_its_state_even_with_alert_color_off() {
+    fn alert_color_off_still_reports_the_state_of_a_slot() {
+        // The alert color flag never changes the state code, so a slot with it off reports the same states.
         let mut settings = Settings::default();
         for item in settings.indicators.iter_mut() {
-            if item.id == "bat" {
+            if item.id == "tmp" {
                 item.alert_color = false;
             }
         }
         let probe = ProbeResult::default();
-        let layout = layout_of(vec![slot("bat", Module::Bat, "BAT")]);
+        let layout = layout_of(vec![slot("tmp", Module::Tmp, "TMP")]);
         let mut engine = FrameEngine::new();
         let normal = run_in(
             &mut engine,
             &settings,
             &probe,
             &layout,
-            &battery_sample(25.0),
+            &thermal_sample(70.0),
             0,
         );
         assert_eq!(normal[0].state, State::Normal.code());
@@ -1890,7 +1861,7 @@ mod tests {
             &settings,
             &probe,
             &layout,
-            &battery_sample(20.0),
+            &thermal_sample(80.0),
             1000,
         );
         assert_eq!(warning[0].state, State::Warning.code());
@@ -1899,11 +1870,11 @@ mod tests {
             &settings,
             &probe,
             &layout,
-            &battery_sample(10.0),
+            &thermal_sample(95.0),
             2000,
         );
         assert_eq!(critical[0].state, State::Critical.code());
-        assert_close(critical[0].level, 0.1);
+        assert_close(critical[0].level, 0.9375);
     }
 
     #[test]
