@@ -32,11 +32,15 @@ inline constexpr float kCaptionHeight = 14.0f;
 inline constexpr float kReadoutHeight = 16.0f;
 inline constexpr float kNumberRowPitch = 18.0f;       // one numbers row: 16 + 2
 inline constexpr float kProcessRowPitch = 22.0f;
-inline constexpr float kProcessNameWidth = 160.0f;
+// Columns of a process row (the list is 292 DIP wide). The value column fits the longest rate the core formats, "1.023,9
+// MiB/s" (13 characters in Cascadia Mono at 12 px), with a margin.
+inline constexpr float kProcessNameWidth = 132.0f;
 inline constexpr float kProcessColumnGap = 8.0f;
-inline constexpr float kProcessBarWidth = 64.0f;
+inline constexpr float kProcessBarWidth = 48.0f;
 inline constexpr float kProcessBarHeight = 6.0f;
-inline constexpr float kProcessValueWidth = 52.0f;
+inline constexpr float kProcessValueWidth = 96.0f;
+// Room of the state line under the hero: the header width (316 DIP) less the state dot (8 DIP) and its gap (4 DIP).
+inline constexpr float kStateLineRoom = 304.0f;
 
 using Microsoft::WRL::ComPtr;
 
@@ -86,15 +90,19 @@ void DrawLine(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, IDWriteTextFormat* 
               const D2D1_RECT_F& rect, const tokens::Rgba& color, Align align = Align::Left);
 // Width in DIPs of one line of text in format (no wrap, tabular figures).
 float MeasureLine(IDWriteFactory* dwrite, IDWriteTextFormat* format, const std::wstring& text);
+// The distance in DIPs from the top of a one-line text in format to its baseline. Lines of two formats are aligned on a
+// baseline by moving each top by its own distance, so the text of a label and of its value share one baseline.
+float LineBaseline(IDWriteFactory* dwrite, IDWriteTextFormat* format);
 
 // Section title (title style, ink) with its top at top.
 void DrawSectionTitle(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const TextStyles& styles,
                       const tokens::ThemeColors& theme, const std::wstring& text, float left, float top);
 
-// Hero value: metric-hero, right aligned to right, top at top (32 high). Below it, at top + 34, the state line:
-// a state dot (8 px diameter, color from StateColor), a 4 px gap, and the state word (caption, ink), right aligned.
+// Hero value: metric-hero, right aligned to right, top at top (32 high). Below it, at top + 34, the state line: a state dot
+// (8 px diameter, color from StateColor), a 4 px gap, and stateLine (caption, ink-muted; the word and the limit, from
+// ComposeStateLine), right aligned.
 void DrawHero(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const TextStyles& styles, const tokens::ThemeColors& theme,
-              const std::wstring& text, std::uint8_t state, float right, float top);
+              const std::wstring& text, std::uint8_t state, const std::wstring& stateLine, float right, float top);
 
 // Subtitle line (captionMono, ink-muted), trimmed to maxWidth.
 void DrawSubtitle(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const TextStyles& styles,
@@ -122,6 +130,11 @@ struct ProcessRowView {
 void DrawProcessList(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const TextStyles& styles,
                      const tokens::ThemeColors& theme, const std::vector<ProcessRowView>& rows, float left, float right,
                      float top);
+// The line of an empty process card: one muted line (body style) in the first row, at rowTop, with the name's baseline.
+// text is left out when it is empty.
+void DrawProcessEmptyLine(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const TextStyles& styles,
+                          const tokens::ThemeColors& theme, const std::wstring& text, float left, float right,
+                          float rowTop);
 
 // String-table text in the system UI language (pt-BR fallback), by id. Empty when missing.
 std::wstring Text(unsigned id);

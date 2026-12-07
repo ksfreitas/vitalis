@@ -63,6 +63,15 @@ protected:
     {
     }
     virtual bool OnExtraClick(const D2D1_RECT_F&, float, float) { return false; }
+    // The process card. HasProcessCard says whether it is drawn (the spec's hasProcesses by default). ProcessColumnsHeight is
+    // the height of a line of column titles between the card's title and its rows (0 by default). DrawProcessRows draws the
+    // rows below the card's title, with blockTop the top of that area, and AppendAccessibleProcessRows adds them to the
+    // accessible model. The default draws the ranked processes with their bars, or the line of an empty card.
+    virtual bool HasProcessCard() const { return spec_.hasProcesses; }
+    virtual float ProcessColumnsHeight() const { return 0.0f; }
+    virtual void DrawProcessRows(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const panel::TextStyles& styles,
+                                 const tokens::ThemeColors& theme, float blockTop) const;
+    virtual void AppendAccessibleProcessRows(PanelA11yBuilder& builder, float blockTop) const;
     // A layout card between the history chart and the numbers card (the CPU cores card). Its height is 0 when there is no
     // card. DrawLeadCard paints inside the card rectangle; AppendAccessibleLeadCard adds its items after the chart, in
     // reading order, before the numbers.
@@ -119,6 +128,10 @@ private:
     TextWidth SubtitleMeasure() const;
     // The room left of the hero for the subtitle: from the card's left edge to the hero's left edge, less a gap.
     float SubtitleRoom() const;
+    // The width of a text in the state line's style (the caption), for the cut of its limit.
+    TextWidth StateMeasure() const;
+    // The state line of the data: the state word and its limit, cut to maxWidth (see ComposeStateLine).
+    std::wstring StateLineFor(const PanelData& data, float maxWidth, const TextWidth& measure) const;
 
     ModulePanelSpec spec_;
     float maxHeight_ = 0.0f;  // the largest height measured by this content

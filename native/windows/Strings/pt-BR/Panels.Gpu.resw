@@ -73,4 +73,7 @@
   <data name="panel.gpu.fps.unsupported_os" xml:space="preserve">
     <value>FPS indisponível: sistema não suportado</value>
   </data>
+  <data name="panel.gpu.processes.empty" xml:space="preserve">
+    <value>Nenhum processo usando a GPU</value>
+  </data>
 </root>

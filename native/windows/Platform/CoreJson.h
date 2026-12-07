@@ -85,6 +85,8 @@ struct PanelHero {
     std::string text;             // formatted, e.g. "53%"
     uint8_t state = 0;            // VtState
     uint8_t reason = 0;           // reason code of the contract when unavailable (1 to 8); 0 when none
+    std::optional<double> warn;   // warning limit in the unit of value; absent without thresholds or without a value
+    std::optional<double> crit;   // critical limit, same rules as warn
 };
 
 // A key and its formatted text: subtitle and numbers of a panel, e.g. {"user", "16%"}. An entry may carry a
@@ -186,6 +188,10 @@ struct PanelData {
     std::optional<int> hardwareReason;                 // Memory panel: reason code (1 to 9) while the hardware is unknown
     std::vector<PanelNetProcess> netProcesses;         // Network panel only: the processes that use the network
     std::optional<int> netProcessesReason;             // any panel: reason code (1 to 9) while its process list is hidden
+    std::optional<std::uint64_t> freeTotalBytes;       // disk panel: free bytes of the listed disks; absent when none is known
+    bool freeTotalPartial = false;                     // disk panel: a listed disk has no known free space and is left out
+    std::optional<std::uint64_t> totalBytes;           // memory panel: physical total of this tick; absent while unavailable
+    bool processListSent = false;                      // network panel: the "processes" key was sent, even as an empty list
 };
 
 // Parses {"module", "hero", "subtitle", "numbers", "processes", "gpus", "busiest_slot", "fps_reason"}, and the fields of
@@ -195,7 +201,9 @@ struct PanelData {
 // state (0 to 4); used_pct is optional and may be null, and the texts and volume_id are optional strings. Each GPU needs
 // slot (0 to 3), name and kind; its usage is optional, and its texts are empty when absent. Each core needs usage (0 to
 // 100) and class ("performance" or "efficiency"). A reason code is an integer from 1 to 9. The network list is read only
-// for the module "net", from the same "processes" array as the generic list.
+// for the module "net", from the same "processes" array as the generic list. The hero's "warn" and "crit" are optional numbers;
+// the disk's "free_total_bytes" and "free_total_partial" and the memory's "total_bytes" are optional, and "processes" marks the
+// network list as sent (processListSent).
 std::optional<PanelData> ParsePanelDetails(std::string_view json);
 
 // The typed error of a rejected settings patch, e.g.

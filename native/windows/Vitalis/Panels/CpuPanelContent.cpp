@@ -4,6 +4,7 @@
 #include "Platform/CpuSubtitleText.h"
 #include "StringIds.h"
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -106,19 +107,26 @@ void CpuPanelContent::DrawLeadCard(ID2D1RenderTarget* rt, IDWriteFactory* dwrite
                         panel::SeriesColor(theme, ring.slot));
     }
 
-    // Legend: a swatch, the label (caption, ink-muted) on the left and the value (readout, ink) on the right.
+    // Legend: a swatch, the label (caption, ink-muted) on the left and the value (readout, ink) on the right. The label and the
+    // value share a baseline: each top is moved by its own baseline distance from the common one.
+    const float labelBaseline = panel::LineBaseline(dwrite, styles.caption.Get());
+    const float valueBaseline = panel::LineBaseline(dwrite, styles.readout.Get());
+    const float commonBaseline = std::max(labelBaseline, valueBaseline);
     for (const CoreLegendLine& line : layout.legend) {
         const float top = line.rect.top;
         panel::FillRect(rt, D2D1::RectF(line.rect.left, top + kSwatchInset, line.rect.left + kSwatchSize,
                                         top + kSwatchInset + kSwatchSize),
                         panel::SeriesColor(theme, line.slot), kSwatchRadius);
+        const float valueTop = top + commonBaseline - valueBaseline;
+        const float labelTop = top + commonBaseline - labelBaseline;
         const float valueWidth = panel::MeasureLine(dwrite, styles.readout.Get(), line.value) + kLegendValueSlack;
         panel::DrawLine(rt, dwrite, styles.readout.Get(), line.value,
-                        D2D1::RectF(line.rect.right - valueWidth, top, line.rect.right, top + kCoreLegendRowHeight),
+                        D2D1::RectF(line.rect.right - valueWidth, valueTop, line.rect.right,
+                                    valueTop + kCoreLegendRowHeight),
                         theme.kInk, panel::Align::Right);
         panel::DrawLine(rt, dwrite, styles.caption.Get(), line.label,
-                        D2D1::RectF(line.rect.left + kLegendLabelOffset, top, line.rect.right - valueWidth - panel::kGap,
-                                    top + panel::kCaptionHeight),
+                        D2D1::RectF(line.rect.left + kLegendLabelOffset, labelTop,
+                                    line.rect.right - valueWidth - panel::kGap, labelTop + panel::kCaptionHeight),
                         theme.kInkMuted, panel::Align::Left);
     }
 }

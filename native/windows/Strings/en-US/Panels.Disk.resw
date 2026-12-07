@@ -25,4 +25,10 @@
   <data name="panel.disk.number.write" xml:space="preserve">
     <value>Write</value>
   </data>
+  <data name="panel.disk.free_partial" xml:space="preserve">
+    <value>at least {0} available</value>
+  </data>
+  <data name="panel.disk.processes.empty" xml:space="preserve">
+    <value>No process reading or writing</value>
+  </data>
 </root>

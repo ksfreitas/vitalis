@@ -569,12 +569,13 @@ std::optional<PanelNetProcess> ParseNetProcess(const json::JsonObject& object)
     return process;
 }
 
-// The hero: text is required; value, unit and state are optional and keep their defaults when absent.
+// The hero: text is required; value, unit, state and the limits warn and crit are optional and keep their defaults when absent.
 std::optional<PanelHero> ParsePanelHero(const json::JsonObject& object)
 {
     const std::optional<std::string> text = StringMember(object, L"text");
     PanelHero hero;
-    if (!text || !ReadOptionalNumber(object, L"value", hero.value)) {
+    if (!text || !ReadOptionalNumber(object, L"value", hero.value) || !ReadOptionalNumber(object, L"warn", hero.warn) ||
+        !ReadOptionalNumber(object, L"crit", hero.crit)) {
         return std::nullopt;
     }
     hero.text = *text;
@@ -631,6 +632,18 @@ std::optional<PanelData> ParsePanelDetails(std::string_view text)
             data.fpsReason = static_cast<uint8_t>(*fps);
         }
 
+        // Disk panel: the free space of the listed disks, and whether a disk without a known free space is left out of it.
+        std::optional<std::int64_t> freeTotal;
+        if (!ReadOptionalInteger(*root, L"free_total_bytes", 0, std::numeric_limits<std::int64_t>::max(), freeTotal)) {
+            return std::nullopt;
+        }
+        if (freeTotal) {
+            data.freeTotalBytes = static_cast<std::uint64_t>(*freeTotal);
+        }
+        if (const std::optional<bool> partial = BoolMember(*root, L"free_total_partial")) {
+            data.freeTotalPartial = *partial;
+        }
+
         // CPU panel: the processor name, the rings and the group means, or the reason the rings are unavailable.
         if (!ReadOptionalText(*root, L"model", data.cpuModel) || !ReadList(*root, L"cores", data.cores, ParsePanelCore) ||
             !ReadOptionalInteger(*root, L"cores_reason", 1, 9, data.coresReason)) {
@@ -642,6 +655,15 @@ std::optional<PanelData> ParsePanelDetails(std::string_view text)
                 !ReadOptionalNumber(*groups, L"efficiency", data.coreGroups.efficiency)) {
                 return std::nullopt;
             }
+        }
+
+        // Memory panel: the physical total of this tick, the fallback size of the subtitle.
+        std::optional<std::int64_t> total;
+        if (!ReadOptionalInteger(*root, L"total_bytes", 0, std::numeric_limits<std::int64_t>::max(), total)) {
+            return std::nullopt;
+        }
+        if (total) {
+            data.totalBytes = static_cast<std::uint64_t>(*total);
         }
 
         // Memory panel: the installed hardware, or the reason it cannot be read.
@@ -659,6 +681,7 @@ std::optional<PanelData> ParsePanelDetails(std::string_view text)
         }
 
         // Network panel: the process list (the same array as "processes") and the reason it is hidden.
+        data.processListSent = Member(*root, L"processes").has_value();
         if (*module == "net" && Member(*root, L"processes").has_value() &&
             !ReadList(*root, L"processes", data.netProcesses, ParseNetProcess)) {
             return std::nullopt;

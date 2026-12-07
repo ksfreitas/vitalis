@@ -45,11 +45,10 @@ constexpr float kFocusWidth = 2.0f;
 constexpr float kFocusInset = 1.0f;
 // Extra width of the state word box, so that the measured word is never clipped.
 constexpr float kWordSlack = 1.0f;
-// Vertical offsets inside one process row.
-constexpr float kProcessNameTop = 2.0f;
+// Vertical offsets inside one process row: the name and the value share a baseline (see DrawProcessList), and the bar sits
+// below them.
 constexpr float kProcessNameHeight = 18.0f;  // body line height
 constexpr float kProcessBarTop = 8.0f;
-constexpr float kProcessValueTop = 3.0f;
 // Extra width of a number value box, so that its glyphs are never clipped.
 constexpr float kNumberValueSlack = 2.0f;
 // 100 ns ticks in one minute.
@@ -337,6 +336,24 @@ float MeasureLine(IDWriteFactory* dwrite, IDWriteTextFormat* format, const std::
     return metrics.widthIncludingTrailingWhitespace;
 }
 
+float LineBaseline(IDWriteFactory* dwrite, IDWriteTextFormat* format)
+{
+    if (dwrite == nullptr || format == nullptr) {
+        return 0.0f;
+    }
+    // Any one-line text gives the baseline of the format: the metrics of a single line do not depend on its glyphs.
+    const ComPtr<IDWriteTextLayout> layout = MakeLayout(dwrite, format, L"0", kMeasureWidth, LineHeight(format));
+    if (!layout) {
+        return 0.0f;
+    }
+    DWRITE_LINE_METRICS metrics{};
+    UINT32 count = 0;
+    if (FAILED(layout->GetLineMetrics(&metrics, 1, &count)) || count == 0) {
+        return 0.0f;
+    }
+    return metrics.baseline;
+}
+
 void DrawSectionTitle(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const TextStyles& styles,
                       const tokens::ThemeColors& theme, const std::wstring& text, float left, float top)
 {
@@ -345,19 +362,18 @@ void DrawSectionTitle(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const TextS
 }
 
 void DrawHero(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const TextStyles& styles, const tokens::ThemeColors& theme,
-              const std::wstring& text, std::uint8_t state, float right, float top)
+              const std::wstring& text, std::uint8_t state, const std::wstring& stateLine, float right, float top)
 {
     DrawLine(rt, dwrite, styles.hero.Get(), text, D2D1::RectF(right - kHeroWidth, top, right, top + kHeroHeight),
              theme.kInk, Align::Right);
 
-    // State line: the dot, a gap, then the state word, all right aligned to right.
-    const std::wstring word = StateWord(state);
-    const float wordWidth = MeasureLine(dwrite, styles.caption.Get(), word);
+    // State line: the dot, a gap, then the state line (the word and its limit), all right aligned to right.
+    const float lineWidth = MeasureLine(dwrite, styles.caption.Get(), stateLine);
     const float lineTop = top + kStateLineOffset;
-    const float wordLeft = right - wordWidth - kWordSlack;
-    DrawLine(rt, dwrite, styles.caption.Get(), word, D2D1::RectF(wordLeft, lineTop, right, lineTop + kCaptionHeight),
-             theme.kInk, Align::Right);
-    const float dotCenterX = right - wordWidth - kDotGap - kDotRadius;
+    const float lineLeft = right - lineWidth - kWordSlack;
+    DrawLine(rt, dwrite, styles.caption.Get(), stateLine,
+             D2D1::RectF(lineLeft, lineTop, right, lineTop + kCaptionHeight), theme.kInkMuted, Align::Right);
+    const float dotCenterX = right - lineWidth - kDotGap - kDotRadius;
     const float dotCenterY = lineTop + kCaptionHeight / 2.0f;
     FillDot(rt, dotCenterX, dotCenterY, kDotRadius, StateColor(theme, state));
 }
@@ -373,16 +389,22 @@ void DrawNumbersGrid(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const TextSt
                      const tokens::ThemeColors& theme, const std::vector<NumberRow>& rows, float left, float right,
                      float top)
 {
+    // The label and the value share a baseline: each top is moved by its own baseline distance from the common one.
+    const float labelBaseline = LineBaseline(dwrite, styles.label.Get());
+    const float valueBaseline = LineBaseline(dwrite, styles.readout.Get());
+    const float commonBaseline = std::max(labelBaseline, valueBaseline);
     for (std::size_t i = 0; i < rows.size(); ++i) {
         const NumberRow& row = rows[i];
         const float rowTop = top + static_cast<float>(i) * kNumberRowPitch;
+        const float valueTop = rowTop + commonBaseline - valueBaseline;
+        const float labelTop = rowTop + commonBaseline - labelBaseline;
 
         // The value is measured first, so that the label can be trimmed before it.
         const float valueWidth = MeasureLine(dwrite, styles.readout.Get(), row.value) + kNumberValueSlack;
         DrawLine(rt, dwrite, styles.readout.Get(), row.value,
-                 D2D1::RectF(right - valueWidth, rowTop, right, rowTop + kReadoutHeight), theme.kInk, Align::Right);
+                 D2D1::RectF(right - valueWidth, valueTop, right, valueTop + kReadoutHeight), theme.kInk, Align::Right);
         DrawLine(rt, dwrite, styles.label.Get(), row.label,
-                 D2D1::RectF(left, rowTop, right - valueWidth - kGap, rowTop + kReadoutHeight), theme.kInkMuted,
+                 D2D1::RectF(left, labelTop, right - valueWidth - kGap, labelTop + kReadoutHeight), theme.kInkMuted,
                  Align::Left);
     }
 }
@@ -393,8 +415,13 @@ void DrawProcessList(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const TextSt
 {
     const float barLeft = left + kProcessNameWidth + kProcessColumnGap;
     const float barRight = barLeft + kProcessBarWidth;
-    const float valueLeft = barRight + kProcessColumnGap;
+    const float valueLeft = right - kProcessValueWidth;
     const float barRadius = std::min(kSmallRadius, kProcessBarHeight / 2.0f);
+
+    // The name and the value share a baseline: each top is moved by its own baseline distance from the common one.
+    const float nameBaseline = LineBaseline(dwrite, styles.body.Get());
+    const float valueBaseline = LineBaseline(dwrite, styles.readout.Get());
+    const float commonBaseline = std::max(nameBaseline, valueBaseline);
 
     for (std::size_t i = 0; i < rows.size(); ++i) {
         const ProcessRowView& row = rows[i];
@@ -403,11 +430,12 @@ void DrawProcessList(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const TextSt
             continue;
         }
         const float rowTop = top + static_cast<float>(i) * kProcessRowPitch;
+        const float nameTop = rowTop + commonBaseline - nameBaseline;
+        const float valueTop = rowTop + commonBaseline - valueBaseline;
 
         DrawLine(rt, dwrite, styles.body.Get(), row.name,
-                 D2D1::RectF(left, rowTop + kProcessNameTop, left + kProcessNameWidth,
-                             rowTop + kProcessNameTop + kProcessNameHeight),
-                 theme.kInk, Align::Left);
+                 D2D1::RectF(left, nameTop, left + kProcessNameWidth, nameTop + kProcessNameHeight), theme.kInk,
+                 Align::Left);
 
         // Track of the bar, then the filled part for the clamped fraction.
         const float barTop = rowTop + kProcessBarTop;
@@ -421,9 +449,23 @@ void DrawProcessList(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const TextSt
         }
 
         DrawLine(rt, dwrite, styles.readout.Get(), row.value,
-                 D2D1::RectF(valueLeft, rowTop + kProcessValueTop, right, rowTop + kProcessValueTop + kReadoutHeight),
-                 theme.kInk, Align::Right);
+                 D2D1::RectF(valueLeft, valueTop, right, valueTop + kReadoutHeight), theme.kInk, Align::Right);
     }
+}
+
+void DrawProcessEmptyLine(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const TextStyles& styles,
+                          const tokens::ThemeColors& theme, const std::wstring& text, float left, float right,
+                          float rowTop)
+{
+    if (text.empty()) {
+        return;
+    }
+    // The line sits where a name sits, so its baseline is the name's baseline in the first row.
+    const float nameBaseline = LineBaseline(dwrite, styles.body.Get());
+    const float commonBaseline = std::max(nameBaseline, LineBaseline(dwrite, styles.readout.Get()));
+    const float top = rowTop + commonBaseline - nameBaseline;
+    DrawLine(rt, dwrite, styles.body.Get(), text, D2D1::RectF(left, top, right, top + kProcessNameHeight), theme.kInkMuted,
+             Align::Left);
 }
 
 std::wstring Text(unsigned id)

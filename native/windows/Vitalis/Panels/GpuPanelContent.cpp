@@ -1,7 +1,9 @@
 #include "GpuPanelContent.h"
 
+#include "PanelWording.h"
 #include "Platform/GpuPanelModel.h"
 #include "Platform/NumberFormat.h"
+#include "Platform/ProcessEmptyText.h"
 #include "StringIds.h"
 
 #ifndef NOMINMAX
@@ -51,9 +53,19 @@ constexpr float kBadgeRight = kBadgeLeft + 44.0f;
 constexpr float kBadgeTop = 3.0f;
 constexpr float kBadgeBottom = 19.0f;
 constexpr float kBadgeTextTop = 4.0f;
-constexpr float kProcessNameTop = 2.0f;
 constexpr float kProcessValueLeft = kBadgeRight + panel::kGap;
-constexpr float kProcessValueTop = 3.0f;
+
+// The number of the process rows that hold a process (the reserved rows without one are empty).
+std::size_t CountRowsWithData(const std::vector<std::optional<PanelProcess>>& rows)
+{
+    std::size_t count = 0;
+    for (const std::optional<PanelProcess>& row : rows) {
+        if (row) {
+            ++count;
+        }
+    }
+    return count;
+}
 
 // One text row of the GPU table: its label and the PanelGpu text it shows.
 struct TableRow {
@@ -274,15 +286,18 @@ void GpuPanelContent::DrawGpuTable(ID2D1RenderTarget* rt, IDWriteFactory* dwrite
     const float columnWidth = (kTextRight - kColumnsLeft - kColumnGap * (count - 1.0f)) / count;
     const float headerTop = rect.top + panel::kPad;
     const float usageTop = headerTop + kTableHeaderHeight + kTableHeaderGap;
+    // The labels and the values of a row share a baseline: the label is moved down by the difference of the two baselines.
+    const float labelShift = panel::LineBaseline(dwrite, styles.readout.Get()) - panel::LineBaseline(dwrite, styles.label.Get());
 
     // Row labels, in the column of the table's left edge.
     panel::DrawLine(rt, dwrite, styles.label.Get(), panel::Text(strings::IDS_PANEL_GPU_ROW_USAGE),
-                    D2D1::RectF(kTextLeft, usageTop, kTextLeft + kLabelWidth, usageTop + panel::kReadoutHeight),
+                    D2D1::RectF(kTextLeft, usageTop + labelShift, kTextLeft + kLabelWidth,
+                                usageTop + labelShift + panel::kReadoutHeight),
                     theme.kInkMuted);
     for (std::size_t row = 0; row < kTableTextRows; ++row) {
         const float y = usageTop + kTableUsagePitch + panel::kNumberRowPitch * static_cast<float>(row);
         panel::DrawLine(rt, dwrite, styles.label.Get(), panel::Text(kTableRows[row].labelId),
-                        D2D1::RectF(kTextLeft, y, kTextLeft + kLabelWidth, y + panel::kReadoutHeight),
+                        D2D1::RectF(kTextLeft, y + labelShift, kTextLeft + kLabelWidth, y + labelShift + panel::kReadoutHeight),
                         theme.kInkMuted);
     }
 
@@ -347,18 +362,27 @@ void GpuPanelContent::DrawProcessCard(ID2D1RenderTarget* rt, const tokens::Theme
     panel::DrawCard(rt, D2D1::RectF(kCardLeft, top, kCardRight, top + ProcessCardHeight()), theme);
     panel::DrawSectionTitle(rt, dwrite_, cardStyles_, theme, panel::Text(strings::IDS_PANEL_TITLE_PROCESSES), kTextLeft,
                             top + panel::kPad);
-    // Every reserved row keeps its place; a row without a process is empty.
+    // Every reserved row keeps its place; a row without a process is empty. The name and the value share a baseline.
+    const float rowsTop = top + panel::kPad + panel::kTitleHeight + panel::kGap;
+    const float nameBaseline = panel::LineBaseline(dwrite_, cardStyles_.body.Get());
+    const float valueBaseline = panel::LineBaseline(dwrite_, cardStyles_.readout.Get());
+    const float commonBaseline = std::max(nameBaseline, valueBaseline);
+    // A card without any process shows its line in the first row.
+    if (CountRowsWithData(gpuRows_) == 0) {
+        panel::DrawProcessEmptyLine(rt, dwrite_, cardStyles_, theme,
+                                    panel::Text(panels::ProcessEmptyWordId(ProcessEmptyTextFor("gpu", 0))), kTextLeft,
+                                    kTextRight, rowsTop);
+    }
     for (std::size_t i = 0; i < gpuRows_.size(); ++i) {
         if (!gpuRows_[i]) {
             continue;
         }
         const PanelProcess& process = *gpuRows_[i];
-        const float rowTop = top + panel::kPad + panel::kTitleHeight + panel::kGap +
-                             static_cast<float>(i) * panel::kProcessRowPitch;
+        const float rowTop = rowsTop + static_cast<float>(i) * panel::kProcessRowPitch;
+        const float nameTop = rowTop + commonBaseline - nameBaseline;
+        const float valueTop = rowTop + commonBaseline - valueBaseline;
         panel::DrawLine(rt, dwrite_, cardStyles_.body.Get(), panel::Utf16(process.name),
-                        D2D1::RectF(kTextLeft, rowTop + kProcessNameTop, kProcessNameRight,
-                                    rowTop + kProcessNameTop + panel::kTitleHeight),
-                        theme.kInk);
+                        D2D1::RectF(kTextLeft, nameTop, kProcessNameRight, nameTop + panel::kTitleHeight), theme.kInk);
 
         // The badge names the GPU of the process, in a box outlined in the GPU's series color.
         if (process.gpuSlot) {
@@ -374,8 +398,7 @@ void GpuPanelContent::DrawProcessCard(ID2D1RenderTarget* rt, const tokens::Theme
         }
 
         panel::DrawLine(rt, dwrite_, cardStyles_.readout.Get(), panel::Utf16(process.text),
-                        D2D1::RectF(kProcessValueLeft, rowTop + kProcessValueTop, kTextRight,
-                                    rowTop + kProcessValueTop + panel::kReadoutHeight),
+                        D2D1::RectF(kProcessValueLeft, valueTop, kTextRight, valueTop + panel::kReadoutHeight),
                         theme.kInk, panel::Align::Right);
     }
 }
@@ -454,6 +477,11 @@ void GpuPanelContent::AppendAccessibleCards(PanelA11yBuilder& builder, const A11
         const float top = rowsTop + static_cast<float>(i) * panel::kProcessRowPitch;
         builder.AddText(label, panel::Utf16(process.text), L"",
                         A11yRect{kTextLeft, top, kTextRight, top + panel::kProcessRowPitch});
+    }
+    // A card without any process exposes its line in the first row, the same sentence the card shows.
+    if (CountRowsWithData(gpuRows_) == 0) {
+        builder.AddText(panel::Text(panels::ProcessEmptyWordId(ProcessEmptyTextFor("gpu", 0))), std::wstring(),
+                        std::wstring(), A11yRect{kTextLeft, rowsTop, kTextRight, rowsTop + panel::kProcessRowPitch});
     }
 }
 

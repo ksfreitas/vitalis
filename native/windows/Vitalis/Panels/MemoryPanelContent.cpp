@@ -40,11 +40,12 @@ MemoryPanelContent::MemoryPanelContent()
 {
 }
 
-std::wstring MemoryPanelContent::SubtitleFor(const PanelData& data, float, const TextWidth&) const
+std::wstring MemoryPanelContent::SubtitleFor(const PanelData& data, float maxWidth, const TextWidth& measure) const
 {
-    // The panel shows no physical total of its own, so the installed size comes from the hardware only (no total is passed).
+    // The installed size is the hardware's; the physical total of the tick is its fallback when the hardware has no size.
+    // A line wider than maxWidth loses its type, then its speed (FitMemorySubtitle).
     const MemoryUnits units{panel::Text(strings::IDS_PANEL_MEMORY_UNIT_GIB), panel::Text(strings::IDS_PANEL_MEMORY_UNIT_MTS)};
-    return ComposeMemorySubtitle(data.memoryHardware, std::nullopt, CurrentNumberStyle(), units);
+    return FitMemorySubtitle(data.memoryHardware, data.totalBytes, CurrentNumberStyle(), units, maxWidth, measure);
 }
 
 }  // namespace vitalis

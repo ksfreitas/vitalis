@@ -4,6 +4,7 @@
 // The CAS latency is not part of the line: Windows does not expose it without a driver (contracts.md, "hardware").
 
 #include "CoreJson.h"
+#include "CpuSubtitleText.h"
 #include "NumberFormat.h"
 
 #include <cstdint>
@@ -28,5 +29,11 @@ std::wstring FormatInstalledGiB(std::uint64_t bytes, const NumberStyle& style);
 std::wstring ComposeMemorySubtitle(const std::optional<PanelMemoryHardware>& hardware,
                                    std::optional<std::uint64_t> totalBytes, const NumberStyle& style,
                                    const MemoryUnits& units);
+
+// The same line cut to maxWidth (measure gives the width of a text in the subtitle style): when the whole line is wider, the
+// type is left out first, then the speed; the size is never cut, so it stays even when it is wider than maxWidth.
+std::wstring FitMemorySubtitle(const std::optional<PanelMemoryHardware>& hardware,
+                               std::optional<std::uint64_t> totalBytes, const NumberStyle& style,
+                               const MemoryUnits& units, float maxWidth, const TextWidth& measure);
 
 }  // namespace vitalis

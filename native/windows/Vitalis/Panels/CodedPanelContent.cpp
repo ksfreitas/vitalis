@@ -154,7 +154,9 @@ void CodedPanelContent::DrawUnavailable(ID2D1RenderTarget* rt, const tokens::The
     panel::DrawLine(rt, dwrite_, styles_.title.Get(), panel::Text(titleId_),
                     D2D1::RectF(kCardLeft, kTitleTop, heroLeft - panel::kGap, kTitleTop + panel::kTitleHeight),
                     theme.kInk);
-    panel::DrawHero(rt, dwrite_, styles_, theme, heroText, current_.hero.state, kCardRight, kHeroTop);
+    // An unavailable hero has no limits, so its state line is the state word alone.
+    panel::DrawHero(rt, dwrite_, styles_, theme, heroText, current_.hero.state, panel::StateWord(current_.hero.state),
+                    kCardRight, kHeroTop);
 
     // Reason card: the reason of the core in words. A module without a reason gets the generic unavailable word.
     panel::DrawCard(rt, D2D1::RectF(kCardLeft, kReasonCardTop, kCardRight, kReasonCardBottom), theme);

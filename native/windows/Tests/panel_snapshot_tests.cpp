@@ -191,7 +191,71 @@ TEST(panel_snapshot_fixture_names)
     CHECK(FindBuiltInFixture("tmp").has_value());
     CHECK(!FindBuiltInFixture("").has_value());
     CHECK(!FindBuiltInFixture("placeholder").has_value());
-    CHECK_EQ(std::size(vitalis::snapshot::kBuiltInFixtures), std::size_t{8});
+    // The empty-card variants: one per module that has a process card, so each empty line is drawn.
+    CHECK(FindBuiltInFixture("cpu-idle").has_value());
+    CHECK(FindBuiltInFixture("mem-idle").has_value());
+    CHECK(FindBuiltInFixture("gpu-idle").has_value());
+    CHECK(FindBuiltInFixture("disk-idle").has_value());
+    CHECK(FindBuiltInFixture("net-idle").has_value());
+    CHECK_EQ(std::size(vitalis::snapshot::kBuiltInFixtures), std::size_t{13});
+}
+
+// Each fixture's state line follows its thresholds: the states of the renders are Normal, Warning, Critical, no alert and
+// unavailable, and a hero with a limit carries it (the core sends warn and crit with a value and thresholds only).
+TEST(panel_snapshot_hero_states_cover_the_state_line)
+{
+    const std::optional<PanelData> cpu = Fixture("cpu");
+    const std::optional<PanelData> hybrid = Fixture("cpu-hybrid");
+    const std::optional<PanelData> gpu = Fixture("gpu");
+    const std::optional<PanelData> disk = Fixture("disk");
+    const std::optional<PanelData> net = Fixture("net");
+    const std::optional<PanelData> tmp = Fixture("tmp");
+    if (!cpu || !hybrid || !gpu || !disk || !net || !tmp) {
+        CHECK(false);
+        return;
+    }
+    CHECK_EQ(cpu->hero.state, std::uint8_t{0});
+    CHECK_EQ(hybrid->hero.state, std::uint8_t{1});
+    CHECK_EQ(gpu->hero.state, std::uint8_t{2});
+    CHECK_EQ(disk->hero.state, std::uint8_t{1});
+    CHECK_EQ(net->hero.state, std::uint8_t{4});
+    CHECK_EQ(tmp->hero.state, std::uint8_t{3});
+    CHECK(cpu->hero.warn.has_value());
+    CHECK(cpu->hero.crit.has_value());
+    CHECK(!net->hero.warn.has_value());
+    CHECK(!tmp->hero.crit.has_value());
+}
+
+// The disk fixture carries the free space of both disks, and the memory fixture the physical total.
+TEST(panel_snapshot_disk_and_memory_fixtures_carry_the_totals)
+{
+    const std::optional<PanelData> disk = Fixture("disk");
+    const std::optional<PanelData> mem = Fixture("mem");
+    if (!disk || !mem) {
+        CHECK(false);
+        return;
+    }
+    CHECK(disk->freeTotalBytes.has_value());
+    CHECK(!disk->freeTotalPartial);
+    CHECK(mem->totalBytes.has_value());
+}
+
+// The idle fixtures have an empty process list, and the process card is shown for the network one.
+TEST(panel_snapshot_idle_fixtures_have_no_process_rows)
+{
+    for (const char* name : {"cpu-idle", "mem-idle", "gpu-idle", "disk-idle", "net-idle"}) {
+        const std::optional<PanelData> data = Fixture(name);
+        CHECK(data.has_value());
+        if (!data) {
+            continue;
+        }
+        CHECK(data->processes.empty());
+    }
+    const std::optional<PanelData> netIdle = Fixture("net-idle");
+    if (netIdle) {
+        CHECK(netIdle->processListSent);
+        CHECK(!netIdle->netProcessesReason.has_value());
+    }
 }
 
 // Every built-in fixture is a vt_panel_details document of the module it names.

@@ -5,6 +5,10 @@
 // 64 GiB of DDR5 at 6000 MT/s. The GPU and disk names are examples, not measurements. The texts are the core's: pt-BR
 // numbers. Characters outside ASCII are JSON \u escapes, so this file stays ASCII.
 //
+// The state line of each hero follows its thresholds: cpu Normal (warn 70), cpu-hybrid Warning (warn 30, crit 60), mem Normal
+// (warn 70), gpu Critical (crit 30), disk Warning (warn 70, crit 90), net No alert (no thresholds), tmp Unavailable. The
+// "-idle" fixtures are the same modules with an empty process list, so their card shows its empty line.
+//
 // Header only and free of Win32, so tests.exe checks the fixtures (Tests/panel_snapshot_tests.cpp).
 
 #include <optional>
@@ -23,7 +27,7 @@ inline constexpr BuiltInFixture kBuiltInFixtures[] = {
     // subtitle is the model, then the clock, as the design shows it.
     {"cpu", "cpu", R"JSON({
  "module": "cpu",
- "hero": {"value": 45.6, "unit": 1, "text": "46%", "state": 0},
+ "hero": {"value": 45.6, "unit": 1, "text": "46%", "state": 0, "warn": 70, "crit": 90},
  "subtitle": [{"key": "frequency", "text": "5,15 GHz"}],
  "numbers": [{"key": "user", "text": "33%"}, {"key": "system", "text": "13%"}],
  "processes": [
@@ -46,7 +50,7 @@ inline constexpr BuiltInFixture kBuiltInFixtures[] = {
     // cpu-hybrid: 14 processors, 6 performance and 8 efficiency, with the mean of each class.
     {"cpu-hybrid", "cpu", R"JSON({
  "module": "cpu",
- "hero": {"value": 39.6, "unit": 1, "text": "40%", "state": 0},
+ "hero": {"value": 39.6, "unit": 1, "text": "40%", "state": 1, "warn": 30, "crit": 60},
  "subtitle": [{"key": "frequency", "text": "5,30 GHz"}],
  "numbers": [
   {"key": "user", "text": "27%"}, {"key": "system", "text": "13%"},
@@ -67,10 +71,21 @@ inline constexpr BuiltInFixture kBuiltInFixtures[] = {
  "core_groups": {"performance": 59.9, "efficiency": 24.3},
  "model": "Intel Core i5-14600K"})JSON"},
 
-    // mem: 64 GiB of DDR5 at 6000 MT/s in two modules; the numbers and the processes by memory.
+    // cpu-idle: the owner's processor with no process above zero yet: the process card shows its empty line.
+    {"cpu-idle", "cpu", R"JSON({
+ "module": "cpu",
+ "hero": {"value": 3.1, "unit": 1, "text": "3%", "state": 0, "warn": 70, "crit": 90},
+ "subtitle": [{"key": "frequency", "text": "1,20 GHz"}],
+ "numbers": [{"key": "user", "text": "2%"}, {"key": "system", "text": "1%"}],
+ "processes": [],
+ "core_groups": {"performance": 3.1},
+ "model": "AMD Ryzen 7 9800X3D"})JSON"},
+
+    // mem: 64 GiB of DDR5 at 6000 MT/s in two modules; the numbers and the processes by memory. The physical total is the
+    // fallback size of the subtitle (it is not shown while the hardware gives the installed size).
     {"mem", "mem", R"JSON({
  "module": "mem",
- "hero": {"value": 61.1, "unit": 1, "text": "61%", "state": 0},
+ "hero": {"value": 61.1, "unit": 1, "text": "61%", "state": 0, "warn": 70, "crit": 90},
  "subtitle": [],
  "numbers": [
   {"key": "app", "text": "39,1 GiB"}, {"key": "cached", "text": "14,6 GiB"},
@@ -81,12 +96,26 @@ inline constexpr BuiltInFixture kBuiltInFixtures[] = {
   {"name": "Code", "value": 1610612736, "text": "1,5 GiB"},
   {"name": "Teams", "value": 1073741824, "text": "1,0 GiB"},
   {"name": "Steam", "value": 536870912, "text": "512 MiB"}],
+ "total_bytes": 68610000000,
  "hardware": {"modules": 2, "installed_bytes": 68719476736, "type": "DDR5", "speed_mts": 6000}})JSON"},
 
-    // gpu: two GPUs, a discrete one (the busiest) and an integrated one; the frame rate is on.
+    // mem-idle: the same memory with no process above zero yet.
+    {"mem-idle", "mem", R"JSON({
+ "module": "mem",
+ "hero": {"value": 61.1, "unit": 1, "text": "61%", "state": 0, "warn": 70, "crit": 90},
+ "subtitle": [],
+ "numbers": [
+  {"key": "app", "text": "39,1 GiB"}, {"key": "cached", "text": "14,6 GiB"},
+  {"key": "free", "text": "10,3 GiB"}],
+ "processes": [],
+ "total_bytes": 68610000000,
+ "hardware": {"modules": 2, "installed_bytes": 68719476736, "type": "DDR5", "speed_mts": 6000}})JSON"},
+
+    // gpu: two GPUs, a discrete one (the busiest) and an integrated one; the frame rate is on. The discrete GPU is above its
+    // critical limit (crit 30), so its state line is Critical.
     {"gpu", "gpu", R"JSON({
  "module": "gpu",
- "hero": {"value": 34.0, "unit": 1, "text": "34%", "state": 0},
+ "hero": {"value": 34.0, "unit": 1, "text": "34%", "state": 2, "warn": 20, "crit": 30},
  "subtitle": [],
  "numbers": [{"key": "fps", "text": "118"}],
  "processes": [
@@ -103,26 +132,55 @@ inline constexpr BuiltInFixture kBuiltInFixtures[] = {
    "vram_used_text": "0,6 GiB", "vram_total_text": "2,0 GiB", "temperature_text": "48\u00b0C",
    "clock_text": "2,2 GHz", "fields": ["usage", "vram", "temperature", "clock"]}]})JSON"},
 
-    // disk: two monitored disks; the system disk has the empty setting id, and the hero is the first disk.
+    // gpu-idle: the discrete GPU with no process using it yet: the card shows its empty line.
+    {"gpu-idle", "gpu", R"JSON({
+ "module": "gpu",
+ "hero": {"value": 34.0, "unit": 1, "text": "34%", "state": 0, "warn": 70, "crit": 90},
+ "subtitle": [],
+ "numbers": [{"key": "fps", "text": "118"}],
+ "processes": [],
+ "busiest_slot": 0,
+ "gpus": [
+  {"slot": 0, "name": "NVIDIA GeForce RTX 4070", "kind": "discrete", "usage": 3.0, "usage_text": "3%",
+   "vram_used_text": "4,1 GiB", "vram_total_text": "12,0 GiB", "temperature_text": "52\u00b0C",
+   "clock_text": "2,5 GHz", "power_text": "18 W", "fan_text": "1.240 RPM",
+   "fields": ["usage", "vram", "temperature", "clock", "power", "fan"]}]})JSON"},
+
+    // disk: two monitored disks; the system disk has the empty setting id, and the hero is the first disk, whose limits
+    // (warn 70, crit 90) give Warning at 82,4 %. The subtitle is the free space of both disks, 1,2 TiB in all.
     {"disk", "disk", R"JSON({
  "module": "disk",
- "hero": {"value": 82.4, "unit": 1, "text": "82%", "state": 0},
+ "hero": {"value": 82.4, "unit": 1, "text": "82%", "state": 1, "warn": 70, "crit": 90},
  "subtitle": [{"key": "free", "text": "94,3 GiB"}],
  "numbers": [{"key": "read", "text": "3,2 MiB/s"}, {"key": "write", "text": "1,1 MiB/s"}],
  "processes": [
   {"name": "SearchIndexer.exe", "value": 1048576.0, "text": "1,0 MiB/s"},
   {"name": "Code", "value": 524288.0, "text": "512 KiB/s"},
   {"name": "MsMpEng.exe", "value": 262144.0, "text": "256 KiB/s"}],
+ "free_total_bytes": 1310716644557,
  "disks": [
   {"id": "", "volume_id": "\\\\?\\Volume{5e1c8f2a-0b3d-4f7e-9a61-2c4d8b7e1f90}\\", "label": "C:", "used_pct": 82.4,
-   "state": 0, "free_text": "94,3 GiB", "read_text": "3,2 MiB/s", "write_text": "1,1 MiB/s"},
+   "state": 1, "free_text": "94,3 GiB", "read_text": "3,2 MiB/s", "write_text": "1,1 MiB/s"},
   {"id": "\\\\?\\Volume{c7a2e9d4-61b8-4e3f-8d2a-0f5b9c6e7a13}\\", "volume_id": "\\\\?\\Volume{c7a2e9d4-61b8-4e3f-8d2a-0f5b9c6e7a13}\\",
    "label": "D:", "used_pct": 37.9, "state": 0, "free_text": "1,1 TiB", "read_text": "0 B/s", "write_text": "128 KiB/s"}]})JSON"},
 
-    // net: the rates, the day totals and the latency; the process list is hidden (needs elevation, reason 9).
+    // disk-idle: the system disk with no process reading or writing yet: the card shows its empty line.
+    {"disk-idle", "disk", R"JSON({
+ "module": "disk",
+ "hero": {"value": 82.4, "unit": 1, "text": "82%", "state": 1, "warn": 70, "crit": 90},
+ "subtitle": [],
+ "numbers": [{"key": "read", "text": "0 B/s"}, {"key": "write", "text": "0 B/s"}],
+ "processes": [],
+ "free_total_bytes": 101253854003,
+ "disks": [
+  {"id": "", "volume_id": "\\\\?\\Volume{5e1c8f2a-0b3d-4f7e-9a61-2c4d8b7e1f90}\\", "label": "C:", "used_pct": 82.4,
+   "state": 1, "free_text": "94,3 GiB", "read_text": "0 B/s", "write_text": "0 B/s"}]})JSON"},
+
+    // net: the rates, the day totals and the latency; the process list is hidden (needs elevation, reason 9). The rates have
+    // no thresholds, so the state line is Sem alerta.
     {"net", "net", R"JSON({
  "module": "net",
- "hero": {"value": 1887436.8, "unit": 3, "text": "1,8 MiB/s", "state": 0},
+ "hero": {"value": 1887436.8, "unit": 3, "text": "1,8 MiB/s", "state": 4},
  "subtitle": [{"key": "connection", "code": "ethernet"}, {"key": "connected", "value": true}],
  "numbers": [
   {"key": "down", "text": "1,8 MiB/s"}, {"key": "up", "text": "312 KiB/s"},
@@ -130,10 +188,11 @@ inline constexpr BuiltInFixture kBuiltInFixtures[] = {
   {"key": "latency", "text": "14 ms"}],
  "processes_reason": 9})JSON"},
 
-    // net-elevated: the same numbers with the processes that use the network (the elevated mode).
+    // net-elevated: the same numbers with the processes that use the network (the elevated mode). The card has its three rows
+    // and the fourth row empty.
     {"net-elevated", "net", R"JSON({
  "module": "net",
- "hero": {"value": 1887436.8, "unit": 3, "text": "1,8 MiB/s", "state": 0},
+ "hero": {"value": 1887436.8, "unit": 3, "text": "1,8 MiB/s", "state": 4},
  "subtitle": [{"key": "connection", "code": "ethernet"}, {"key": "connected", "value": true}],
  "numbers": [
   {"key": "down", "text": "1,8 MiB/s"}, {"key": "up", "text": "312 KiB/s"},
@@ -143,6 +202,17 @@ inline constexpr BuiltInFixture kBuiltInFixtures[] = {
   {"name": "Navegador", "value": 3145728.0, "text": "3 MiB/s", "down_text": "2 MiB/s", "up_text": "1 MiB/s"},
   {"name": "Steam", "value": 1048576.0, "text": "1 MiB/s", "down_text": "1 MiB/s", "up_text": "0 B/s"},
   {"name": "OneDrive", "value": 262144.0, "text": "256 KiB/s", "down_text": "128 KiB/s", "up_text": "128 KiB/s"}]})JSON"},
+
+    // net-idle: the elevated mode with no process using the network yet: the card shows its empty line.
+    {"net-idle", "net", R"JSON({
+ "module": "net",
+ "hero": {"value": 0.0, "unit": 3, "text": "0 B/s", "state": 4},
+ "subtitle": [{"key": "connection", "code": "ethernet"}, {"key": "connected", "value": true}],
+ "numbers": [
+  {"key": "down", "text": "0 B/s"}, {"key": "up", "text": "0 B/s"},
+  {"key": "today_down", "text": "4,2 GiB"}, {"key": "today_up", "text": "1,1 GiB"},
+  {"key": "latency", "text": "14 ms"}],
+ "processes": []})JSON"},
 
     // tmp: no temperature sensor, so the hero is unavailable with reason 2 (no_sensor).
     {"tmp", "tmp", R"JSON({

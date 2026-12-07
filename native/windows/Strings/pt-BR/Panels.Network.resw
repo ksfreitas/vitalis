@@ -31,4 +31,7 @@
   <data name="panel.net.connection.unknown" xml:space="preserve">
     <value>Conexão desconhecida</value>
   </data>
+  <data name="panel.net.processes.empty" xml:space="preserve">
+    <value>Nenhum processo usando a rede</value>
+  </data>
 </root>

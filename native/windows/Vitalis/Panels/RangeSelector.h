@@ -1,6 +1,6 @@
 #pragma once
-// History range selector of a module panel (design ModuleDetails): five app-drawn segmented buttons, 1 h, 6 h,
-// 12 h (default), 24 h and 7 days. Pointer and keys drive the RangeSelection state (Platform/RangeSelection.h).
+// History range selector of a module panel (design ModuleDetails): five app-drawn segmented buttons, 1 h (default), 6 h,
+// 12 h, 24 h and 7 days. Pointer and keys drive the RangeSelection state (Platform/RangeSelection.h).
 // The selected range is remembered per module for the process lifetime.
 
 #include "PanelCommon.h"
@@ -20,7 +20,7 @@ public:
     static constexpr float kHeight = 24.0f;  // segment height
     static constexpr float kGap = 4.0f;      // space between segments
 
-    // Loads the range remembered for module (default 12 h).
+    // Loads the range remembered for module (default 1 h).
     explicit RangeSelector(std::string module);
 
     std::size_t Index() const { return selection_.Selected(); }

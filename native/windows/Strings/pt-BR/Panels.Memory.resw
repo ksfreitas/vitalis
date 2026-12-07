@@ -19,4 +19,7 @@
   <data name="panel.memory.unit.mts" xml:space="preserve">
     <value>MT/s</value>
   </data>
+  <data name="panel.mem.processes.empty" xml:space="preserve">
+    <value>Nenhum processo em atividade</value>
+  </data>
 </root>

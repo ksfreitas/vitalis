@@ -28,4 +28,7 @@
   <data name="panel.cpu.cores.ring" xml:space="preserve">
     <value>Core {0}, {1}</value>
   </data>
+  <data name="panel.cpu.processes.empty" xml:space="preserve">
+    <value>No active process</value>
+  </data>
 </root>

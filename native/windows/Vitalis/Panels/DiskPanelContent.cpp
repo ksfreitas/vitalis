@@ -1,6 +1,7 @@
 #include "DiskPanelContent.h"
 
 #include "Platform/DiskRowsLayout.h"
+#include "Platform/DiskSubtitleText.h"
 #include "Platform/PanelDetailViews.h"
 #include "StringIds.h"
 
@@ -68,13 +69,18 @@ std::wstring DiskNote(const PanelDisk& disk)
 }
 
 // The panel data of the selected disk: its occupied percentage and state as the hero, its note as the subtitle and
-// its rates as the numbers. The processes and the rest of the data are the core's.
-PanelData SelectedDiskView(const PanelData& raw, const PanelDisk& disk)
+// its rates as the numbers. The processes and the rest of the data are the core's. The core sends the limits of the hero
+// for the first disk only (its thresholds), so another disk's hero has none and its state line is the word alone.
+PanelData SelectedDiskView(const PanelData& raw, const PanelDisk& disk, bool isHeroDisk)
 {
     PanelData view = raw;
     view.hero.value = disk.usedPct;
     view.hero.text = DiskUsedText(disk, CurrentNumberStyle());
     view.hero.state = disk.state;
+    if (!isHeroDisk) {
+        view.hero.warn.reset();
+        view.hero.crit.reset();
+    }
 
     view.subtitle.clear();
     const std::wstring note = DiskNote(disk);
@@ -210,7 +216,7 @@ void DiskPanelContent::Refresh()
         return;
     }
     const PanelDisk& disk = raw_.disks[index];
-    ModulePanelContent::Update(SelectedDiskView(raw_, disk));
+    ModulePanelContent::Update(SelectedDiskView(raw_, disk, index == 0));
     SetChartSeries(ChartSeriesOf(DiskVolumeId(disk)));
     SetRowGroup(raw_.disks.size(), index);
 }
@@ -297,6 +303,25 @@ bool DiskPanelContent::SelectRow(std::size_t index)
     const std::size_t before = SelectedIndex();
     Select(index);
     return SelectedIndex() != before;
+}
+
+std::wstring DiskPanelContent::SubtitleFor(const PanelData& data, float maxWidth, const TextWidth& measure) const
+{
+    // Without the free total of the listed disks the subtitle is the selected disk's note, as it was.
+    if (!raw_.freeTotalBytes) {
+        return ModulePanelContent::SubtitleFor(data, maxWidth, measure);
+    }
+    // With it, the total leads. The rest is the selected disk's reason when it is unavailable: its free space is in the total.
+    std::wstring rest;
+    const std::size_t index = SelectedIndex();
+    if (index != kNoDisk && !raw_.disks[index].reason.empty()) {
+        rest = DiskNote(raw_.disks[index]);
+    }
+    DiskSubtitleWords words;
+    words.freeFormat = panel::Text(strings::IDS_PANEL_DISK_FREE_AVAILABLE);
+    words.partialFormat = panel::Text(strings::IDS_PANEL_DISK_FREE_PARTIAL);
+    return ComposeDiskSubtitle(raw_.freeTotalBytes, raw_.freeTotalPartial, rest, CurrentNumberStyle(), words, maxWidth,
+                               measure);
 }
 
 }  // namespace vitalis

@@ -1,8 +1,12 @@
 #include "ModulePanelContent.h"
 
 #include "PanelGeometry.h"
+#include "PanelWording.h"
+#include "Platform/NumberFormat.h"
+#include "Platform/ProcessEmptyText.h"
 #include "Platform/ProcessRows.h"
 #include "Platform/RangeSelection.h"
+#include "Platform/StateLineText.h"
 #include "StringIds.h"
 
 #ifndef NOMINMAX
@@ -13,6 +17,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <string>
 #include <utility>
@@ -112,6 +117,39 @@ std::vector<panel::ProcessRowView> BuildProcessViews(const ModulePanelSpec& spec
     return views;
 }
 
+// The words of the state line of a state, from the string table: the state word and the three limit templates.
+StateLineWords StateWordsOf(std::uint8_t state)
+{
+    StateLineWords words;
+    words.stateWord = panel::StateWord(state);
+    words.alertFrom = panel::Text(strings::IDS_PANEL_STATE_ALERT_FROM);
+    words.criticalFrom = panel::Text(strings::IDS_PANEL_STATE_CRITICAL_FROM);
+    words.since = panel::Text(strings::IDS_PANEL_STATE_SINCE);
+    return words;
+}
+
+// The unit that follows a limit of the hero: the percent sign (VtUnit 1) or the degree sign (VtUnit 4, Celsius). Empty for
+// any other unit, which has no limit text.
+std::wstring LimitUnitText(std::uint8_t unit)
+{
+    constexpr std::uint8_t kUnitPercent = 1;
+    constexpr std::uint8_t kUnitCelsius = 4;
+    if (unit == kUnitPercent) {
+        return L"%";
+    }
+    if (unit == kUnitCelsius) {
+        return L"\u00b0";
+    }
+    return {};
+}
+
+// The line of an empty process card, from the string table. Empty when the kind has no line.
+std::wstring EmptyProcessLine(ProcessEmptyText kind)
+{
+    const unsigned id = panels::ProcessEmptyWordId(kind);
+    return id == 0 ? std::wstring() : panel::Text(id);
+}
+
 }  // namespace
 
 ModulePanelContent::ModulePanelContent(ModulePanelSpec spec)
@@ -159,7 +197,8 @@ void ModulePanelContent::Draw(ID2D1RenderTarget* rt, const D2D1_RECT_F&, const t
     panel::DrawLine(rt, dwrite_, styles_.title.Get(), panel::Text(spec_.titleId),
                     D2D1::RectF(kCardLeft, kTitleTop, heroLeft - panel::kGap, kTitleBottom), theme.kInk);
     if (data_) {
-        panel::DrawHero(rt, dwrite_, styles_, theme, heroText, data_->hero.state, kHeroRight, kHeroTop);
+        const std::wstring stateLine = StateLineFor(*data_, panel::kStateLineRoom, StateMeasure());
+        panel::DrawHero(rt, dwrite_, styles_, theme, heroText, data_->hero.state, stateLine, kHeroRight, kHeroTop);
         const std::wstring subtitle = SubtitleFor(*data_, heroLeft - panel::kGap - kCardLeft, SubtitleMeasure());
         if (!subtitle.empty()) {
             panel::DrawSubtitle(rt, dwrite_, styles_, theme, subtitle, kCardLeft, kSubtitleTop,
@@ -213,12 +252,12 @@ void ModulePanelContent::Draw(ID2D1RenderTarget* rt, const D2D1_RECT_F&, const t
         DrawExtraCard(rt, dwrite_, styles_, theme, card);
     }
 
-    // A panel without processes has no process card.
-    if (!spec_.hasProcesses) {
+    // A panel without a process card (the temperature panel, for one) ends with the cards above.
+    if (!HasProcessCard()) {
         return;
     }
 
-    // Process card: the section title and the top processes.
+    // Process card: the section title, then the rows (the top processes, or the line of an empty card).
     panel::DrawCard(rt,
                     D2D1::RectF(kCardLeft, geometry.processTop, kCardRight,
                                 geometry.processTop + geometry.processHeight),
@@ -226,9 +265,22 @@ void ModulePanelContent::Draw(ID2D1RenderTarget* rt, const D2D1_RECT_F&, const t
     panel::DrawSectionTitle(rt, dwrite_, styles_, theme, panel::Text(strings::IDS_PANEL_TITLE_PROCESSES), kTextLeft,
                             geometry.processTop + panel::kPad);
     if (data_) {
-        panel::DrawProcessList(rt, dwrite_, styles_, theme, BuildProcessViews(spec_, *data_), kTextLeft, kTextRight,
-                               geometry.processTop + panel::kPad + panel::kTitleHeight + panel::kGap);
+        DrawProcessRows(rt, dwrite_, styles_, theme, geometry.processTop + panel::kPad + panel::kTitleHeight + panel::kGap);
     }
+}
+
+void ModulePanelContent::DrawProcessRows(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const panel::TextStyles& styles,
+                                         const tokens::ThemeColors& theme, float blockTop) const
+{
+    if (!data_) {
+        return;
+    }
+    const float rowsTop = blockTop + ProcessColumnsHeight();
+    panel::DrawProcessList(rt, dwrite, styles, theme, BuildProcessViews(spec_, *data_), kTextLeft, kTextRight, rowsTop);
+    // A list without any process shows its line in the first row, so the card is not blank.
+    panel::DrawProcessEmptyLine(rt, dwrite, styles, theme,
+                                EmptyProcessLine(ProcessEmptyTextFor(spec_.module, data_->processes.size())), kTextLeft,
+                                kTextRight, rowsTop);
 }
 
 void ModulePanelContent::OnMouseMove(float x, float y)
@@ -386,7 +438,8 @@ PanelA11yBuilder ModulePanelContent::AccessibleModel(float widthDip, float heigh
     std::wstring state;
     if (data_) {
         hero = panel::Utf16(data_->hero.text);
-        state = panel::StateWord(data_->hero.state);
+        // The whole state line, with its limit: nothing is cut in the accessible name.
+        state = StateLineFor(*data_, std::numeric_limits<float>::max(), [](const std::wstring&) { return 0.0f; });
     }
     // The subtitle is part of the header's name, the same text the header shows.
     std::wstring subtitle;
@@ -445,18 +498,32 @@ PanelA11yBuilder ModulePanelContent::AccessibleModel(float widthDip, float heigh
     }
     AppendAccessibleCards(builder, extraCard, cardsBottom);
 
-    // Processes: the reserved rows of the process card. A row without a process is not exposed (the builder skips it).
-    if (spec_.hasProcesses && data_) {
-        const float rowsTop = geometry.processTop + panel::kPad + panel::kTitleHeight + panel::kGap;
-        std::size_t row = 0;
-        for (const panel::ProcessRowView& view : BuildProcessViews(spec_, *data_)) {
-            const float top = rowsTop + static_cast<float>(row) * panel::kProcessRowPitch;
-            ++row;
-            builder.AddText(view.name, view.value, L"",
-                            A11yRect{kTextLeft, top, kTextRight, top + panel::kProcessRowPitch});
-        }
+    // Processes: the rows of the process card. A row without a process is not exposed (the builder skips it).
+    if (HasProcessCard() && data_) {
+        AppendAccessibleProcessRows(builder, geometry.processTop + panel::kPad + panel::kTitleHeight + panel::kGap);
     }
     return builder;
+}
+
+void ModulePanelContent::AppendAccessibleProcessRows(PanelA11yBuilder& builder, float blockTop) const
+{
+    if (!data_) {
+        return;
+    }
+    // The rows below the card's column titles, if any (ProcessColumnsHeight).
+    const float rowsTop = blockTop + ProcessColumnsHeight();
+    std::size_t row = 0;
+    for (const panel::ProcessRowView& view : BuildProcessViews(spec_, *data_)) {
+        const float top = rowsTop + static_cast<float>(row) * panel::kProcessRowPitch;
+        ++row;
+        builder.AddText(view.name, view.value, L"", A11yRect{kTextLeft, top, kTextRight, top + panel::kProcessRowPitch});
+    }
+    // The line of an empty card is exposed as one text in the first row, the same sentence the card shows.
+    const std::wstring emptyLine = EmptyProcessLine(ProcessEmptyTextFor(spec_.module, data_->processes.size()));
+    if (!emptyLine.empty()) {
+        builder.AddText(emptyLine, std::wstring(), std::wstring(),
+                        A11yRect{kTextLeft, rowsTop, kTextRight, rowsTop + panel::kProcessRowPitch});
+    }
 }
 
 bool ModulePanelContent::AccessibleSelectRange(std::size_t index)
@@ -510,6 +577,21 @@ std::wstring ModulePanelContent::SubtitleFor(const PanelData& data, float, const
     return SubtitleText(data);
 }
 
+TextWidth ModulePanelContent::StateMeasure() const
+{
+    return [this](const std::wstring& text) { return panel::MeasureLine(dwrite_, styles_.caption.Get(), text); };
+}
+
+std::wstring ModulePanelContent::StateLineFor(const PanelData& data, float maxWidth, const TextWidth& measure) const
+{
+    // The limits belong to the hero's value: the core sends them only with a value, and without a value the line is the word.
+    const bool hasValue = data.hero.value.has_value();
+    const std::optional<double> warn = hasValue ? data.hero.warn : std::optional<double>();
+    const std::optional<double> crit = hasValue ? data.hero.crit : std::optional<double>();
+    return ComposeStateLine(data.hero.state, warn, crit, LimitUnitText(data.hero.unit), CurrentNumberStyle(),
+                            StateWordsOf(data.hero.state), maxWidth, measure);
+}
+
 ModulePanelContent::Geometry ModulePanelContent::ComputeGeometry() const
 {
     Geometry geometry;
@@ -549,12 +631,12 @@ ModulePanelContent::Geometry ModulePanelContent::ComputeGeometry() const
     }
 
     // The process card reserves its rows whatever the data holds, so its height is the same from tick to tick.
-    // A panel without processes ends with its last card above.
-    if (spec_.hasProcesses) {
+    // A panel without a process card ends with its last card above.
+    if (HasProcessCard()) {
         const std::size_t processCount = data_ ? data_->processes.size() : 0;
         geometry.processTop = bottom + panel::kGap;
         geometry.processRows = panel::ProcessRowsReserved(processCount);
-        geometry.processHeight = panel::ProcessCardHeight(processCount);
+        geometry.processHeight = panel::ProcessCardHeight(processCount) + ProcessColumnsHeight();
         bottom = geometry.processTop + geometry.processHeight;
     }
 

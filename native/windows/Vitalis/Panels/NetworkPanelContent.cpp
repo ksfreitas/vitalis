@@ -1,5 +1,7 @@
 #include "NetworkPanelContent.h"
 
+#include "PanelGeometry.h"
+#include "PanelWording.h"
 #include "Platform/PanelDetailViews.h"
 #include "StringIds.h"
 
@@ -11,10 +13,26 @@
 namespace vitalis {
 namespace {
 
-// Layout in DIPs of the day totals card. The text inside the card starts at 24 and ends at 316.
+// Layout in DIPs of the day totals card and the process card. The text inside the cards starts at 24 and ends at 316.
 constexpr float kTextLeft = 2.0f * panel::kPad;
 constexpr float kTextRight = panel::kWidth - 2.0f * panel::kPad;
 constexpr float kCardPadBottom = 10.0f;  // the same bottom padding as the numbers card
+
+// The columns of the process card: the name, then the rate received and the rate sent, each right aligned in a column of
+// kRateWidth. The rates are caption-size mono, and the column fits the longest rate the core formats, "1.023,9 MiB/s".
+constexpr float kRateWidth = 88.0f;
+constexpr float kColumnGap = 8.0f;
+constexpr float kSentLeft = kTextRight - kRateWidth;
+constexpr float kReceivedRight = kSentLeft - kColumnGap;
+constexpr float kReceivedLeft = kReceivedRight - kRateWidth;
+constexpr float kNameRight = kReceivedLeft - kColumnGap;
+
+// The colours of the two rate columns: received is the download series (series-a) and sent the upload series (series-b), as the
+// chart mirrors them.
+constexpr int kReceivedSlot = 0;
+constexpr int kSentSlot = 1;
+// The height of a process name: the body line height (as the process rows of the other panels).
+constexpr float kNameLineHeight = 18.0f;
 
 // The network chart shows KiB/s and the history carries bytes per second.
 constexpr float kBytesPerKiB = 1024.0f;
@@ -74,7 +92,7 @@ PanelData NetworkView(const PanelData& raw)
 }
 
 // The layout of the network panel: the chart mirrors the received and the sent rate, the numbers are the rates and
-// the latency, and the panel has no process list.
+// the latency, and the process card (its rows are NetworkPanelContent's own) is drawn when the core sends the list.
 ModulePanelSpec MakeNetworkSpec()
 {
     ModulePanelSpec spec;
@@ -96,7 +114,7 @@ ModulePanelSpec MakeNetworkSpec()
         {"up", strings::IDS_MODULE_NET_UP_NAME},
         {"latency", strings::IDS_PANEL_NET_NUMBER_LATENCY},
     };
-    spec.hasProcesses = false;
+    spec.hasProcesses = true;  // the card exists; HasProcessCard decides whether it is shown
     return spec;
 }
 
@@ -110,7 +128,81 @@ NetworkPanelContent::NetworkPanelContent()
 void NetworkPanelContent::Update(const PanelData& data)
 {
     totals_ = DayTotalsOf(data);
+    processCard_ = ShowNetProcessCard(data);
+    processLines_ = NetProcessLines(data, panel::kProcessRows);
     ModulePanelContent::Update(NetworkView(data));
+}
+
+bool NetworkPanelContent::HasProcessCard() const
+{
+    return processCard_;
+}
+
+float NetworkPanelContent::ProcessColumnsHeight() const
+{
+    // The line of the column titles (Recebido, Enviado) above the rows.
+    return panel::kNumberRowPitch;
+}
+
+void NetworkPanelContent::DrawProcessRows(ID2D1RenderTarget* rt, IDWriteFactory* dwrite,
+                                          const panel::TextStyles& styles, const tokens::ThemeColors& theme,
+                                          float blockTop) const
+{
+    // The column titles over the two rate columns, in the muted caption style.
+    const D2D1_RECT_F receivedTitle =
+        D2D1::RectF(kReceivedLeft, blockTop, kReceivedRight, blockTop + panel::kCaptionHeight);
+    const D2D1_RECT_F sentTitle = D2D1::RectF(kSentLeft, blockTop, kTextRight, blockTop + panel::kCaptionHeight);
+    panel::DrawLine(rt, dwrite, styles.caption.Get(), panel::Text(strings::IDS_PANEL_NET_SERIES_RECEIVED), receivedTitle,
+                    theme.kInkMuted, panel::Align::Right);
+    panel::DrawLine(rt, dwrite, styles.caption.Get(), panel::Text(strings::IDS_PANEL_NET_SERIES_SENT), sentTitle,
+                    theme.kInkMuted, panel::Align::Right);
+
+    const float rowsTop = blockTop + ProcessColumnsHeight();
+    if (processLines_.empty()) {
+        panel::DrawProcessEmptyLine(rt, dwrite, styles, theme,
+                                    panel::Text(panels::ProcessEmptyWordId(ProcessEmptyText::Network)), kTextLeft,
+                                    kTextRight, rowsTop);
+        return;
+    }
+
+    // The name and the rates share a baseline: each top is moved by its own baseline distance from the common one.
+    const float nameBaseline = panel::LineBaseline(dwrite, styles.body.Get());
+    const float rateBaseline = panel::LineBaseline(dwrite, styles.captionMono.Get());
+    const float commonBaseline = std::max(nameBaseline, rateBaseline);
+    for (std::size_t i = 0; i < processLines_.size(); ++i) {
+        const NetProcessLine& line = processLines_[i];
+        const float rowTop = rowsTop + static_cast<float>(i) * panel::kProcessRowPitch;
+        const float nameTop = rowTop + commonBaseline - nameBaseline;
+        const float rateTop = rowTop + commonBaseline - rateBaseline;
+        panel::DrawLine(rt, dwrite, styles.body.Get(), line.name,
+                        D2D1::RectF(kTextLeft, nameTop, kNameRight, nameTop + kNameLineHeight), theme.kInk,
+                        panel::Align::Left);
+        panel::DrawLine(rt, dwrite, styles.captionMono.Get(), line.received,
+                        D2D1::RectF(kReceivedLeft, rateTop, kReceivedRight, rateTop + panel::kCaptionHeight),
+                        panel::SeriesColor(theme, kReceivedSlot), panel::Align::Right);
+        panel::DrawLine(rt, dwrite, styles.captionMono.Get(), line.sent,
+                        D2D1::RectF(kSentLeft, rateTop, kTextRight, rateTop + panel::kCaptionHeight),
+                        panel::SeriesColor(theme, kSentSlot), panel::Align::Right);
+    }
+}
+
+void NetworkPanelContent::AppendAccessibleProcessRows(PanelA11yBuilder& builder, float blockTop) const
+{
+    // One text per process, e.g. "Navegador, Recebido 2 MiB/s, Enviado 1 MiB/s"; the empty card has its line alone.
+    const float rowsTop = blockTop + ProcessColumnsHeight();
+    if (processLines_.empty()) {
+        builder.AddText(panel::Text(panels::ProcessEmptyWordId(ProcessEmptyText::Network)), std::wstring(), std::wstring(),
+                        A11yRect{kTextLeft, rowsTop, kTextRight, rowsTop + panel::kProcessRowPitch});
+        return;
+    }
+    const std::wstring received = panel::Text(strings::IDS_PANEL_NET_SERIES_RECEIVED);
+    const std::wstring sent = panel::Text(strings::IDS_PANEL_NET_SERIES_SENT);
+    for (std::size_t i = 0; i < processLines_.size(); ++i) {
+        const NetProcessLine& line = processLines_[i];
+        const float top = rowsTop + static_cast<float>(i) * panel::kProcessRowPitch;
+        builder.AddText(line.name + L", " + received + L" " + line.received + L", " + sent + L" " + line.sent, L"", L"",
+                        A11yRect{kTextLeft, top, kTextRight, top + panel::kProcessRowPitch});
+    }
 }
 
 void NetworkPanelContent::SetHistory(const HistoryResult& result)

@@ -6,6 +6,7 @@
 // The code tables are in crates/vitalis-core/src/panel.rs and contracts.md: reason codes 1 to 8
 // (vitalis_sensors::Reason) and VtState 3 for an unavailable module.
 
+#include "Platform/ProcessEmptyText.h"
 #include "StringIds.h"
 
 #include <cstddef>
@@ -62,6 +63,26 @@ inline unsigned ReasonWordId(std::uint8_t reason)
         return strings::IDS_REASON_DRIVER_MISSING_FIELD;
     default:
         return strings::IDS_STATE_UNAVAILABLE;
+    }
+}
+
+// The line of an empty process card, by module (panel.<module>.processes.empty). Zero when the kind is None.
+inline unsigned ProcessEmptyWordId(vitalis::ProcessEmptyText kind)
+{
+    switch (kind) {
+    case vitalis::ProcessEmptyText::Cpu:
+        return strings::IDS_PANEL_CPU_PROCESSES_EMPTY;
+    case vitalis::ProcessEmptyText::Memory:
+        return strings::IDS_PANEL_MEM_PROCESSES_EMPTY;
+    case vitalis::ProcessEmptyText::Gpu:
+        return strings::IDS_PANEL_GPU_PROCESSES_EMPTY;
+    case vitalis::ProcessEmptyText::Disk:
+        return strings::IDS_PANEL_DISK_PROCESSES_EMPTY;
+    case vitalis::ProcessEmptyText::Network:
+        return strings::IDS_PANEL_NET_PROCESSES_EMPTY;
+    case vitalis::ProcessEmptyText::None:
+    default:
+        return 0;
     }
 }
 
