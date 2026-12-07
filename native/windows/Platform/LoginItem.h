@@ -20,6 +20,8 @@ struct LoginItemResult {
     bool ok = false;
     bool enabled = false;  // the verified state after the call
     std::wstring error;
+    // True when the elevated mode task (ADR 0010) owns the start at login, so the Run value is never written.
+    bool controlledByTask = false;
 };
 
 class LoginItem {
@@ -36,6 +38,11 @@ public:
     // expected command, so a stale value that points at another path is rewritten. Disabling needs
     // no value at all, so a stale value is removed.
     LoginItemResult Apply(bool wanted);
+
+    // Apply with the elevated mode task (ADR 0010). When the task is installed it starts Vitalis at sign-in, so the Run
+    // value must stay absent: a stale value is removed and the result reports controlledByTask, and nothing is written.
+    // Without the task this is Apply(wanted).
+    LoginItemResult ApplyForTask(bool wanted, bool elevatedTaskInstalled);
 
     // "<path>" --background, with the path quoted so spaces survive the shell split.
     static std::wstring ExpectedCommand(const std::wstring& executablePath);

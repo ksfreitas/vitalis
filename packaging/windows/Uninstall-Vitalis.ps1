@@ -5,6 +5,8 @@ Removes Vitalis for the current user. Administrator rights are not needed.
 .DESCRIPTION
 Stops Vitalis.exe and VitalisSettings.exe only when they run from the install folder. Then it removes
 the HKCU Run value named Vitalis, the Start menu shortcut Vitalis.lnk and the install folder.
+When the optional elevated mode task exists (\Vitalis\Vitalis, ADR 0010), it deletes that task too. Deleting
+a task that needs elevation asks for it once (UAC), only when the script runs interactively.
 The settings and logs folder, %LOCALAPPDATA%\Vitalis, is kept unless -RemoveUserData is given.
 Nothing else is changed.
 
@@ -27,6 +29,14 @@ Folder of the Start menu shortcut. Default: the per-user Programs folder. The te
 .PARAMETER RunKeyPath
 Registry key of the launch-at-login value. Default: the HKCU Run key. The tests use a scratch key.
 
+.PARAMETER TaskName
+Full path of the elevated mode task to delete when it exists. Default: \Vitalis\Vitalis (ADR 0010). The tests use a
+scratch task name, never the default.
+
+.PARAMETER NoElevationPrompt
+Do not ask for elevation to delete the task. Without it, an access-denied delete is repeated by one elevated step
+(UAC), only when the script runs interactively. The tests pass this switch.
+
 .NOTES
 Exit codes: 0 when every step succeeded, 1 when a step failed or the install folder was refused.
 Each failed step is named on stderr.
@@ -41,7 +51,11 @@ param(
 
     [string]$StartMenuDir = ([Environment]::GetFolderPath('Programs')),
 
-    [string]$RunKeyPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+    [string]$RunKeyPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run',
+
+    [string]$TaskName = '\Vitalis\Vitalis',
+
+    [switch]$NoElevationPrompt
 )
 
 Set-StrictMode -Version Latest
@@ -124,6 +138,59 @@ function Remove-RunValue {
     return $true
 }
 
+# Runs schtasks.exe quietly and returns its exit code. cmd.exe keeps the error text of schtasks away from PowerShell,
+# which would turn it into an error record under $ErrorActionPreference = 'Stop'.
+function Invoke-Schtasks {
+    param([string]$Arguments)
+    cmd.exe /d /c "schtasks.exe $Arguments >nul 2>&1" | Out-Null
+    return $LASTEXITCODE
+}
+
+# True when the elevated mode task exists (ADR 0010). schtasks /Query only reads, so no elevation is needed.
+function Test-ElevatedTask {
+    param([string]$Name)
+    return ((Invoke-Schtasks "/Query /TN $Name") -eq 0)
+}
+
+# Deletes the elevated mode task. Returns $true when the task is gone. A delete the account may not make is retried
+# by one elevated schtasks run, started with the UAC prompt, only when allowed (interactive runs). Otherwise the task
+# is left and the caller reports it.
+function Remove-ElevatedTask {
+    param([string]$Name, [bool]$AllowElevationPrompt)
+    Invoke-Schtasks "/Delete /TN $Name /F" | Out-Null
+    if (-not (Test-ElevatedTask -Name $Name)) { return $true }
+    if (-not $AllowElevationPrompt) { return $false }
+    try {
+        # The name is quoted inside the elevated command; the task names used here contain no quote characters.
+        $command = "schtasks.exe /Delete /TN '$Name' /F"
+        Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', $command) -Verb RunAs -Wait
+    }
+    catch {
+        # The UAC prompt was declined or failed. The task check below decides.
+    }
+    return (-not (Test-ElevatedTask -Name $Name))
+}
+
+# Deletes the task folder when it is empty. Best effort: Windows may refuse without elevation, and then the empty
+# folder stays. Nothing else in the folder is touched.
+function Remove-EmptyTaskFolder {
+    param([string]$FolderPath)
+    try {
+        $service = New-Object -ComObject Schedule.Service
+        try {
+            $service.Connect()
+            $root = $service.GetFolder('\')
+            $root.DeleteFolder($FolderPath.TrimStart('\'), 0)
+        }
+        finally {
+            [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($service)
+        }
+    }
+    catch {
+        # A folder that still holds tasks, or that Windows keeps, stays as it is.
+    }
+}
+
 try {
     # Leave the install folder first: a process whose current folder is inside it blocks its deletion.
     # Set-Location moves only the PowerShell location, so the process current directory is moved too.
@@ -176,6 +243,24 @@ try {
     }
     catch {
         Add-Failure 'Remove the launch-at-login value' $_.Exception.Message
+    }
+
+    # ADR 0010: the elevated mode task starts Vitalis at sign-in, so it is removed with the app. Its folder goes too
+    # when it is empty.
+    try {
+        if (Test-ElevatedTask -Name $TaskName) {
+            $allowPrompt = ([Environment]::UserInteractive -and (-not $NoElevationPrompt))
+            if (Remove-ElevatedTask -Name $TaskName -AllowElevationPrompt $allowPrompt) {
+                Remove-EmptyTaskFolder -FolderPath (Split-Path -Parent $TaskName)
+                Write-Host "Removed: elevated mode task $TaskName"
+            }
+            else {
+                Add-Failure 'Remove the elevated mode task' "task left: $TaskName could not be deleted without elevation. Delete it in Task Scheduler, or run the uninstaller again and accept the elevation prompt."
+            }
+        }
+    }
+    catch {
+        Add-Failure 'Remove the elevated mode task' $_.Exception.Message
     }
 
     try {

@@ -1,6 +1,8 @@
 #include "App.h"
 
 #include "../Panels/PanelContentFactory.h"
+#include "Platform/ElevatedMode.h"
+#include "Platform/ElevatedTask.h"
 #include "Platform/ExitAfter.h"
 #include "Platform/LoginItem.h"
 #include "Platform/NumberFormat.h"
@@ -183,7 +185,8 @@ App::App(AppPaths paths, AppOptions options)
       options_(std::move(options)),
       log_(paths_.logFile(), LogLevel::Info),
       controller_(efficiency_, GetCurrentThreadId()),
-      settingsLauncher_(processLauncher_, ExecutablePath())
+      routeLauncher_(processLauncher_, explorerLauncher_, elevated::IsProcessElevated()),
+      settingsLauncher_(routeLauncher_, ExecutablePath())
 {
 }
 
@@ -192,7 +195,8 @@ App::~App() = default;
 int App::Run()
 {
     const int started = Start();
-    if (started != kExitOk) {
+    // A background start that the start decision ends (ADR 0010) leaves here without a message loop.
+    if (started != kExitOk || exitAtStart_) {
         Shutdown();
         return started;
     }
@@ -221,6 +225,11 @@ int App::Start()
     }
     log_.log(LogLevel::Info, "resident start");
 
+    // The optional elevated mode (ADR 0010): the token of this process and the logon task, read once at start.
+    const elevated::ElevationState elevation = elevated::QueryElevationState();
+    log_.log(LogLevel::Info, elevation.processElevated ? "process: elevated" : "process: not elevated");
+    log_.log(LogLevel::Info, elevation.taskInstalled ? "elevated mode: logon task present" : "elevated mode: off");
+
     // The language follows the system UI language; the core and the tray make the same choice.
     language_ = SystemLanguage();
     log_.log(LogLevel::Info, language_ == kLangEnUs ? "language: en-US" : "language: pt-BR");
@@ -237,14 +246,30 @@ int App::Start()
     }
     log_.log(LogLevel::Info, "core " + CoreBridge::CoreVersion() + " ready");
 
-    // Settings: the interval of the tick, and the Run value when it differs from start_at_login.
-    if (const std::optional<SettingsSummary> settings = core_->Settings()) {
+    // Settings: the interval of the tick, and the start at login. An unreadable setting counts as on (the default).
+    const std::optional<SettingsSummary> settings = core_->Settings();
+    if (settings) {
         intervalMs_ = settings->updateIntervalS * 1000;
         crispIcon_ = settings->crispIcon;
-        ApplyStartAtLogin(settings->startAtLogin);
     } else {
         intervalMs_ = kDefaultIntervalMs;
         log_.log(LogLevel::Error, "settings could not be read; default interval, start at login not changed");
+    }
+
+    // The start decision of the elevated mode (ADR 0010, table C) and the Run value that goes with it.
+    const elevated::StartInputs inputs{elevation.taskInstalled, settings ? settings->startAtLogin : true,
+                                       options_.background, elevation.processElevated};
+    const elevated::StartPlan plan = elevated::PlanStart(inputs);
+    if (settings || elevation.taskInstalled) {
+        ApplyStartAtLogin(plan.runValue == elevated::RunValueAction::Write, elevation.taskInstalled);
+    }
+    if (plan.action == elevated::StartAction::ExitSilently) {
+        // Only a --background start of the logon task gets here; the task's elevated copy, or the setting, decides.
+        log_.log(LogLevel::Info, elevation.processElevated
+                                     ? "background start: start at login is off; exiting"
+                                     : "background start: not elevated while the logon task is on; exiting");
+        exitAtStart_ = true;
+        return kExitOk;
     }
 
     try {
@@ -259,6 +284,19 @@ int App::Start()
 
         tray_.emplace(window_->Hwnd(), *this, &log_);
         tray_->SetCrispIcon(crispIcon_);
+
+        if (elevation.processElevated) {
+            // UIPI (ADR 0010): the settings process and a second start are not elevated. Their messages must still reach
+            // this window, so each one is allowed through the filter.
+            const bool settingsOk = window_->AllowFromLowerIntegrity(SettingsChangedMessage());
+            const bool openOk = window_->AllowFromLowerIntegrity(OpenSettingsMessage());
+            const bool quitOk = window_->AllowFromLowerIntegrity(elevated::ResidentQuitMessage());
+            if (settingsOk && openOk && quitOk) {
+                log_.log(LogLevel::Info, "elevated: messages from the user's other processes allowed (UIPI filter)");
+            } else {
+                log_.log(LogLevel::Error, "elevated: the UIPI filter could not be set for every message");
+            }
+        }
     } catch (const std::exception& error) {
         log_.log(LogLevel::Error, std::string("window or tray could not be created: ") + error.what());
         return kExitFailed;
@@ -332,7 +370,7 @@ void App::Shutdown()
     log_.log(LogLevel::Info, "resident stop");
 }
 
-void App::ApplyStartAtLogin(bool wanted)
+void App::ApplyStartAtLogin(bool wanted, bool elevatedTaskInstalled)
 {
     if (LoginItemDisabledByEnvironment()) {
         log_.log(LogLevel::Info, "start at login: not changed (VITALIS_NO_LOGIN_ITEM is set)");
@@ -346,6 +384,19 @@ void App::ApplyStartAtLogin(bool wanted)
 
     RunKeyLoginItemStore store;
     LoginItem item(store, path);
+    if (elevatedTaskInstalled) {
+        // The elevated mode task starts Vitalis at sign-in (ADR 0010): the Run value stays absent, so no second copy starts.
+        const bool stale = store.Read().has_value();
+        const LoginItemResult result = item.ApplyForTask(wanted, true);
+        if (!result.ok) {
+            log_.log(LogLevel::Error, "start at login: " + ToUtf8(result.error));
+        } else if (stale) {
+            log_.log(LogLevel::Info, "start at login: the elevated mode task starts Vitalis; a stale Run value was removed");
+        } else {
+            log_.log(LogLevel::Info, "start at login: the elevated mode task starts Vitalis");
+        }
+        return;
+    }
     // Writes only when the stored value differs. Enabling needs the exact command; disabling needs no value.
     const bool differs = wanted ? !item.IsEnabled() : store.Read().has_value();
     if (!differs) {
@@ -527,6 +578,14 @@ void App::OnOpenSettings(WPARAM pageIndex)
 {
     // A second start of Vitalis.exe sends 0, so the general page opens; an index outside the pages does the same.
     LaunchSettings(vitalis::SettingsPageForRequest(pageIndex));
+}
+
+void App::OnQuitRequested()
+{
+    // The elevated mode helper replaces this copy with an elevated one (ADR 0010). The message loop ends here and
+    // Shutdown runs as on any quit.
+    log_.log(LogLevel::Info, "quit requested by the elevated mode helper");
+    PostQuitMessage(0);
 }
 
 void App::OnSettingsMenu(vitalis::ipc::SettingsPage page)

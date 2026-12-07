@@ -71,6 +71,7 @@ public:
     void OnSettingsChanged() override;
     void OnCapabilitiesChanged() override;
     void OnOpenSettings(WPARAM pageIndex) override;
+    void OnQuitRequested() override;
 
     // ITrayHostDelegate
     void OnPopupOpen(std::optional<std::uint16_t> slot, const RECT& rect, POINT point) override;
@@ -89,8 +90,9 @@ private:
     // Creates the core, the window, the tray and the timer. Returns kExitOk or the exit code of the failure.
     int Start();
     void Shutdown();
-    // Writes start_at_login to the Run value, only when it differs from the stored value.
-    void ApplyStartAtLogin(bool wanted);
+    // Writes start_at_login to the Run value, only when it differs from the stored value. With the elevated mode task
+    // (ADR 0010) the Run value stays absent instead.
+    void ApplyStartAtLogin(bool wanted, bool elevatedTaskInstalled);
     // Pauses (session lock, display off, suspend) or resumes the clock and the core's activity. The change names
     // the event and its raw value, which the log line reports.
     void SetPaused(const ActivityChange& change);
@@ -124,8 +126,12 @@ private:
     Log log_;
     Win32Efficiency efficiency_;
     EfficiencyController controller_;
-    // The settings process is started through the launcher; processLauncher_ must be declared before it.
+    // The settings process is started through the launcher. The route (ADR 0010, D3) is chosen by the elevation of this
+    // process: an elevated resident starts the settings through explorer.exe. The launchers are declared in the order
+    // they are used in the constructor.
     CreateProcessLauncher processLauncher_;
+    ExplorerProcessLauncher explorerLauncher_;
+    RouteByElevationLauncher routeLauncher_;
     SettingsLauncher settingsLauncher_;
     LANGID language_ = 0;
     std::optional<CoreBridge> core_;
@@ -144,6 +150,7 @@ private:
     bool paused_ = false;
     bool crispIcon_ = false;  // the "crisp icon" setting, applied to the tray (TrayHost::SetCrispIcon)
     bool tickRefused_ = false;
+    bool exitAtStart_ = false;  // Start decided that this background start exits (ADR 0010, PlanStart)
 };
 
 }  // namespace vitalis::host

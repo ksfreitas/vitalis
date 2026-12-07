@@ -59,4 +59,35 @@ private:
     std::wstring residentExecutablePath_;
 };
 
+// The start route of the settings process (ADR 0010, D3). Direct is CreateProcess in this process; ViaExplorer hands
+// the start to explorer.exe, so the settings process gets the shell's token and not this process's elevation.
+enum class SettingsRoute { Direct, ViaExplorer };
+
+// An elevated resident must not start the settings window elevated: that window would run with the administrator
+// token. Only an elevated resident takes the explorer route.
+SettingsRoute SettingsRouteFor(bool residentElevated);
+
+// Starts a program through explorer.exe with ShellExecuteW (verb open). commandLine is the argument string
+// ('"<path>" --page <name>'); explorer.exe starts the program with the shell's token. The path itself is in commandLine.
+class ExplorerProcessLauncher final : public IProcessLauncher {
+public:
+    bool Start(const std::wstring& applicationPath, const std::wstring& commandLine,
+               const std::wstring& workingDirectory, std::wstring& error) override;
+};
+
+// Picks the route for each start: the direct launcher, or the explorer launcher when the resident is elevated.
+// Both launchers must outlive this object.
+class RouteByElevationLauncher final : public IProcessLauncher {
+public:
+    RouteByElevationLauncher(IProcessLauncher& direct, IProcessLauncher& viaExplorer, bool residentElevated);
+
+    bool Start(const std::wstring& applicationPath, const std::wstring& commandLine,
+               const std::wstring& workingDirectory, std::wstring& error) override;
+
+private:
+    IProcessLauncher& direct_;
+    IProcessLauncher& viaExplorer_;
+    bool residentElevated_;
+};
+
 }  // namespace vitalis

@@ -48,6 +48,9 @@ public:
     // Vitalis.OpenSettings: a second start asks for Settings to open or focus. pageIndex is the wParam of the
     // message, the SettingsPage index; a second start sends 0 (general).
     virtual void OnOpenSettings(WPARAM pageIndex) = 0;
+    // Vitalis.Quit: the elevated mode helper asks the running resident to quit (ADR 0010). The resident leaves its
+    // message loop through the normal shutdown path.
+    virtual void OnQuitRequested() = 0;
 };
 
 // Hidden top-level window of the resident process. It is not HWND_MESSAGE: message-only
@@ -75,6 +78,10 @@ public:
     bool StartExitTimer(UINT delayMs);
     void StopExitTimer();
 
+    // Lets a message from a lower integrity level (the non-elevated settings process, a second start) reach this window
+    // when the resident runs elevated (UIPI, ADR 0010). Returns false when the filter could not be set.
+    bool AllowFromLowerIntegrity(UINT message);
+
 private:
     static LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam);
     LRESULT Dispatch(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam);
@@ -83,7 +90,8 @@ private:
     HWND hwnd_ = nullptr;
 };
 
-// One resident process per session, guarded by the named mutex Local\Vitalis.Resident.
+// One resident process per session, guarded by the named mutex Local\Vitalis.Resident. The mutex lets the same user's
+// non-elevated processes see it (a denied open means another instance runs; ADR 0010).
 class SingleInstance {
 public:
     SingleInstance();
@@ -108,5 +116,6 @@ UINT SettingsChangedMessage();      // Vitalis.SettingsChanged
 UINT CapabilitiesChangedMessage();  // Vitalis.CapabilitiesChanged
 UINT OpenSettingsMessage();         // Vitalis.OpenSettings
 UINT TaskbarCreatedMessage();       // TaskbarCreated
+// Vitalis.Quit is registered in Platform/ElevatedMode.h (elevated::ResidentQuitMessage).
 
 }  // namespace vitalis::host

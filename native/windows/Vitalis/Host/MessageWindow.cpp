@@ -1,11 +1,14 @@
 #include "MessageWindow.h"
 
+#include "Platform/ElevatedMode.h"
+#include "Platform/ElevatedTask.h"
 #include "Platform/SettingsIpc.h"
 
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <sddl.h>
 
 #include <wchar.h>
 
@@ -17,6 +20,8 @@ namespace {
 constexpr wchar_t kWindowClassName[] = L"Vitalis.Resident";
 constexpr wchar_t kWindowTitle[] = L"Vitalis";
 constexpr wchar_t kMutexName[] = L"Local\\Vitalis.Resident";
+// SDDL of the mutex (ADR 0010): SYSTEM and Administrators full access; interactive users read and execute only.
+constexpr wchar_t kMutexSecurityDescriptor[] = L"D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGX;;;IU)";
 
 constexpr wchar_t kTaskbarCreatedName[] = L"TaskbarCreated";
 
@@ -211,18 +216,47 @@ LRESULT MessageWindow::Dispatch(HWND hwnd, UINT message, WPARAM wParam, LPARAM l
             delegate_.OnOpenSettings(wParam);
             return 0;
         }
+        if (IsRegistered(message, elevated::ResidentQuitMessage())) {
+            delegate_.OnQuitRequested();
+            return 0;
+        }
     } catch (...) {
         // A window procedure must not throw; the failed notification is dropped.
     }
     return DefWindowProcW(hwnd, message, wParam, lParam);
 }
 
+bool MessageWindow::AllowFromLowerIntegrity(UINT message)
+{
+    if (hwnd_ == nullptr || message == 0) {
+        return false;
+    }
+    return ChangeWindowMessageFilterEx(hwnd_, message, MSGFLT_ALLOW, nullptr) != FALSE;
+}
+
 SingleInstance::SingleInstance()
 {
-    mutex_ = CreateMutexW(nullptr, FALSE, kMutexName);
-    // Read the error code before any other call can overwrite it. If the mutex could
-    // not be created at all, no guard exists and this process runs as the first one.
-    first_ = GetLastError() != ERROR_ALREADY_EXISTS;
+    // The owner is the default one; the DACL lets the same user's non-elevated processes open the mutex with read and
+    // execute rights only, so their CreateMutexW is refused (ERROR_ACCESS_DENIED) and reads as "already running".
+    // Without the descriptor the default DACL is used, as before.
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    SECURITY_ATTRIBUTES attributes{};
+    attributes.nLength = sizeof(attributes);
+    attributes.bInheritHandle = FALSE;
+    const bool haveDescriptor =
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(kMutexSecurityDescriptor, SDDL_REVISION_1, &descriptor,
+                                                             nullptr) != FALSE;
+    if (haveDescriptor) {
+        attributes.lpSecurityDescriptor = descriptor;
+    }
+    mutex_ = CreateMutexW(haveDescriptor ? &attributes : nullptr, FALSE, kMutexName);
+    // Read the error code before any other call can overwrite it; LocalFree may do so.
+    const DWORD lastError = GetLastError();
+    if (descriptor != nullptr) {
+        LocalFree(descriptor);
+    }
+    // No guard at all is treated as the first instance, as before (see FirstInstanceFromMutex).
+    first_ = vitalis::elevated::FirstInstanceFromMutex(mutex_ != nullptr, lastError);
 }
 
 SingleInstance::~SingleInstance()

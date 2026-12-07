@@ -141,6 +141,32 @@ LoginItemResult LoginItem::Apply(bool wanted)
     return SetEnabled(wanted);
 }
 
+LoginItemResult LoginItem::ApplyForTask(bool wanted, bool elevatedTaskInstalled)
+{
+    if (!elevatedTaskInstalled) {
+        return Apply(wanted);
+    }
+    // The task starts Vitalis at sign-in. A Run value would start a second copy without elevation, so only a stale
+    // value is removed. "wanted" does not write anything here: the task's own logon trigger carries the setting.
+    LoginItemResult result;
+    result.controlledByTask = true;
+    if (!store_.Read().has_value()) {
+        result.ok = true;
+        return result;
+    }
+    std::wstring removeError;
+    const bool removed = store_.Remove(removeError);
+    if (!store_.Read().has_value()) {
+        result.ok = true;
+        return result;
+    }
+    result.error = removed ? L"The Run value is still present after removal" : removeError;
+    if (result.error.empty()) {
+        result.error = L"The Run value could not be removed";
+    }
+    return result;
+}
+
 std::wstring LoginItem::ExpectedCommand(const std::wstring& executablePath)
 {
     return L"\"" + executablePath + L"\"" + kBackgroundArgument;

@@ -1,7 +1,12 @@
 // Entry point of the resident process, Vitalis.exe (T080).
 //
 // Command line:
-//   --background        accepted for the start-at-login entry; there is no main window, so nothing changes.
+//   --background        accepted for the start-at-login entry; there is no main window, so nothing changes. With the
+//                       elevated mode task present (ADR 0010) the start exits at once unless it is elevated and the
+//                       start-at-login setting is on.
+//   --elevated-task enable|disable  helper of the optional elevated mode (ADR 0010). It needs elevation, creates no
+//                       window and no tray icon, and runs before the single-instance check. Exit codes: see
+//                       Platform/ElevatedMode.h; 3 for any other argument.
 //   --exit-after <s>    diagnostic for automated runs: the process exits after that many seconds.
 //   --debug-open-panel <module>  diagnostic: opens the panel of that module (cpu, gpu, mem, disk, net, tmp,
 //                       bat) at start, anchored to the first tray icon, and keeps it open until
@@ -20,8 +25,10 @@
 // Exit codes: 0 for a normal exit and for a second start; 1 for a window, tray or message loop failure;
 // 2 when the data folder or the core could not start (no tray, no message boxes).
 #include "Host/App.h"
+#include "Host/ElevatedTaskCli.h"
 #include "Host/MessageWindow.h"
 #include "Platform/AppPaths.h"
+#include "Platform/ElevatedMode.h"
 
 #include <windows.h>
 #include <shellapi.h>
@@ -32,6 +39,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace {
 
@@ -94,10 +102,37 @@ vitalis::host::AppOptions ParseCommandLine()
     return options;
 }
 
+// The arguments after the program name, as text.
+std::vector<std::wstring> CommandLineArguments()
+{
+    std::vector<std::wstring> arguments;
+    int argc = 0;
+    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (argv == nullptr) {
+        return arguments;
+    }
+    for (int i = 1; i < argc; ++i) {
+        arguments.emplace_back(argv[i]);
+    }
+    LocalFree(argv);
+    return arguments;
+}
+
 }  // namespace
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
 {
+    // The helper of the optional elevated mode (ADR 0010) runs first: it creates no window, no tray icon and no
+    // single-instance guard, so it can replace the running resident. Its exit code is returned as it is.
+    const vitalis::elevated::ElevatedTaskRequest elevatedTask =
+        vitalis::elevated::FindElevatedTaskRequest(CommandLineArguments());
+    if (elevatedTask.present) {
+        if (!elevatedTask.verb) {
+            return static_cast<int>(vitalis::elevated::kExitUsage);
+        }
+        return static_cast<int>(vitalis::host::RunElevatedTaskCli(*elevatedTask.verb));
+    }
+
     const vitalis::host::AppOptions options = ParseCommandLine();
 
     // One resident process per session. A second start only asks the running one to open Settings (T106).

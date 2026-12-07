@@ -12,6 +12,9 @@ the Start menu shortcut and the HKCU Run value named Vitalis. It stops only Vita
 VitalisSettings.exe that run from the install folder. It never touches the settings and logs
 folder, %LOCALAPPDATA%\Vitalis. No elevation, driver or service is involved.
 
+When the optional elevated mode task exists (\Vitalis\Vitalis, ADR 0010), the task starts Vitalis at
+sign-in, so the Run value is not written (a stale one is removed). The task itself is left as it is.
+
 .PARAMETER InstallDir
 Install folder. Default: %LOCALAPPDATA%\Programs\Vitalis. It must be inside the user profile.
 
@@ -30,6 +33,10 @@ Folder for the Start menu shortcut. Default: the per-user Programs folder. The t
 .PARAMETER RunKeyPath
 Registry key of the launch-at-login value. Default: the HKCU Run key. The tests use a scratch key.
 
+.PARAMETER TaskName
+Full path of the elevated mode task whose presence stops the Run value from being written. Default: \Vitalis\Vitalis
+(ADR 0010). The tests use a scratch task name.
+
 .NOTES
 Exit codes: 0 when the install finished and every copied file matches the package, 1 otherwise.
 #>
@@ -45,7 +52,9 @@ param(
 
     [string]$StartMenuDir = ([Environment]::GetFolderPath('Programs')),
 
-    [string]$RunKeyPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+    [string]$RunKeyPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run',
+
+    [string]$TaskName = '\Vitalis\Vitalis'
 )
 
 Set-StrictMode -Version Latest
@@ -170,6 +179,20 @@ function Remove-RunValue {
     return $true
 }
 
+# Runs schtasks.exe quietly and returns its exit code. cmd.exe keeps the error text of schtasks away from PowerShell,
+# which would turn it into an error record under $ErrorActionPreference = 'Stop'.
+function Invoke-Schtasks {
+    param([string]$Arguments)
+    cmd.exe /d /c "schtasks.exe $Arguments >nul 2>&1" | Out-Null
+    return $LASTEXITCODE
+}
+
+# True when the elevated mode task exists (ADR 0010). schtasks /Query only reads, so no elevation is needed.
+function Test-ElevatedTask {
+    param([string]$Name)
+    return ((Invoke-Schtasks "/Query /TN $Name") -eq 0)
+}
+
 try {
     $sourceDir = Resolve-FullPath $PSScriptRoot
     $installFull = Resolve-FullPath $InstallDir
@@ -276,9 +299,16 @@ try {
     # therefore writes the Run value. A reinstall keeps the choice the user made in the app: an existing
     # value is rewritten so that it points at the new path, and a missing value stays missing. -NoRunValue
     # removes the value. The value has the same form the app writes, so the app reads it as on.
+    # ADR 0010: when the elevated mode task exists it starts Vitalis at sign-in, so the Run value is never written
+    # here (a second, non-elevated start would follow). A stale value is removed; the task is left as it is.
     $runBefore = Get-RunValue -KeyPath $RunKeyPath
     $runCommand = '"' + $exePath + '"' + $runArgument
-    if ($NoRunValue) {
+    $elevatedTaskPresent = Test-ElevatedTask -Name $TaskName
+    if ($elevatedTaskPresent) {
+        Remove-RunValue -KeyPath $RunKeyPath | Out-Null
+        $runState = 'set by the elevated mode task (no Run value)'
+    }
+    elseif ($NoRunValue) {
         Remove-RunValue -KeyPath $RunKeyPath | Out-Null
         $runState = 'off'
     }
@@ -307,6 +337,10 @@ try {
         Write-Host "Start menu shortcut: $shortcutPath"
     }
     Write-Host "Start at sign-in: $runState"
+    if ($elevatedTaskPresent) {
+        Write-Host "Note: the elevated mode task $TaskName is present. It starts Vitalis at sign-in; the start at login"
+        Write-Host '      setting still decides whether a sign-in start runs. The task is not changed by this install.'
+    }
     Write-Host 'Remove it with Uninstall-Vitalis.ps1 in the install folder.'
     exit 0
 }

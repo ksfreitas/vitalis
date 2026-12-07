@@ -1,6 +1,7 @@
 #include "SettingsLauncher.h"
 
 #include <windows.h>
+#include <shellapi.h>
 
 #include <cstddef>
 #include <string>
@@ -84,6 +85,40 @@ bool SettingsLauncher::Open(ipc::SettingsPage page, std::wstring& error)
         return false;
     }
     return launcher_.Start(settingsPath, SettingsCommandLine(settingsPath, page), SettingsFolder(residentExecutablePath_), error);
+}
+
+SettingsRoute SettingsRouteFor(bool residentElevated)
+{
+    return residentElevated ? SettingsRoute::ViaExplorer : SettingsRoute::Direct;
+}
+
+bool ExplorerProcessLauncher::Start(const std::wstring&, const std::wstring& commandLine,
+                                    const std::wstring& workingDirectory, std::wstring& error)
+{
+    // "explorer.exe" with the command line as its parameters. Explorer runs the program with the shell's token.
+    const HINSTANCE result = ShellExecuteW(nullptr, L"open", L"explorer.exe", commandLine.c_str(),
+                                           workingDirectory.c_str(), SW_SHOWNORMAL);
+    // ShellExecute returns a value above 32 on success, and the error code otherwise.
+    if (reinterpret_cast<INT_PTR>(result) > 32) {
+        return true;
+    }
+    error = L"ShellExecuteW failed, code " + std::to_wstring(reinterpret_cast<INT_PTR>(result));
+    return false;
+}
+
+RouteByElevationLauncher::RouteByElevationLauncher(IProcessLauncher& direct, IProcessLauncher& viaExplorer,
+                                                   bool residentElevated)
+    : direct_(direct), viaExplorer_(viaExplorer), residentElevated_(residentElevated)
+{
+}
+
+bool RouteByElevationLauncher::Start(const std::wstring& applicationPath, const std::wstring& commandLine,
+                                     const std::wstring& workingDirectory, std::wstring& error)
+{
+    if (SettingsRouteFor(residentElevated_) == SettingsRoute::ViaExplorer) {
+        return viaExplorer_.Start(applicationPath, commandLine, workingDirectory, error);
+    }
+    return direct_.Start(applicationPath, commandLine, workingDirectory, error);
 }
 
 }  // namespace vitalis

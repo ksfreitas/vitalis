@@ -19,6 +19,11 @@ Prints one PASS or FAIL line per assertion. Exit code 0 when every assertion pas
 The test never writes the real HKCU Run key and never creates %LOCALAPPDATA%\Vitalis or
 %LOCALAPPDATA%\Programs\Vitalis. Its scratch key and temporary folders are removed at the end.
 
+The elevated mode task (\Vitalis\Vitalis, ADR 0010) is never created, changed or deleted by this test: its presence is
+only compared before and after. The task handling of Install and Uninstall runs on the scratch task \Vitalis-Test\Task,
+registered with a least-privilege copy of the logon task XML. If the account may not register that task without
+elevation, those checks are skipped and the run says so.
+
 .PARAMETER PackageDir
 Package folder to install and uninstall instead of the fake package, for example dist\Vitalis. It must
 contain Vitalis.exe, VitalisSettings.exe and licenses\. A relative path resolves from the current folder.
@@ -37,6 +42,11 @@ $scratchRunKey = 'HKCU:\Software\Vitalis-Test\Run'
 $runValueName = 'Vitalis'
 $realDataDir = Join-Path $env:LOCALAPPDATA 'Vitalis'
 $realInstallDir = Join-Path $env:LOCALAPPDATA 'Programs\Vitalis'
+# The elevated mode task (ADR 0010) is never named by this test except the real one, which is only compared before and
+# after. Every install and uninstall below passes the scratch task name.
+$realTaskName = '\Vitalis\Vitalis'
+$scratchTaskName = '\Vitalis-Test\Task'
+$scratchTaskFolderName = 'Vitalis-Test'
 # Written by build-app.ps1 into dist\Vitalis; the release zip does not hold it.
 $buildMarkerName = '.vitalis-dist'
 
@@ -80,6 +90,87 @@ function Get-RunValueData {
 function Set-ScratchRunValue {
     param([string]$Command)
     New-ItemProperty -Path $scratchRunKey -Name $runValueName -Value $Command -PropertyType String -Force | Out-Null
+}
+
+# Runs schtasks.exe quietly and returns its exit code. cmd.exe keeps the error text of schtasks away from PowerShell,
+# which would turn it into an error record under $ErrorActionPreference = 'Stop'.
+function Invoke-Schtasks {
+    param([string]$Arguments)
+    cmd.exe /d /c "schtasks.exe $Arguments >nul 2>&1" | Out-Null
+    return $LASTEXITCODE
+}
+
+# True when a task with that full path exists. Read-only.
+function Test-TaskPresent {
+    param([string]$Name)
+    return ((Invoke-Schtasks "/Query /TN $Name") -eq 0)
+}
+
+# The least-privilege copy of the logon task XML (ADR 0010): the shape of BuildLogonTaskXml in
+# native/windows/Platform/ElevatedTask.cpp with RunLevel LeastPrivilege. Its action runs cmd.exe and never Vitalis.
+function New-ScratchTaskXml {
+    param([string]$Path, [string]$User)
+    $escUser = [System.Security.SecurityElement]::Escape($User)
+    $escCommand = [System.Security.SecurityElement]::Escape((Join-Path $env:SystemRoot 'System32\cmd.exe'))
+    $escFolder = [System.Security.SecurityElement]::Escape((Join-Path $env:SystemRoot 'System32'))
+    $lines = @(
+        '<?xml version="1.0" encoding="UTF-16"?>',
+        '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">',
+        '  <RegistrationInfo>',
+        '    <Description>Round-trip test task (ADR 0010). Not the elevated mode task.</Description>',
+        '  </RegistrationInfo>',
+        '  <Triggers>',
+        '    <LogonTrigger>',
+        '      <Enabled>true</Enabled>',
+        "      <UserId>$escUser</UserId>",
+        '    </LogonTrigger>',
+        '  </Triggers>',
+        '  <Principals>',
+        '    <Principal id="Author">',
+        "      <UserId>$escUser</UserId>",
+        '      <LogonType>InteractiveToken</LogonType>',
+        '      <RunLevel>LeastPrivilege</RunLevel>',
+        '    </Principal>',
+        '  </Principals>',
+        '  <Settings>',
+        '    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>',
+        '    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>',
+        '    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>',
+        '    <AllowHardTerminate>true</AllowHardTerminate>',
+        '    <StartWhenAvailable>true</StartWhenAvailable>',
+        '    <Enabled>true</Enabled>',
+        '    <Hidden>false</Hidden>',
+        '    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>',
+        '    <Priority>7</Priority>',
+        '  </Settings>',
+        '  <Actions Context="Author">',
+        '    <Exec>',
+        "      <Command>$escCommand</Command>",
+        '      <Arguments>/c exit 0</Arguments>',
+        "      <WorkingDirectory>$escFolder</WorkingDirectory>",
+        '    </Exec>',
+        '  </Actions>',
+        '</Task>'
+    )
+    [System.IO.File]::WriteAllText($Path, (($lines -join "`n") + "`n"), [System.Text.Encoding]::Unicode)
+}
+
+# Deletes the empty scratch folder \Vitalis-Test (best effort). Only that name is passed here.
+function Remove-ScratchTaskFolder {
+    try {
+        $service = New-Object -ComObject Schedule.Service
+        try {
+            $service.Connect()
+            $root = $service.GetFolder('\')
+            $root.DeleteFolder($scratchTaskFolderName, 0)
+        }
+        finally {
+            [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($service)
+        }
+    }
+    catch {
+        # A folder that still holds something stays.
+    }
 }
 
 # Returns one text line per difference between the package and the copy. Empty when they match.
@@ -184,15 +275,17 @@ $installScript = Join-Path $pkg 'Install-Vitalis.ps1'
 $uninstallScript = Join-Path $pkg 'Uninstall-Vitalis.ps1'
 
 # Every override points at a temporary folder or the scratch key. The defaults are never used here.
-$installArgs = @('-InstallDir', (Quote-Arg $installDir), '-StartMenuDir', (Quote-Arg $startMenu), '-RunKeyPath', (Quote-Arg $scratchRunKey))
-$uninstallArgs = @('-InstallDir', (Quote-Arg $installDir), '-DataDir', (Quote-Arg $dataDir), '-StartMenuDir', (Quote-Arg $startMenu), '-RunKeyPath', (Quote-Arg $scratchRunKey))
+$installArgs = @('-InstallDir', (Quote-Arg $installDir), '-StartMenuDir', (Quote-Arg $startMenu), '-RunKeyPath', (Quote-Arg $scratchRunKey), '-TaskName', (Quote-Arg $scratchTaskName))
+# -NoElevationPrompt keeps any UAC prompt out of the test.
+$uninstallArgs = @('-InstallDir', (Quote-Arg $installDir), '-DataDir', (Quote-Arg $dataDir), '-StartMenuDir', (Quote-Arg $startMenu), '-RunKeyPath', (Quote-Arg $scratchRunKey), '-TaskName', (Quote-Arg $scratchTaskName), '-NoElevationPrompt')
 $pingProcess = $null
 
 # State of the real machine before the test. The final checks compare with it.
 $realRunBefore = Get-RunValueData -KeyPath $realRunKey
 $realDataExisted = Test-Path -LiteralPath $realDataDir
 $realInstallExisted = Test-Path -LiteralPath $realInstallDir
-Write-Host ('Before: real Run value present: ' + ($null -ne $realRunBefore) + '; real data folder exists: ' + $realDataExisted + '; real install folder exists: ' + $realInstallExisted)
+$realTaskExisted = Test-TaskPresent -Name $realTaskName
+Write-Host ('Before: real Run value present: ' + ($null -ne $realRunBefore) + '; real data folder exists: ' + $realDataExisted + '; real install folder exists: ' + $realInstallExisted + '; real elevated mode task present: ' + $realTaskExisted)
 
 try {
     if (Test-Path -LiteralPath $scratchRoot) { Remove-Item -LiteralPath $scratchRoot -Recurse -Force }
@@ -297,11 +390,37 @@ try {
     # Refusals: a folder without Vitalis.exe is not installed into and not removed.
     New-Item -ItemType Directory -Force -Path $declineDir | Out-Null
     Set-Content -LiteralPath (Join-Path $declineDir 'keep.txt') -Value 'keep' -Encoding ascii
-    $r = Invoke-Script -ScriptPath $installScript -Arguments @('-InstallDir', (Quote-Arg $declineDir), '-StartMenuDir', (Quote-Arg $startMenu), '-RunKeyPath', (Quote-Arg $scratchRunKey))
+    $r = Invoke-Script -ScriptPath $installScript -Arguments @('-InstallDir', (Quote-Arg $declineDir), '-StartMenuDir', (Quote-Arg $startMenu), '-RunKeyPath', (Quote-Arg $scratchRunKey), '-TaskName', (Quote-Arg $scratchTaskName))
     Assert-Check 'install refuses a non-empty folder without Vitalis.exe and keeps its files' (($r.ExitCode -ne 0) -and (Test-Path -LiteralPath (Join-Path $declineDir 'keep.txt') -PathType Leaf))
-    $declineUninstallArgs = @('-InstallDir', (Quote-Arg $declineDir), '-DataDir', (Quote-Arg $dataDir), '-StartMenuDir', (Quote-Arg $startMenu), '-RunKeyPath', (Quote-Arg $scratchRunKey))
+    $declineUninstallArgs = @('-InstallDir', (Quote-Arg $declineDir), '-DataDir', (Quote-Arg $dataDir), '-StartMenuDir', (Quote-Arg $startMenu), '-RunKeyPath', (Quote-Arg $scratchRunKey), '-TaskName', (Quote-Arg $scratchTaskName), '-NoElevationPrompt')
     $r = Invoke-Script -ScriptPath $uninstallScript -Arguments $declineUninstallArgs
     Assert-Check 'uninstall refuses a folder without Vitalis.exe and keeps its files' (($r.ExitCode -ne 0) -and (Test-Path -LiteralPath (Join-Path $declineDir 'keep.txt') -PathType Leaf))
+
+    # Elevated mode task (ADR 0010) on the scratch name. A least-privilege copy of the logon task is registered; on a
+    # normal account that needs no elevation. If it is refused, these checks are skipped and the run says so.
+    Invoke-Schtasks "/Delete /TN $scratchTaskName /F" | Out-Null
+    $scratchXml = Join-Path $root 'scratch-task.xml'
+    New-ScratchTaskXml -Path $scratchXml -User ($env:USERDOMAIN + '\' + $env:USERNAME)
+    $createCode = Invoke-Schtasks "/Create /TN $scratchTaskName /XML $scratchXml /F"
+    $scratchRegistered = (($createCode -eq 0) -and (Test-TaskPresent -Name $scratchTaskName))
+    if ($scratchRegistered) {
+        # Install with the task present: no Run value is written, the install says so, and the task is left alone.
+        Remove-ItemProperty -Path $scratchRunKey -Name $runValueName -ErrorAction SilentlyContinue
+        $r = Invoke-Script -ScriptPath $installScript -Arguments $installArgs
+        Assert-Check 'task install: exit code 0 with the elevated mode task present' ($r.ExitCode -eq 0) ("exit code $($r.ExitCode): " + ($r.Output -join ' | '))
+        Assert-Check 'task install: no launch-at-login value is written while the task exists' ($null -eq (Get-RunValueData -KeyPath $scratchRunKey))
+        Assert-Check 'task install: the install says that the task sets the start at login' (($r.Output -join "`n") -match 'elevated mode task')
+        Assert-Check 'task install: the task is left in place' (Test-TaskPresent -Name $scratchTaskName)
+
+        # Uninstall with the task present: the task goes, and so does the install folder.
+        $r = Invoke-Script -ScriptPath $installedUninstall -Arguments $uninstallArgs
+        Assert-Check 'task uninstall: exit code 0' ($r.ExitCode -eq 0) ("exit code $($r.ExitCode): " + ($r.Output -join ' | '))
+        Assert-Check 'task uninstall: the scratch task is removed' (-not (Test-TaskPresent -Name $scratchTaskName))
+        Assert-Check 'task uninstall: install folder removed' (-not (Test-Path -LiteralPath $installDir))
+    }
+    else {
+        Write-Host 'SKIP elevated mode task checks: a least-privilege scratch task could not be registered without elevation on this account, so the task handling of Install and Uninstall is not exercised in this run.'
+    }
 }
 catch {
     Assert-Check 'the test ran without an unexpected error' $false $_.Exception.Message
@@ -320,6 +439,13 @@ finally {
     Assert-Check 'real %LOCALAPPDATA%\Vitalis is unchanged by the test' ($realDataNow -eq $realDataExisted) ("existed before: $realDataExisted, after: $realDataNow")
     $realInstallNow = Test-Path -LiteralPath $realInstallDir
     Assert-Check 'real %LOCALAPPDATA%\Programs\Vitalis is unchanged by the test' ($realInstallNow -eq $realInstallExisted) ("existed before: $realInstallExisted, after: $realInstallNow")
+    $realTaskNow = Test-TaskPresent -Name $realTaskName
+    Assert-Check 'real elevated mode task (\Vitalis\Vitalis) is unchanged by the test' ($realTaskNow -eq $realTaskExisted) ("present before: $realTaskExisted, after: $realTaskNow")
+
+    # The scratch task and its folder are removed. Only the scratch name is ever passed to schtasks here.
+    if (Test-TaskPresent -Name $scratchTaskName) { Invoke-Schtasks "/Delete /TN $scratchTaskName /F" | Out-Null }
+    Remove-ScratchTaskFolder
+    Assert-Check 'scratch task removed' (-not (Test-TaskPresent -Name $scratchTaskName))
 
     if (Test-Path -LiteralPath $scratchRoot) { Remove-Item -LiteralPath $scratchRoot -Recurse -Force }
     Assert-Check 'scratch key HKCU:\Software\Vitalis-Test removed' (-not (Test-Path -LiteralPath $scratchRoot))

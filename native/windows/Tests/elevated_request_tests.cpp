@@ -1,0 +1,208 @@
+#include "TestHarness.h"
+
+#include "Platform/ElevatedMode.h"
+
+#include <optional>
+#include <string>
+#include <vector>
+
+using namespace vitalis::elevated;
+
+namespace {
+
+// Launcher fake: no UAC prompt, no process. The outcome is set per test; launches counts the calls.
+class FakeLauncher : public IElevatedLauncher {
+public:
+    bool exists = true;
+    IElevatedLauncher::Outcome outcome{IElevatedLauncher::Kind::Finished, 0};
+    int launches = 0;
+    std::wstring lastPath;
+    std::wstring lastArguments;
+    DWORD lastTimeout = 0;
+
+    bool FileExists(const std::wstring&) override { return exists; }
+
+    IElevatedLauncher::Outcome RunElevated(const std::wstring& exePath, const std::wstring& arguments,
+                                           DWORD timeoutMs) override
+    {
+        ++launches;
+        lastPath = exePath;
+        lastArguments = arguments;
+        lastTimeout = timeoutMs;
+        return outcome;
+    }
+};
+
+// Task store fake: answers TaskExists from a flag and records the folder and name it was asked for.
+class FakeTasks : public ITaskStore {
+public:
+    bool exists = false;
+    std::wstring askedFolder;
+    std::wstring askedName;
+
+    bool TaskExists(const std::wstring& folder, const std::wstring& name) override
+    {
+        askedFolder = folder;
+        askedName = name;
+        return exists;
+    }
+    bool RegisterTask(const std::wstring&, const std::wstring&, const std::wstring&, std::wstring&) override { return false; }
+    bool DeleteTask(const std::wstring&, const std::wstring&, std::wstring&) override { return false; }
+    bool DeleteFolderIfEmpty(const std::wstring&, std::wstring&) override { return false; }
+    bool RunTask(const std::wstring&, const std::wstring&, std::wstring&) override { return false; }
+};
+
+}  // namespace
+
+// The caller-side and helper exit codes are a contract with the helper and the settings page.
+TEST(elevated_exit_codes_match_contract)
+{
+    CHECK(kExitOk == 0);
+    CHECK(kExitUsage == 3);
+    CHECK(kExitNotElevated == 10);
+    CHECK(kExitRegisterFailed == 11);
+    CHECK(kExitDeleteFailed == 12);
+    CHECK(kExitStopFailed == 13);
+    CHECK(kExitRunFailed == 14);
+    CHECK(kExitNotStarted == 20);
+    CHECK(kExitTimedOut == 21);
+    CHECK(kHelperTimeoutMs == 60000);
+    CHECK(kResidentQuitTimeoutMs == 5000);
+}
+
+TEST(elevated_request_cancelled_uac_prompt_maps_to_cancelled)
+{
+    FakeLauncher launcher;
+    launcher.outcome = {IElevatedLauncher::Kind::Cancelled, 0};
+    const ElevatedResult result = RequestElevatedTask(launcher, L"C:\\Vitalis\\Vitalis.exe", ElevatedTaskVerb::Enable);
+    CHECK(result.status == ElevatedResult::Status::Cancelled);
+    CHECK_EQ(launcher.launches, 1);
+}
+
+TEST(elevated_request_helper_exit_zero_is_ok)
+{
+    FakeLauncher launcher;
+    launcher.outcome = {IElevatedLauncher::Kind::Finished, 0};
+    const ElevatedResult result = RequestElevatedTask(launcher, L"C:\\Vitalis\\Vitalis.exe", ElevatedTaskVerb::Disable);
+    CHECK(result.status == ElevatedResult::Status::Ok);
+    CHECK_EQ(result.exitCode, 0UL);
+}
+
+TEST(elevated_request_helper_exit_code_is_failed_with_that_code)
+{
+    FakeLauncher launcher;
+    launcher.outcome = {IElevatedLauncher::Kind::Finished, kExitStopFailed};
+    const ElevatedResult result = RequestElevatedTask(launcher, L"C:\\Vitalis\\Vitalis.exe", ElevatedTaskVerb::Enable);
+    CHECK(result.status == ElevatedResult::Status::Failed);
+    CHECK_EQ(result.exitCode, kExitStopFailed);
+}
+
+TEST(elevated_request_not_started_is_failed_with_caller_code)
+{
+    FakeLauncher launcher;
+    launcher.outcome = {IElevatedLauncher::Kind::NotStarted, 0};
+    const ElevatedResult result = RequestElevatedTask(launcher, L"C:\\Vitalis\\Vitalis.exe", ElevatedTaskVerb::Enable);
+    CHECK(result.status == ElevatedResult::Status::Failed);
+    CHECK_EQ(result.exitCode, kExitNotStarted);
+}
+
+TEST(elevated_request_timeout_is_failed_with_caller_code)
+{
+    FakeLauncher launcher;
+    launcher.outcome = {IElevatedLauncher::Kind::TimedOut, 0};
+    const ElevatedResult result = RequestElevatedTask(launcher, L"C:\\Vitalis\\Vitalis.exe", ElevatedTaskVerb::Disable);
+    CHECK(result.status == ElevatedResult::Status::Failed);
+    CHECK_EQ(result.exitCode, kExitTimedOut);
+}
+
+// A missing helper file fails before anything is launched.
+TEST(elevated_request_missing_helper_file_launches_nothing)
+{
+    FakeLauncher launcher;
+    launcher.exists = false;
+    const ElevatedResult result = RequestElevatedTask(launcher, L"C:\\Vitalis\\Vitalis.exe", ElevatedTaskVerb::Enable);
+    CHECK(result.status == ElevatedResult::Status::Failed);
+    CHECK_EQ(result.exitCode, kExitNotStarted);
+    CHECK_EQ(launcher.launches, 0);
+}
+
+TEST(elevated_request_passes_verb_path_and_timeout_to_launcher)
+{
+    FakeLauncher launcher;
+    RequestElevatedTask(launcher, L"C:\\Vitalis\\Vitalis.exe", ElevatedTaskVerb::Enable);
+    CHECK(launcher.lastPath == L"C:\\Vitalis\\Vitalis.exe");
+    CHECK(launcher.lastArguments == L"--elevated-task enable");
+    CHECK_EQ(launcher.lastTimeout, kHelperTimeoutMs);
+
+    RequestElevatedTask(launcher, L"C:\\Vitalis\\Vitalis.exe", ElevatedTaskVerb::Disable);
+    CHECK(launcher.lastArguments == L"--elevated-task disable");
+}
+
+TEST(elevated_parse_verb_accepts_only_enable_and_disable)
+{
+    CHECK(ParseElevatedTaskVerb(L"enable") == std::optional<ElevatedTaskVerb>(ElevatedTaskVerb::Enable));
+    CHECK(ParseElevatedTaskVerb(L"disable") == std::optional<ElevatedTaskVerb>(ElevatedTaskVerb::Disable));
+    CHECK(!ParseElevatedTaskVerb(L"garbage").has_value());
+    CHECK(!ParseElevatedTaskVerb(L"Enable").has_value());
+    CHECK(!ParseElevatedTaskVerb(L"enable ").has_value());
+    CHECK(!ParseElevatedTaskVerb(L"").has_value());
+}
+
+TEST(elevated_find_request_absent_flag_is_not_present)
+{
+    const ElevatedTaskRequest request = FindElevatedTaskRequest({L"--background", L"--exit-after", L"5"});
+    CHECK(!request.present);
+    CHECK(!request.verb.has_value());
+}
+
+TEST(elevated_find_request_reads_enable_and_disable)
+{
+    const ElevatedTaskRequest enable = FindElevatedTaskRequest({L"--elevated-task", L"enable"});
+    CHECK(enable.present);
+    CHECK(enable.verb == std::optional<ElevatedTaskVerb>(ElevatedTaskVerb::Enable));
+
+    const ElevatedTaskRequest disable = FindElevatedTaskRequest({L"--elevated-task", L"disable", L"--background"});
+    CHECK(disable.present);
+    CHECK(disable.verb == std::optional<ElevatedTaskVerb>(ElevatedTaskVerb::Disable));
+}
+
+// A flag without a value, or with an unknown one, is present but has no verb, so the caller reports a usage error.
+TEST(elevated_find_request_garbage_or_missing_verb_is_present_without_verb)
+{
+    const ElevatedTaskRequest missing = FindElevatedTaskRequest({L"--elevated-task"});
+    CHECK(missing.present);
+    CHECK(!missing.verb.has_value());
+
+    const ElevatedTaskRequest garbage = FindElevatedTaskRequest({L"--elevated-task", L"garbage"});
+    CHECK(garbage.present);
+    CHECK(!garbage.verb.has_value());
+}
+
+TEST(elevated_resident_path_is_beside_the_module)
+{
+    CHECK(ResidentPathBeside(L"C:\\Program Files\\Vitalis\\VitalisSettings.exe") ==
+          L"C:\\Program Files\\Vitalis\\Vitalis.exe");
+    CHECK(ResidentPathBeside(L"C:\\Vitalis\\Vitalis.exe") == L"C:\\Vitalis\\Vitalis.exe");
+    CHECK(ResidentPathBeside(L"Vitalis.exe").empty());
+}
+
+// The settings page reads the state through the task store, with the fixed task path. A failing service is false.
+TEST(elevated_query_state_reports_installed_task_and_process_token)
+{
+    FakeTasks tasks;
+    tasks.exists = true;
+    const ElevationState state = QueryElevationState(tasks, true);
+    CHECK(state.taskInstalled);
+    CHECK(state.processElevated);
+    CHECK(tasks.askedFolder == L"\\Vitalis");
+    CHECK(tasks.askedName == L"Vitalis");
+}
+
+TEST(elevated_query_state_absent_task_is_not_installed)
+{
+    FakeTasks tasks;
+    tasks.exists = false;
+    const ElevationState state = QueryElevationState(tasks, false);
+    CHECK(!state.taskInstalled);
+    CHECK(!state.processElevated);
+}
