@@ -2,7 +2,7 @@
 //!
 //! The counter `\Thermal Zone Information(*)\Temperature` lists the ACPI thermal zones in Kelvin. A zone
 //! counts only when it is plausible for a processor or system sensor (20 to 125 degrees Celsius,
-//! inclusive). The spike (`specs/vitalis-system-monitor/validation/windows-sources-spike.md`) saw a
+//! inclusive). The spike (`specs/archived/vitalis-system-monitor/validation/windows-sources-spike.md`) saw a
 //! 16.9 C zone on a running desktop, which is not a processor reading, so it is ignored. When no zone
 //! is accepted the source reports `NoSensor` and the module shows as unavailable (FR-007).
 //!

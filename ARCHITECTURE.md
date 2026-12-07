@@ -8,10 +8,10 @@ On Windows the always-running process is plain Win32 with Direct2D and no XAML. 
 
 This document summarizes the design. The full text, with alternatives and trade-offs, is in the feature folder:
 
-- [spec.md](specs/vitalis-system-monitor/spec.md): user stories, functional requirements, success criteria and owner decisions.
-- [architecture.md](specs/vitalis-system-monitor/architecture.md): the technical decisions, components, data flows and risks.
-- [contracts.md](specs/vitalis-system-monitor/contracts.md): the C ABI, the JSON formats and the window messages.
-- [plan.md](specs/vitalis-system-monitor/plan.md): the phased tasks. Shared phases S1 to S4, Windows phases W1 to W6, macOS phases M1 to M3 and Polish.
+- [spec.md](specs/archived/vitalis-system-monitor/spec.md): user stories, functional requirements, success criteria and owner decisions.
+- [architecture.md](specs/archived/vitalis-system-monitor/architecture.md): the technical decisions, components, data flows and risks.
+- [contracts.md](specs/archived/vitalis-system-monitor/contracts.md): the C ABI, the JSON formats and the window messages.
+- [plan.md](specs/archived/vitalis-system-monitor/plan.md): the phased tasks. Shared phases S1 to S4, Windows phases W1 to W6, macOS phases M1 to M3 and Polish.
 
 Implementation follows the plan. Nothing is verified on hardware until its validation record says so.
 
@@ -68,7 +68,7 @@ ADRs 0001 to 0007 (plan tasks T009 to T013) record decisions 1, 3, 4, 5, 6, 12 a
 
 ## Implementation notes
 
-Status 2026-12-06. Built: the shared core and the C ABI (`crates/`, `include/`), the Windows resident app and the WinUI 3 settings app (`native/windows/`), the Windows packaging and the CI native job. Not built: the macOS shell and the macOS samplers. These notes state what the code does. Hardware and resource results are in `specs/vitalis-system-monitor/validation/`.
+Status 2026-12-06. Built: the shared core and the C ABI (`crates/`, `include/`), the Windows resident app and the WinUI 3 settings app (`native/windows/`), the Windows packaging and the CI native job. Not built: the macOS shell and the macOS samplers. These notes state what the code does. Hardware and resource results are in `specs/archived/vitalis-system-monitor/validation/`.
 
 ### Processes and IPC (Windows)
 
@@ -96,7 +96,7 @@ Status 2026-12-06. Built: the shared core and the C ABI (`crates/`, `include/`),
 ### Tray icons and settings (Windows)
 
 - The resident app reads the "crisp icon" setting from `settings.json` at start and after a settings change, and passes it to `TrayHost::SetCrispIcon`.
-- In crisp mode at 16 px, a network icon whose text the pixel tables cover is drawn whole by the pixel master: the arrow and `DN` or `UP` come from `DrawNetLabel16`, and the value from `DrawNetNumber16`. Other network icons use vector drawing. This extends the amendment to decision 7 in `specs/vitalis-system-monitor/architecture.md`.
+- In crisp mode at 16 px, a network icon whose text the pixel tables cover is drawn whole by the pixel master: the arrow and `DN` or `UP` come from `DrawNetLabel16`, and the value from `DrawNetNumber16`. Other network icons use vector drawing. This extends the amendment to decision 7 in `specs/archived/vitalis-system-monitor/architecture.md`.
 - The network icon proportions in `native/windows/Platform/TrayRenderer.cpp` (arrow, label and number rows) match the amendment to decision 7.
 
 ### Tray context menu (Windows)
@@ -146,6 +146,7 @@ The optional elevated mode (ADR 0010) makes Vitalis run elevated only when the u
 - 0008: Tray context menu, first a native menu with the undocumented dark-mode opt-in, then a custom drawn Direct2D window (Accepted; amended 2026-12-06).
 - 0009: Per-process network usage from ETW, only while the Network panel is open and only elevated (Accepted).
 - 0010: Optional elevated mode, a logon task with highest privileges (Accepted).
+- 0011: Platform-free Rust core behind a C ABI, with thin native shells per platform, built for minimum CPU and memory (Accepted, 2026-12-07).
 
 ## CodeAdvisor Conventions
 
@@ -158,3 +159,18 @@ The optional elevated mode (ADR 0010) makes Vitalis run elevated only when the u
 - `platform_scope: shared core + Windows + macOS phases`
 
 Documentation and commit messages are en-US. Permanent decision records live in `adr/`, named `NNNN-slug.md`, and a changed decision gets an `## Amendment` section in its ADR. Feature specifications stay under `specs/<slug>/` and are archived when a feature is finalized. Branches are plain kebab-case slugs. Shared core work is planned in the shared phases, and each platform phase runs on its own machine.
+
+## vitalis-system-monitor — 2026-12-07
+
+Windows is built. macOS is planned (phases M1 to M3). The final shape of the feature:
+
+- **Core.** `crates/vitalis-core` holds the platform-free logic and exports the C ABI in `include/vitalis_core.h`. It returns codes and numbers, not display text, and starts no thread.
+- **Samplers.** `crates/vitalis-sensors` holds the `Sampler` trait, the Windows samplers and a fake sampler for tests. The macOS samplers are planned, not built.
+- **Tick.** The shell owns the clock and calls `vt_tick`. The planner decides what each tick reads, and a disabled indicator is not sampled.
+- **Windows shell.** `Vitalis.exe` is the resident Win32 process, with tray icons and click-opened Direct2D panels, and it never loads XAML. `VitalisSettings.exe` is the WinUI 3 settings window and runs only while it is open. The settings process writes `settings.json` through the core.
+- **Files.** `settings.json`, `state.json`, `capabilities.json` and `history.vtr` (a fixed-size round-robin file, no database) live under `%LOCALAPPDATA%\Vitalis\`.
+- **Network.** Only the update check and the ICMP latency probe, each with an ADR (ADR 0006).
+- **Elevation.** None by default. The optional elevated mode (ADR 0010) runs Vitalis elevated only for the per-process network list (ADR 0009).
+- **macOS.** One Swift and AppKit process is planned for phases M1 to M3. It is not built, and its checklist is not run.
+- **Sources.** The archived spec files are in `specs/archived/vitalis-system-monitor/`: `spec.md`, `architecture.md`, `contracts.md`, `plan.md` and `validation/`. The decision record is [ADR 0011](adr/0011-vitalis-system-monitor.md). The review is `specs/codereview/codereview-vitalis-system-monitor.md`.
+- **Count.** ADR 0011 was added on 2026-12-07, so the count of ten ADRs in Decisions above predates it. Ten of the eleven ADRs are Accepted, and ADR 0007 is Proposed.

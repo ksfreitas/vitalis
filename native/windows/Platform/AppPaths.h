@@ -5,7 +5,7 @@ namespace vitalis {
 
 // File locations under the per-user data folder shared with the Rust core. The folder is
 // %LOCALAPPDATA%\Vitalis, or the diagnostic override VITALIS_DATA_DIR when that variable is set.
-// File names follow specs/vitalis-system-monitor/contracts.md.
+// File names follow specs/archived/vitalis-system-monitor/contracts.md.
 class AppPaths {
 public:
     // The data folder of this process: VITALIS_DATA_DIR when it is set to a non-empty absolute path,

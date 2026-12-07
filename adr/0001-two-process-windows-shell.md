@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-05
-- Feature: [Vitalis system monitor](../specs/vitalis-system-monitor/spec.md)
+- Feature: [Vitalis system monitor](../specs/archived/vitalis-system-monitor/spec.md)
 
 ## Context
 
@@ -10,7 +10,7 @@ Vitalis lives in the Windows notification area and runs all day, so its resident
 
 The spec asks that the idle state stay free of WinUI 3. The architecture goes further: the resident process never loads XAML or the Windows App SDK, panels included. On macOS a single Swift/AppKit process hosts the menu bar items, popovers and the SwiftUI settings window; this record covers Windows only.
 
-Source: [architecture.md](../specs/vitalis-system-monitor/architecture.md), Technical Decisions 1 and 2.
+Source: [architecture.md](../specs/archived/vitalis-system-monitor/architecture.md), Technical Decisions 1 and 2.
 
 ## Decision
 

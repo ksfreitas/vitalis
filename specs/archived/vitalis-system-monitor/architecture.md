@@ -223,7 +223,7 @@ Windows                                              macOS (later phases)
 - `scripts/build-windows.ps1`, `scripts/build-macos.sh`; `packaging/windows/build-app.ps1`, `Install-Vitalis.ps1`, `Uninstall-Vitalis.ps1`; `packaging/macos/build-app.sh`.
 - `.github/workflows/windows.yml`, `.github/workflows/macos.yml` (Rust job on macOS runs from the first phase so SC-013 is checked on both).
 - `README.md`, `ARCHITECTURE.md`, `api.md`, `AGENTS.md`, `CHANGELOG.md`, `LICENSE`, `docs/user-guide.md`, `adr/0001-…` onward, `licenses/`.
-- `specs/vitalis-system-monitor/validation/` — `windows-checklist.md`, `macos-checklist.md`, `resource-baseline.md`, `accuracy.md`.
+- `specs/archived/vitalis-system-monitor/validation/` — `windows-checklist.md`, `macos-checklist.md`, `resource-baseline.md`, `accuracy.md`.
 
 **Modified Files:** none (new repository). `.idea/` stays out of version control (`.gitignore`).
 

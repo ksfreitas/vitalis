@@ -4,7 +4,7 @@
 
 Vitalis is a lightweight system monitor for the Windows notification area and the macOS menu bar. The Rust core in `crates/` holds all platform-free logic and the C ABI. The native shells in `native/` draw the surfaces and own the operating-system events.
 
-The feature is specified in `specs/vitalis-system-monitor/` and built in this repository, Windows first. The macOS phases run later on a Mac. Nothing is verified on hardware until its validation record says so.
+The feature is specified in `specs/archived/vitalis-system-monitor/` and built in this repository, Windows first. The macOS phases run later on a Mac. Nothing is verified on hardware until its validation record says so.
 
 ## Project map
 
@@ -15,7 +15,7 @@ The feature is specified in `specs/vitalis-system-monitor/` and built in this re
 - `native/windows/`: the resident Win32 app (`Vitalis/`), the UI-free `Platform/` library, the WinUI 3 settings app (`VitalisSettings/`), the string files (`Strings/`) and the native tests (`Tests/`).
 - `native/macos/`: the Swift and AppKit app (macOS phases, not built yet).
 - `design/vitalis-design-system/`: the design package, the visual standard. Generated code comes from it through `tools/`, and generated files are not edited by hand.
-- `specs/vitalis-system-monitor/`: specification, architecture, contracts, plan and validation records.
+- `specs/archived/vitalis-system-monitor/`: specification, architecture, contracts, plan and validation records.
 - `adr/`: architecture decision records, named `NNNN-slug.md`.
 - `docs/user-guide.md`: the user guide.
 - `licenses/`: licenses and provenance of dependencies and assets.
@@ -42,7 +42,7 @@ The feature is specified in `specs/vitalis-system-monitor/` and built in this re
 
 ## Phasing for this feature
 
-This feature replaces the platform-parity rule of telaviva-oled, which requires every feature to ship on both platforms in the same change. For Vitalis the phasing in `specs/vitalis-system-monitor/plan.md` applies:
+This feature replaces the platform-parity rule of telaviva-oled, which requires every feature to ship on both platforms in the same change. For Vitalis the phasing in `specs/archived/vitalis-system-monitor/plan.md` applies:
 
 - Shared phases S1 to S4 (workspace, core, sampler trait and C ABI) run on the Windows development machine. They are checked there and, through CI, on macOS.
 - Windows phases W1 to W6 run on the Windows development machine.
@@ -58,7 +58,7 @@ Keep three kinds of claim apart:
 - **Implemented:** what the code does. Unit tests with fake samplers prove the logic, not the hardware behavior.
 - **Verified:** what a validation record shows after a run, on a named machine, with Pass or Fail per item.
 
-Hardware, accuracy and resource results (CPU, memory, wakeups, efficiency mode and network traffic) are recorded in `specs/vitalis-system-monitor/validation/` only after a run. Do not write a measured value into docs, comments or commit messages before it exists.
+Hardware, accuracy and resource results (CPU, memory, wakeups, efficiency mode and network traffic) are recorded in `specs/archived/vitalis-system-monitor/validation/` only after a run. Do not write a measured value into docs, comments or commit messages before it exists.
 
 ## Commits and branches
 

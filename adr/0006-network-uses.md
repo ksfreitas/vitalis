@@ -3,7 +3,7 @@
 **Status:** Accepted
 **Date:** 2026-12-05
 **Feature:** vitalis-system-monitor
-**Spec:** [spec](../specs/vitalis-system-monitor/spec.md)
+**Spec:** [spec](../specs/archived/vitalis-system-monitor/spec.md)
 
 ## Context
 
@@ -31,7 +31,7 @@ The network peer necessarily sees the client IP address and the destination, as 
 
 **Scheduling and idle behavior.** With default settings the app makes no network request: weather and latency are off, and the update check runs only when About opens. Disabling a feature releases its thread, timer or probe, and nothing keeps running. While offline, enabled weather and latency show "—" and retry on the bounded schedule above, never in a tight loop.
 
-**Verification.** SC-014 is checked with a network capture over a full session on each platform. It must show only the update check, plus latency and weather traffic when, and only when, those are enabled. The capture is recorded under `specs/vitalis-system-monitor/validation/`.
+**Verification.** SC-014 is checked with a network capture over a full session on each platform. It must show only the update check, plus latency and weather traffic when, and only when, those are enabled. The capture is recorded under `specs/archived/vitalis-system-monitor/validation/`.
 
 ## Alternatives Considered
 
@@ -102,11 +102,11 @@ Item 1 describes the update check as one HTTPS request. It is one request chain:
 - a redirect to another https host is followed. The code does not check that the target is `api.github.com`, and it sets no limit on the number of redirects;
 - cookies are off (`WinHttpGet.cpp:68-73`), and certificate validation stays on (`:67`).
 
-The About page uses this transport (`native/windows/VitalisSettings/AboutPage.xaml.cpp:421`, `native/windows/Platform/UpdateChecker.cpp:23-26`, `native/windows/Platform/WinHttpGet.cpp:224-233`). The SC-014 capture has to show which hosts the chain reaches. It is `Not run - needs owner` (`specs/vitalis-system-monitor/validation/windows-checklist.md`, SC-014). This amendment records the code. It does not restrict the redirects. The original text above is kept unchanged.
+The About page uses this transport (`native/windows/VitalisSettings/AboutPage.xaml.cpp:421`, `native/windows/Platform/UpdateChecker.cpp:23-26`, `native/windows/Platform/WinHttpGet.cpp:224-233`). The SC-014 capture has to show which hosts the chain reaches. It is `Not run - needs owner` (`specs/archived/vitalis-system-monitor/validation/windows-checklist.md`, SC-014). This amendment records the code. It does not restrict the redirects. The original text above is kept unchanged.
 
 ## Amendment 2026-12-07: single-label host names in the latency probe
 
 A host name with one label, such as `router`, passes the target check (`crates/vitalis-sensors/src/windows/latency.rs:135-151`). The probe resolves it with `GetAddrInfoW` and an IPv4 hint (`latency.rs:278-294`). The code does not reject single-label names, and it does not turn off the name services that Windows may use for them.
 
-For a single-label name, the Windows resolver can send LLMNR or NetBIOS name queries on the local link as well as DNS queries. The DNS amendment above, which says that only the configured name goes to the DNS servers, does not cover those queries. Single-label names stay allowed, because the specification allows a host name. Whether the local-link queries reach the wire is for the SC-014 capture to show. That capture is `Not run - needs owner` (`specs/vitalis-system-monitor/validation/windows-checklist.md`, SC-014), so no traffic is recorded here. The original text above is kept unchanged.
+For a single-label name, the Windows resolver can send LLMNR or NetBIOS name queries on the local link as well as DNS queries. The DNS amendment above, which says that only the configured name goes to the DNS servers, does not cover those queries. Single-label names stay allowed, because the specification allows a host name. Whether the local-link queries reach the wire is for the SC-014 capture to show. That capture is `Not run - needs owner` (`specs/archived/vitalis-system-monitor/validation/windows-checklist.md`, SC-014), so no traffic is recorded here. The original text above is kept unchanged.
 </content>

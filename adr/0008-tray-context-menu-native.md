@@ -3,7 +3,7 @@
 **Status:** Accepted
 **Date:** 2026-12-06
 **Feature:** vitalis-system-monitor
-**Spec:** [spec](../specs/vitalis-system-monitor/spec.md), FR-025
+**Spec:** [spec](../specs/archived/vitalis-system-monitor/spec.md), FR-025
 
 ## Context
 
@@ -33,7 +33,7 @@ The documented Win32 API has no call that opts a process's popup menus into dark
 - The system keeps drawing the menu. The new code is `Vitalis/Host/TrayMenuStyle.{h,cpp}`, and its pure parts (glyph code points, icon edge from DPI, glyph color, app theme value) are in `Platform/TrayMenuModel` with tests.
 - Each menu opening creates and releases the icon renderer and three small bitmaps. This costs a little time on a rare action, and no memory stays resident.
 - The dark-mode opt-in is set per process. Vitalis draws its panels itself, so the menus are the part expected to change.
-- The look is not verified yet. The owner checks it by eye on Windows 11 (build 26300, dark theme). A result is recorded under `specs/vitalis-system-monitor/validation/` only after that run.
+- The look is not verified yet. The owner checks it by eye on Windows 11 (build 26300, dark theme). A result is recorded under `specs/archived/vitalis-system-monitor/validation/` only after that run.
 
 ## Non-Obvious Constraints
 

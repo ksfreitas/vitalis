@@ -2,13 +2,13 @@
 
 - Status: Accepted
 - Date: 2026-12-05
-- Feature: [Vitalis system monitor](../specs/vitalis-system-monitor/spec.md)
+- Feature: [Vitalis system monitor](../specs/archived/vitalis-system-monitor/spec.md)
 
 ## Context
 
 The core samples only what is visible (FR-029). While the session is locked, the screens are off or the system sleeps, Vitalis must stop sampling and drawing, and it must cause no more than one wakeup per minute from its own timers in those states (FR-030, SC-006). The shell is the component that receives the lock, display and sleep events, so the shell is the one that can pause the clock. Timers that tolerate coalescing also let the operating system batch wakeups, which serves the lightness goal.
 
-Source: [architecture.md](../specs/vitalis-system-monitor/architecture.md), Technical Decisions 4 and 10 (the pausing part).
+Source: [architecture.md](../specs/archived/vitalis-system-monitor/architecture.md), Technical Decisions 4 and 10 (the pausing part).
 
 ## Decision
 

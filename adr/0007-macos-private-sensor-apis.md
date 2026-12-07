@@ -3,7 +3,7 @@
 **Status:** Proposed (set 2026-12-07: the owner has to confirm the trade-off, see the amendment below)
 **Date:** 2026-12-05
 **Feature:** vitalis-system-monitor
-**Spec:** [spec](../specs/vitalis-system-monitor/spec.md)
+**Spec:** [spec](../specs/archived/vitalis-system-monitor/spec.md)
 
 ## Context
 

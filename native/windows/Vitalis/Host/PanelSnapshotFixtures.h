@@ -1,6 +1,6 @@
 #pragma once
 // Built-in panel details of the offscreen panel renderer (Host/PanelSnapshot.cpp, Vitalis --render-panel). Each fixture is a
-// vt_panel_details document as the core returns it (specs/vitalis-system-monitor/contracts.md and
+// vt_panel_details document as the core returns it (specs/archived/vitalis-system-monitor/contracts.md and
 // crates/vitalis-core/src/panel.rs). The hardware model names are the owner's machine (the processor, an AMD Ryzen 7 9800X3D)
 // or examples (the GPU and disk names). The readings are synthetic, not measurements: usages, temperatures, clocks, frame
 // rates, rates, sizes, latency and the memory configuration (16 processors at 5,15 GHz, 64 GiB of DDR5 at 6000 MT/s) are

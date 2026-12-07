@@ -2,7 +2,7 @@
 
 This guide describes the Windows app as it is in this repository. The macOS app is planned and is not covered here.
 
-**Status.** The Windows app is implemented. Its checks on hardware are not finished. The validation records in [`specs/vitalis-system-monitor/validation/`](../specs/vitalis-system-monitor/validation/) show which checks have run and what they found. Anything this guide describes that is not in those records is marked **not verified yet**.
+**Status.** The Windows app is implemented. Its checks on hardware are not finished. The validation records in [`specs/archived/vitalis-system-monitor/validation/`](../specs/archived/vitalis-system-monitor/validation/) show which checks have run and what they found. Anything this guide describes that is not in those records is marked **not verified yet**.
 
 ## What Vitalis is
 
@@ -12,7 +12,7 @@ Clicking an icon opens a panel. Pressing Enter or Space on a focused icon does t
 
 Vitalis has no main window. Settings, About and Quit are in the tray menu, which opens with a right-click on an icon.
 
-Vitalis is built to be light. It reads only what a visible indicator or an open panel needs. A disabled indicator is not sampled, has no timer, writes no history and makes no network request. This is implemented, and it is **not verified yet** by instrumentation: a run with every indicator hidden measured only the CPU, and no instrument counts reads, timers, history writes or network requests. The measured cost is recorded in [`validation/resource-baseline.md`](../specs/vitalis-system-monitor/validation/resource-baseline.md).
+Vitalis is built to be light. It reads only what a visible indicator or an open panel needs. A disabled indicator is not sampled, has no timer, writes no history and makes no network request. This is implemented, and it is **not verified yet** by instrumentation: a run with every indicator hidden measured only the CPU, and no instrument counts reads, timers, history writes or network requests. The measured cost is recorded in [`validation/resource-baseline.md`](../specs/archived/vitalis-system-monitor/validation/resource-baseline.md).
 
 ## Requirements
 
@@ -152,7 +152,7 @@ Process rates are shown in full, such as 1.023,9 MiB/s, and the labels and value
 
 ## Settings
 
-**Not verified yet.** The Settings pages are built, but their UI checks have not run, because they need the unlocked desktop (SC-011 in the [Windows checklist](../specs/vitalis-system-monitor/validation/windows-checklist.md)).
+**Not verified yet.** The Settings pages are built, but their UI checks have not run, because they need the unlocked desktop (SC-011 in the [Windows checklist](../specs/archived/vitalis-system-monitor/validation/windows-checklist.md)).
 
 Open Settings from the tray menu: right-click the Vitalis icon and choose **Settings**. Settings is a separate window with five pages: **General**, **Indicators**, **Disks**, **Optional** and **About**. The window can be resized. It runs only while it is open.
 

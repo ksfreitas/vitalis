@@ -2,13 +2,13 @@
 
 - Status: Accepted
 - Date: 2026-12-05
-- Feature: [Vitalis system monitor](../specs/vitalis-system-monitor/spec.md)
+- Feature: [Vitalis system monitor](../specs/archived/vitalis-system-monitor/spec.md)
 
 ## Context
 
 The core is called from C++ on Windows and from Swift on macOS. Every tick is a hot path: it runs once per update interval, at 1 s by default (Q3). A JSON snapshot on every tick, as in the telaviva-oled style, means allocation and parsing on each tick. The ABI is versioned, and any change that is not additive needs a version bump and an ADR (contracts.md).
 
-Source: [architecture.md](../specs/vitalis-system-monitor/architecture.md), Technical Decision 6; [contracts.md](../specs/vitalis-system-monitor/contracts.md), C ABI.
+Source: [architecture.md](../specs/archived/vitalis-system-monitor/architecture.md), Technical Decision 6; [contracts.md](../specs/archived/vitalis-system-monitor/contracts.md), C ABI.
 
 ## Decision
 

@@ -1,7 +1,7 @@
 /*
  * vitalis_core.h: C ABI of vitalis-core, called by the Windows and macOS shells.
  *
- * Hand-written. Source of truth: specs/vitalis-system-monitor/contracts.md, section "C ABI".
+ * Hand-written. Source of truth: specs/archived/vitalis-system-monitor/contracts.md, section "C ABI".
  * The Rust structs and this header change together; the header contract test checks them.
  *
  * Conventions for every function below:

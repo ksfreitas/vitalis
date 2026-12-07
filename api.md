@@ -2,7 +2,7 @@
 
 ## Purpose
 
-This page is the consumer reference for the C ABI of `vitalis-core`, which the Windows shell calls and the macOS shell will call. The header is [`include/vitalis_core.h`](include/vitalis_core.h). The header is the source of truth: this page describes it, and where the header is silent it says what the Rust code does. The contract behind the ABI is in [`specs/vitalis-system-monitor/contracts.md`](specs/vitalis-system-monitor/contracts.md), and the JSON formats are defined there, not here.
+This page is the consumer reference for the C ABI of `vitalis-core`, which the Windows shell calls and the macOS shell will call. The header is [`include/vitalis_core.h`](include/vitalis_core.h). The header is the source of truth: this page describes it, and where the header is silent it says what the Rust code does. The contract behind the ABI is in [`specs/archived/vitalis-system-monitor/contracts.md`](specs/archived/vitalis-system-monitor/contracts.md), and the JSON formats are defined there, not here.
 
 The header contract test, [`crates/vitalis-core/tests/header_contract.rs`](crates/vitalis-core/tests/header_contract.rs), checks the names, prototypes, constants, struct layouts and status values of the header against the Rust exports. Any change to the header or to `ffi.rs` must keep that test passing.
 
@@ -505,7 +505,7 @@ Every function with an output `VtBuffer` writes the bytes into a buffer the core
 
 ## Cold-path JSON
 
-The per-tick path passes binary data only. JSON is used by the calls above that are not on the tick. The documents themselves are defined in [`specs/vitalis-system-monitor/contracts.md`](specs/vitalis-system-monitor/contracts.md):
+The per-tick path passes binary data only. JSON is used by the calls above that are not on the tick. The documents themselves are defined in [`specs/archived/vitalis-system-monitor/contracts.md`](specs/archived/vitalis-system-monitor/contracts.md):
 
 - `vt_layout`: the layout document, with `layout_revision`, `slots`, and each slot's `indicator`, `label`, `style`, `module` and `alert_color`.
 - `vt_panel_details`: the panel envelope and the keys of each module.
@@ -524,3 +524,12 @@ The shapes of the update outcome and the diagnostic lines are in the function se
 4. Buffers are valid until `vt_buffer_free`.
 
 Shutdown order: stop the tick timer, call `vt_destroy` on the owner thread, then release any buffers still held. Buffers are independent of the handle, so they can be freed after `vt_destroy`.
+
+## vitalis-system-monitor
+
+The public interface of this feature is the C ABI documented above, at ABI version 1.
+
+- `VT_CORE_ABI_VERSION` is `1` in the header, and `vt_abi_version()` returns the same value.
+- Additive changes keep version 1. Any other change bumps the version and needs an ADR.
+- The JSON documents carry their own `schema` field, which is 1 for `settings.json` and `state.json`.
+- The full contract is [`specs/archived/vitalis-system-monitor/contracts.md`](specs/archived/vitalis-system-monitor/contracts.md). It holds the window messages between the resident process and the settings process, and the file formats of `settings.json`, `state.json`, `capabilities.json` and `history.vtr`.

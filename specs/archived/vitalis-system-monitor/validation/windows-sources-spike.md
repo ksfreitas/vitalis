@@ -1,6 +1,6 @@
 # Windows sources spike (T054)
 
-**Task**: T054 in `specs/vitalis-system-monitor/plan.md`, Phase W1, against architecture Decision 13 and the Risks table.
+**Task**: T054 in `specs/archived/vitalis-system-monitor/plan.md`, Phase W1, against architecture Decision 13 and the Risks table.
 **Date**: 2026-12-05. **Machine**: this Windows 11 desktop (Pro 10.0.26300), not elevated.
 **Claim level**: Verified by the probe run below on this machine. Nothing is implemented yet; the samplers are T055 to T062.
 

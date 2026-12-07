@@ -3,7 +3,7 @@
 **Status:** Accepted
 **Date:** 2026-12-06
 **Feature:** vitalis-system-monitor
-**Spec:** [spec](../specs/vitalis-system-monitor/spec.md), FR-018, FR-029, FR-032
+**Spec:** [spec](../specs/archived/vitalis-system-monitor/spec.md), FR-018, FR-029, FR-032
 **Tasks:** T149
 **Related:** ADR 0010 (optional elevated mode), [ADR 0006](0006-network-uses.md) (network uses)
 

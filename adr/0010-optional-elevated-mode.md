@@ -3,7 +3,7 @@
 **Status:** Accepted
 **Date:** 2026-12-06
 **Feature:** vitalis-system-monitor
-**Spec:** [spec](../specs/vitalis-system-monitor/spec.md), FR-032 (amended here), FR-018, FR-024
+**Spec:** [spec](../specs/archived/vitalis-system-monitor/spec.md), FR-032 (amended here), FR-018, FR-024
 **Tasks:** T150
 **Related:** [ADR 0009](0009-per-process-network-etw.md) (per-process network list, which needs elevation)
 

@@ -23,8 +23,8 @@ Task IDs are sequential. `[P]` marks tasks that touch different files with no or
 - [x] T004 [P] Create `crates/vitalis-sensors/Cargo.toml` (target-specific deps: `windows-sys` with only the features the Windows samplers need, `libc` and `mach2` for macOS) and a `src/lib.rs` stub.
 - [x] T005 [P] Create `LICENSE` (MIT), a short `README.md` (what Vitalis is, platforms, build entry points) and `CHANGELOG.md` with an `## Unreleased` section.
 - [x] T006 [P] Create `AGENTS.md` adapted from `../telaviva-oled/AGENTS.md`: lightness first, the shared/Windows/macOS phasing rule for this feature, network only with an ADR, en-US docs and commits, pt-BR and en-US UI strings, open-source dependencies only, intended vs. implemented vs. verified claims.
-- [x] T007 [P] Create `ARCHITECTURE.md` summarizing `specs/vitalis-system-monitor/architecture.md` with a "CodeAdvisor Conventions" section (`language: en-US`, `docs_location: root`, `adr_policy: full`, `branch_template: <kebab-slug>`, `commit_types: feat, bug, hotfix, chore`, `sonarqube_mode: none`, `platform_scope: shared core + Windows + macOS phases`).
-- [x] T008 [P] Create `api.md` as the ABI reference skeleton pointing to `include/vitalis_core.h` and `specs/vitalis-system-monitor/contracts.md`.
+- [x] T007 [P] Create `ARCHITECTURE.md` summarizing `specs/archived/vitalis-system-monitor/architecture.md` with a "CodeAdvisor Conventions" section (`language: en-US`, `docs_location: root`, `adr_policy: full`, `branch_template: <kebab-slug>`, `commit_types: feat, bug, hotfix, chore`, `sonarqube_mode: none`, `platform_scope: shared core + Windows + macOS phases`).
+- [x] T008 [P] Create `api.md` as the ABI reference skeleton pointing to `include/vitalis_core.h` and `specs/archived/vitalis-system-monitor/contracts.md`.
 - [x] T009 [P] Write `adr/0001-two-process-windows-shell.md` and `adr/0002-rust-samplers-crate.md` (architecture Decisions 1 and 3) in the telaviva-oled ADR format.
 - [x] T010 [P] Write `adr/0003-shell-owned-clock.md` and `adr/0004-abi-binary-hot-path.md` (Decisions 4 and 6).
 - [x] T011 [P] Write `adr/0005-round-robin-history-file.md` (Decision 5, with the SQLite and redb comparison).
@@ -106,7 +106,7 @@ Task IDs are sequential. `[P]` marks tasks that touch different files with no or
 
 **Goal**: every Windows source of architecture Decision 13 behind the `Sampler` trait. **Independent Test**: `cargo run --example probe` prints plausible values or reasons for every source on this machine.
 
-- [x] T054 [US1] Spike: write `crates/vitalis-sensors/examples/probe.rs` that reads each Windows source once (D3DKMT perf data per GPU, `IOCTL_DISK_PERFORMANCE` without elevation, PDH thermal zones) and record results and the chosen fallbacks in `specs/vitalis-system-monitor/validation/windows-sources-spike.md` (battery part removed 2026-12-06).
+- [x] T054 [US1] Spike: write `crates/vitalis-sensors/examples/probe.rs` that reads each Windows source once (D3DKMT perf data per GPU, `IOCTL_DISK_PERFORMANCE` without elevation, PDH thermal zones) and record results and the chosen fallbacks in `specs/archived/vitalis-system-monitor/validation/windows-sources-spike.md` (battery part removed 2026-12-06).
 - [x] T055 [P] [US1] Implement `crates/vitalis-sensors/src/windows/cpu.rs`: `GetSystemTimes` total, user and system; panel-only per-core and efficiency-class usage; frequency through a PDH query that exists only while the CPU panel is open.
 - [x] T056 [P] [US1] Implement `crates/vitalis-sensors/src/windows/memory.rs`: `GlobalMemoryStatusEx` and `GetPerformanceInfo` (used, cached, commit, page file).
 - [x] T057 [P] [US6] Implement `crates/vitalis-sensors/src/windows/disk.rs`: volume enumeration with stable GUID paths and the system volume, free space at most once per minute, volume-to-disk extents, read and write counters (`IOCTL_DISK_PERFORMANCE` or the fallback chosen in T054), arrival and removal.
@@ -116,7 +116,7 @@ Task IDs are sequential. `[P]` marks tasks that touch different files with no or
 - [x] T061 [P] [US3] Implement `crates/vitalis-sensors/src/windows/processes.rs`: `NtQuerySystemInformation(SystemProcessInformation)` deltas for top CPU, memory and I/O; per-process GPU through `D3DKMTQueryStatistics` for the top candidates only.
 - [x] T062 [US1] Implement `crates/vitalis-sensors/src/windows/mod.rs` (`WindowsSampler` implementing the trait and the capability probe).
 - [x] T063 [US1] Write `crates/vitalis-sensors/tests/windows_smoke.rs` (cfg windows): each source returns values or a reason, never panics, and a second sample completes within 50 ms.
-- [x] T064 [US1] Write the accuracy procedure in `specs/vitalis-system-monitor/validation/accuracy.md` and run it against Task Manager on this machine (SC-007), recording Pass or Fail per reading.
+- [x] T064 [US1] Write the accuracy procedure in `specs/archived/vitalis-system-monitor/validation/accuracy.md` and run it against Task Manager on this machine (SC-007), recording Pass or Fail per reading.
 
 **Checkpoint**: ✋ All Windows sources work or report a reason on this machine.
 
@@ -144,7 +144,7 @@ Task IDs are sequential. `[P]` marks tasks that touch different files with no or
 - [x] T080 [US7] Implement `native/windows/Vitalis/Main.cpp`: single instance, EcoQoS start, core creation, tray, message loop, `--background`, flush and icon removal on quit; language from the system UI language with pt-BR fallback.
 - [x] T081 [P] [US7] Port `LaunchAtLogin` to `native/windows/Platform/LoginItem.{h,cpp}` (Run value `Vitalis`) and apply `start_at_login` on start.
 - [x] T082 [US11] Show the first-run pin hint (FR-015) as a tray balloon when `vt_take_first_run_hint` returns 1.
-- [x] T083 [P] [US8] Write `tools/windows/measure-idle.ps1` (CPU time, private bytes and Explorer CPU over N minutes; timer wakeups while locked) and `specs/vitalis-system-monitor/validation/resource-baseline.md`.
+- [x] T083 [P] [US8] Write `tools/windows/measure-idle.ps1` (CPU time, private bytes and Explorer CPU over N minutes; timer wakeups while locked) and `specs/archived/vitalis-system-monitor/validation/resource-baseline.md`.
 - [x] T084 [US8] Run the MVP on this machine and record SC-001, SC-005, SC-006 and SC-008 (at the current scale) in the validation files. (Note 2026-12-07: SC-006 is `Not run - needs owner` in `validation/windows-checklist.md`, and SC-008 at real scales is owner-only there; the tick covers only what the validation files record.)
 - [x] T147 [US2] Network tray icon layout of 2026-12-06 (DN/UP label, vector arrow, unit letter in the number row, 4x7/3x5 pixel glyphs): catalog, TrayModel, TrayRenderer, PixelMaster, gen-assets, IndicatorsModel, tests, goldens
 - [x] T148 [US2] CPU panel ring per core (sensors CPU_CORES, panel details cores and core_groups done in this change; shell card: CpuPanelContent ring card, strings pt-BR and en-US, UIA names). Implemented 2026-12-07; owner verification pending.

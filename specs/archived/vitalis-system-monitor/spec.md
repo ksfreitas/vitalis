@@ -173,7 +173,7 @@ Second round (2026-12-05). The owner asked to proceed with design and plan and t
 
 ### Measurable Outcomes
 
-The owner set no fixed budget: lightness is the minimum possible. Each value is measured on a named reference machine with a written procedure (`specs/vitalis-system-monitor/validation/`), recorded as "Not run", "Pass" or "Fail" per platform, and kept as the baseline that later changes must not worsen.
+The owner set no fixed budget: lightness is the minimum possible. Each value is measured on a named reference machine with a written procedure (`specs/archived/vitalis-system-monitor/validation/`), recorded as "Not run", "Pass" or "Fail" per platform, and kept as the baseline that later changes must not worsen.
 
 - **SC-001**: The idle CPU and private memory of Vitalis, with the default indicators visible, no panel open and a 1 s interval, are measured over 10 minutes and recorded; with every indicator disabled the app causes no sampling at all (verified by instrumentation).
 - **SC-002**: After a panel or the settings window closes, private memory returns to within 2 MiB of the idle value measured before it opened (allowing for one-time framework loading on first open, recorded separately).

@@ -40,7 +40,7 @@ The Windows requirements are Windows 10 version 22H2 or Windows 11, 64-bit. The 
 | Area | State |
 | --- | --- |
 | Windows | Implemented. The shared core, the tray indicators, the panels, the settings window, the history, the optional readings and the installer are in the repository. Automated tests pass on the last run. |
-| Hardware checks | Partial. The records are in [`specs/vitalis-system-monitor/validation/`](specs/vitalis-system-monitor/validation/). Many checks are not run yet or need the owner. Anything that is not in a record is not verified yet. |
+| Hardware checks | Partial. The records are in [`specs/archived/vitalis-system-monitor/validation/`](specs/archived/vitalis-system-monitor/validation/). Many checks are not run yet or need the owner. Anything that is not in a record is not verified yet. |
 | macOS | Planned. The macOS shell has not been started, and nothing has been built or run on a Mac. |
 | Update check | Not configured. This build has no release repository set, so About shows "Updates are not configured" and sends no request. |
 | Release | None published yet. The Windows zip is not code-signed. |
@@ -122,7 +122,7 @@ The native code builds at MSVC warning level 4, and `native\windows\Platform` tr
 - [`docs/user-guide.md`](docs/user-guide.md): install, indicators, panels, settings, optional readings, privacy and troubleshooting.
 - [`api.md`](api.md): the C ABI reference.
 - [`ARCHITECTURE.md`](ARCHITECTURE.md): the architecture summary and the project conventions.
-- [`specs/vitalis-system-monitor/`](specs/vitalis-system-monitor/): the specification, architecture, contracts, plan and validation records.
+- [`specs/archived/vitalis-system-monitor/`](specs/archived/vitalis-system-monitor/): the specification, architecture, contracts, plan and validation records.
 - [`adr/`](adr/): architecture decision records.
 - [`design/vitalis-design-system/`](design/vitalis-design-system/): tokens, icons and component previews.
 - [`CHANGELOG.md`](CHANGELOG.md): the change history.

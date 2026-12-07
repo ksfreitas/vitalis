@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-05
-- Feature: [Vitalis system monitor](../specs/vitalis-system-monitor/spec.md)
+- Feature: [Vitalis system monitor](../specs/archived/vitalis-system-monitor/spec.md)
 
 ## Context
 
@@ -10,7 +10,7 @@ The owner set the core in Rust, with native shells in C++ on Windows and Swift o
 
 telaviva-oled keeps its OS observations in the native shells. Vitalis deviates from that pattern, and the architecture records the deviation as an ADR.
 
-Source: [architecture.md](../specs/vitalis-system-monitor/architecture.md), Technical Decision 3.
+Source: [architecture.md](../specs/archived/vitalis-system-monitor/architecture.md), Technical Decision 3.
 
 ## Decision
 

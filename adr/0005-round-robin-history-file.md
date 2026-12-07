@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-05
-- Feature: [Vitalis system monitor](../specs/vitalis-system-monitor/spec.md)
+- Feature: [Vitalis system monitor](../specs/archived/vitalis-system-monitor/spec.md)
 
 ## Context
 
@@ -15,7 +15,7 @@ The owner wants history to persist across restarts and to be fast and light (Q4)
 - hidden indicators not stored unless "keep history while hidden" is on (FR-022d, F5);
 - memory and storage after 7 days within 2 MiB of their values after 1 day (SC-003).
 
-Source: [architecture.md](../specs/vitalis-system-monitor/architecture.md), Technical Decision 5; [contracts.md](../specs/vitalis-system-monitor/contracts.md), history.vtr.
+Source: [architecture.md](../specs/archived/vitalis-system-monitor/architecture.md), Technical Decision 5; [contracts.md](../specs/archived/vitalis-system-monitor/contracts.md), history.vtr.
 
 ## Decision
 
