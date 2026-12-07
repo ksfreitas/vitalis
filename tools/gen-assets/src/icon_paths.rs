@@ -837,8 +837,8 @@ const XAML_TOP: &str = r##"<?xml version="1.0" encoding="utf-8"?>
   the Path, and the stroke scales with it, so a stroke of 1 unit is 1 px at 16 and 1.25 px at 20. Check this on
   Windows the first time an icon appears in a page.
 
-  This dictionary is not merged anywhere yet: add it to App.xaml (Application.Resources.MergedDictionaries) or to the
-  Resources of the page that uses it.
+  This dictionary is merged in App.xaml (Application.Resources.MergedDictionaries), so every page reads its Icon.*
+  keys.
 -->
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
@@ -1061,6 +1061,137 @@ mod tests {
 
         let error = render_xaml(&[icon]).expect_err("one stroke width per icon");
         assert!(error.to_string().contains("uneven"), "{error}");
+    }
+
+    /// The error message of an inline icon that must be rejected.
+    fn rejection_of(name: &str, body: &str) -> String {
+        match parse_icon(name, svg(body).as_bytes()) {
+            Ok(_) => panic!("{name}: the icon must be rejected"),
+            Err(error) => error.to_string(),
+        }
+    }
+
+    #[test]
+    fn xaml_of_a_stroke_only_icon_has_one_stroke_geometry_and_its_width() {
+        let icon = parse(r#"<path d="M1 1 L15 1" fill="none" stroke="black" stroke-width="2"/>"#);
+
+        let xaml = render_xaml(&[icon]).expect("a stroke-only icon is valid");
+
+        assert!(
+            xaml.contains(r#"<PathGeometry x:Key="Icon.Test">"#),
+            "{xaml}"
+        );
+        assert!(
+            xaml.contains(r#"<x:Double x:Key="Icon.Test.StrokeWidth">2.0</x:Double>"#),
+            "{xaml}"
+        );
+        assert!(!xaml.contains("Icon.Test.Fill"), "{xaml}");
+    }
+
+    #[test]
+    fn xaml_rejects_an_icon_whose_fills_differ_in_fill_rule() {
+        let icon = parse_icon(
+            "mixed",
+            svg(r#"<path d="M1 1 L5 1 L5 5 Z" fill="black" fill-rule="evenodd"/><path d="M8 8 L12 8 L12 12 Z" fill="black"/>"#)
+                .as_bytes(),
+        )
+        .unwrap();
+
+        let error = render_xaml(&[icon]).expect_err("one fill rule per icon");
+        assert!(error.to_string().contains("fill rule"), "{error}");
+    }
+
+    #[test]
+    fn unsupported_clip_path_is_rejected() {
+        // A nested svg with a width and a height is clipped to its viewport, which the outline cannot express.
+        let message = rejection_of(
+            "clipped",
+            r#"<svg width="8" height="8"><path d="M1 1 L7 1" fill="none" stroke="black"/></svg>"#,
+        );
+
+        assert!(message.contains("clipped.svg"), "{message}");
+        assert!(message.contains("clip-path"), "{message}");
+    }
+
+    #[test]
+    fn unsupported_filter_is_rejected() {
+        let message = rejection_of(
+            "glow",
+            r#"<g filter="blur(2)"><rect x="1" y="1" width="4" height="4" fill="black"/></g>"#,
+        );
+
+        assert!(message.contains("glow.svg"), "{message}");
+        assert!(message.contains("filter"), "{message}");
+    }
+
+    #[test]
+    fn unsupported_group_opacity_is_rejected() {
+        let message = rejection_of(
+            "faded",
+            r#"<g opacity="0.5"><path d="M1 1 L15 1" fill="none" stroke="black"/></g>"#,
+        );
+
+        assert!(message.contains("group opacity"), "{message}");
+    }
+
+    #[test]
+    fn unsupported_fill_opacity_is_rejected() {
+        let message = rejection_of(
+            "tinted",
+            r#"<path d="M1 1 L5 1 L5 5 Z" fill="black" fill-opacity="0.5"/>"#,
+        );
+
+        assert!(message.contains("fill opacity"), "{message}");
+    }
+
+    #[test]
+    fn unsupported_stroke_opacity_is_rejected() {
+        let message = rejection_of(
+            "tinted",
+            r#"<path d="M1 1 L15 1" fill="none" stroke="black" stroke-opacity="0.5"/>"#,
+        );
+
+        assert!(message.contains("stroke opacity"), "{message}");
+    }
+
+    #[test]
+    fn dashed_strokes_are_rejected() {
+        let message = rejection_of(
+            "dashed",
+            r#"<path d="M1 8 L15 8" fill="none" stroke="black" stroke-dasharray="2 1"/>"#,
+        );
+
+        assert!(message.contains("stroke-dasharray"), "{message}");
+    }
+
+    #[test]
+    fn miter_clip_joins_are_rejected() {
+        let message = rejection_of(
+            "clipjoin",
+            r#"<path d="M1 1 L15 1 L15 15" fill="none" stroke="black" stroke-linejoin="miter-clip"/>"#,
+        );
+
+        assert!(message.contains("miter-clip"), "{message}");
+    }
+
+    #[test]
+    fn skewed_shapes_are_rejected_because_they_would_shear_the_stroke() {
+        let message = rejection_of(
+            "shear",
+            r#"<path d="M0 0 L1 1" fill="none" stroke="black" transform="skewX(30)"/>"#,
+        );
+
+        assert!(message.contains("skew"), "{message}");
+    }
+
+    #[test]
+    fn mask_and_gradient_elements_are_rejected_by_the_element_list() {
+        // A mask or a gradient paint needs its defining element, and the element list refuses that element first.
+        for tag in ["mask", "linearGradient"] {
+            let message = rejection_of("paint", &format!(r#"<{tag} id="x"/>"#));
+
+            assert!(message.contains(&format!("<{tag}>")), "{message}");
+        }
     }
 
     #[test]

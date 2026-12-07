@@ -55,15 +55,18 @@ const ARROWS: SetRule = SetRule {
 /// Every set, in the order the header emits them.
 const RULES: [&SetRule; 3] = [&LETTERS, &DIGITS, &ARROWS];
 
-/// Shape of `net-glyphs.json`.
+/// Shape of `net-glyphs.json`. Unknown fields are errors.
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct NetGlyphsFile {
-    /// Where the shapes come from. Copied into the generated header.
+    /// Where the shapes come from, and why any shape differs from the design package. Copied into the generated
+    /// header as one comment line.
     provenance: String,
     sets: Vec<SetFile>,
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct SetFile {
     name: String,
     cols: usize,
@@ -72,6 +75,7 @@ struct SetFile {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct GlyphFile {
     key: String,
     rows: Vec<String>,
@@ -101,8 +105,18 @@ pub struct NetGlyphs {
 /// Parses `net-glyphs.json` and checks it against `RULES`. Any mismatch is an error.
 pub fn parse_net_glyphs(json: &str) -> Result<NetGlyphs> {
     let file: NetGlyphsFile = serde_json::from_str(json)?;
-    if file.provenance.trim().is_empty() {
+    // The note becomes a `//` comment line in C++. A line break would end the comment early, and a backslash
+    // would splice the next line into it, so the note is written on one line and may not hold a backslash.
+    let provenance = file
+        .provenance
+        .split_whitespace()
+        .collect::<Vec<&str>>()
+        .join(" ");
+    if provenance.is_empty() {
         return Err("net-glyphs.json needs a provenance note".into());
+    }
+    if provenance.contains('\\') {
+        return Err("net-glyphs.json: the provenance note must not contain a backslash".into());
     }
     if let Some(set) = file
         .sets
@@ -128,10 +142,7 @@ pub fn parse_net_glyphs(json: &str) -> Result<NetGlyphs> {
         };
         sets.push(parse_set(set, rule)?);
     }
-    Ok(NetGlyphs {
-        provenance: file.provenance,
-        sets,
-    })
+    Ok(NetGlyphs { provenance, sets })
 }
 
 fn parse_set(set: &SetFile, rule: &SetRule) -> Result<GlyphSet> {
@@ -213,7 +224,7 @@ fn parse_cells(rule: &SetRule, key: &str, lines: &[String]) -> Result<Vec<u8>> {
 pub fn render_tables(net: &NetGlyphs) -> String {
     let mut out = String::new();
     out.push_str("// Net tray icon (crisp mode): these tables are drawn with 1 px cells.\n");
-    out.push_str(&format!("// Glyph source: {}.\n\n", net.provenance.trim()));
+    out.push_str(&format!("// Glyph source: {}.\n\n", net.provenance));
     for set in &net.sets {
         if set.indexed {
             render_indexed(&mut out, set);
@@ -393,6 +404,8 @@ mod tests {
             .unwrap();
 
         // 101 / 111 / 111 / 111 / 101. The shipped 110 / 101 / 101 / 101 / 101 is not used.
+        // The design package draws N that way (components/bundle.js line 27, LET.N). That shape has no diagonal and
+        // reads as a broken D, so the file keeps the corrected shape. No other glyph was changed.
         assert_eq!(n.cells, vec![1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1]);
     }
 
@@ -510,6 +523,66 @@ mod tests {
         let message = error_of(parse_value(&value));
 
         assert!(message.contains("provenance"), "{message}");
+    }
+
+    #[test]
+    fn rejects_a_provenance_note_with_a_backslash() {
+        let mut value = shipped_value();
+        value["provenance"] = json!("design\\package");
+
+        let message = error_of(parse_value(&value));
+
+        assert!(message.contains("backslash"), "{message}");
+    }
+
+    #[test]
+    fn a_provenance_note_with_line_breaks_stays_on_one_comment_line() {
+        let mut value = shipped_value();
+        value["provenance"] = json!("first part\nsecond part");
+
+        let net = parse_value(&value).unwrap();
+        let text = render_tables(&net);
+
+        assert!(
+            text.contains("// Glyph source: first part second part.\n"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn rejects_an_unknown_field_in_the_file() {
+        let mut value = shipped_value();
+        value["correction"] = json!("a note that belongs in the provenance");
+
+        let message = error_of(parse_value(&value));
+
+        assert!(message.contains("correction"), "{message}");
+    }
+
+    #[test]
+    fn rejects_a_missing_set() {
+        let mut value = shipped_value();
+        let set = set_index(&value, "arrows-5x5");
+        value["sets"].as_array_mut().unwrap().remove(set);
+
+        let message = error_of(parse_value(&value));
+
+        assert!(message.contains("set `arrows-5x5` is missing"), "{message}");
+    }
+
+    #[test]
+    fn rejects_a_set_listed_twice() {
+        let mut value = shipped_value();
+        let set = set_index(&value, "letters-3x5");
+        let copy = value["sets"][set].clone();
+        value["sets"].as_array_mut().unwrap().push(copy);
+
+        let message = error_of(parse_value(&value));
+
+        assert!(
+            message.contains("set `letters-3x5` is listed 2 times"),
+            "{message}"
+        );
     }
 
     #[test]

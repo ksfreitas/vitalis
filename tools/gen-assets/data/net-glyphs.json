@@ -1,6 +1,5 @@
 {
   "provenance": "reference implementation in the owner's design package, components/bundle.js lines 19, 23-25; N corrected by the orchestrator",
-  "correction": "Letter N is not the shipped shape. The design package defines N as 110/101/101/101/101 (components/bundle.js line 27, LET.N), which has no diagonal and reads as a broken D. This file uses 101/111/111/111/101 instead. No other glyph was changed.",
   "sets": [
     {
       "name": "letters-3x5",

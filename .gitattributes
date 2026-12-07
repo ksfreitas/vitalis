@@ -1,0 +1,4 @@
+# Generated outputs of tools/gen-assets are written with LF line endings. Keep them LF in every checkout,
+# so a core.autocrlf=true checkout does not turn them into CRLF files.
+native/windows/Platform/*Data.h eol=lf
+native/windows/VitalisSettings/*Icons.xaml eol=lf

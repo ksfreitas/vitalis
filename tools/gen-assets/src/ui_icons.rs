@@ -539,7 +539,7 @@ fn outline(spec: &IconSpec) -> Result<Vec<Command>> {
         }
         if let Some(style) = shape.stroke {
             for piece in stroke_pieces(&spec.name, path, &cutters, style)? {
-                commands.extend(stroke_outline(&piece, style)?);
+                commands.extend(stroke_outline(&spec.name, &piece, style)?);
             }
         }
     }
@@ -858,8 +858,9 @@ fn open_path(points: &[SkPoint]) -> Option<SkPath> {
 }
 
 /// Outlines one piece with the stroker. A closed piece gives an outer and an inner contour: the larger one is
-/// positive, the other negative. An open piece gives one contour, positive.
-fn stroke_outline(piece: &Piece, style: StrokeStyle) -> Result<Vec<Command>> {
+/// positive, the other negative. An open piece gives one contour, positive. A piece that the stroker refuses is an
+/// error: an empty outline would drop the stroke from the icon without notice.
+fn stroke_outline(icon: &str, piece: &Piece, style: StrokeStyle) -> Result<Vec<Command>> {
     let stroke = Stroke {
         width: style.width,
         miter_limit: style.miter_limit,
@@ -868,7 +869,10 @@ fn stroke_outline(piece: &Piece, style: StrokeStyle) -> Result<Vec<Command>> {
         dash: None,
     };
     let Some(outline) = piece.path.stroke(&stroke, STROKE_RESOLUTION_SCALE) else {
-        return Ok(Vec::new());
+        return Err(format!(
+            "icon `{icon}`: the stroker cannot outline a stroke, which would drop it from the icon"
+        )
+        .into());
     };
     let contours = contours_of(commands_of(&outline, Transform::identity()));
     let mut out = Vec::new();
@@ -1513,6 +1517,371 @@ mod tests {
         }));
 
         assert!(error.contains("bogus"), "{error}");
+    }
+
+    #[test]
+    fn parse_rejects_a_source_note_with_a_double_dash() {
+        let error = error_of(&mutated(|value| {
+            value["icons"][0]["source"] = "design -- note".into();
+        }));
+
+        assert!(error.contains("nav.general"), "{error}");
+        assert!(error.contains("source note"), "{error}");
+    }
+
+    #[test]
+    fn parse_rejects_a_background_fill_that_is_not_a_rect() {
+        let error = error_of(&mutated(|value| {
+            value["icons"][0]["shapes"]
+                .as_array_mut()
+                .unwrap()
+                .push(serde_json::json!({
+                    "kind": "circle",
+                    "fill": "background",
+                    "cx": 8.0,
+                    "cy": 8.0,
+                    "r": 2.0
+                }));
+        }));
+
+        assert!(error.contains("nav.general"), "{error}");
+        assert!(error.contains("must be a rect"), "{error}");
+    }
+
+    #[test]
+    fn parse_rejects_a_miterlimit_below_one() {
+        let error = error_of(&mutated(|value| {
+            value["icons"][0]["shapes"]
+                .as_array_mut()
+                .unwrap()
+                .push(serde_json::json!({
+                    "kind": "line",
+                    "stroke": "ink",
+                    "stroke_width": 1.0,
+                    "miterlimit": 0.5,
+                    "x1": 1.0,
+                    "y1": 1.0,
+                    "x2": 2.0,
+                    "y2": 2.0
+                }));
+        }));
+
+        assert!(error.contains("at least 1"), "{error}");
+    }
+
+    #[test]
+    fn parse_rejects_a_shape_with_no_fill_and_no_stroke() {
+        let error = error_of(&mutated(|value| {
+            value["icons"][0]["shapes"]
+                .as_array_mut()
+                .unwrap()
+                .push(serde_json::json!({
+                    "kind": "line",
+                    "x1": 1.0,
+                    "y1": 1.0,
+                    "x2": 2.0,
+                    "y2": 2.0
+                }));
+        }));
+
+        assert!(error.contains("paints nothing"), "{error}");
+    }
+
+    /// An icon made of the given shapes, outlined on its own so that no other shape takes part.
+    fn spec_of(shapes: Vec<Shape>) -> IconSpec {
+        IconSpec {
+            name: "test.icon".to_string(),
+            source: "test".to_string(),
+            view_box: 16.0,
+            shapes,
+        }
+    }
+
+    /// A shape painted with an ink stroke only.
+    fn stroked(geometry: Geometry, width: f32, cap: LineCap) -> Shape {
+        Shape {
+            geometry,
+            fill: Fill::None,
+            stroke: Some(StrokeStyle {
+                width,
+                cap,
+                join: LineJoin::Miter,
+                miter_limit: DEFAULT_MITER_LIMIT,
+            }),
+        }
+    }
+
+    /// A shape painted with a fill only.
+    fn filled(geometry: Geometry, fill: Fill) -> Shape {
+        Shape {
+            geometry,
+            fill,
+            stroke: None,
+        }
+    }
+
+    /// The message of the error that outlining the icon must raise.
+    fn outline_error_of(spec: &IconSpec) -> String {
+        match outline(spec) {
+            Ok(_) => panic!("the outline must be rejected"),
+            Err(error) => error.to_string(),
+        }
+    }
+
+    #[test]
+    fn a_stroke_the_stroker_cannot_outline_is_an_error_naming_the_icon() {
+        let mut builder = PathBuilder::new();
+        builder.move_to(1.0, 1.0);
+        builder.line_to(15.0, 1.0);
+        let piece = Piece {
+            path: builder.finish().unwrap(),
+            closed: false,
+        };
+        // A zero width is not a stroke the stroker can apply: it returns no outline.
+        let style = StrokeStyle {
+            width: 0.0,
+            cap: LineCap::Butt,
+            join: LineJoin::Miter,
+            miter_limit: DEFAULT_MITER_LIMIT,
+        };
+
+        let message = match stroke_outline("test.icon", &piece, style) {
+            Ok(_) => panic!("a stroke without an outline must not be dropped silently"),
+            Err(error) => error.to_string(),
+        };
+
+        assert!(message.contains("test.icon"), "{message}");
+        assert!(message.contains("cannot outline"), "{message}");
+    }
+
+    #[test]
+    fn kept_parts_cuts_a_vertical_segment_and_keeps_both_ends() {
+        let cut = Area {
+            x0: 4.0,
+            y0: 4.0,
+            x1: 6.0,
+            y1: 6.0,
+        };
+
+        let parts = kept_parts(
+            "test.icon",
+            SkPoint::from_xy(5.0, 0.0),
+            SkPoint::from_xy(5.0, 10.0),
+            cut,
+            0.5,
+        )
+        .unwrap();
+
+        assert_eq!(
+            parts,
+            vec![
+                (SkPoint::from_xy(5.0, 0.0), SkPoint::from_xy(5.0, 4.0)),
+                (SkPoint::from_xy(5.0, 6.0), SkPoint::from_xy(5.0, 10.0)),
+            ]
+        );
+    }
+
+    #[test]
+    fn kept_parts_keeps_travel_order_for_a_backward_horizontal_segment() {
+        let cut = Area {
+            x0: 4.0,
+            y0: 4.0,
+            x1: 6.0,
+            y1: 6.0,
+        };
+
+        let parts = kept_parts(
+            "test.icon",
+            SkPoint::from_xy(10.0, 5.0),
+            SkPoint::from_xy(2.0, 5.0),
+            cut,
+            0.5,
+        )
+        .unwrap();
+
+        // Travelling from x = 10 to x = 2, the part after the cut comes first.
+        assert_eq!(
+            parts,
+            vec![
+                (SkPoint::from_xy(10.0, 5.0), SkPoint::from_xy(6.0, 5.0)),
+                (SkPoint::from_xy(4.0, 5.0), SkPoint::from_xy(2.0, 5.0)),
+            ]
+        );
+    }
+
+    #[test]
+    fn kept_parts_keeps_travel_order_for_a_backward_vertical_segment() {
+        let cut = Area {
+            x0: 4.0,
+            y0: 4.0,
+            x1: 6.0,
+            y1: 6.0,
+        };
+
+        let parts = kept_parts(
+            "test.icon",
+            SkPoint::from_xy(5.0, 10.0),
+            SkPoint::from_xy(5.0, 0.0),
+            cut,
+            0.5,
+        )
+        .unwrap();
+
+        assert_eq!(
+            parts,
+            vec![
+                (SkPoint::from_xy(5.0, 10.0), SkPoint::from_xy(5.0, 6.0)),
+                (SkPoint::from_xy(5.0, 4.0), SkPoint::from_xy(5.0, 0.0)),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_knockout_that_cuts_a_filled_shape_is_an_error() {
+        let message = outline_error_of(&spec_of(vec![
+            filled(
+                Geometry::Rect {
+                    x: 1.0,
+                    y: 1.0,
+                    width: 2.0,
+                    height: 2.0,
+                },
+                Fill::Ink,
+            ),
+            filled(
+                Geometry::Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 16.0,
+                    height: 16.0,
+                },
+                Fill::Background,
+            ),
+        ]));
+
+        assert!(
+            message.contains("a knockout cuts a filled shape"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn a_filled_shape_must_be_one_closed_contour() {
+        let message = outline_error_of(&spec_of(vec![filled(
+            Geometry::Path {
+                d: "M1 1 L3 1 L3 3 Z M5 5 L7 5 L7 7 Z".to_string(),
+            },
+            Fill::Ink,
+        )]));
+
+        assert!(message.contains("one closed contour"), "{message}");
+        assert!(message.contains("found 2"), "{message}");
+    }
+
+    #[test]
+    fn a_knockout_that_cuts_a_round_capped_stroke_is_an_error() {
+        let message = outline_error_of(&spec_of(vec![
+            stroked(
+                Geometry::Line {
+                    x1: 1.0,
+                    y1: 8.0,
+                    x2: 15.0,
+                    y2: 8.0,
+                },
+                1.0,
+                LineCap::Round,
+            ),
+            filled(
+                Geometry::Rect {
+                    x: 0.0,
+                    y: 7.0,
+                    width: 16.0,
+                    height: 2.0,
+                },
+                Fill::Background,
+            ),
+        ]));
+
+        assert!(message.contains("round or square caps"), "{message}");
+    }
+
+    #[test]
+    fn a_knockout_that_cuts_a_curved_stroke_is_an_error() {
+        let message = outline_error_of(&spec_of(vec![
+            stroked(
+                Geometry::Path {
+                    d: "M1 8 C4 2 12 2 15 8".to_string(),
+                },
+                1.0,
+                LineCap::Butt,
+            ),
+            filled(
+                Geometry::Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 16.0,
+                    height: 16.0,
+                },
+                Fill::Background,
+            ),
+        ]));
+
+        assert!(message.contains("not a plain polyline"), "{message}");
+    }
+
+    #[test]
+    fn a_knockout_that_cuts_a_diagonal_stroke_is_an_error() {
+        let message = outline_error_of(&spec_of(vec![
+            stroked(
+                Geometry::Line {
+                    x1: 1.0,
+                    y1: 1.0,
+                    x2: 15.0,
+                    y2: 15.0,
+                },
+                1.0,
+                LineCap::Butt,
+            ),
+            filled(
+                Geometry::Rect {
+                    x: 6.0,
+                    y: 6.0,
+                    width: 4.0,
+                    height: 4.0,
+                },
+                Fill::Background,
+            ),
+        ]));
+
+        assert!(message.contains("diagonal stroke"), "{message}");
+    }
+
+    #[test]
+    fn a_knockout_that_covers_only_part_of_a_stroke_is_an_error() {
+        // The stroke band is y 7 to 9; the knockout starts at y 8, so it covers half of the band.
+        let message = outline_error_of(&spec_of(vec![
+            stroked(
+                Geometry::Line {
+                    x1: 1.0,
+                    y1: 8.0,
+                    x2: 15.0,
+                    y2: 8.0,
+                },
+                2.0,
+                LineCap::Butt,
+            ),
+            filled(
+                Geometry::Rect {
+                    x: 4.0,
+                    y: 8.0,
+                    width: 2.0,
+                    height: 4.0,
+                },
+                Fill::Background,
+            ),
+        ]));
+
+        assert!(message.contains("only part of a stroke"), "{message}");
     }
 
     #[test]
