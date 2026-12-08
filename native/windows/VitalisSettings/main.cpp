@@ -4,6 +4,7 @@
 #include "pch.h"
 
 #include "App.xaml.h"
+#include "Platform/GpuPreference.h"
 #include "Platform/SettingsIpc.h"
 #include "RenderPageMode.h"
 #include "StringIds.h"
@@ -149,6 +150,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
         activateRunningWindow(page);
         return 0;
     }
+
+    // The per-app GPU preference asks Windows for the integrated GPU before XAML starts (ADR 0001, amendment of
+    // 2026-12-07). Only the first instance gets here, and an entry that is already set is never overwritten. The
+    // result is not logged: the settings process has no log file.
+    vitalis::EnsurePowerSavingGpuPreference(vitalis::CurrentExecutablePath());
 
     winrt::init_apartment(winrt::apartment_type::single_threaded);
     winrt::Microsoft::UI::Xaml::Application::Start([page](auto&&) {

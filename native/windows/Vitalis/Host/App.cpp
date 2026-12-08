@@ -4,6 +4,7 @@
 #include "Platform/ElevatedMode.h"
 #include "Platform/ElevatedTask.h"
 #include "Platform/ExitAfter.h"
+#include "Platform/GpuPreference.h"
 #include "Platform/LoginItem.h"
 #include "Platform/NumberFormat.h"
 #include "Platform/SettingsIpc.h"
@@ -178,6 +179,20 @@ const char* ClockReasonName(ClockReason reason)
     return "unknown";
 }
 
+// Name of a GPU preference outcome in the log lines.
+const char* GpuPreferenceName(GpuPreferenceResult result)
+{
+    switch (result) {
+    case GpuPreferenceResult::Written:
+        return "written";
+    case GpuPreferenceResult::AlreadySet:
+        return "already set";
+    case GpuPreferenceResult::Failed:
+        return "failed";
+    }
+    return "unknown";
+}
+
 }  // namespace
 
 App::App(AppPaths paths, AppOptions options)
@@ -224,6 +239,12 @@ int App::Start()
         return kExitStartupFailed;
     }
     log_.log(LogLevel::Info, "resident start");
+
+    // The per-app GPU preference asks Windows for the integrated GPU (ADR 0001, amendment of 2026-12-07). It runs before
+    // the first tray icon, panel or Direct2D target of this process. An entry that is already set is never overwritten.
+    const GpuPreferenceResult gpu = EnsurePowerSavingGpuPreference(ExecutablePath());
+    log_.log(gpu == GpuPreferenceResult::Failed ? LogLevel::Notice : LogLevel::Info,
+             std::string("gpu preference: ") + GpuPreferenceName(gpu));
 
     // The optional elevated mode (ADR 0010): the token of this process and the logon task, read once at start.
     const elevated::ElevationState elevation = elevated::QueryElevationState();
