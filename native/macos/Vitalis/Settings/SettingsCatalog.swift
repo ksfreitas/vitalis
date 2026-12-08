@@ -269,12 +269,20 @@ struct IndicatorRow: Identifiable, Equatable {
 enum PreviewReading {
     /// `strings` gives the decimal mark of the long text of a bit/s rate; the window passes its own. Without it that text rounds to
     /// whole numbers.
-    static func make(for row: IndicatorRow, slot: Int, strings: SettingsStrings? = nil) -> Reading {
+    ///
+    /// `usedPercent` is the real used share of a disk volume, 0 to 100, which replaces the placeholder of a disk row.
+    static func make(for row: IndicatorRow, slot: Int, strings: SettingsStrings? = nil, usedPercent: Double? = nil) -> Reading {
         guard row.unavailableReason == nil else {
             return Reading(slot: slot, state: .unavailable, unit: .none, changed: true, unitLetter: nil, reasonCode: row.unavailableReason ?? 0,
                            value: .nan, level: 0, columns: [0, 0, 0, 0, 0], trayText: "", longText: "")
         }
-        let sample = SettingsCatalog.sample(for: row.id)
+        var sample = SettingsCatalog.sample(for: row.id)
+        if let usedPercent, usedPercent.isFinite {
+            sample.value = usedPercent
+            if !sample.columns.isEmpty {
+                sample.columns[sample.columns.count - 1] = Float(Swift.min(Swift.max(usedPercent / 100, 0), 1))
+            }
+        }
         if row.policy.isRate {
             let rate = rateText(sample, unit: row.unit, strings: strings)
             let value = row.unit == .mib ? sample.mibValue : sample.value

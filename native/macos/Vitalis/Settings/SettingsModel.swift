@@ -456,7 +456,7 @@ final class SettingsModel: ObservableObject {
         var items: [PreviewItem] = []
         let visible = entryRows.filter(\.visible)
         let slots = visible.enumerated().map { PreviewReading.slot(for: $0.element, index: $0.offset) }
-        let readings = Dictionary(uniqueKeysWithValues: visible.enumerated().map { ($0.offset, PreviewReading.make(for: $0.element, slot: $0.offset, strings: strings)) })
+        let readings = Dictionary(uniqueKeysWithValues: visible.enumerated().map { ($0.offset, PreviewReading.make(for: $0.element, slot: $0.offset, strings: strings, usedPercent: diskUsedPercent(forIndicator: $0.element.id))) })
         for item in StatusItemFusion.fuse(slots: slots) {
             switch item {
             case .network(let upload, let download):
@@ -492,7 +492,7 @@ final class SettingsModel: ObservableObject {
         guard let index = entryRows.firstIndex(where: { $0.id == id }) else { return nil }
         let row = entryRows[index]
         let slot = PreviewReading.slot(for: row, index: index)
-        let spec = MenuBarItemSpec(slot: slot, reading: PreviewReading.make(for: row, slot: index, strings: strings), io: MenuBarStyle.isDiskChart(slot) ? SettingsCatalog.sampleDiskIO : nil, networkName: localization.menuBarNetworkLabel(row.id), levels: SettingsCatalog.sampleLevels(for: row.id))
+        let spec = MenuBarItemSpec(slot: slot, reading: PreviewReading.make(for: row, slot: index, strings: strings, usedPercent: diskUsedPercent(forIndicator: row.id)), io: MenuBarStyle.isDiskChart(slot) ? SettingsCatalog.sampleDiskIO : nil, networkName: localization.menuBarNetworkLabel(row.id), levels: SettingsCatalog.sampleLevels(for: row.id))
         return renderer.image(for: spec, dark: dark)
     }
 
@@ -510,6 +510,16 @@ final class SettingsModel: ObservableObject {
     /// How full a volume is, 0 to 1, or nil when the system does not say. Read when the page asks, never on a tick.
     func usedFraction(of volume: SettingsCapabilities.Volume) -> Double? {
         volume.mount.isEmpty ? nil : usage.usedFraction(mount: volume.mount)
+    }
+
+    /// The real used percentage, 0 to 100, of the volume that the indicator `id` monitors, or nil when `id` is not a disk or the system does not say.
+    func diskUsedPercent(forIndicator id: String) -> Double? {
+        guard let slot = SettingsCatalog.diskSlot(of: id),
+              let disk = disks.first(where: { $0.slot == slot }) else { return nil }
+        let resolved = DiskRules.resolvedID(of: disk.id, systemVolume: capabilities?.systemVolume)
+        guard let volume = (volumes ?? []).first(where: { $0.id == resolved }),
+              let fraction = usedFraction(of: volume) else { return nil }
+        return fraction * 100
     }
 
     var addDiskState: DiskRules.AddState {
