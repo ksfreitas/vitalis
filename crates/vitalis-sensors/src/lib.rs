@@ -117,6 +117,34 @@ impl SourceSet {
     /// Link of the active network interface (panel only): the link speed of an Ethernet interface, or the Wi-Fi
     /// standard, band and channel of a Wi-Fi one. The WLAN handle is open only while this flag is requested.
     pub const NET_LINK: SourceSet = SourceSet(1 << 20);
+    /// The speed of every fan (Temperature panel only). On macOS it is the System Management Controller, whose
+    /// connection is open only while this flag is requested (ADR 0007, amendment of 2026-12-07). Windows has no
+    /// source for it and never fills `fans`.
+    pub const FANS: SourceSet = SourceSet(1 << 21);
+    /// The memory pressure (Memory panel only): the pressure level and the free share of the memory. macOS
+    /// reads two sysctl values per request and keeps nothing. Windows has no source for it and never fills
+    /// `memory_pressure`.
+    pub const MEMORY_PRESSURE: SourceSet = SourceSet(1 << 22);
+    /// The power of each energy component and of the whole system (CPU and Temperature panels only). On macOS the
+    /// components come from the IOReport `Energy Model` group and the system total from the SMC key `PSTR`; both
+    /// are open only while this flag is requested (ADR 0007, amendment of 2026-12-07). Windows has no source for
+    /// it and never fills `energy`.
+    pub const ENERGY: SourceSet = SourceSet(1 << 23);
+    /// The health of the solid-state disks (Disk panel only): the NVMe SMART status and the percentage of the
+    /// rated endurance used. On macOS it is the public NVMe SMART plug-in of IOKit (ADR 0013), read once when the
+    /// panel opens and then at most every ten minutes, with nothing kept open between reads. Windows has no
+    /// source for it and never fills `disk_health`.
+    pub const DISK_HEALTH: SourceSet = SourceSet(1 << 24);
+    /// The temperature of the memory (Memory panel only). On macOS it is read from the SMC, whose connection is
+    /// open only while this flag is requested. Windows has no source for it and never fills `memory_temp_c`.
+    pub const MEM_TEMP: SourceSet = SourceSet(1 << 25);
+    /// The temperature of the internal disk (Disk panel only). On macOS it is the HID sensor `NAND CH<n> temp`.
+    /// Windows has no source for it and never fills `disk_temp_c`.
+    pub const DISK_TEMP: SourceSet = SourceSet(1 << 26);
+    /// The temperature of the Wi-Fi module (Temperature and Network panels only). On macOS it is the SMC key `TW0P`,
+    /// whose connection is open only while this flag is requested. The key's meaning comes from the community SMC key
+    /// table and is not confirmed by Apple (ADR 0007). Windows has no source for it and never fills `wifi_temp_c`.
+    pub const WIFI_TEMP: SourceSet = SourceSet(1 << 27);
 
     /// The set with no sources.
     pub const fn empty() -> SourceSet {
@@ -218,6 +246,17 @@ pub struct MemoryReading {
     pub swap_used_bytes: u64,
     /// Swap configured.
     pub swap_total_bytes: u64,
+}
+
+/// The memory pressure the operating system reports (`MEMORY_PRESSURE`), as numbers: the core returns codes,
+/// and the shell owns the words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MemoryPressure {
+    /// The pressure level: 0 normal, 1 warning, 2 critical.
+    pub level: u8,
+    /// The pressure in percent, 0 to 100 (the share of memory that is not free). `None` when the platform
+    /// gives the level only.
+    pub percent: Option<u8>,
 }
 
 /// The kind of an installed memory module, from the SMBIOS memory type. Other SMBIOS types have no kind.
@@ -409,13 +448,78 @@ pub struct ThermalReading {
     pub hottest_c: f32,
     /// Every reported zone, in degrees Celsius.
     pub zones: Vec<f32>,
+    /// The platform's own name of each zone, parallel to `zones` (same length and order). Empty when the
+    /// platform gives no names. The core passes a name through as a code; it never translates it.
+    pub zone_names: Vec<String>,
 }
 
-/// Top processes for the open panel. The core asks for the top 4 per resource (CPU, memory, I/O and
-/// GPU). The sampler may return up to 16 entries in total so that each resource has candidates.
+/// One fan of the machine (`FANS`). The speeds are in revolutions per minute. A value that the platform does
+/// not report is `None`, never zero.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FanReading {
+    /// The platform's own name of the fan, when it gives one. The core passes it through as a code.
+    pub name: Option<String>,
+    /// The current speed.
+    pub rpm: f32,
+    /// The lowest speed the fan runs at, when known.
+    pub min_rpm: Option<f32>,
+    /// The highest speed the fan runs at, when known.
+    pub max_rpm: Option<f32>,
+}
+
+/// The health verdict of a disk (`DISK_HEALTH`). A disk whose health cannot be read has no entry at all, so
+/// there is no "unknown" value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiskHealthStatus {
+    /// The disk reports no critical warning: its spare capacity, reliability and write state are fine.
+    Verified,
+    /// The disk reports a critical warning or its spare capacity is below its threshold.
+    Failing,
+}
+
+/// The health of one physical disk (`DISK_HEALTH`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DiskHealth {
+    /// Number of the physical disk, the same numbering as [`VolumeInfo::physical_disk`].
+    pub physical_disk: u32,
+    /// The verdict.
+    pub status: DiskHealthStatus,
+    /// The percentage of the rated endurance that the disk reports as used, 0 to 100. `None` when the disk
+    /// reports none.
+    pub pct_used: Option<u8>,
+}
+
+/// One energy component of the machine (`ENERGY`) and its power over the interval since the previous reading. The
+/// name is the platform's own, passed through as a code: the shell maps it to a word and never shows it as is
+/// unless it does not know it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PowerComponent {
+    /// The component, such as `CPU Energy`, `GPU Energy`, `ANE` or `DRAM`.
+    pub name: String,
+    /// Power in watts. Never negative and never an estimate of a missing counter.
+    pub watts: f32,
+}
+
+/// What the energy source reads (`ENERGY`). Either part may be missing.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct EnergyReading {
+    /// The components that report a counter, in a fixed order. Empty when none does, or on the first reading
+    /// after the source starts, which only takes the baseline.
+    pub components: Vec<PowerComponent>,
+    /// The power of the whole system in watts (the SMC key `PSTR`), when it can be read.
+    pub system_w: Option<f32>,
+}
+
+/// The most process rows one panel list shows, and the largest value of the `process_rows` setting. A
+/// process sampler keeps that many rows per ranking, and only while a process panel is open.
+pub const MAX_PROCESS_ROWS: usize = 50;
+
+/// Top processes for the open panel. The core lists the top `process_rows` per resource (CPU, memory, I/O
+/// and GPU). The macOS sampler returns the top `process_rows` of each ranking, so the reading holds up to
+/// four times that many entries in total, and each resource has its candidates.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProcessReading {
-    /// The processes, at most 16.
+    /// The processes: up to four times `process_rows`, and at most four times [`MAX_PROCESS_ROWS`].
     pub top: Vec<ProcessUsage>,
 }
 
@@ -502,6 +606,9 @@ pub struct Sample {
     /// The installed memory modules (`MEMORY_INFO`). `Err(NoSensor)` when the table cannot be read or lists no installed module.
     pub memory_info: Option<Sampled<MemoryInfo>>,
     pub memory: Option<Sampled<MemoryReading>>,
+    /// The memory pressure (`MEMORY_PRESSURE`). `Some` exactly when `MEMORY_PRESSURE` was requested, and `Err`
+    /// when the platform has no reading of it.
+    pub memory_pressure: Option<Sampled<MemoryPressure>>,
     pub disk: Option<Sampled<DiskReading>>,
     pub network: Option<Sampled<NetworkReading>>,
     pub gpu: Option<Sampled<GpuReading>>,
@@ -516,6 +623,22 @@ pub struct Sample {
     /// The link of the active network interface (`NET_LINK`). `Some` exactly when `NET_LINK` was requested, and
     /// `Err` when the reading is unavailable.
     pub net_link: Option<Sampled<NetLink>>,
+    /// Every fan (`FANS`). `Some` exactly when `FANS` was requested. An empty list is a machine without fans, and
+    /// `Err` is a machine whose fans cannot be read. Both mean "show no fan".
+    pub fans: Option<Sampled<Vec<FanReading>>>,
+    /// The health of the solid-state disks that report it (`DISK_HEALTH`). `Some` exactly when `DISK_HEALTH` was
+    /// requested. An empty list, and `Err`, both mean "show no health".
+    pub disk_health: Option<Sampled<Vec<DiskHealth>>>,
+    /// The power of each energy component and of the system (`ENERGY`). `Some` exactly when `ENERGY` was
+    /// requested. `Err` is a machine that gives neither.
+    pub energy: Option<Sampled<EnergyReading>>,
+    /// The temperature of the internal disk in Celsius (`DISK_TEMP`). `Some` exactly when `DISK_TEMP` was requested.
+    pub disk_temp_c: Option<Sampled<f32>>,
+    /// The temperature of the memory in Celsius (`MEM_TEMP`). `Some` exactly when `MEM_TEMP` was requested.
+    pub memory_temp_c: Option<Sampled<f32>>,
+    /// The temperature of the Wi-Fi module in Celsius (`WIFI_TEMP`). `Some` exactly when `WIFI_TEMP` was requested.
+    /// The core shows it only when it is above zero and below 150 degrees Celsius.
+    pub wifi_temp_c: Option<Sampled<f32>>,
     pub latency: Option<Sampled<LatencyReading>>,
     pub fps: Option<Sampled<FpsReading>>,
 }
@@ -581,13 +704,24 @@ pub trait Sampler {
     /// Enables or disables the frame-rate feature. The frame-rate consumer exists only while the
     /// feature is enabled and `FPS` is requested. The default does nothing.
     fn set_fps_enabled(&mut self, _enabled: bool) {}
+
+    /// Sets how many process rows a panel lists (the `process_rows` setting, 1 to [`MAX_PROCESS_ROWS`]).
+    /// The process samplers keep that many rows per ranking, so a larger value costs more names per tick.
+    /// The default does nothing.
+    fn set_process_rows(&mut self, _rows: usize) {}
+
+    /// Stops the optional readings while sampling is paused (display off, session lock or suspend): the
+    /// latency probe, and the panel-only and process readers, which are released as a tick releases a source
+    /// that is no longer wanted. The core calls it once when a pause begins, not on every paused tick. The next
+    /// `sample` that requests a reading opens it again, so there is no resume call. The default does nothing.
+    fn suspend_optional(&mut self) {}
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const ALL_SOURCES: [SourceSet; 20] = [
+    const ALL_SOURCES: [SourceSet; 27] = [
         SourceSet::CPU,
         SourceSet::CPU_DETAIL,
         SourceSet::MEMORY,
@@ -608,6 +742,13 @@ mod tests {
         SourceSet::NET_PROCESSES,
         SourceSet::UPTIME,
         SourceSet::NET_LINK,
+        SourceSet::FANS,
+        SourceSet::MEMORY_PRESSURE,
+        SourceSet::ENERGY,
+        SourceSet::DISK_HEALTH,
+        SourceSet::MEM_TEMP,
+        SourceSet::DISK_TEMP,
+        SourceSet::WIFI_TEMP,
     ];
 
     const REASONS: [Reason; 9] = [
@@ -634,13 +775,20 @@ mod tests {
             );
             all.insert(source);
         }
-        assert_eq!(all.0.count_ones(), 20);
+        assert_eq!(all.0.count_ones(), 27);
         // Bit 9 (the removed battery source) is not used by any source, so the other flags keep their values.
         assert_eq!(all.0 & (1 << 9), 0, "bit 9 is reserved");
         assert_eq!(SourceSet::CPU_CORES.0, 1 << 15);
         assert_eq!(SourceSet::NET_PROCESSES.0, 1 << 18);
         assert_eq!(SourceSet::UPTIME.0, 1 << 19);
         assert_eq!(SourceSet::NET_LINK.0, 1 << 20);
+        assert_eq!(SourceSet::FANS.0, 1 << 21);
+        assert_eq!(SourceSet::MEMORY_PRESSURE.0, 1 << 22);
+        assert_eq!(SourceSet::ENERGY.0, 1 << 23);
+        assert_eq!(SourceSet::DISK_HEALTH.0, 1 << 24);
+        assert_eq!(SourceSet::MEM_TEMP.0, 1 << 25);
+        assert_eq!(SourceSet::DISK_TEMP.0, 1 << 26);
+        assert_eq!(SourceSet::WIFI_TEMP.0, 1 << 27);
         assert_eq!(SourceSet::CPU_MODEL.0, 1 << 16);
         assert_eq!(SourceSet::MEMORY_INFO.0, 1 << 17);
     }
@@ -730,5 +878,12 @@ mod tests {
         assert_eq!(sample.net_processes, None);
         assert_eq!(sample.uptime_seconds, None);
         assert_eq!(sample.net_link, None);
+        assert_eq!(sample.fans, None);
+        assert_eq!(sample.memory_pressure, None);
+        assert_eq!(sample.disk_health, None);
+        assert_eq!(sample.energy, None);
+        assert_eq!(sample.disk_temp_c, None);
+        assert_eq!(sample.memory_temp_c, None);
+        assert_eq!(sample.wifi_temp_c, None);
     }
 }

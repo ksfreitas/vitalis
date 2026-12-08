@@ -1,20 +1,28 @@
-//! Spike probe for the Windows sources of architecture Decision 13 (Phase W1, task T054).
+//! Spike probe for the platform sources: the Windows sources of architecture Decision 13 (Phase W1, task
+//! T054) and the macOS sources (Phase M1, task T126).
 //!
-//! Run `cargo run -p vitalis-sensors --example probe` on Windows. Every source is read once, and the
-//! counter-based sources are read again about one second later so that rates and deltas can be shown.
-//! A failure prints the Win32, NTSTATUS or PDH code and the probe carries on, so nothing panics. The
-//! probe needs no administrator rights, installs nothing and changes no system setting.
+//! Run `cargo run -p vitalis-sensors --example probe` on Windows or macOS. On Windows every source is read
+//! once, and the counter-based sources are read again about one second later so that rates and deltas can
+//! be shown. On macOS each source set is read once, and read again one second later. A failure prints the
+//! Win32, NTSTATUS, PDH or macOS reason and the probe carries on, so nothing panics. The probe needs no
+//! administrator rights, installs nothing and changes no system setting.
 //!
-//! The Windows part is compiled only on Windows. On other systems `main` prints a short notice.
-
-#[cfg(not(windows))]
-fn main() {
-    println!("The Windows source probe runs only on Windows.");
-}
+//! The Windows part is compiled only on Windows and the macOS part only on macOS. On other systems `main`
+//! prints a short notice.
 
 #[cfg(windows)]
 fn main() {
     imp::run();
+}
+
+#[cfg(target_os = "macos")]
+fn main() {
+    mac::run();
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn main() {
+    println!("The source probe runs only on Windows and macOS.");
 }
 
 #[cfg(windows)]
@@ -2213,6 +2221,199 @@ mod imp {
         match performance_log_users() {
             Ok(value) => println!("  Performance Log Users (S-1-5-32-559) member: {value}; no ETW session was started"),
             Err(reason) => println!("  Performance Log Users (S-1-5-32-559): FAILED, {reason}"),
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod mac {
+    use std::fmt::Debug;
+    use std::thread::sleep;
+    use std::time::{Duration, Instant};
+
+    use vitalis_sensors::macos::MacSampler;
+    use vitalis_sensors::{Sample, Sampled, Sampler, SourceSet};
+
+    /// The source sets that the probe reads, each with the header that names it. Each set is sampled twice,
+    /// one second apart, and the call reads only the sources of its own set.
+    const SETS: [(&str, SourceSet); 12] = [
+        ("CPU", SourceSet::CPU),
+        (
+            "CPU, CPU_DETAIL, CPU_CORES, CPU_MODEL, UPTIME",
+            SourceSet::CPU
+                .union(SourceSet::CPU_DETAIL)
+                .union(SourceSet::CPU_CORES)
+                .union(SourceSet::CPU_MODEL)
+                .union(SourceSet::UPTIME),
+        ),
+        (
+            "MEMORY, MEMORY_INFO",
+            SourceSet::MEMORY.union(SourceSet::MEMORY_INFO),
+        ),
+        (
+            "DISK_SPACE, DISK_IO",
+            SourceSet::DISK_SPACE.union(SourceSet::DISK_IO),
+        ),
+        ("NETWORK", SourceSet::NETWORK),
+        (
+            "NETWORK, NET_LINK",
+            SourceSet::NETWORK.union(SourceSet::NET_LINK),
+        ),
+        (
+            "GPU, GPU_VRAM, GPU_TEMP, GPU_DETAIL",
+            SourceSet::GPU
+                .union(SourceSet::GPU_VRAM)
+                .union(SourceSet::GPU_TEMP)
+                .union(SourceSet::GPU_DETAIL),
+        ),
+        ("THERMAL", SourceSet::THERMAL),
+        ("PROCESSES", SourceSet::PROCESSES),
+        // The latency target is set before the loop, so this set starts the latency probe.
+        ("LATENCY", SourceSet::LATENCY),
+        ("FPS", SourceSet::FPS),
+        // The per-process network list opens the private NetworkStatistics manager (ADR 0007).
+        ("NET_PROCESSES", SourceSet::NET_PROCESSES),
+    ];
+
+    /// The probe status of one source: `Ok`, or the reason with its ABI code.
+    fn status(result: &Sampled<()>) -> String {
+        match result {
+            Ok(()) => "Ok".to_owned(),
+            Err(reason) => format!("{reason:?} (reason {})", reason.code()),
+        }
+    }
+
+    /// Prints the capability probe: one status line per source, then the GPUs and the volumes.
+    fn print_probe(sampler: &mut MacSampler) {
+        let probe = sampler.probe();
+        println!("== probe ==");
+        println!("cpu: {}", status(&probe.cpu));
+        println!("memory: {}", status(&probe.memory));
+        println!("disk: {}", status(&probe.disk));
+        println!("network: {}", status(&probe.network));
+        println!("gpu: {}", status(&probe.gpu));
+        println!("thermal: {}", status(&probe.thermal));
+        println!("processes: {}", status(&probe.processes));
+        println!("latency: {}", status(&probe.latency));
+        println!("fps: {}", status(&probe.fps));
+        println!(
+            "frame rate permission: {}",
+            status(&probe.frame_rate_permission)
+        );
+        println!("gpus ({}): {:#?}", probe.gpus.len(), probe.gpus);
+        println!("volumes ({}): {:#?}", probe.volumes.len(), probe.volumes);
+    }
+
+    /// One field of a `Sample`, pretty-printed (an `Err` shows its reason), or `not read` when it is `None`.
+    fn show<T: Debug>(field: &Option<Sampled<T>>) -> String {
+        match field {
+            Some(value) => format!("{value:#?}"),
+            None => "not read".to_owned(),
+        }
+    }
+
+    /// Prints each field of `sample` that a flag in `wanted` asked for. A field that two flags fill (CPU and
+    /// CPU_DETAIL fill `cpu`) is printed once.
+    fn print_readings(sample: &Sample, wanted: SourceSet) {
+        let fields: [(&str, &[SourceSet], String); 15] = [
+            (
+                "cpu",
+                &[SourceSet::CPU, SourceSet::CPU_DETAIL],
+                show(&sample.cpu),
+            ),
+            (
+                "cpu_cores",
+                &[SourceSet::CPU_CORES],
+                show(&sample.cpu_cores),
+            ),
+            (
+                "cpu_model",
+                &[SourceSet::CPU_MODEL],
+                show(&sample.cpu_model),
+            ),
+            (
+                "uptime_seconds",
+                &[SourceSet::UPTIME],
+                show(&sample.uptime_seconds),
+            ),
+            ("memory", &[SourceSet::MEMORY], show(&sample.memory)),
+            (
+                "memory_info",
+                &[SourceSet::MEMORY_INFO],
+                show(&sample.memory_info),
+            ),
+            (
+                "disk",
+                &[SourceSet::DISK_SPACE, SourceSet::DISK_IO],
+                show(&sample.disk),
+            ),
+            ("network", &[SourceSet::NETWORK], show(&sample.network)),
+            ("net_link", &[SourceSet::NET_LINK], show(&sample.net_link)),
+            (
+                "gpu",
+                &[
+                    SourceSet::GPU,
+                    SourceSet::GPU_VRAM,
+                    SourceSet::GPU_TEMP,
+                    SourceSet::GPU_DETAIL,
+                ],
+                show(&sample.gpu),
+            ),
+            ("thermal", &[SourceSet::THERMAL], show(&sample.thermal)),
+            (
+                "processes",
+                &[SourceSet::PROCESSES],
+                show(&sample.processes),
+            ),
+            ("latency", &[SourceSet::LATENCY], show(&sample.latency)),
+            ("fps", &[SourceSet::FPS], show(&sample.fps)),
+            (
+                "net_processes",
+                &[SourceSet::NET_PROCESSES],
+                show(&sample.net_processes),
+            ),
+        ];
+        for (name, flags, text) in fields {
+            if flags.iter().any(|&flag| wanted.contains(flag)) {
+                println!("{name}: {text}");
+            }
+        }
+    }
+
+    /// Calls `sample` for `wanted` and returns the sample with the time that the call took.
+    fn timed_sample(
+        sampler: &mut MacSampler,
+        wanted: SourceSet,
+        start: Instant,
+    ) -> (Sample, Duration) {
+        let now_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let began = Instant::now();
+        let sample = sampler.sample(wanted, now_ms);
+        (sample, began.elapsed())
+    }
+
+    pub fn run() {
+        println!("macOS source probe (task T126). Read-only; no elevation, driver or setting is changed.");
+        let start = Instant::now();
+        let mut sampler = MacSampler::new();
+        // The latency host is set before the probe is read, so that the status shows the target that LATENCY uses.
+        sampler.set_latency_target("gateway");
+
+        print_probe(&mut sampler);
+
+        for (header, wanted) in SETS {
+            println!();
+            println!("== {header} ==");
+
+            let (first, took) = timed_sample(&mut sampler, wanted, start);
+            println!("first sample: {:.2} ms", took.as_secs_f64() * 1000.0);
+            print_readings(&first, wanted);
+
+            // The counter sources need an interval, so the second sample is taken one second later.
+            sleep(Duration::from_secs(1));
+            let (second, took) = timed_sample(&mut sampler, wanted, start);
+            println!("second sample: {:.2} ms", took.as_secs_f64() * 1000.0);
+            print_readings(&second, wanted);
         }
     }
 }

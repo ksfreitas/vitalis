@@ -144,7 +144,11 @@ fn reading_from_zones(accepted_c: &[f64]) -> Sampled<ThermalReading> {
         .copied()
         .reduce(f32::max)
         .ok_or(Reason::NoSensor)?;
-    Ok(ThermalReading { hottest_c, zones })
+    Ok(ThermalReading {
+        hottest_c,
+        zones,
+        zone_names: Vec::new(),
+    })
 }
 
 /// An open PDH query on the thermal zone counter. The query handle is closed on drop.

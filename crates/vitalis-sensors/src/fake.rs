@@ -5,10 +5,10 @@
 //! source that is not requested is `None` in the result and its script does not advance.
 
 use crate::{
-    ConnectionKind, CoreReadings, CpuReading, DiskReading, FpsReading, GpuInfo, GpuReading,
-    InterfaceCounters, LatencyReading, MemoryInfo, MemoryReading, NetLink, NetProcessRow,
-    NetworkReading, ProbeResult, ProcessReading, Reason, Sample, Sampled, Sampler, SourceSet,
-    ThermalReading, VolumeInfo,
+    ConnectionKind, CoreReadings, CpuReading, DiskHealth, DiskReading, EnergyReading, FanReading,
+    FpsReading, GpuInfo, GpuReading, InterfaceCounters, LatencyReading, MemoryInfo, MemoryPressure,
+    MemoryReading, NetLink, NetProcessRow, NetworkReading, ProbeResult, ProcessReading, Reason,
+    Sample, Sampled, Sampler, SourceSet, ThermalReading, VolumeInfo,
 };
 
 /// What a source reports when nothing was scripted for it. A test that forgets a script sees this
@@ -68,6 +68,7 @@ pub struct FakeSampler {
     cpu_model: Script<String>,
     memory: Script<MemoryReading>,
     memory_info: Script<MemoryInfo>,
+    memory_pressure: Script<MemoryPressure>,
     disk: Script<DiskReading>,
     network: Script<NetworkReading>,
     gpu: Script<GpuReading>,
@@ -76,6 +77,12 @@ pub struct FakeSampler {
     net_processes: Script<Vec<NetProcessRow>>,
     uptime: Script<u64>,
     net_link: Script<NetLink>,
+    fans: Script<Vec<FanReading>>,
+    disk_health: Script<Vec<DiskHealth>>,
+    energy: Script<EnergyReading>,
+    disk_temp: Script<f32>,
+    memory_temp: Script<f32>,
+    wifi_temp: Script<f32>,
     latency: Script<LatencyReading>,
     fps: Script<FpsReading>,
     /// Interfaces removed with `remove_interface` and not yet added back.
@@ -85,6 +92,10 @@ pub struct FakeSampler {
     requests: Vec<SourceSet>,
     latency_target: Option<String>,
     fps_enabled: bool,
+    /// Number of `suspend_optional` calls received.
+    suspend_calls: usize,
+    /// The last row count received with `set_process_rows`. `None` until it is set.
+    process_rows: Option<usize>,
 }
 
 impl FakeSampler {
@@ -128,6 +139,12 @@ impl FakeSampler {
     /// Scripts the installed-memory summary of `MEMORY_INFO`, one entry per requested tick.
     pub fn script_memory_info(&mut self, entries: Vec<Sampled<MemoryInfo>>) -> &mut Self {
         self.memory_info.replace(entries);
+        self
+    }
+
+    /// Scripts the memory pressure of `MEMORY_PRESSURE`, one entry per requested tick.
+    pub fn script_memory_pressure(&mut self, entries: Vec<Sampled<MemoryPressure>>) -> &mut Self {
+        self.memory_pressure.replace(entries);
         self
     }
 
@@ -177,6 +194,43 @@ impl FakeSampler {
     /// Scripts the link of the active network interface (`NET_LINK`), one entry per requested tick.
     pub fn script_net_link(&mut self, entries: Vec<Sampled<NetLink>>) -> &mut Self {
         self.net_link.replace(entries);
+        self
+    }
+
+    /// Scripts the disk health of `DISK_HEALTH`, one entry per requested tick. `Ok(vec![])` is a machine whose
+    /// disks report no health.
+    pub fn script_disk_health(&mut self, entries: Vec<Sampled<Vec<DiskHealth>>>) -> &mut Self {
+        self.disk_health.replace(entries);
+        self
+    }
+
+    /// Scripts the fans of `FANS`, one entry per requested tick. `Ok(vec![])` is a machine without fans.
+    pub fn script_fans(&mut self, entries: Vec<Sampled<Vec<FanReading>>>) -> &mut Self {
+        self.fans.replace(entries);
+        self
+    }
+
+    /// Scripts the energy readings of `ENERGY`, one entry per requested tick.
+    pub fn script_energy(&mut self, entries: Vec<Sampled<EnergyReading>>) -> &mut Self {
+        self.energy.replace(entries);
+        self
+    }
+
+    /// Scripts the internal disk temperature of `DISK_TEMP`, in Celsius, one entry per requested tick.
+    pub fn script_disk_temp(&mut self, entries: Vec<Sampled<f32>>) -> &mut Self {
+        self.disk_temp.replace(entries);
+        self
+    }
+
+    /// Scripts the memory temperature of `MEM_TEMP`, in Celsius, one entry per requested tick.
+    pub fn script_memory_temp(&mut self, entries: Vec<Sampled<f32>>) -> &mut Self {
+        self.memory_temp.replace(entries);
+        self
+    }
+
+    /// Scripts the Wi-Fi module temperature of `WIFI_TEMP`, in Celsius, one entry per requested tick.
+    pub fn script_wifi_temp(&mut self, entries: Vec<Sampled<f32>>) -> &mut Self {
+        self.wifi_temp.replace(entries);
         self
     }
 
@@ -282,6 +336,16 @@ impl FakeSampler {
         self.fps_enabled
     }
 
+    /// How many times `suspend_optional` was called.
+    pub fn suspend_calls(&self) -> usize {
+        self.suspend_calls
+    }
+
+    /// The last value set with `set_process_rows`. `None` until it is set.
+    pub fn process_rows(&self) -> Option<usize> {
+        self.process_rows
+    }
+
     /// Takes the next network reading. Removed interfaces are dropped, and a pending interface change
     /// is reported once, on the first reading that is returned.
     fn next_network(&mut self) -> Sampled<NetworkReading> {
@@ -321,6 +385,9 @@ impl Sampler for FakeSampler {
         if wanted.contains(SourceSet::MEMORY_INFO) {
             sample.memory_info = Some(self.memory_info.next_or_unscripted());
         }
+        if wanted.contains(SourceSet::MEMORY_PRESSURE) {
+            sample.memory_pressure = Some(self.memory_pressure.next_or_unscripted());
+        }
         if wanted.contains(SourceSet::DISK_SPACE) || wanted.contains(SourceSet::DISK_IO) {
             sample.disk = Some(self.disk.next_or_unscripted());
         }
@@ -350,6 +417,24 @@ impl Sampler for FakeSampler {
         if wanted.contains(SourceSet::NET_LINK) {
             sample.net_link = Some(self.net_link.next_or_unscripted());
         }
+        if wanted.contains(SourceSet::FANS) {
+            sample.fans = Some(self.fans.next_or_unscripted());
+        }
+        if wanted.contains(SourceSet::DISK_HEALTH) {
+            sample.disk_health = Some(self.disk_health.next_or_unscripted());
+        }
+        if wanted.contains(SourceSet::ENERGY) {
+            sample.energy = Some(self.energy.next_or_unscripted());
+        }
+        if wanted.contains(SourceSet::DISK_TEMP) {
+            sample.disk_temp_c = Some(self.disk_temp.next_or_unscripted());
+        }
+        if wanted.contains(SourceSet::MEM_TEMP) {
+            sample.memory_temp_c = Some(self.memory_temp.next_or_unscripted());
+        }
+        if wanted.contains(SourceSet::WIFI_TEMP) {
+            sample.wifi_temp_c = Some(self.wifi_temp.next_or_unscripted());
+        }
         if wanted.contains(SourceSet::LATENCY) {
             sample.latency = Some(self.latency.next_or_unscripted());
         }
@@ -365,6 +450,14 @@ impl Sampler for FakeSampler {
 
     fn set_fps_enabled(&mut self, enabled: bool) {
         self.fps_enabled = enabled;
+    }
+
+    fn set_process_rows(&mut self, rows: usize) {
+        self.process_rows = Some(rows);
+    }
+
+    fn suspend_optional(&mut self) {
+        self.suspend_calls += 1;
     }
 }
 
@@ -857,6 +950,98 @@ mod tests {
     }
 
     #[test]
+    fn scripted_fans_follow_their_flag() {
+        let mut fake = FakeSampler::new();
+        let fan = FanReading {
+            name: None,
+            rpm: 1350.0,
+            min_rpm: Some(1350.0),
+            max_rpm: Some(6250.0),
+        };
+        fake.script_fans(vec![Ok(vec![fan.clone()]), Ok(Vec::new())]);
+        assert_eq!(fake.sample(SourceSet::CPU, 0).fans, None);
+        assert_eq!(
+            fake.sample(SourceSet::FANS, 1_000).fans,
+            Some(Ok(vec![fan]))
+        );
+        assert_eq!(
+            fake.sample(SourceSet::FANS, 2_000).fans,
+            Some(Ok(Vec::new())),
+            "the script advances only on a requested tick"
+        );
+    }
+
+    #[test]
+    fn scripted_disk_health_follows_its_flag() {
+        let mut fake = FakeSampler::new();
+        let health = DiskHealth {
+            physical_disk: 0,
+            status: crate::DiskHealthStatus::Verified,
+            pct_used: Some(3),
+        };
+        fake.script_disk_health(vec![Ok(vec![health]), Ok(Vec::new())]);
+        assert_eq!(fake.sample(SourceSet::CPU, 0).disk_health, None);
+        assert_eq!(
+            fake.sample(SourceSet::DISK_HEALTH, 1_000).disk_health,
+            Some(Ok(vec![health]))
+        );
+        assert_eq!(
+            fake.sample(SourceSet::DISK_HEALTH, 2_000).disk_health,
+            Some(Ok(Vec::new())),
+            "the script advances only on a requested tick"
+        );
+    }
+
+    #[test]
+    fn scripted_energy_and_temperatures_follow_their_flags() {
+        use crate::PowerComponent;
+        let mut fake = FakeSampler::new();
+        let reading = EnergyReading {
+            components: vec![PowerComponent {
+                name: "CPU Energy".to_owned(),
+                watts: 4.5,
+            }],
+            system_w: Some(18.0),
+        };
+        fake.script_energy(vec![Ok(reading.clone())]);
+        fake.script_disk_temp(vec![Ok(34.0)]);
+        fake.script_memory_temp(vec![Ok(41.5)]);
+        let quiet = fake.sample(SourceSet::CPU, 0);
+        assert_eq!(quiet.energy, None);
+        assert_eq!(quiet.disk_temp_c, None);
+        assert_eq!(quiet.memory_temp_c, None);
+        let sample = fake.sample(
+            SourceSet::ENERGY
+                .union(SourceSet::DISK_TEMP)
+                .union(SourceSet::MEM_TEMP),
+            1_000,
+        );
+        assert_eq!(sample.energy, Some(Ok(reading)));
+        assert_eq!(sample.disk_temp_c, Some(Ok(34.0)));
+        assert_eq!(sample.memory_temp_c, Some(Ok(41.5)));
+        // Unscripted sources report no sensor.
+        let mut bare = FakeSampler::new();
+        let sample = bare.sample(SourceSet::ENERGY.union(SourceSet::MEM_TEMP), 0);
+        assert_eq!(sample.energy, Some(Err(Reason::NoSensor)));
+        assert_eq!(sample.memory_temp_c, Some(Err(Reason::NoSensor)));
+    }
+
+    #[test]
+    fn scripted_wifi_temperature_follows_its_flag() {
+        let mut fake = FakeSampler::new();
+        fake.script_wifi_temp(vec![Ok(44.0), Err(Reason::NoSensor)]);
+        let quiet = fake.sample(SourceSet::THERMAL, 0);
+        assert_eq!(quiet.wifi_temp_c, None);
+        // Only WIFI_TEMP fills the field; the flag is not part of the memory or disk temperatures.
+        let sample = fake.sample(SourceSet::WIFI_TEMP, 1_000);
+        assert_eq!(sample.wifi_temp_c, Some(Ok(44.0)));
+        assert_eq!(sample.memory_temp_c, None);
+        assert_eq!(sample.disk_temp_c, None);
+        let absent = fake.sample(SourceSet::WIFI_TEMP, 2_000);
+        assert_eq!(absent.wifi_temp_c, Some(Err(Reason::NoSensor)));
+    }
+
+    #[test]
     fn scripted_memory_info_follows_its_flag() {
         let mut fake = FakeSampler::new();
         let info = crate::MemoryInfo {
@@ -873,6 +1058,28 @@ mod tests {
         );
         assert_eq!(
             fake.sample(SourceSet::MEMORY_INFO, 2_000).memory_info,
+            Some(Err(Reason::NoSensor)),
+            "the script advances only on a requested tick"
+        );
+    }
+
+    #[test]
+    fn scripted_memory_pressure_follows_its_flag() {
+        let mut fake = FakeSampler::new();
+        let pressure = crate::MemoryPressure {
+            level: 1,
+            percent: Some(82),
+        };
+        fake.script_memory_pressure(vec![Ok(pressure), Err(Reason::NoSensor)]);
+        assert_eq!(fake.sample(SourceSet::MEMORY, 0).memory_pressure, None);
+        assert_eq!(
+            fake.sample(SourceSet::MEMORY_PRESSURE, 1_000)
+                .memory_pressure,
+            Some(Ok(pressure))
+        );
+        assert_eq!(
+            fake.sample(SourceSet::MEMORY_PRESSURE, 2_000)
+                .memory_pressure,
             Some(Err(Reason::NoSensor)),
             "the script advances only on a requested tick"
         );
