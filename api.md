@@ -299,7 +299,7 @@ Sets `VT_ACTIVE` or `VT_PAUSED`. Any other value is `VT_ERR_INVALID_ARGUMENT`. `
 VtStatus vt_set_panel(VtCore* core, const char* module_or_null);
 ```
 
-Sets the open panel to a module code: `cpu`, `gpu`, `mem`, `disk`, `net` or `tmp`. NULL closes the panel. An unknown code is `VT_ERR_INVALID_ARGUMENT`, and the open panel does not change. While a panel is open, its own sources and its process list are sampled. The open CPU panel adds the uptime source, which is read once per refresh and kept in no history.
+Sets the open panel to a module code: `cpu`, `gpu`, `mem`, `disk`, `net` or `tmp`. NULL closes the panel. An unknown code is `VT_ERR_INVALID_ARGUMENT`, and the open panel does not change. While a panel is open, its own sources and its process list are sampled. The open CPU panel adds the uptime source, which is read once per refresh and kept in no history. The open Network panel adds the link source, which is read only while that panel is open.
 
 ### `vt_set_locale`
 
@@ -326,6 +326,8 @@ VtStatus vt_panel_details(VtCore* core, VtBuffer* out);
 Writes the JSON of the open panel to `*out`. Free it with `vt_buffer_free`. With no panel open the JSON is `{"module": null}`.
 
 The envelope has the keys `module`, `hero`, `subtitle`, `numbers` and `processes`. `hero` has `value`, `unit`, `text` and `state`, and `warn` and `crit` when its indicator has thresholds and the value is a number. The disk panel has `free_total_bytes` and the memory panel has `total_bytes`. `numbers` is a list of `{key, text}` entries. Each module uses its own keys, for example `user`, `system`, `uptime`, `efficiency_cores` and `performance_cores` for the processor, `app`, `cached`, `free`, `commit` and `swap` for memory, and `down`, `up`, `today_down`, `today_up` and `latency` for the network. The processor's `uptime` entry is the system uptime as `days:hours:minutes:seconds` (for example `1:22:15:20`), and it is left out when the uptime cannot be read. `processes` holds at most four entries, for the processor, graphics, memory, disk and network panels. The network panel leaves `processes` out when the list needs elevation, and then `processes_reason` holds the reason code as a number (9 = `VT_REASON_NEEDS_ELEVATION`), so the shell hides that card. The full shape and an example are in `contracts.md`.
+
+The Network panel also has the `link` key, the link of the active interface, when a reading exists. An Ethernet link is `{"kind":"ethernet","speed_text":"1 Gbps"}`. `speed_text` uses the separators set by `vt_set_locale` and is left out when the speed is unknown or not above zero. A Wi-Fi link is `{"kind":"wifi","standard":"wifi6e","band":"6","channel":37}`, where each of `standard`, `band` and `channel` is left out when it is unknown. The codes are: `standard`, one of `legacy` (older than 802.11n), `wifi4` (802.11n), `wifi5` (802.11ac), `wifi6` (802.11ax), `wifi6e` (802.11ax on 6 GHz) or `wifi7` (802.11be); `band`, the text `2.4`, `5` or `6` (GHz); `channel`, a number. The key is absent for other interface kinds, when there is no reading, and when the reading cannot be read.
 
 ### `vt_history_query`
 

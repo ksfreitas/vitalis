@@ -201,3 +201,9 @@ Machine and build for this part: KSDESK, the same Windows build and CPU as above
 **Status.** `Not run - needs owner` (pktmon capture, elevated). Latency-on traffic was not observed on 2026-12-06 either: the latency run needs the unlocked desktop (a paused tick does not start the probe).
 
 **Evidence.** Not measured in T084.
+
+## Network panel link row (not an SC criterion)
+
+**Status.** `Not run - needs owner` (the Network panel link row on a Wi-Fi machine: the standard, the band and the channel).
+
+**Evidence.** On the development machine the Ethernet branch read 1 Gbps in the sensors smoke test (`crates\vitalis-sensors\tests\windows_smoke.rs`, `NET_LINK`). That is a smoke test, not a validation record, and it does not make this item a Pass.

@@ -24,6 +24,7 @@ All notable changes to this project are documented in this file. The format foll
 - Packaging: a deterministic zip with a SHA-256 file, and per-user install and uninstall scripts that need no administrator rights.
 - Optional elevated mode, off by default. The user turns it on in Settings and confirms the UAC prompt. Vitalis then starts elevated through a logon task with the highest privileges. The mode is needed only for the per-process network list. Not verified on hardware yet.
 - Network unit option: automatic, KiB or MiB for the tray numbers of download and upload.
+- Network panel: link speed on Ethernet and Wi-Fi standard, band and channel on Wi-Fi.
 - CPU model and per-core readings in the CPU panel.
 - Up time row in the CPU panel, next to User and System, shown as days:hours:minutes:seconds when the system reports it.
 - Numbers and rates follow the decimal mark and digit grouping of the Windows region.
@@ -37,3 +38,4 @@ All notable changes to this project are documented in this file. The format foll
 ### Fixed
 
 - Settings window: the page content follows the window width instead of stopping at 1000 DIP.
+- Elevated mode: Settings opened a Windows Explorer window instead of the settings window.
