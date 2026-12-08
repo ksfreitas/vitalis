@@ -6,7 +6,8 @@ import AppKit
 // critical with the alert color on) into a `CGImage` at the backing scale of the button. The image is the `contents` of a sublayer
 // of the button. `button.image` is never assigned, because each image assignment makes AppKit redraw the cell with the template
 // effects and snapshot the item for every display (ADR 0014). The only image ever assigned is the inset probe of
-// `record(of:source:)`, and it is cleared at once.
+// `record(of:source:)`, and it is cleared at once. When another display shows a copy of the items, the button is also marked as
+// needing display after its contents change, so the copy follows (ADR 0014, amendment).
 //
 // To use it, set `statusItems.presenter = MenuBarRenderer()` (AppDelegate does this once after it creates the
 // `StatusItemController`).
@@ -26,6 +27,13 @@ final class MenuBarRenderer: StatusItemPresenter {
     /// renderer asks for the network indicators only, to write that label on the label line. Nil, or a
     /// nil answer, keeps the label of the slot.
     var indicatorName: ((String) -> String?)?
+
+    /// Tells whether another display can show a copy of the items. With more than one display and a separate menu bar for each, AppKit
+    /// keeps a copy of every item on the menu bar of the display without focus, and it refreshes that copy only when the button is displayed
+    /// again, not when the layer contents change (ADR 0014, amendment). Injected for tests; the default asks AppKit.
+    var showsOnOtherDisplays: () -> Bool = {
+        NSScreen.screens.count > 1 && NSScreen.screensHaveSeparateSpaces
+    }
 
     private struct CacheKey: Hashable {
         var spec: MenuBarItemSpec
@@ -86,6 +94,8 @@ final class MenuBarRenderer: StatusItemPresenter {
     /// Images drawn, and contents assigned to a layer, since the renderer was made (for tests). The one-time inset probe is not counted.
     private(set) var drawCount = 0
     private(set) var assignmentCount = 0
+    /// Displays requested for the copies on other displays (for tests).
+    private(set) var replicaRefreshCount = 0
 
     /// Whether the effective appearance of a button is observed now (for tests): every item is.
     func observesAppearance(of button: NSStatusBarButton) -> Bool {
@@ -187,19 +197,25 @@ final class MenuBarRenderer: StatusItemPresenter {
         let key = CacheKey(spec: spec, dark: dark, scale: scale)
         guard key != entry.key else { return }
         guard let image = cgImage(for: spec, dark: dark, scale: scale) else { return }
-        show(image, scale: scale, width: MenuBarDrawing.width(of: spec), in: entry, on: button)
+        let changed = show(image, scale: scale, width: MenuBarDrawing.width(of: spec), in: entry, on: button)
         entry.key = key
         observeAppearance(of: entry, on: button)
         observeWindow(of: entry, on: button)
         MenuBarRenderer.showImageOnly(button)
+        // The copy of the item on the other display is refreshed only when the button is displayed again.
+        if changed, showsOnOtherDisplays() {
+            button.needsDisplay = true
+            replicaRefreshCount += 1
+        }
     }
 
     /// Shows `image` in the layer of the item, unless the layer already shows the same pixels at the same scale and width. The signature
     /// of the shown image is kept, so only the new image is hashed. The change is made without implicit animation, and the layer is laid
-    /// out at once. `assignmentCount` counts these content assignments (for tests).
-    private func show(_ image: CGImage, scale: CGFloat, width: CGFloat, in entry: Shown, on button: NSStatusBarButton) {
+    /// out at once. `assignmentCount` counts these content assignments (for tests). It returns whether the contents were assigned.
+    @discardableResult
+    private func show(_ image: CGImage, scale: CGFloat, width: CGFloat, in entry: Shown, on button: NSStatusBarButton) -> Bool {
         let signature = MenuBarRenderer.signature(of: image)
-        if signature == entry.shownSignature, entry.contentLayer.contentsScale == scale, entry.shownWidth == width { return }
+        if signature == entry.shownSignature, entry.contentLayer.contentsScale == scale, entry.shownWidth == width { return false }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         entry.contentLayer.contentsScale = scale
@@ -209,6 +225,7 @@ final class MenuBarRenderer: StatusItemPresenter {
         entry.shownWidth = width
         layOut(entry, on: button)
         assignmentCount += 1
+        return true
     }
 
     /// Places the layer of the item where its image goes: starting at half of the inset from the left edge (`x = inset / 2`), centered

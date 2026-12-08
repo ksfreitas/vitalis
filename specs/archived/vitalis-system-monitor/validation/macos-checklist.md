@@ -238,6 +238,7 @@ These checks cover behavior added after the build of 2026-12-07. Each is `Not ru
 These checks cover the menu bar items drawn into a layer, in the `tray-ink` color of the menu bar (ADR 0014). Each one is `Not run` until the owner checks it on the Mac.
 
 - [ ] Not run: every menu bar item updates at the chosen interval on both displays.
+- [ ] Not run: with two displays, move the focus to the other display; the items on the menu bar of the display without focus keep updating at the chosen interval (ADR 0014, amendment of 2026-12-08).
 - [ ] Not run: the ink of each item is readable on a light menu bar and on a dark menu bar.
 - [ ] Not run: with two displays whose menu bars differ in appearance (one light, one dark wallpaper), each item is readable on both, and the ink that the second display shows is recorded (ADR 0014, consequences).
 - [ ] Not run: the item highlight is shown while its popover is open.
