@@ -1281,6 +1281,31 @@ final class MenuBarRendererTests: XCTestCase {
         XCTAssertEqual(renderer.assignmentCount, assigned, "an unchanged spec assigns no content")
     }
 
+    /// With another display that can show a copy, a changed item asks AppKit for a display of the button. The same spec asks nothing.
+    func testAChangedItemRequestsADisplayForTheCopyOnAnotherDisplay() {
+        let (renderer, button, content) = presenterFixtures()
+        renderer.showsOnOtherDisplays = { true }
+        let row = Self.rows[0]
+        renderer.present(content: content, slot: slot(row), reading: reading(row, large: false, state: .normal), on: button)
+        XCTAssertEqual(renderer.replicaRefreshCount, 1, "the first presentation requests a display of the button")
+        renderer.present(content: content, slot: slot(row), reading: reading(row, large: false, state: .normal), on: button)
+        XCTAssertEqual(renderer.replicaRefreshCount, 1, "an unchanged spec requests no display")
+        renderer.present(content: content, slot: slot(row), reading: reading(row, large: false, state: .critical), on: button)
+        XCTAssertEqual(renderer.replicaRefreshCount, 2, "a changed item requests a display of the button")
+    }
+
+    /// With a single display no copy exists on another display, so the layer alone shows a change and no display is requested.
+    func testNoDisplayIsRequestedWithASingleDisplay() {
+        let (renderer, button, content) = presenterFixtures()
+        renderer.showsOnOtherDisplays = { false }
+        let row = Self.rows[0]
+        let assigned = renderer.assignmentCount
+        renderer.present(content: content, slot: slot(row), reading: reading(row, large: false, state: .normal), on: button)
+        renderer.present(content: content, slot: slot(row), reading: reading(row, large: false, state: .critical), on: button)
+        XCTAssertEqual(renderer.replicaRefreshCount, 0, "a single display requests no display of the button")
+        XCTAssertEqual(renderer.assignmentCount, assigned + 2, "both changes are still assigned to the layer")
+    }
+
     /// The layer is as wide as the item shows and as tall as the art, centered vertically in the button, also after the button
     /// is resized (the frame observer lays it out again).
     func testTheLayerIsAsWideAsTheItemAndCenteredInTheButton() throws {
@@ -1362,31 +1387,6 @@ final class MenuBarRendererTests: XCTestCase {
         XCTAssertNil(renderer.itemLength(of: button), "nothing is shown, so there is no length")
         let row = Self.rows[0]
         renderer.present(content: content, slot: slot(row), reading: reading(row, large: false, state: .normal), on: button)
-    /// With another display that can show a copy, a changed item asks AppKit for a display of the button. The same spec asks nothing.
-    func testAChangedItemRequestsADisplayForTheCopyOnAnotherDisplay() {
-        let (renderer, button, content) = presenterFixtures()
-        renderer.showsOnOtherDisplays = { true }
-        let row = Self.rows[0]
-        renderer.present(content: content, slot: slot(row), reading: reading(row, large: false, state: .normal), on: button)
-        XCTAssertEqual(renderer.replicaRefreshCount, 1, "the first presentation requests a display of the button")
-        renderer.present(content: content, slot: slot(row), reading: reading(row, large: false, state: .normal), on: button)
-        XCTAssertEqual(renderer.replicaRefreshCount, 1, "an unchanged spec requests no display")
-        renderer.present(content: content, slot: slot(row), reading: reading(row, large: false, state: .critical), on: button)
-        XCTAssertEqual(renderer.replicaRefreshCount, 2, "a changed item requests a display of the button")
-    }
-
-    /// With a single display no copy exists on another display, so the layer alone shows a change and no display is requested.
-    func testNoDisplayIsRequestedWithASingleDisplay() {
-        let (renderer, button, content) = presenterFixtures()
-        renderer.showsOnOtherDisplays = { false }
-        let row = Self.rows[0]
-        let assigned = renderer.assignmentCount
-        renderer.present(content: content, slot: slot(row), reading: reading(row, large: false, state: .normal), on: button)
-        renderer.present(content: content, slot: slot(row), reading: reading(row, large: false, state: .critical), on: button)
-        XCTAssertEqual(renderer.replicaRefreshCount, 0, "a single display requests no display of the button")
-        XCTAssertEqual(renderer.assignmentCount, assigned + 2, "both changes are still assigned to the layer")
-    }
-
         let width = try XCTUnwrap(renderer.shownWidth(of: button))
         let length = try XCTUnwrap(renderer.itemLength(of: button))
         XCTAssertGreaterThanOrEqual(length, width)
