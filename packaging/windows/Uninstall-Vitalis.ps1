@@ -4,7 +4,8 @@ Removes Vitalis for the current user. Administrator rights are not needed.
 
 .DESCRIPTION
 Stops Vitalis.exe and VitalisSettings.exe only when they run from the install folder. Then it removes
-the HKCU Run value named Vitalis, the Start menu shortcut Vitalis.lnk and the install folder.
+the HKCU Run value named Vitalis, the GPU preference values of Vitalis.exe and VitalisSettings.exe, the Start menu
+shortcut Vitalis.lnk and the install folder. The GPU preference key itself and its other values are kept.
 When the optional elevated mode task exists (\Vitalis\Vitalis, ADR 0010), it deletes that task too. Deleting
 a task that needs elevation asks for it once (UAC), only when the script runs interactively.
 The settings and logs folder, %LOCALAPPDATA%\Vitalis, is kept unless -RemoveUserData is given.
@@ -39,6 +40,10 @@ Registry key of the launch-at-login value. Default: the HKCU Run key. The tests 
 Full path of the elevated mode task to delete when it exists. Default: \Vitalis\Vitalis (ADR 0010). The tests use a
 scratch task name, never the default.
 
+.PARAMETER GpuPreferenceKeyPath
+Registry key of the GPU preference values of Vitalis.exe and VitalisSettings.exe. Default:
+HKCU\Software\Microsoft\DirectX\UserGpuPreferences. The tests use a scratch key.
+
 .PARAMETER NoElevationPrompt
 Do not ask for elevation to delete the task. Without it, an access-denied delete is repeated by one elevated step
 (UAC), only when the script runs interactively. The tests pass this switch.
@@ -61,6 +66,8 @@ param(
 
     [string]$TaskName = '\Vitalis\Vitalis',
 
+    [string]$GpuPreferenceKeyPath = 'HKCU:\Software\Microsoft\DirectX\UserGpuPreferences',
+
     [switch]$NoElevationPrompt
 )
 
@@ -70,6 +77,7 @@ $ErrorActionPreference = 'Stop'
 # These names must match the app and the installer. See Install-Vitalis.ps1 and LoginItem.cpp.
 $runValueName = 'Vitalis'
 $exeName = 'Vitalis.exe'
+$settingsExeName = 'VitalisSettings.exe'
 $markerName = '.vitalis-installed'
 $processNames = @('Vitalis', 'VitalisSettings')
 $shortcutName = 'Vitalis.lnk'
@@ -198,6 +206,25 @@ function Remove-EmptyTaskFolder {
     }
 }
 
+# Returns the GPU preference data of the exe path $Name, or $null when the key or the value is absent.
+function Get-GpuPreference {
+    param([string]$KeyPath, [string]$Name)
+    if (-not (Test-Path -LiteralPath $KeyPath)) { return $null }
+    $item = Get-ItemProperty -LiteralPath $KeyPath -ErrorAction SilentlyContinue
+    if (($null -eq $item) -or ($item.PSObject.Properties.Name -notcontains $Name)) { return $null }
+    return [string]$item.$Name
+}
+
+# Returns $true when the GPU preference value $Name was removed, $false when none existed. The key itself is kept.
+function Remove-GpuPreference {
+    param([string]$KeyPath, [string]$Name)
+    if ($null -eq (Get-GpuPreference -KeyPath $KeyPath -Name $Name)) { return $false }
+    Remove-ItemProperty -Path $KeyPath -Name $Name -ErrorAction Stop
+    # Read back: the value must be gone under this exact name.
+    if ($null -ne (Get-GpuPreference -KeyPath $KeyPath -Name $Name)) { throw "The GPU preference value $Name is still present after the removal." }
+    return $true
+}
+
 try {
     # Leave the install folder first: a process whose current folder is inside it blocks its deletion.
     # Set-Location moves only the PowerShell location, so the process current directory is moved too.
@@ -255,6 +282,19 @@ try {
     }
     catch {
         Add-Failure 'Remove the launch-at-login value' $_.Exception.Message
+    }
+
+    # GPU preference values of the two apps (see Install-Vitalis.ps1). Only these two values are removed. The key and every
+    # other value stay, and a value that is not there is not an error.
+    foreach ($gpuExePath in @((Join-Path $installFull $exeName), (Join-Path $installFull $settingsExeName))) {
+        try {
+            if (Remove-GpuPreference -KeyPath $GpuPreferenceKeyPath -Name $gpuExePath) {
+                Write-Host "Removed: GPU preference value $gpuExePath in $GpuPreferenceKeyPath"
+            }
+        }
+        catch {
+            Add-Failure 'Remove the GPU preference value' "$gpuExePath could not be removed: $($_.Exception.Message)"
+        }
     }
 
     # ADR 0010: the elevated mode task starts Vitalis at sign-in, so it is removed with the app. Its folder goes too

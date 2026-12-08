@@ -4,8 +4,9 @@ Installs Vitalis for the current user. Administrator rights are not needed.
 
 .DESCRIPTION
 Run this script from the extracted package folder, the one that contains Vitalis.exe.
-It copies the package to the install folder, creates a Start menu shortcut and writes the
-launch-at-login Run value. Running it again upgrades the install folder.
+It copies the package to the install folder, creates a Start menu shortcut, writes the
+launch-at-login Run value and sets the GPU preference of both apps to the integrated GPU (see GPU preference
+below). Running it again upgrades the install folder.
 
 Install folder rules. The folder is used when it is missing or empty, or when it is an earlier install of this
 app. An earlier install holds the marker file .vitalis-installed, which this script writes after the copy. An install
@@ -14,12 +15,20 @@ Start menu shortcut points at that Vitalis.exe. An upgrade replaces the install 
 out of it. Any other non-empty folder is refused with exit code 1, and nothing in it is changed.
 
 It writes only these: the install folder, a temporary sibling folder while the files are copied,
-the Start menu shortcut and the HKCU Run value named Vitalis. It stops only Vitalis.exe and
+the Start menu shortcut, the HKCU Run value named Vitalis and the GPU preference values of the two apps
+(see below). It stops only Vitalis.exe and
 VitalisSettings.exe that run from the install folder. It never touches the settings and logs
 folder, %LOCALAPPDATA%\Vitalis. No elevation, driver or service is involved.
 
 When the optional elevated mode task exists (\Vitalis\Vitalis, ADR 0010), the task starts Vitalis at
 sign-in, so the Run value is not written (a stale one is removed). The task itself is left as it is.
+
+GPU preference. Windows keeps a GPU setting per app in HKCU\Software\Microsoft\DirectX\UserGpuPreferences: one value
+named with the full path of the exe, whose data is GpuPreference=1; (power saving, the integrated GPU) or
+GpuPreference=2; (high performance). The app also writes its value at start. This script writes GpuPreference=1; for
+Vitalis.exe and VitalisSettings.exe after the copy, so that the first start already uses the integrated GPU. A value
+that already exists is the user's choice made in Windows and is never overwritten. The key is created when it is
+missing. A failure here is a warning, not an install failure.
 
 .PARAMETER InstallDir
 Install folder. Default: %LOCALAPPDATA%\Programs\Vitalis. It must be inside the user profile.
@@ -43,6 +52,10 @@ Registry key of the launch-at-login value. Default: the HKCU Run key. The tests 
 Full path of the elevated mode task whose presence stops the Run value from being written. Default: \Vitalis\Vitalis
 (ADR 0010). The tests use a scratch task name.
 
+.PARAMETER GpuPreferenceKeyPath
+Registry key of the GPU preference values. Default: HKCU\Software\Microsoft\DirectX\UserGpuPreferences.
+The tests use a scratch key.
+
 .NOTES
 Exit codes: 0 when the install finished and every copied file matches the package, 1 otherwise.
 #>
@@ -60,7 +73,9 @@ param(
 
     [string]$RunKeyPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run',
 
-    [string]$TaskName = '\Vitalis\Vitalis'
+    [string]$TaskName = '\Vitalis\Vitalis',
+
+    [string]$GpuPreferenceKeyPath = 'HKCU:\Software\Microsoft\DirectX\UserGpuPreferences'
 )
 
 Set-StrictMode -Version Latest
@@ -79,6 +94,9 @@ $requiredFiles = @($exeName, $settingsExeName, 'Install-Vitalis.ps1', 'Uninstall
 $requiredFolders = @('licenses')
 # Written after the copy into the install folder. The uninstaller removes only a folder that holds it (see the header).
 $markerName = '.vitalis-installed'
+# GPU preference (Windows Settings > System > Display > Graphics). The value name is the full path of the exe. The data
+# GpuPreference=1; is power saving, the integrated GPU; GpuPreference=2; is high performance.
+$gpuPreferenceValue = 'GpuPreference=1;'
 
 function Fail {
     param([string]$Message)
@@ -225,10 +243,30 @@ function Test-LegacyInstall {
     return $false
 }
 
+# Returns the GPU preference data of the exe path $Name, or $null when the key or the value is absent.
+function Get-GpuPreference {
+    param([string]$KeyPath, [string]$Name)
+    if (-not (Test-Path -LiteralPath $KeyPath)) { return $null }
+    $item = Get-ItemProperty -LiteralPath $KeyPath -ErrorAction SilentlyContinue
+    if (($null -eq $item) -or ($item.PSObject.Properties.Name -notcontains $Name)) { return $null }
+    return [string]$item.$Name
+}
+
+# Writes the integrated GPU preference for the exe path $Name only when no value with that name exists, so a value the
+# user set in Windows is kept. Returns $true when the value was written, $false when one already existed.
+function Set-GpuPreferenceIfMissing {
+    param([string]$KeyPath, [string]$Name)
+    if ($null -ne (Get-GpuPreference -KeyPath $KeyPath -Name $Name)) { return $false }
+    if (-not (Test-Path -LiteralPath $KeyPath)) { New-Item -Path $KeyPath -Force | Out-Null }
+    New-ItemProperty -Path $KeyPath -Name $Name -Value $gpuPreferenceValue -PropertyType String | Out-Null
+    return $true
+}
+
 try {
     $sourceDir = Resolve-FullPath $PSScriptRoot
     $installFull = Resolve-FullPath $InstallDir
     $exePath = Join-Path $installFull $exeName
+    $settingsExePath = Join-Path $installFull $settingsExeName
     $shortcutPath = Join-Path $StartMenuDir $shortcutName
 
     if ($installFull -match '^[A-Za-z]:$') {
@@ -370,6 +408,26 @@ try {
         $runState = 'off (kept as set in the app)'
     }
 
+    # GPU preference of the two apps (see the header). A missing value is written as the integrated GPU (power saving); an
+    # existing value is the user's choice and is kept. A failure is a warning, never an install failure: the app still runs,
+    # with the GPU that Windows picks for it. This runs before the optional start, so the first start already uses it.
+    $gpuStates = @()
+    foreach ($gpuExePath in @($exePath, $settingsExePath)) {
+        $gpuExeName = Split-Path -Leaf $gpuExePath
+        try {
+            if (Set-GpuPreferenceIfMissing -KeyPath $GpuPreferenceKeyPath -Name $gpuExePath) {
+                $gpuStates += "$gpuExeName written"
+            }
+            else {
+                $gpuStates += "$gpuExeName kept, already set"
+            }
+        }
+        catch {
+            $gpuStates += "$gpuExeName not written"
+            Write-Warning "Could not write the GPU preference of $gpuExeName in $GpuPreferenceKeyPath ($($_.Exception.Message)). Set it in Windows Settings > System > Display > Graphics if needed."
+        }
+    }
+
     if ($Start) {
         Start-Process -FilePath $exePath -WorkingDirectory $installFull
     }
@@ -383,6 +441,7 @@ try {
         Write-Host "Start menu shortcut: $shortcutPath"
     }
     Write-Host "Start at sign-in: $runState"
+    Write-Host "Integrated GPU preference: $($gpuStates -join ', ')"
     if ($elevatedTaskPresent) {
         Write-Host "Note: the elevated mode task $TaskName is present. It starts Vitalis at sign-in; the start at login"
         Write-Host '      setting still decides whether a sign-in start runs. The task is not changed by this install.'

@@ -16,8 +16,9 @@ started: a copy of ping.exe under the install folder stands in for it.
 
 Prints one PASS or FAIL line per assertion. Exit code 0 when every assertion passes, 1 otherwise.
 
-The test never writes the real HKCU Run key and never creates %LOCALAPPDATA%\Vitalis or
-%LOCALAPPDATA%\Programs\Vitalis. Its scratch key and temporary folders are removed at the end.
+The test never writes the real HKCU Run key or the real HKCU DirectX UserGpuPreferences key (that key is only read,
+before and after, to show that it did not change), and never creates %LOCALAPPDATA%\Vitalis or
+%LOCALAPPDATA%\Programs\Vitalis. Its scratch keys and temporary folders are removed at the end.
 
 The elevated mode task (\Vitalis\Vitalis, ADR 0010) is never created, changed or deleted by this test: its presence is
 only compared before and after. The task handling of Install and Uninstall runs on the scratch task \Vitalis-Test\Task,
@@ -49,6 +50,11 @@ $ErrorActionPreference = 'Stop'
 $realRunKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $scratchRoot = 'HKCU:\Software\Vitalis-Test'
 $scratchRunKey = 'HKCU:\Software\Vitalis-Test\Run'
+# GPU preference key (see Install-Vitalis.ps1). The scratch key lives under $scratchRoot; the real key is only read.
+$realGpuKey = 'HKCU:\Software\Microsoft\DirectX\UserGpuPreferences'
+$scratchGpuKey = 'HKCU:\Software\Vitalis-Test\UserGpuPreferences'
+$gpuIntegratedValue = 'GpuPreference=1;'
+$gpuHighValue = 'GpuPreference=2;'
 $runValueName = 'Vitalis'
 $realDataDir = Join-Path $env:LOCALAPPDATA 'Vitalis'
 $realInstallDir = Join-Path $env:LOCALAPPDATA 'Programs\Vitalis'
@@ -114,6 +120,30 @@ function Get-RunValueData {
 function Set-ScratchRunValue {
     param([string]$Command)
     New-ItemProperty -Path $scratchRunKey -Name $runValueName -Value $Command -PropertyType String -Force | Out-Null
+}
+
+# Returns the string data of the named value in the key, or $null when the key or the value is absent.
+function Get-NamedValueData {
+    param([string]$KeyPath, [string]$Name)
+    if (-not (Test-Path -LiteralPath $KeyPath)) { return $null }
+    $item = Get-ItemProperty -LiteralPath $KeyPath -ErrorAction SilentlyContinue
+    if (($null -eq $item) -or ($item.PSObject.Properties.Name -notcontains $Name)) { return $null }
+    return [string]$item.$Name
+}
+
+# Presets a value of the scratch GPU key (the key is created when missing).
+function Set-ScratchGpuValue {
+    param([string]$Name, [string]$Value)
+    if (-not (Test-Path -LiteralPath $scratchGpuKey)) { New-Item -Path $scratchGpuKey -Force | Out-Null }
+    New-ItemProperty -Path $scratchGpuKey -Name $Name -Value $Value -PropertyType String -Force | Out-Null
+}
+
+# Returns the values of the real GPU preference key as text lines, so that a change can be seen. Read only.
+function Get-RealGpuSnapshot {
+    if (-not (Test-Path -LiteralPath $realGpuKey)) { return '(no key)' }
+    $key = Get-Item -LiteralPath $realGpuKey
+    $lines = @($key.GetValueNames() | Sort-Object | ForEach-Object { $_ + '=' + [string]$key.GetValue($_) })
+    return ($lines -join "`n")
 }
 
 # Runs schtasks.exe quietly and returns its exit code. cmd.exe keeps the error text of schtasks away from PowerShell,
@@ -293,6 +323,9 @@ $declineDir = Join-Path $root 'Programs\NotVitalis'
 $startMenu = Join-Path $root 'StartMenu'
 $dataDir = Join-Path $root 'Data\Vitalis'
 $installedExe = Join-Path $installDir 'Vitalis.exe'
+$installedSettingsExe = Join-Path $installDir 'VitalisSettings.exe'
+# A GPU preference value of another app in the same scratch key. The uninstall must leave it alone.
+$unrelatedGpuExe = 'C:\Test\Unrelated\Other.exe'
 $installedUninstall = Join-Path $installDir 'Uninstall-Vitalis.ps1'
 $shortcutPath = Join-Path $startMenu 'Vitalis.lnk'
 $expectedRunValue = '"' + $installedExe + '" --background'
@@ -300,9 +333,9 @@ $installScript = Join-Path $pkg 'Install-Vitalis.ps1'
 $uninstallScript = Join-Path $pkg 'Uninstall-Vitalis.ps1'
 
 # Every override points at a temporary folder or the scratch key. The defaults are never used here.
-$installArgs = @('-InstallDir', (Quote-Arg $installDir), '-StartMenuDir', (Quote-Arg $startMenu), '-RunKeyPath', (Quote-Arg $scratchRunKey), '-TaskName', (Quote-Arg $scratchTaskName))
+$installArgs = @('-InstallDir', (Quote-Arg $installDir), '-StartMenuDir', (Quote-Arg $startMenu), '-RunKeyPath', (Quote-Arg $scratchRunKey), '-TaskName', (Quote-Arg $scratchTaskName), '-GpuPreferenceKeyPath', (Quote-Arg $scratchGpuKey))
 # -NoElevationPrompt keeps any UAC prompt out of the test.
-$uninstallArgs = @('-InstallDir', (Quote-Arg $installDir), '-DataDir', (Quote-Arg $dataDir), '-StartMenuDir', (Quote-Arg $startMenu), '-RunKeyPath', (Quote-Arg $scratchRunKey), '-TaskName', (Quote-Arg $scratchTaskName), '-NoElevationPrompt')
+$uninstallArgs = @('-InstallDir', (Quote-Arg $installDir), '-DataDir', (Quote-Arg $dataDir), '-StartMenuDir', (Quote-Arg $startMenu), '-RunKeyPath', (Quote-Arg $scratchRunKey), '-TaskName', (Quote-Arg $scratchTaskName), '-GpuPreferenceKeyPath', (Quote-Arg $scratchGpuKey), '-NoElevationPrompt')
 $pingProcess = $null
 $standInProcess = $null
 
@@ -311,6 +344,7 @@ $realRunBefore = Get-RunValueData -KeyPath $realRunKey
 $realDataExisted = Test-Path -LiteralPath $realDataDir
 $realInstallExisted = Test-Path -LiteralPath $realInstallDir
 $realTaskExisted = Test-TaskPresent -Name $realTaskName
+$realGpuBefore = Get-RealGpuSnapshot
 Write-Host ('Before: real Run value present: ' + ($null -ne $realRunBefore) + '; real data folder exists: ' + $realDataExisted + '; real install folder exists: ' + $realInstallExisted + '; real elevated mode task present: ' + $realTaskExisted)
 
 try {
@@ -355,6 +389,10 @@ try {
     Assert-Check 'install 1: launch-at-login value has the form the app writes' ($runNow -ceq $expectedRunValue) ("value '" + $runNow + "'")
     Assert-Check 'install 1: no staging or backup folder left beside the install folder' (-not (Test-LeftoverFolders -Parent (Split-Path -Parent $installDir)))
     Assert-Check 'install 1: install marker written in the install folder' (Test-Path -LiteralPath (Join-Path $installDir $installMarkerName) -PathType Leaf)
+    $gpuNow = Get-NamedValueData -KeyPath $scratchGpuKey -Name $installedExe
+    Assert-Check 'install 1: GPU preference of Vitalis.exe is GpuPreference=1;' ($gpuNow -ceq $gpuIntegratedValue) ("value '" + $gpuNow + "'")
+    $gpuNow = Get-NamedValueData -KeyPath $scratchGpuKey -Name $installedSettingsExe
+    Assert-Check 'install 1: GPU preference of VitalisSettings.exe is GpuPreference=1;' ($gpuNow -ceq $gpuIntegratedValue) ("value '" + $gpuNow + "'")
 
     # A running copy of Vitalis.exe from the install folder. The next install must stop it. With a real package the
     # installed Vitalis.exe is never started: a copy of ping.exe in a subfolder of the install folder stands in for it.
@@ -403,12 +441,17 @@ try {
     Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\ping.exe') -Destination $standInExe
     $standInProcess = Start-Process -FilePath $standInExe -ArgumentList '-n 600 127.0.0.1' -WindowStyle Hidden -PassThru
     New-FakeDataFolder -Path $dataDir
+    # An unrelated GPU preference value in the same key. The uninstall removes the two Vitalis values and must leave it alone.
+    Set-ScratchGpuValue -Name $unrelatedGpuExe -Value $gpuHighValue
     $r = Invoke-Script -ScriptPath $installedUninstall -Arguments $uninstallArgs
     Assert-Check 'uninstall 1 (run from the install folder): exit code 0' ($r.ExitCode -eq 0) ("exit code $($r.ExitCode): " + ($r.Output -join ' | ') + ' ' + ($r.Error -join ' | '))
     Assert-Check 'uninstall 1: the running copy from the install folder was stopped' ($standInProcess.HasExited)
     Assert-Check 'uninstall 1: install folder removed' (-not (Test-Path -LiteralPath $installDir))
     Assert-Check 'uninstall 1: Start menu shortcut removed' (-not (Test-Path -LiteralPath $shortcutPath))
     Assert-Check 'uninstall 1: launch-at-login value removed' ($null -eq (Get-RunValueData -KeyPath $scratchRunKey))
+    Assert-Check 'uninstall 1: GPU preference of Vitalis.exe removed' ($null -eq (Get-NamedValueData -KeyPath $scratchGpuKey -Name $installedExe))
+    Assert-Check 'uninstall 1: GPU preference of VitalisSettings.exe removed' ($null -eq (Get-NamedValueData -KeyPath $scratchGpuKey -Name $installedSettingsExe))
+    Assert-Check 'uninstall 1: GPU preference key and its unrelated value kept' ((Test-Path -LiteralPath $scratchGpuKey) -and ((Get-NamedValueData -KeyPath $scratchGpuKey -Name $unrelatedGpuExe) -ceq $gpuHighValue))
     $dataKept = (Test-Path -LiteralPath (Join-Path $dataDir 'settings.json') -PathType Leaf) -and
         (Test-Path -LiteralPath (Join-Path $dataDir 'state.json') -PathType Leaf) -and
         (Test-Path -LiteralPath (Join-Path $dataDir 'history.vtr') -PathType Leaf) -and
@@ -421,13 +464,29 @@ try {
     Assert-Check 'uninstall 2 (-RemoveUserData): exit code 0' ($r.ExitCode -eq 0) ("exit code $($r.ExitCode): " + ($r.Output -join ' | '))
     Assert-Check 'uninstall 2 (-RemoveUserData): settings and logs folder removed' (-not (Test-Path -LiteralPath $dataDir))
 
+    # Install 5: a first install (the install folder is gone) over a preset value. The preset GpuPreference=2; of
+    # VitalisSettings.exe is the user's choice and stays; the missing value of Vitalis.exe is written as GpuPreference=1;.
+    Set-ScratchGpuValue -Name $installedSettingsExe -Value $gpuHighValue
+    $r = Invoke-Script -ScriptPath $installScript -Arguments $installArgs
+    Assert-Check 'install 5 (preset GPU value): exit code 0' ($r.ExitCode -eq 0) ("exit code $($r.ExitCode): " + ($r.Output -join ' | ') + ' ' + ($r.Error -join ' | '))
+    $gpuNow = Get-NamedValueData -KeyPath $scratchGpuKey -Name $installedSettingsExe
+    Assert-Check 'install 5: preset GpuPreference=2; of VitalisSettings.exe is kept' ($gpuNow -ceq $gpuHighValue) ("value '" + $gpuNow + "'")
+    $gpuNow = Get-NamedValueData -KeyPath $scratchGpuKey -Name $installedExe
+    Assert-Check 'install 5: GPU preference of Vitalis.exe is written as GpuPreference=1;' ($gpuNow -ceq $gpuIntegratedValue) ("value '" + $gpuNow + "'")
+
+    # Uninstall 3: removes the install of install 5. Both GPU values go, the preset one too; the unrelated value stays.
+    $r = Invoke-Script -ScriptPath $installedUninstall -Arguments $uninstallArgs
+    Assert-Check 'uninstall 3: exit code 0' ($r.ExitCode -eq 0) ("exit code $($r.ExitCode): " + ($r.Output -join ' | ') + ' ' + ($r.Error -join ' | '))
+    Assert-Check 'uninstall 3: GPU preference values of both apps removed' (($null -eq (Get-NamedValueData -KeyPath $scratchGpuKey -Name $installedExe)) -and ($null -eq (Get-NamedValueData -KeyPath $scratchGpuKey -Name $installedSettingsExe)))
+    Assert-Check 'uninstall 3: unrelated GPU value kept' ((Get-NamedValueData -KeyPath $scratchGpuKey -Name $unrelatedGpuExe) -ceq $gpuHighValue)
+
     # Refusals: a folder that Install-Vitalis.ps1 did not make is neither installed into nor removed. Each refusal must exit
     # with 1 and name the cause on stderr, so a crash with another exit code cannot pass as a refusal.
     New-Item -ItemType Directory -Force -Path $declineDir | Out-Null
     Set-Content -LiteralPath (Join-Path $declineDir 'keep.txt') -Value 'keep' -Encoding ascii
-    $r = Invoke-Script -ScriptPath $installScript -Arguments @('-InstallDir', (Quote-Arg $declineDir), '-StartMenuDir', (Quote-Arg $startMenu), '-RunKeyPath', (Quote-Arg $scratchRunKey), '-TaskName', (Quote-Arg $scratchTaskName))
+    $r = Invoke-Script -ScriptPath $installScript -Arguments @('-InstallDir', (Quote-Arg $declineDir), '-StartMenuDir', (Quote-Arg $startMenu), '-RunKeyPath', (Quote-Arg $scratchRunKey), '-TaskName', (Quote-Arg $scratchTaskName), '-GpuPreferenceKeyPath', (Quote-Arg $scratchGpuKey))
     Assert-Check 'install refuses a non-empty folder without an install marker and keeps its files' (($r.ExitCode -eq 1) -and (($r.Error -join ' ') -match 'no install marker') -and (Test-Path -LiteralPath (Join-Path $declineDir 'keep.txt') -PathType Leaf)) ("exit code $($r.ExitCode), stderr: " + ($r.Error -join ' | '))
-    $declineUninstallArgs = @('-InstallDir', (Quote-Arg $declineDir), '-DataDir', (Quote-Arg $dataDir), '-StartMenuDir', (Quote-Arg $startMenu), '-RunKeyPath', (Quote-Arg $scratchRunKey), '-TaskName', (Quote-Arg $scratchTaskName), '-NoElevationPrompt')
+    $declineUninstallArgs = @('-InstallDir', (Quote-Arg $declineDir), '-DataDir', (Quote-Arg $dataDir), '-StartMenuDir', (Quote-Arg $startMenu), '-RunKeyPath', (Quote-Arg $scratchRunKey), '-TaskName', (Quote-Arg $scratchTaskName), '-GpuPreferenceKeyPath', (Quote-Arg $scratchGpuKey), '-NoElevationPrompt')
     $r = Invoke-Script -ScriptPath $uninstallScript -Arguments $declineUninstallArgs
     Assert-Check 'uninstall refuses a folder without an install marker and keeps its files' (($r.ExitCode -eq 1) -and (($r.Error -join ' ') -match 'no install marker') -and (Test-Path -LiteralPath (Join-Path $declineDir 'keep.txt') -PathType Leaf)) ("exit code $($r.ExitCode), stderr: " + ($r.Error -join ' | '))
 
@@ -437,17 +496,17 @@ try {
     New-Item -ItemType Directory -Force -Path $foreignDir | Out-Null
     Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\ping.exe') -Destination (Join-Path $foreignDir 'Vitalis.exe')
     Set-Content -LiteralPath (Join-Path $foreignDir 'keep.txt') -Value 'keep' -Encoding ascii
-    $r = Invoke-Script -ScriptPath $installScript -Arguments @('-InstallDir', (Quote-Arg $foreignDir), '-StartMenuDir', (Quote-Arg $startMenu), '-RunKeyPath', (Quote-Arg $scratchRunKey), '-TaskName', (Quote-Arg $scratchTaskName))
+    $r = Invoke-Script -ScriptPath $installScript -Arguments @('-InstallDir', (Quote-Arg $foreignDir), '-StartMenuDir', (Quote-Arg $startMenu), '-RunKeyPath', (Quote-Arg $scratchRunKey), '-TaskName', (Quote-Arg $scratchTaskName), '-GpuPreferenceKeyPath', (Quote-Arg $scratchGpuKey))
     $foreignKept = (Test-Path -LiteralPath (Join-Path $foreignDir 'keep.txt') -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path $foreignDir 'Vitalis.exe') -PathType Leaf)
     Assert-Check 'install refuses a folder with Vitalis.exe and no install marker, and keeps its files' (($r.ExitCode -eq 1) -and (($r.Error -join ' ') -match 'no install marker') -and $foreignKept) ("exit code $($r.ExitCode), stderr: " + ($r.Error -join ' | '))
-    $foreignUninstallArgs = @('-InstallDir', (Quote-Arg $foreignDir), '-DataDir', (Quote-Arg $dataDir), '-StartMenuDir', (Quote-Arg $startMenu), '-RunKeyPath', (Quote-Arg $scratchRunKey), '-TaskName', (Quote-Arg $scratchTaskName), '-NoElevationPrompt')
+    $foreignUninstallArgs = @('-InstallDir', (Quote-Arg $foreignDir), '-DataDir', (Quote-Arg $dataDir), '-StartMenuDir', (Quote-Arg $startMenu), '-RunKeyPath', (Quote-Arg $scratchRunKey), '-TaskName', (Quote-Arg $scratchTaskName), '-GpuPreferenceKeyPath', (Quote-Arg $scratchGpuKey), '-NoElevationPrompt')
     $r = Invoke-Script -ScriptPath $uninstallScript -Arguments $foreignUninstallArgs
     $foreignKept = (Test-Path -LiteralPath (Join-Path $foreignDir 'keep.txt') -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path $foreignDir 'Vitalis.exe') -PathType Leaf)
     Assert-Check 'uninstall refuses a folder with Vitalis.exe and no install marker, and keeps its files' (($r.ExitCode -eq 1) -and (($r.Error -join ' ') -match 'no install marker') -and $foreignKept) ("exit code $($r.ExitCode), stderr: " + ($r.Error -join ' | '))
 
     # Run from its own folder without -InstallDir: the package folder holds Vitalis.exe and no marker, so the uninstaller
     # refuses, names -InstallDir on stderr and removes nothing.
-    $ownFolderArgs = @('-DataDir', (Quote-Arg $dataDir), '-StartMenuDir', (Quote-Arg $startMenu), '-RunKeyPath', (Quote-Arg $scratchRunKey), '-TaskName', (Quote-Arg $scratchTaskName), '-NoElevationPrompt')
+    $ownFolderArgs = @('-DataDir', (Quote-Arg $dataDir), '-StartMenuDir', (Quote-Arg $startMenu), '-RunKeyPath', (Quote-Arg $scratchRunKey), '-TaskName', (Quote-Arg $scratchTaskName), '-GpuPreferenceKeyPath', (Quote-Arg $scratchGpuKey), '-NoElevationPrompt')
     $r = Invoke-Script -ScriptPath $uninstallScript -Arguments $ownFolderArgs
     $packageKept = (Test-Path -LiteralPath (Join-Path $pkg 'Vitalis.exe') -PathType Leaf) -and (Test-Path -LiteralPath $uninstallScript -PathType Leaf)
     Assert-Check 'uninstall run from its own folder refuses, names -InstallDir and keeps the folder' (($r.ExitCode -eq 1) -and (($r.Error -join ' ') -match '-InstallDir') -and $packageKept) ("exit code $($r.ExitCode), stderr: " + ($r.Error -join ' | '))
@@ -497,6 +556,8 @@ finally {
     $realRunAfter = Get-RunValueData -KeyPath $realRunKey
     $realRunUnchanged = (($null -eq $realRunBefore) -and ($null -eq $realRunAfter)) -or ($realRunBefore -ceq $realRunAfter)
     Assert-Check 'real HKCU Run key is unchanged by the test' $realRunUnchanged
+    $realGpuNow = Get-RealGpuSnapshot
+    Assert-Check 'real HKCU DirectX UserGpuPreferences values are unchanged by the test' ($realGpuNow -ceq $realGpuBefore)
     $realDataNow = Test-Path -LiteralPath $realDataDir
     Assert-Check 'real %LOCALAPPDATA%\Vitalis is unchanged by the test' ($realDataNow -eq $realDataExisted) ("existed before: $realDataExisted, after: $realDataNow")
     $realInstallNow = Test-Path -LiteralPath $realInstallDir
