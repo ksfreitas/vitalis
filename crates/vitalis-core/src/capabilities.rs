@@ -86,6 +86,15 @@ pub struct VolumeCapability {
     pub system: bool,
     /// Capacity in bytes.
     pub total_bytes: u64,
+    /// True while the volume is connected. A volume that disconnects stays in the file with `false`. A file written
+    /// before this member existed has none, and its volumes count as connected.
+    #[serde(default = "connected_when_missing")]
+    pub connected: bool,
+}
+
+/// The default of [`VolumeCapability::connected`] for a file that does not carry the member.
+fn connected_when_missing() -> bool {
+    true
 }
 
 /// Serialized `capabilities.json`. The fields are declared in the order of contracts.md.
@@ -127,7 +136,7 @@ struct WireGpu {
     fields: Vec<&'static str>,
 }
 
-/// One volume as the file lists it.
+/// One volume as the file lists it. `connected` is the last member, so the members before it keep their order.
 #[derive(Serialize, PartialEq)]
 struct WireVolume {
     id: String,
@@ -135,6 +144,7 @@ struct WireVolume {
     name: String,
     system: bool,
     total_bytes: u64,
+    connected: bool,
 }
 
 /// The reason code as written in `capabilities.json`, for example `"no_sensor"`.
@@ -230,10 +240,18 @@ pub fn read_file(dir: &Path) -> Option<Capabilities> {
 /// True when the availability or the reason of a module or of the frame-rate feature differs
 /// between `a` and `b`, or when the GPU set or the volume set differs. The resident process uses it
 /// to decide whether to rewrite `capabilities.json` and raise `VT_FRAME_CAPABILITIES_CHANGED`.
+/// This is the Windows rule: a volume's connection alone changes nothing (see [`changed_on`]).
 pub fn changed(a: &ProbeResult, b: &ProbeResult) -> bool {
+    changed_on(a, b, true)
+}
+
+/// [`changed`] for the platform the core runs on. On macOS (`os_windows` false) a volume that connects or
+/// disconnects counts as a change, so the file is rewritten with the new `connected` member. On Windows the
+/// connection alone counts for nothing, so the file is not rewritten for it.
+pub fn changed_on(a: &ProbeResult, b: &ProbeResult, os_windows: bool) -> bool {
     module_statuses(a) != module_statuses(b)
         || gpu_rows(a) != gpu_rows(b)
-        || volume_rows(a) != volume_rows(b)
+        || volume_change_rows(a, os_windows) != volume_change_rows(b, os_windows)
         || fps_status(a) != fps_status(b)
 }
 
@@ -324,6 +342,30 @@ fn volume_rows(probe: &ProbeResult) -> Vec<WireVolume> {
             name: volume.name.clone(),
             system: volume.system,
             total_bytes: volume.total_bytes,
+            connected: volume.connected,
+        })
+        .collect()
+}
+
+/// The volume fields that decide whether the file changes. On Windows `connected` is left out: a volume that
+/// disconnects keeps its row, so a connection change alone rewrites nothing there. On macOS `connected` counts,
+/// so the Settings app never reads a stale connection.
+fn volume_change_rows(
+    probe: &ProbeResult,
+    os_windows: bool,
+) -> Vec<(String, String, String, bool, u64, bool)> {
+    volume_rows(probe)
+        .into_iter()
+        .map(|row| {
+            let connected = os_windows || row.connected;
+            (
+                row.id,
+                row.mount,
+                row.name,
+                row.system,
+                row.total_bytes,
+                connected,
+            )
         })
         .collect()
 }
@@ -468,7 +510,7 @@ mod tests {
             ],
             "volumes": [
                 {"id": WINDOWS_VOLUME_ID, "mount": "C:\\", "name": "Windows", "system": true,
-                 "total_bytes": 2_000_381_014_016_u64}
+                 "total_bytes": 2_000_381_014_016_u64, "connected": true}
             ],
             "fps": {"available": false, "reason": "needs_perf_log_users"}
         });
@@ -646,6 +688,65 @@ mod tests {
         let without = ProbeResult::default();
         assert!(changed(&with_volume, &without));
         assert!(changed(&without, &with_volume));
+    }
+
+    #[test]
+    fn a_connection_change_rewrites_the_file_on_macos_only() {
+        // The volume keeps its row when its disk disconnects, so only `connected` differs.
+        let connected = ProbeResult {
+            volumes: vec![system_volume()],
+            ..ProbeResult::default()
+        };
+        let mut disconnected_volume = system_volume();
+        disconnected_volume.connected = false;
+        let disconnected = ProbeResult {
+            volumes: vec![disconnected_volume],
+            ..ProbeResult::default()
+        };
+        assert!(
+            changed_on(&connected, &disconnected, false),
+            "macOS: the new connected member is written"
+        );
+        assert!(
+            !changed_on(&connected, &disconnected, true),
+            "Windows: the connection alone writes nothing new"
+        );
+        assert!(
+            !changed(&connected, &disconnected),
+            "changed() is the Windows rule"
+        );
+    }
+
+    #[test]
+    fn a_volume_row_writes_the_connected_flag_and_reads_it_back() {
+        let mut volume = system_volume();
+        volume.connected = false;
+        let probe = ProbeResult {
+            volumes: vec![volume],
+            ..ProbeResult::default()
+        };
+        let json = probe_to_json(&probe, 1);
+        let value: serde_json::Value = serde_json::from_str(&json).expect("JSON");
+        assert_eq!(value["volumes"][0]["connected"], json!(false));
+        let read = parse(&json).expect("parses");
+        assert!(!read.volumes[0].connected);
+    }
+
+    #[test]
+    fn a_volume_without_the_connected_member_reads_as_connected() {
+        // A file written before the member existed still parses, and its volumes count as connected.
+        let probe = ProbeResult {
+            volumes: vec![system_volume()],
+            ..ProbeResult::default()
+        };
+        let mut value: serde_json::Value =
+            serde_json::from_str(&probe_to_json(&probe, 1)).expect("JSON");
+        value["volumes"][0]
+            .as_object_mut()
+            .expect("a volume object")
+            .remove("connected");
+        let read = parse(&value.to_string()).expect("an older file still parses");
+        assert!(read.volumes[0].connected);
     }
 
     #[test]

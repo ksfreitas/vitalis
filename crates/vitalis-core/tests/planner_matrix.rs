@@ -78,6 +78,7 @@ fn expected_panel(module: Module) -> SourceSet {
             SourceSet::UPTIME,
             SourceSet::PROCESSES,
             SourceSet::THERMAL,
+            SourceSet::ENERGY,
         ]),
         Module::Gpu => set(&[
             SourceSet::GPU,
@@ -90,16 +91,24 @@ fn expected_panel(module: Module) -> SourceSet {
             SourceSet::MEMORY,
             SourceSet::PROCESSES,
             SourceSet::MEMORY_INFO,
+            SourceSet::MEM_TEMP,
+            SourceSet::MEMORY_PRESSURE,
         ]),
         Module::Disk => set(&[
             SourceSet::DISK_SPACE,
             SourceSet::DISK_IO,
             SourceSet::PROCESSES,
+            SourceSet::DISK_HEALTH,
+            SourceSet::DISK_TEMP,
         ]),
         Module::Net => SourceSet::NETWORK
             .union(SourceSet::NET_PROCESSES)
-            .union(SourceSet::NET_LINK),
-        Module::Tmp => SourceSet::THERMAL,
+            .union(SourceSet::NET_LINK)
+            .union(SourceSet::WIFI_TEMP),
+        Module::Tmp => SourceSet::THERMAL
+            .union(SourceSet::FANS)
+            .union(SourceSet::ENERGY)
+            .union(SourceSet::WIFI_TEMP),
     }
 }
 
@@ -189,6 +198,16 @@ fn keep_history_hidden_keeps_value_sources_only() {
         );
         assert!(!plan.contains(SourceSet::UPTIME), "uptime of {id}");
         assert!(!plan.contains(SourceSet::NET_LINK), "link of {id}");
+        assert!(!plan.contains(SourceSet::FANS), "fans of {id}");
+        assert!(!plan.contains(SourceSet::ENERGY), "energy of {id}");
+        assert!(
+            !plan.contains(SourceSet::DISK_TEMP),
+            "disk temperature of {id}"
+        );
+        assert!(
+            !plan.contains(SourceSet::MEM_TEMP),
+            "memory temperature of {id}"
+        );
     }
 }
 
@@ -250,7 +269,8 @@ fn open_panel_adds_to_visible_sources_and_leaves_them_when_closed() {
             SourceSet::CPU_MODEL,
             SourceSet::UPTIME,
             SourceSet::PROCESSES,
-            SourceSet::THERMAL
+            SourceSet::THERMAL,
+            SourceSet::ENERGY
         ])
     );
     assert_eq!(
@@ -272,7 +292,8 @@ fn sources_for_indicator_adds_panel_sources_only_with_detail() {
             SourceSet::CPU_MODEL,
             SourceSet::UPTIME,
             SourceSet::PROCESSES,
-            SourceSet::THERMAL
+            SourceSet::THERMAL,
+            SourceSet::ENERGY
         ])
     );
     assert_eq!(
@@ -283,8 +304,9 @@ fn sources_for_indicator_adds_panel_sources_only_with_detail() {
         sources_for_indicator("net.up", true),
         SourceSet::NETWORK
             .union(SourceSet::NET_PROCESSES)
-            .union(SourceSet::NET_LINK),
-        "the network panel lists its processes (ADR 0009) and the active link"
+            .union(SourceSet::NET_LINK)
+            .union(SourceSet::WIFI_TEMP),
+        "the network panel lists its processes (ADR 0009), the active link and the Wi-Fi module temperature"
     );
     // `weather` and `bat` were removed from the catalog, so they are unknown ids that need no source.
     for unknown in ["", "sensors", "disk:8", "disk:", "CPU", "weather", "bat"] {
@@ -371,6 +393,142 @@ fn net_link_is_requested_only_while_the_network_panel_is_open() {
 }
 
 #[test]
+fn fans_are_requested_only_while_the_temperature_panel_is_open() {
+    // The fan speeds are panel-only: the SMC connection exists while the Temperature panel is open, and not
+    // for another panel, for the visible temperature indicator or with no panel.
+    let visible = settings_with(&["tmp", "cpu", "mem"], &[]);
+    let mut planner = Planner::new();
+    assert!(
+        !planner.plan(&visible, None, 0).contains(SourceSet::FANS),
+        "no panel, tmp visible"
+    );
+    for (tick, module) in [
+        Module::Cpu,
+        Module::Gpu,
+        Module::Mem,
+        Module::Disk,
+        Module::Net,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert!(
+            !planner
+                .plan(&visible, Some(module), 1_000 + tick as u64)
+                .contains(SourceSet::FANS),
+            "{module:?} panel"
+        );
+    }
+    assert!(
+        planner
+            .plan(&visible, Some(Module::Tmp), 2_000)
+            .contains(SourceSet::FANS),
+        "the Temperature panel is open"
+    );
+    assert!(
+        !planner
+            .plan(&visible, None, 3_000)
+            .contains(SourceSet::FANS),
+        "the panel is closed again, so the connection is released"
+    );
+    assert!(!sources_for_indicator("tmp", false).contains(SourceSet::FANS));
+    assert!(sources_for_indicator("tmp", true).contains(SourceSet::FANS));
+}
+
+/// Plans `module` as the open panel, then plans with no panel, and returns the two sets.
+fn open_then_closed(module: Module) -> (SourceSet, SourceSet) {
+    let settings = settings_with(&["tmp", "cpu", "mem", "disk:0"], &[]);
+    let mut planner = Planner::new();
+    let open = planner.plan(&settings, Some(module), 1_000);
+    let closed = planner.plan(&settings, None, 2_000);
+    (open, closed)
+}
+
+#[test]
+fn energy_is_requested_only_by_the_cpu_and_temperature_panels() {
+    // One flag serves both panels, so one IOReport subscription and one SMC connection are shared. Neither
+    // exists for another panel, for a visible indicator or with no panel.
+    for module in ALL_MODULES {
+        let (open, closed) = open_then_closed(module);
+        let wants = matches!(module, Module::Cpu | Module::Tmp);
+        assert_eq!(open.contains(SourceSet::ENERGY), wants, "{module:?} panel");
+        assert!(
+            !closed.contains(SourceSet::ENERGY),
+            "closed after {module:?}"
+        );
+    }
+    assert!(!sources_for_indicator("cpu", false).contains(SourceSet::ENERGY));
+    assert!(!sources_for_indicator("tmp", false).contains(SourceSet::ENERGY));
+    assert!(sources_for_indicator("cpu", true).contains(SourceSet::ENERGY));
+    assert!(sources_for_indicator("tmp", true).contains(SourceSet::ENERGY));
+}
+
+#[test]
+fn the_disk_and_memory_temperatures_are_requested_only_by_their_own_panel() {
+    for module in ALL_MODULES {
+        let (open, closed) = open_then_closed(module);
+        assert_eq!(
+            open.contains(SourceSet::DISK_TEMP),
+            module == Module::Disk,
+            "{module:?} panel"
+        );
+        assert_eq!(
+            open.contains(SourceSet::MEM_TEMP),
+            module == Module::Mem,
+            "{module:?} panel"
+        );
+        assert!(
+            !closed.contains(SourceSet::DISK_TEMP),
+            "closed after {module:?}"
+        );
+        assert!(
+            !closed.contains(SourceSet::MEM_TEMP),
+            "closed after {module:?}"
+        );
+    }
+    assert!(!sources_for_indicator("disk:0", false).contains(SourceSet::DISK_TEMP));
+    assert!(!sources_for_indicator("mem", false).contains(SourceSet::MEM_TEMP));
+}
+
+#[test]
+fn the_wifi_temperature_is_requested_only_by_the_network_and_temperature_panels() {
+    // "Disabled means free": the Wi-Fi module temperature is read while the Network panel (its popup shows it in the
+    // Wi-Fi line) or the Temperature panel is open, and the tick that closes that panel no longer asks for it.
+    // Every other panel, no panel and the visible indicators alone leave it out.
+    for module in ALL_MODULES {
+        let (open, closed) = open_then_closed(module);
+        assert_eq!(
+            open.contains(SourceSet::WIFI_TEMP),
+            matches!(module, Module::Net | Module::Tmp),
+            "{module:?} panel"
+        );
+        assert!(
+            !closed.contains(SourceSet::WIFI_TEMP),
+            "closed after {module:?}"
+        );
+    }
+    let visible = settings_with(&["tmp", "net.down", "net.up"], &[]);
+    assert!(
+        !first_tick(&visible, None).contains(SourceSet::WIFI_TEMP),
+        "no panel open"
+    );
+    assert!(!sources_for_indicator("tmp", false).contains(SourceSet::WIFI_TEMP));
+    assert!(!sources_for_indicator("net.down", false).contains(SourceSet::WIFI_TEMP));
+    assert!(sources_for_indicator("tmp", true).contains(SourceSet::WIFI_TEMP));
+    assert!(sources_for_indicator("net.down", true).contains(SourceSet::WIFI_TEMP));
+}
+
+#[test]
+fn the_gpu_temperature_flag_is_unchanged_by_the_smc_fallback() {
+    // The SMC keys are a second source of the same GPU_TEMP flag, so the gtp indicator and the GPU panel still
+    // request exactly that flag and no new one.
+    assert_eq!(sources_for_indicator("gtp", false), SourceSet::GPU_TEMP);
+    let (open, closed) = open_then_closed(Module::Gpu);
+    assert!(open.contains(SourceSet::GPU_TEMP));
+    assert!(!closed.contains(SourceSet::GPU_TEMP));
+}
+
+#[test]
 fn disabled_optional_readings_select_nothing() {
     let settings = settings_with(&[], &[]);
     assert!(!settings.latency.enabled, "latency is off by default");
@@ -427,13 +585,20 @@ fn disk_space_is_requested_again_when_the_disk_panel_opens() {
         set(&[
             SourceSet::DISK_SPACE,
             SourceSet::DISK_IO,
-            SourceSet::PROCESSES
+            SourceSet::PROCESSES,
+            SourceSet::DISK_HEALTH,
+            SourceSet::DISK_TEMP
         ]),
         "opening the panel requests disk space at once"
     );
     assert_eq!(
         planner.plan(&hidden, Some(Module::Disk), 2_000),
-        set(&[SourceSet::DISK_IO, SourceSet::PROCESSES]),
+        set(&[
+            SourceSet::DISK_IO,
+            SourceSet::PROCESSES,
+            SourceSet::DISK_HEALTH,
+            SourceSet::DISK_TEMP
+        ]),
         "the open panel does not repeat disk space within a minute"
     );
     assert!(planner.plan(&hidden, None, 3_000).is_empty());
@@ -442,7 +607,9 @@ fn disk_space_is_requested_again_when_the_disk_panel_opens() {
         set(&[
             SourceSet::DISK_SPACE,
             SourceSet::DISK_IO,
-            SourceSet::PROCESSES
+            SourceSet::PROCESSES,
+            SourceSet::DISK_HEALTH,
+            SourceSet::DISK_TEMP
         ]),
         "reopening requests disk space again at once"
     );
@@ -523,6 +690,14 @@ fn default_settings_keep_the_history_of_every_indicator_in_the_plan() {
         SourceSet::GPU_DETAIL,
         SourceSet::PROCESSES,
         SourceSet::NET_LINK,
+        SourceSet::FANS,
+        SourceSet::MEMORY_INFO,
+        SourceSet::MEMORY_PRESSURE,
+        SourceSet::DISK_HEALTH,
+        SourceSet::ENERGY,
+        SourceSet::DISK_TEMP,
+        SourceSet::MEM_TEMP,
+        SourceSet::WIFI_TEMP,
     ] {
         assert!(
             !plan.contains(panel_only),
@@ -832,6 +1007,47 @@ fn memory_info_is_requested_only_while_the_memory_panel_is_open() {
         "a visible memory indicator needs the usage only"
     );
     assert!(!sources_for_indicator("mem", false).contains(SourceSet::MEMORY_INFO));
+}
+
+#[test]
+fn memory_pressure_is_requested_only_while_the_memory_panel_is_open() {
+    // The memory pressure is panel-only: read while the Memory panel is open, and not for another panel, for a
+    // visible memory indicator or with no panel. Closing the panel releases it on the next tick.
+    let hidden = settings_with(&[], &[]);
+    let mut planner = Planner::new();
+    assert!(
+        !planner
+            .plan(&hidden, None, 0)
+            .contains(SourceSet::MEMORY_PRESSURE),
+        "no panel"
+    );
+    assert!(
+        planner
+            .plan(&hidden, Some(Module::Mem), 1_000)
+            .contains(SourceSet::MEMORY_PRESSURE),
+        "the Memory panel is open"
+    );
+    assert!(
+        !planner
+            .plan(&hidden, None, 2_000)
+            .contains(SourceSet::MEMORY_PRESSURE),
+        "the panel is closed again"
+    );
+    for module in ALL_MODULES
+        .into_iter()
+        .filter(|module| *module != Module::Mem)
+    {
+        assert!(
+            !first_tick(&hidden, Some(module)).contains(SourceSet::MEMORY_PRESSURE),
+            "panel {module:?}"
+        );
+    }
+    let visible_mem = settings_with(&["mem"], &[]);
+    assert!(
+        !first_tick(&visible_mem, None).contains(SourceSet::MEMORY_PRESSURE),
+        "a visible memory indicator needs the usage only"
+    );
+    assert!(!sources_for_indicator("mem", false).contains(SourceSet::MEMORY_PRESSURE));
 }
 
 #[test]

@@ -31,6 +31,9 @@ use vitalis_sensors::Sampler;
 #[cfg(windows)]
 use vitalis_sensors::windows::WindowsSampler;
 
+#[cfg(target_os = "macos")]
+use vitalis_sensors::macos::MacSampler;
+
 use crate::catalog::Module;
 use crate::engine::{Activity, Core, CoreError, CoreOptions, Os, Role};
 use crate::frame::VtFrame;
@@ -287,8 +290,17 @@ fn platform_sampler(role: Role) -> Result<Option<Box<dyn Sampler>>, VtStatus> {
     }
 }
 
-/// The resident role has no sampler on this platform yet; the macOS sampler is a later phase.
-#[cfg(not(windows))]
+/// The sampler of the resident role on macOS. The settings role takes none.
+#[cfg(target_os = "macos")]
+fn platform_sampler(role: Role) -> Result<Option<Box<dyn Sampler>>, VtStatus> {
+    match role {
+        Role::Settings => Ok(None),
+        Role::Resident => Ok(Some(Box::new(MacSampler::new()))),
+    }
+}
+
+/// The resident role has no sampler on the other platforms. Only Windows and macOS have one.
+#[cfg(not(any(windows, target_os = "macos")))]
 fn platform_sampler(role: Role) -> Result<Option<Box<dyn Sampler>>, VtStatus> {
     match role {
         Role::Settings => Ok(None),

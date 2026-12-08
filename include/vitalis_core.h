@@ -119,6 +119,8 @@ const char* vt_core_version(void);
  * role "resident" samples and owns history and state.
  * role "settings" reads settings and capabilities only; vt_tick returns
  * VT_ERR_UNSUPPORTED on this role.
+ * os is the platform the handle runs on: "windows" or "macos". Any other value is
+ * VT_ERR_INVALID_ARGUMENT.
  */
 VtStatus  vt_create(const char* options_json, VtCore** out);
 

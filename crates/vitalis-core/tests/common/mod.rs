@@ -62,6 +62,14 @@ impl Sampler for SharedFake {
     fn set_fps_enabled(&mut self, enabled: bool) {
         self.0.borrow_mut().set_fps_enabled(enabled);
     }
+
+    fn set_process_rows(&mut self, rows: usize) {
+        self.0.borrow_mut().set_process_rows(rows);
+    }
+
+    fn suspend_optional(&mut self) {
+        self.0.borrow_mut().suspend_optional();
+    }
 }
 
 /// A temporary data folder under the system temp directory, removed when the guard is dropped.

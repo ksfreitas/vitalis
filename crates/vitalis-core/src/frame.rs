@@ -12,7 +12,10 @@ use crate::catalog::{
     SERIES_NET_LATENCY, SERIES_NET_RX, SERIES_NET_TX, SERIES_TMP_MAX,
 };
 use crate::format::{copy_to_fixed, long_text, net_tray_in, tray_text, Locale};
-use crate::settings::{DiskSetting, GpuTrayMode, NetUnit, Settings};
+use crate::settings::{
+    DiskSetting, GpuTrayMode, IndicatorSetting, NetUnit, Settings, DEFAULT_SCALE_MAX_C,
+    DEFAULT_SCALE_MIN_C,
+};
 use crate::state::Thresholds;
 use serde::Serialize;
 use std::collections::VecDeque;
@@ -129,6 +132,9 @@ pub struct FrameInput<'a> {
     pub locale: &'a Locale,
     /// Extra `VT_FRAME_*` flags set by the core (capabilities changed, state dirty).
     pub flags: u32,
+    /// Whether the shell runs on Windows. Windows keeps the temperature scale of 20 to 100 degrees;
+    /// macOS uses the temperature scale of the settings.
+    pub os_windows: bool,
 }
 
 /// Number of samples in each slot's column history.
@@ -532,6 +538,49 @@ struct Shown {
     outcome: Sampled<f32>,
     /// The fixed unit of a network tray number; `Auto` for every other slot.
     net_unit: NetUnit,
+    /// The temperature scale of the slot, used when `unit` is Celsius.
+    celsius: CelsiusScale,
+}
+
+/// The degrees Celsius that a temperature reading maps to 0 and to 1: its level and its columns are
+/// `(value - min) / (max - min)`, clamped to 0 to 1.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct CelsiusScale {
+    min: f32,
+    max: f32,
+}
+
+impl CelsiusScale {
+    /// The scale of Windows, which has no setting: 20 to 100 degrees.
+    const WINDOWS: CelsiusScale = CelsiusScale {
+        min: 20.0,
+        max: 100.0,
+    };
+
+    /// The scale of whole degrees Celsius from the settings.
+    fn from_degrees(min: i32, max: i32) -> Self {
+        Self {
+            min: min as f32,
+            max: max as f32,
+        }
+    }
+}
+
+/// The temperature scale of the slot of `indicator`. Windows always uses 20 to 100 degrees. macOS uses
+/// the `scale_min_c` and `scale_max_c` of the settings, and 0 and 95 degrees when they are absent.
+fn celsius_scale_of(settings: &Settings, indicator: &str, os_windows: bool) -> CelsiusScale {
+    if os_windows {
+        return CelsiusScale::WINDOWS;
+    }
+    let (min, max) = settings
+        .indicators
+        .iter()
+        .find(|item| item.id == indicator)
+        .map_or(
+            (DEFAULT_SCALE_MIN_C, DEFAULT_SCALE_MAX_C),
+            IndicatorSetting::scale_c,
+        );
+    CelsiusScale::from_degrees(min, max)
 }
 
 impl FrameEngine {
@@ -780,6 +829,7 @@ impl FrameEngine {
         stage: &Stage<'_>,
         input: &FrameInput<'_>,
     ) -> VtReading {
+        let celsius = celsius_scale_of(input.settings, &slot.indicator, input.os_windows);
         let Some(def) = catalog::indicator(&slot.indicator) else {
             let shown = Shown {
                 unit: Unit::None,
@@ -790,6 +840,7 @@ impl FrameEngine {
                 },
                 outcome: Err(Reason::NoSensor),
                 net_unit: NetUnit::Auto,
+                celsius,
             };
             return self.publish(index, shown, input.locale, true);
         };
@@ -808,6 +859,7 @@ impl FrameEngine {
                         thresholds,
                         outcome: Err(Reason::NoSensor),
                         net_unit,
+                        celsius,
                     };
                     self.publish(index, shown, input.locale, false)
                 }
@@ -818,6 +870,7 @@ impl FrameEngine {
             thresholds,
             outcome,
             net_unit,
+            celsius,
         };
         self.publish(index, shown, input.locale, true)
     }
@@ -841,7 +894,7 @@ impl FrameEngine {
                 slot.history.pop_front();
             }
         }
-        let columns = columns_of(unit, &slot.history);
+        let columns = columns_of(unit, &slot.history, shown.celsius);
         let (tray, unit_letter) = if unit == Unit::BytesPerS {
             net_tray_in(f64::from(value), shown.net_unit)
         } else {
@@ -857,7 +910,7 @@ impl FrameEngine {
             reason,
             reserved: 0,
             value,
-            level: normalize(unit, value, 0.0),
+            level: normalize(unit, value, 0.0, shown.celsius),
             columns,
             tray_text: copy_to_fixed::<8>(&tray),
             long_text: copy_to_fixed::<20>(&long),
@@ -1101,15 +1154,18 @@ fn net_unit_of(settings: &Settings, indicator: &str) -> NetUnit {
         .map_or(NetUnit::Auto, |item| item.net_unit())
 }
 
-/// Maps a raw value to 0 to 1 for the given unit: percentages by 100, temperatures from 20 to 100
-/// degrees, and byte rates by `max` (0 when `max` is 0). NaN gives 0.
-fn normalize(unit: Unit, value: f32, max: f32) -> f32 {
+/// Maps a raw value to 0 to 1 for the given unit: percentages by 100, temperatures by `celsius`, and
+/// byte rates by `max` (0 when `max` is 0). NaN gives 0.
+fn normalize(unit: Unit, value: f32, max: f32, celsius: CelsiusScale) -> f32 {
     if !value.is_finite() {
         return 0.0;
     }
     match unit {
         Unit::Percent => (value / 100.0).clamp(0.0, 1.0),
-        Unit::Celsius => ((value - 20.0) / 80.0).clamp(0.0, 1.0),
+        Unit::Celsius if celsius.max > celsius.min => {
+            ((value - celsius.min) / (celsius.max - celsius.min)).clamp(0.0, 1.0)
+        }
+        Unit::Celsius => 0.0,
         _ if max > 0.0 => (value / max).clamp(0.0, 1.0),
         _ => 0.0,
     }
@@ -1117,8 +1173,8 @@ fn normalize(unit: Unit, value: f32, max: f32) -> f32 {
 
 /// The five-sample column history of a slot, normalized and oldest first. A slot with fewer
 /// samples is padded with 0 at the start. Byte rates are normalized by the largest sample of the
-/// window.
-fn columns_of(unit: Unit, history: &VecDeque<f32>) -> [f32; COLUMN_COUNT] {
+/// window; temperatures by `celsius`.
+fn columns_of(unit: Unit, history: &VecDeque<f32>, celsius: CelsiusScale) -> [f32; COLUMN_COUNT] {
     let mut columns = [0.0; COLUMN_COUNT];
     let skip = history.len().saturating_sub(COLUMN_COUNT);
     let window = history.iter().skip(skip);
@@ -1129,7 +1185,7 @@ fn columns_of(unit: Unit, history: &VecDeque<f32>) -> [f32; COLUMN_COUNT] {
         .fold(0.0f32, f32::max);
     let offset = COLUMN_COUNT - (history.len() - skip);
     for (position, value) in window.enumerate() {
-        columns[offset + position] = normalize(unit, *value, max);
+        columns[offset + position] = normalize(unit, *value, max, celsius);
     }
     columns
 }
@@ -1273,7 +1329,7 @@ mod tests {
         let styles: Vec<&str> = layout.slots.iter().map(|s| s.style.as_str()).collect();
         assert_eq!(
             styles,
-            ["chart", "chart", "bars", "read_write", "chart", "chart"]
+            ["chart", "chart", "chart", "read_write", "chart", "chart"]
         );
     }
 
@@ -1394,7 +1450,7 @@ mod tests {
         Layout { revision: 1, slots }
     }
 
-    /// One tick with the given settings and probe; returns the readings.
+    /// One tick with the given settings and probe, on macOS; returns the readings.
     fn run_in(
         engine: &mut FrameEngine,
         settings: &Settings,
@@ -1402,6 +1458,20 @@ mod tests {
         layout: &Layout,
         sample: &Sample,
         mono_ms: u64,
+    ) -> Vec<VtReading> {
+        run_on(engine, settings, probe, layout, sample, mono_ms, false)
+    }
+
+    /// One tick with the given settings and probe on the given platform; returns the readings.
+    /// `os_windows` selects the Windows temperature scale of 20 to 100 degrees.
+    fn run_on(
+        engine: &mut FrameEngine,
+        settings: &Settings,
+        probe: &ProbeResult,
+        layout: &Layout,
+        sample: &Sample,
+        mono_ms: u64,
+        os_windows: bool,
     ) -> Vec<VtReading> {
         let locale = Locale::default();
         let input = FrameInput {
@@ -1412,6 +1482,7 @@ mod tests {
             mono_ms,
             locale: &locale,
             flags: 0,
+            os_windows,
         };
         engine.compute(&input);
         engine.readings().to_vec()
@@ -1504,6 +1575,7 @@ mod tests {
             thermal: Some(Ok(ThermalReading {
                 hottest_c,
                 zones: vec![hottest_c],
+                zone_names: Vec::new(),
             })),
             ..Sample::default()
         }
@@ -1540,6 +1612,7 @@ mod tests {
             mono_ms: 0,
             locale: &locale,
             flags: u32::MAX,
+            os_windows: false,
         };
         let mut engine = FrameEngine::new();
         engine.compute(&input);
@@ -1822,17 +1895,185 @@ mod tests {
     }
 
     #[test]
-    fn temperature_level_and_columns_use_the_20_to_100_scale() {
+    fn temperature_level_and_columns_use_the_0_to_95_scale_on_macos() {
         let layout = layout_of(vec![slot("tmp", Module::Tmp, "TMP")]);
         let mut engine = FrameEngine::new();
         let readings = run(&mut engine, &layout, &thermal_sample(60.0), 0);
         assert_eq!(readings[0].unit, Unit::Celsius.code());
         assert_eq!(text(&readings[0].tray_text), "60");
         assert_eq!(text(&readings[0].long_text), "60°");
+        assert_close(readings[0].level, 60.0 / 95.0);
+        assert_close(readings[0].columns[4], 60.0 / 95.0);
+        let cold = run(&mut engine, &layout, &thermal_sample(0.0), 1000);
+        assert_close(cold[0].level, 0.0);
+        let middle = run(&mut engine, &layout, &thermal_sample(47.5), 2000);
+        assert_close(middle[0].level, 0.5);
+        let hot = run(&mut engine, &layout, &thermal_sample(95.0), 3000);
+        assert_close(hot[0].level, 1.0);
+        let above = run(&mut engine, &layout, &thermal_sample(120.0), 4000);
+        assert_close(above[0].level, 1.0);
+    }
+
+    #[test]
+    fn the_temperature_scale_of_the_settings_maps_the_level_and_the_columns_on_macos() {
+        let mut settings = Settings::default();
+        let tmp = settings
+            .indicators
+            .iter_mut()
+            .find(|item| item.id == "tmp")
+            .expect("tmp is listed");
+        tmp.scale_min_c = Some(20);
+        tmp.scale_max_c = Some(80);
+        let probe = ProbeResult::default();
+        let layout = layout_of(vec![slot("tmp", Module::Tmp, "TMP")]);
+        let mut engine = FrameEngine::new();
+        let middle = run_in(
+            &mut engine,
+            &settings,
+            &probe,
+            &layout,
+            &thermal_sample(50.0),
+            0,
+        );
+        assert_close(middle[0].level, 0.5);
+        assert_close(middle[0].columns[4], 0.5);
+        let low = run_in(
+            &mut engine,
+            &settings,
+            &probe,
+            &layout,
+            &thermal_sample(20.0),
+            1000,
+        );
+        assert_close(low[0].level, 0.0);
+        let high = run_in(
+            &mut engine,
+            &settings,
+            &probe,
+            &layout,
+            &thermal_sample(80.0),
+            2000,
+        );
+        assert_close(high[0].level, 1.0);
+        let above = run_in(
+            &mut engine,
+            &settings,
+            &probe,
+            &layout,
+            &thermal_sample(95.0),
+            3000,
+        );
+        assert_close(above[0].level, 1.0);
+        // Below the minimum, the level is clamped to 0 as well.
+        let below = run_in(
+            &mut engine,
+            &settings,
+            &probe,
+            &layout,
+            &thermal_sample(10.0),
+            4000,
+        );
+        assert_close(below[0].level, 0.0);
+    }
+
+    #[test]
+    fn windows_keeps_the_20_to_100_scale_whatever_the_settings_say() {
+        let mut settings = Settings::default();
+        let tmp = settings
+            .indicators
+            .iter_mut()
+            .find(|item| item.id == "tmp")
+            .expect("tmp is listed");
+        tmp.scale_min_c = Some(0);
+        tmp.scale_max_c = Some(50);
+        let probe = ProbeResult::default();
+        let layout = layout_of(vec![slot("tmp", Module::Tmp, "TMP")]);
+        let mut engine = FrameEngine::new();
+        // On a 0 to 50 scale 60 degrees would be full; on the Windows scale it is 0.5.
+        let readings = run_on(
+            &mut engine,
+            &settings,
+            &probe,
+            &layout,
+            &thermal_sample(60.0),
+            0,
+            true,
+        );
         assert_close(readings[0].level, 0.5);
         assert_close(readings[0].columns[4], 0.5);
-        let cold = run(&mut engine, &layout, &thermal_sample(20.0), 1000);
+        let cold = run_on(
+            &mut engine,
+            &settings,
+            &probe,
+            &layout,
+            &thermal_sample(20.0),
+            1000,
+            true,
+        );
         assert_close(cold[0].level, 0.0);
+    }
+
+    #[test]
+    fn the_gpu_temperature_uses_its_own_scale_on_macos_and_windows_keeps_20_to_100() {
+        let mut settings = Settings::default();
+        let gtp = settings
+            .indicators
+            .iter_mut()
+            .find(|item| item.id == "gtp")
+            .expect("gtp is listed");
+        gtp.scale_min_c = Some(20);
+        gtp.scale_max_c = Some(80);
+        let own_scale = CelsiusScale {
+            min: 20.0,
+            max: 80.0,
+        };
+        assert_eq!(celsius_scale_of(&settings, "gtp", false), own_scale);
+        assert_eq!(
+            celsius_scale_of(&settings, "tmp", false),
+            CelsiusScale {
+                min: 0.0,
+                max: 95.0,
+            },
+            "the temperature keeps its own default"
+        );
+        assert_eq!(
+            celsius_scale_of(&settings, "gtp", true),
+            CelsiusScale::WINDOWS
+        );
+
+        // The GPU temperature of 50 degrees: (50 - 20) / 60 on macOS, (50 - 20) / 80 on Windows.
+        let sample = Sample {
+            gpu: Some(Ok(GpuReading {
+                gpus: vec![gpu(0, Some(30.0), Some(50.0))],
+            })),
+            ..Sample::default()
+        };
+        let layout = layout_of(vec![slot("gtp", Module::Gpu, "GTP")]);
+        let probe = ProbeResult::default();
+        let mut engine = FrameEngine::new();
+        let macos = run_in(&mut engine, &settings, &probe, &layout, &sample, 0);
+        assert_close(macos[0].level, 0.5);
+        let windows = run_on(&mut engine, &settings, &probe, &layout, &sample, 1000, true);
+        assert_close(windows[0].level, 0.375);
+    }
+
+    #[test]
+    fn a_temperature_scale_on_an_indicator_without_one_is_not_used() {
+        let mut settings = Settings::default();
+        let mem = settings
+            .indicators
+            .iter_mut()
+            .find(|item| item.id == "mem")
+            .expect("mem is listed");
+        mem.scale_min_c = Some(20);
+        mem.scale_max_c = Some(80);
+        assert_eq!(
+            celsius_scale_of(&settings, "mem", false),
+            CelsiusScale {
+                min: 0.0,
+                max: 95.0,
+            }
+        );
     }
 
     #[test]
@@ -1940,6 +2181,8 @@ mod tests {
         let disk0 = index_of(&layout, "disk:0");
         let disk1 = index_of(&layout, "disk:1");
         assert_close(readings[disk0].value, 60.0);
+        // A percent level: 60 of 100.
+        assert_close(readings[disk0].level, 0.6);
         assert_close(readings[disk1].value, 75.0);
         assert_eq!(usize::from(readings[disk1].slot), disk1);
         assert_close(series_value(&engine, "disk.vol-c.used").unwrap(), 60.0);
@@ -2041,6 +2284,7 @@ mod tests {
             mono_ms: 0,
             locale: &locale,
             flags: VT_FRAME_STATE_DIRTY,
+            os_windows: false,
         };
         let mut engine = FrameEngine::new();
         let frame = engine.compute(&input);
@@ -2088,7 +2332,8 @@ mod tests {
             2000,
         );
         assert_eq!(critical[0].state, State::Critical.code());
-        assert_close(critical[0].level, 0.9375);
+        // 95 degrees is the top of the default 0 to 95 scale: 95 / 95.
+        assert_close(critical[0].level, 1.0);
     }
 
     #[test]
@@ -2177,6 +2422,7 @@ mod tests {
             mono_ms: 0,
             locale: &locale,
             flags: 0,
+            os_windows: false,
         };
         let mut engine = FrameEngine::new();
         let frame = engine.compute(&input);

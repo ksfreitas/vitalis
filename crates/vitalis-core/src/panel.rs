@@ -7,11 +7,14 @@
 //! give is left out, so the shell shows an em dash for it. A hero that cannot be computed has a null
 //! value, the unavailable state and the reason code.
 
+use std::cmp::Ordering;
+
 use serde_json::{json, Value};
 use vitalis_sensors::{
-    net_process_order, ConnectionKind, CoreClass, CoreReading, CoreReadings, CoreTimes, GpuInfo,
-    GpuKind, MemoryInfo, MemoryKind, NetLink, NetProcessRow, ProcessUsage, Reason, Sample, Sampled,
-    VolumeInfo, WifiBand, WifiStandard,
+    net_process_order, ConnectionKind, CoreClass, CoreReading, CoreReadings, CoreTimes, DiskHealth,
+    DiskHealthStatus, EnergyReading, GpuInfo, GpuKind, MemoryInfo, MemoryKind, MemoryPressure,
+    NetLink, NetProcessRow, PowerComponent, ProcessUsage, Reason, Sample, Sampled, VolumeInfo,
+    WifiBand, WifiStandard,
 };
 
 use crate::catalog::{
@@ -23,7 +26,8 @@ use crate::format::{self, Locale};
 use crate::frame::{self, KEY_CPU_USAGE};
 use crate::settings::{DiskSetting, Settings};
 
-/// The processes of a panel list: the four that use the resource most.
+/// The processes of a panel list on Windows: the four that use the resource most, as before the `process_rows`
+/// setting. macOS lists `process_rows` rows, see [`process_list`].
 const PROCESS_LIMIT: usize = 4;
 /// The text of a value that is not available. It is the same em dash the tray uses.
 const UNAVAILABLE_TEXT: &str = "\u{2014}";
@@ -187,9 +191,37 @@ fn code_entry(key: &str, code: &str) -> Value {
     json!({ "key": key, "code": code })
 }
 
-/// A process entry: its name, the number that ranks it and the text of that number.
-fn process_entry(name: &str, value: f64, text: String) -> Value {
-    json!({ "name": name, "value": round1(value), "text": text })
+/// A process entry: its name, the number that ranks it and the text of that number. A number that is NaN has no rate
+/// yet: its value is null and its text the em dash, and `text` is not called.
+fn process_entry(name: &str, value: f64, text: impl FnOnce() -> String) -> Value {
+    if value.is_nan() {
+        json!({ "name": name, "value": null, "text": UNAVAILABLE_TEXT })
+    } else {
+        json!({ "name": name, "value": round1(value), "text": text() })
+    }
+}
+
+/// How a process list is cut. Windows keeps [`PROCESS_LIMIT`] rows and leaves out a row without a rate, as it always
+/// did. macOS shows the `process_rows` setting and lists a row without a rate after the rows that have a number.
+#[derive(Debug, Clone, Copy)]
+struct ProcessList {
+    limit: usize,
+    keep_unrated: bool,
+}
+
+/// The cut of the process lists of this handle, by platform.
+fn process_list(core: &Core) -> ProcessList {
+    if core.os_is_windows() {
+        ProcessList {
+            limit: PROCESS_LIMIT,
+            keep_unrated: false,
+        }
+    } else {
+        ProcessList {
+            limit: core.current_settings().process_rows as usize,
+            keep_unrated: true,
+        }
+    }
 }
 
 /// Rounds to one decimal place, so that the JSON carries `17.7` and not the noise of an f32.
@@ -232,12 +264,15 @@ fn indicator_hero(
     hero
 }
 
-/// The processes with the highest `rank`, at most [`PROCESS_LIMIT`], highest first. A process that
-/// has no rank, or a rank that is not a number, is left out.
+/// The processes of a panel list, at most `list.limit`, with the number that ranks each one. `rank` gives that number:
+/// a process without one (`None`) is left out, and so is an infinite number. A number that is NaN has no rate yet:
+/// it is listed after every row with a number, in the sampler's order, when `list.keep_unrated` is set, and it is left
+/// out otherwise. The rows with a number are sorted largest first; the sort is stable, so ties keep the sampler's order.
 fn top_processes(
     sample: Option<&Sample>,
+    list: ProcessList,
     rank: impl Fn(&ProcessUsage) -> Option<f64>,
-) -> Vec<&ProcessUsage> {
+) -> Vec<(f64, &ProcessUsage)> {
     let Some(Ok(reading)) = sample.and_then(|sample| sample.processes.as_ref()) else {
         return Vec::new();
     };
@@ -246,16 +281,19 @@ fn top_processes(
         .iter()
         .filter_map(|process| {
             rank(process)
-                .filter(|value| value.is_finite())
+                .filter(|value| !value.is_infinite())
                 .map(|value| (value, process))
         })
+        .filter(|(value, _)| list.keep_unrated || !value.is_nan())
         .collect();
-    ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
+    ranked.sort_by(|a, b| match (a.0.is_nan(), b.0.is_nan()) {
+        (false, false) => b.0.total_cmp(&a.0),
+        (false, true) => Ordering::Less,
+        (true, false) => Ordering::Greater,
+        (true, true) => Ordering::Equal,
+    });
+    ranked.truncate(list.limit);
     ranked
-        .into_iter()
-        .take(PROCESS_LIMIT)
-        .map(|(_, process)| process)
-        .collect()
 }
 
 /// The value when it is a number. The sensors report a missing value as NaN.
@@ -324,22 +362,29 @@ fn cpu_panel(core: &Core) -> Value {
             ));
         }
     }
+    // The processor power is requested only while this panel is open. No reading, or a value that is not a
+    // number, leaves the number out, so it never shows zero for lack of a source.
+    if let Some(Ok(energy)) = sample.and_then(|sample| sample.energy.as_ref()) {
+        if let Some(watts) = processor_watts(energy) {
+            numbers.push(text_entry("power", format::format_watts(watts, locale)));
+        }
+    }
     // The system uptime is requested only while this panel is open. An unreadable or absent uptime
     // leaves the number out.
     if let Some(Ok(seconds)) = sample.and_then(|sample| sample.uptime_seconds.as_ref()) {
         numbers.push(text_entry("uptime", format::format_uptime(*seconds)));
     }
 
-    let processes = top_processes(sample, |process| Some(f64::from(process.cpu_pct)))
-        .into_iter()
-        .map(|process| {
-            process_entry(
-                &process.name,
-                f64::from(process.cpu_pct),
-                format::format_percent(process.cpu_pct, 1, locale),
-            )
+    let processes = top_processes(sample, process_list(core), |process| {
+        Some(f64::from(process.cpu_pct))
+    })
+    .into_iter()
+    .map(|(share, process)| {
+        process_entry(&process.name, share, || {
+            format::format_percent(process.cpu_pct, 1, locale)
         })
-        .collect();
+    })
+    .collect();
     let mut panel = envelope(Module::Cpu, hero, subtitle, numbers, processes);
     cpu_ring_fields(
         &mut panel,
@@ -466,21 +511,20 @@ fn gpu_panel(core: &Core) -> Value {
         }
     }
 
-    let processes = top_processes(sample, |process| process.gpu_pct.map(f64::from))
-        .into_iter()
-        .map(|process| {
-            let share = process.gpu_pct.unwrap_or_default();
-            let mut entry = process_entry(
-                &process.name,
-                f64::from(share),
-                format::format_percent(share, 1, locale),
-            );
-            if let Some(slot) = process.gpu_slot {
-                entry["gpu_slot"] = json!(slot);
-            }
-            entry
-        })
-        .collect();
+    let processes = top_processes(sample, process_list(core), |process| {
+        process.gpu_pct.map(f64::from)
+    })
+    .into_iter()
+    .map(|(share, process)| {
+        let mut entry = process_entry(&process.name, share, || {
+            format::format_percent(share as f32, 1, locale)
+        });
+        if let Some(slot) = process.gpu_slot {
+            entry["gpu_slot"] = json!(slot);
+        }
+        entry
+    })
+    .collect();
 
     let mut panel = envelope(Module::Gpu, hero, Vec::new(), numbers, processes);
     panel["busiest_slot"] = json!(busiest_slot);
@@ -578,19 +622,34 @@ fn memory_panel(core: &Core) -> Value {
                 );
                 numbers.push(text_entry("swap", text));
             }
+            // The memory temperature is requested only while this panel is open. No sensor, or a value that is
+            // not a number, leaves the number out.
+            if let Some(Ok(celsius)) = sample.and_then(|sample| sample.memory_temp_c.as_ref()) {
+                if celsius.is_finite() {
+                    numbers.push(text_entry(
+                        "temperature",
+                        format::format_celsius(*celsius, locale),
+                    ));
+                }
+            }
             (hero, numbers)
         }
     };
-    let processes = top_processes(sample, |process| Some(process.memory_bytes as f64))
-        .into_iter()
-        .map(|process| {
-            process_entry(
-                &process.name,
-                process.memory_bytes as f64,
-                format::format_bytes(process.memory_bytes, locale),
-            )
+    let mut numbers = numbers;
+    // The memory pressure, where the platform reads it (macOS), with its state; left out otherwise.
+    if let Some(Ok(pressure)) = sample.and_then(|sample| sample.memory_pressure.as_ref()) {
+        numbers.push(pressure_entry(pressure, locale));
+    }
+    let processes = top_processes(sample, process_list(core), |process| {
+        Some(process.memory_bytes as f64)
+    })
+    .into_iter()
+    .map(|(bytes, process)| {
+        process_entry(&process.name, bytes, || {
+            format::format_bytes(process.memory_bytes, locale)
         })
-        .collect();
+    })
+    .collect();
     let mut panel = envelope(Module::Mem, hero, Vec::new(), numbers, processes);
     // The physical total of the memory reading of this tick, as a number; left out while unavailable.
     if let Some(Ok(memory)) = sample.and_then(|sample| sample.memory.as_ref()) {
@@ -603,6 +662,21 @@ fn memory_panel(core: &Core) -> Value {
         sample.and_then(|sample| sample.memory_info.as_ref()),
     );
     panel
+}
+
+/// The `pressure` entry of the Memory panel: the percent text (empty when the platform gives the level only) and
+/// the state code of the level (0 normal, 1 warning, 2 critical, as the hero states). A level above 2 is shown
+/// as critical, and a percent above 100 as 100.
+fn pressure_entry(pressure: &MemoryPressure, locale: &Locale) -> Value {
+    let state = match pressure.level {
+        0 => State::Normal,
+        1 => State::Warning,
+        _ => State::Critical,
+    };
+    let text = pressure.percent.map_or_else(String::new, |percent| {
+        format::format_percent(f32::from(percent.min(100)), 0, locale)
+    });
+    json!({ "key": "pressure", "text": text, "state": state.code() })
 }
 
 /// Adds the installed-memory fields of the Memory panel. `hardware` holds the module count, and the size,
@@ -697,16 +771,12 @@ fn disk_panel(core: &Core) -> Value {
     } else {
         None
     };
-    let processes = top_processes(sample, |process| Some(process.io_bytes_per_s))
-        .into_iter()
-        .map(|process| {
-            process_entry(
-                &process.name,
-                process.io_bytes_per_s,
-                format::format_rate(process.io_bytes_per_s, locale),
-            )
-        })
-        .collect();
+    let processes = top_processes(sample, process_list(core), |process| {
+        Some(process.io_bytes_per_s)
+    })
+    .into_iter()
+    .map(|(rate, process)| process_entry(&process.name, rate, || format::format_rate(rate, locale)))
+    .collect();
     let mut panel = envelope(Module::Disk, hero, subtitle, numbers, processes);
     panel["disks"] = json!(disks);
     if let Some((total, partial)) = free_space {
@@ -768,7 +838,24 @@ fn disk_figures(core: &Core, slot: u8, volume: &VolumeInfo) -> (Value, Vec<Value
             format::format_rate(f64::from(write), locale),
         ));
     }
+    if let Some(text) = disk_temperature_text(core, volume) {
+        numbers.push(text_entry("temperature", text));
+    }
     (hero, subtitle, numbers)
+}
+
+/// The temperature of the internal disk as text, for the volume that is the system volume. An external volume,
+/// a reading that is missing or a value that is not a number gives `None`, so no row shows zero for lack of one.
+fn disk_temperature_text(core: &Core, volume: &VolumeInfo) -> Option<String> {
+    if !volume.system {
+        return None;
+    }
+    match core.last_sample()?.disk_temp_c.as_ref()? {
+        Ok(celsius) if celsius.is_finite() => {
+            Some(format::format_celsius(*celsius, core.current_locale()))
+        }
+        _ => None,
+    }
 }
 
 /// One monitored disk of the `disks` list. A disk whose volume is missing or disconnected is
@@ -807,6 +894,15 @@ fn disk_entry(core: &Core, setting: &DiskSetting, volumes: &[VolumeInfo]) -> Val
             if let Some(free) = volume.free_bytes {
                 entry["free_text"] = json!(format::format_bytes(free, locale));
             }
+            if let Some(health) = disk_health_of(core, volume) {
+                entry["health"] = json!(match health.status {
+                    DiskHealthStatus::Verified => HEALTH_VERIFIED,
+                    DiskHealthStatus::Failing => HEALTH_FAILING,
+                });
+                if let Some(used) = health.pct_used {
+                    entry["health_pct_used"] = json!(used);
+                }
+            }
             let read = core.last_series_value(&catalog::series_disk(&volume.id, "read"));
             if let Some(read) = read {
                 entry["read_text"] = json!(format::format_rate(f64::from(read), locale));
@@ -815,9 +911,31 @@ fn disk_entry(core: &Core, setting: &DiskSetting, volumes: &[VolumeInfo]) -> Val
             if let Some(write) = write {
                 entry["write_text"] = json!(format::format_rate(f64::from(write), locale));
             }
+            if let Some(text) = disk_temperature_text(core, volume) {
+                entry["temp_text"] = json!(text);
+            }
         }
     }
     entry
+}
+
+/// The health code of a disk that reports it as verified.
+const HEALTH_VERIFIED: u8 = 1;
+/// The health code of a disk that reports it as failing. Code 0 (unknown) is never sent: the member is left out.
+const HEALTH_FAILING: u8 = 2;
+
+/// The health that the last tick read for the physical disk of `volume`. `None` when the source was not
+/// requested or could not be read, when the volume has no known physical disk, or when that disk reports none.
+fn disk_health_of(core: &Core, volume: &VolumeInfo) -> Option<DiskHealth> {
+    let disk = volume.physical_disk?;
+    core.last_sample()?
+        .disk_health
+        .as_ref()?
+        .as_ref()
+        .ok()?
+        .iter()
+        .find(|health| health.physical_disk == disk)
+        .copied()
 }
 
 /// The volume of a disk setting: the system volume for the empty id, otherwise the one with that id.
@@ -833,7 +951,8 @@ fn volume_of<'v>(volumes: &'v [VolumeInfo], id: &str) -> Option<&'v VolumeInfo> 
 /// the rates, the day totals and latency when enabled. Its process list (ADR 0009) is the processes that use the
 /// network. Without elevation the source reports `NeedsElevation`: the `processes` key is then left out and
 /// `processes_reason` carries the code, so the shell hides that card. The `link` key describes the link of
-/// the active interface (see [`network_link_field`]) and is left out while the panel has no usable reading.
+/// the active interface (see [`network_link_field`]) and is left out while the panel has no usable reading. The
+/// `wifi_temp` number is the Wi-Fi module temperature (see [`network_wifi_temp_entry`]).
 fn network_panel(core: &Core) -> Value {
     let settings = core.current_settings();
     let locale = core.current_locale();
@@ -850,8 +969,10 @@ fn network_panel(core: &Core) -> Value {
             Vec::new(),
         ),
         Some(Ok(network)) => {
-            let down = core.last_series_value(SERIES_NET_RX).unwrap_or(0.0);
-            let up = core.last_series_value(SERIES_NET_TX).unwrap_or(0.0);
+            let down_rate = core.last_series_value(SERIES_NET_RX);
+            let up_rate = core.last_series_value(SERIES_NET_TX);
+            let down = down_rate.unwrap_or(0.0);
+            let up = up_rate.unwrap_or(0.0);
             let hero = indicator_hero(
                 settings,
                 "net.down",
@@ -867,6 +988,11 @@ fn network_panel(core: &Core) -> Value {
                 text_entry("down", format::format_rate(f64::from(down), locale)),
                 text_entry("up", format::format_rate(f64::from(up), locale)),
             ];
+            // The sum of the two rates. The hero above stays the download rate; the macOS shell shows this total in its
+            // place. Added after the rates, and left out when neither rate is known.
+            if let Some(total) = network_total(down_rate.map(f64::from), up_rate.map(f64::from)) {
+                numbers.push(text_entry("total", format::format_rate(total, locale)));
+            }
             if let Some(today) = core.day_totals() {
                 numbers.push(text_entry(
                     "today_down",
@@ -880,10 +1006,14 @@ fn network_panel(core: &Core) -> Value {
             if settings.latency.enabled {
                 numbers.push(text_entry("latency", latency_text(sample, locale)));
             }
+            // Last, so the numbers before it keep their keys and order.
+            if let Some(entry) = network_wifi_temp_entry(sample, locale) {
+                numbers.push(entry);
+            }
             (hero, subtitle, numbers)
         }
     };
-    let processes = net_process_entries(sample, locale);
+    let processes = net_process_entries(sample, process_list(core), locale);
     let mut panel = envelope(Module::Net, hero, subtitle, numbers, processes);
     if let Some(Err(reason)) = sample.and_then(|sample| sample.net_processes.as_ref()) {
         // The list is not shown: the key is left out and the reason tells the shell why.
@@ -898,6 +1028,37 @@ fn network_panel(core: &Core) -> Value {
         locale,
     );
     panel
+}
+
+/// The `wifi_temp` number of the Network panel: the Wi-Fi module temperature as a Celsius text, the same text as a
+/// zone. It is left out unless the reading passes [`wifi_temp_in_range`], and also when the link is known not to be
+/// Wi-Fi: an Ethernet link, or no link at all (`NetLink::None`). An unreadable link does not give the type, so the
+/// number is sent whenever the reading exists, and the shell decides from the connection it shows.
+fn network_wifi_temp_entry(sample: Option<&Sample>, locale: &Locale) -> Option<Value> {
+    if matches!(
+        sample.and_then(|sample| sample.net_link.as_ref()),
+        Some(Ok(NetLink::Ethernet { .. } | NetLink::None))
+    ) {
+        return None;
+    }
+    match sample.and_then(|sample| sample.wifi_temp_c.as_ref()) {
+        Some(Ok(celsius)) if wifi_temp_in_range(*celsius) => Some(text_entry(
+            "wifi_temp",
+            format::format_celsius(*celsius, locale),
+        )),
+        _ => None,
+    }
+}
+
+/// The sum of the download and the upload rates, for the `total` entry of the Network panel. A rate that is missing
+/// or not finite counts as zero when the other rate is finite, and there is no total when neither rate is.
+pub fn network_total(down: Option<f64>, up: Option<f64>) -> Option<f64> {
+    let down = down.filter(|rate| rate.is_finite());
+    let up = up.filter(|rate| rate.is_finite());
+    match (down, up) {
+        (None, None) => None,
+        (down, up) => Some(down.unwrap_or(0.0) + up.unwrap_or(0.0)),
+    }
 }
 
 /// Adds the `link` field of the Network panel: the link of the active interface. An Ethernet link gives its
@@ -960,10 +1121,10 @@ fn wifi_band_code(band: WifiBand) -> &'static str {
     }
 }
 
-/// The entries of the per-process network list: the rows with traffic, most first, at most [`PROCESS_LIMIT`]. An
+/// The entries of the per-process network list: the rows with traffic, most first, at most `list.limit`. An
 /// entry has its name, its total and the text of the total, and the texts of the download and the upload. The list
 /// is empty for a gap (no earlier reading), an unavailable reading and a tick without the reading.
-fn net_process_entries(sample: Option<&Sample>, locale: &Locale) -> Vec<Value> {
+fn net_process_entries(sample: Option<&Sample>, list: ProcessList, locale: &Locale) -> Vec<Value> {
     let Some(Ok(rows)) = sample.and_then(|sample| sample.net_processes.as_ref()) else {
         return Vec::new();
     };
@@ -977,10 +1138,10 @@ fn net_process_entries(sample: Option<&Sample>, locale: &Locale) -> Vec<Value> {
     ranked.sort_by(|a, b| net_process_order(a, b));
     ranked
         .into_iter()
-        .take(PROCESS_LIMIT)
+        .take(list.limit)
         .map(|row| {
             let total = row.total_bytes_per_s();
-            let mut entry = process_entry(&row.name, total, format::format_rate(total, locale));
+            let mut entry = process_entry(&row.name, total, || format::format_rate(total, locale));
             entry["down_text"] = json!(format::format_rate(row.down_bytes_per_s, locale));
             entry["up_text"] = json!(format::format_rate(row.up_bytes_per_s, locale));
             entry
@@ -1007,14 +1168,69 @@ fn connection_code(kind: ConnectionKind) -> &'static str {
     }
 }
 
-/// The temperature panel: the hottest zone as the hero and one number per zone. It has no processes.
+/// The raw name of the Wi-Fi module temperature, the SMC key `TW0P`. The core passes it as a code, and the shell maps it
+/// to a name.
+const WIFI_TEMP_NAME: &str = "TW0P";
+
+/// The Wi-Fi module temperature is shown only above this many degrees Celsius ...
+const WIFI_TEMP_ABOVE_C: f32 = 0.0;
+
+/// ... and only below this many degrees Celsius.
+const WIFI_TEMP_BELOW_C: f32 = 150.0;
+
+/// True when the Wi-Fi module temperature is a number above zero and below 150 degrees Celsius. The Temperature panel's
+/// zone and the Network panel's `wifi_temp` number use this one rule.
+fn wifi_temp_in_range(celsius: f32) -> bool {
+    celsius.is_finite() && celsius > WIFI_TEMP_ABOVE_C && celsius < WIFI_TEMP_BELOW_C
+}
+
+/// One reading of a kind of sensor before its row is numbered: its position among the sensors of that kind, the
+/// value and the name the platform gave the sensor, when it gave one.
+struct SensorReading {
+    position: usize,
+    value: f32,
+    label: Option<String>,
+}
+
+/// The rows of one kind of sensor, numbered `<prefix>_<n>`. When `largest_first` is set (macOS), the readings are
+/// ordered largest first, the zones from the hottest and the fans from the fastest, and numbered after the sort, so
+/// `zone_0` is the hottest. The sort is stable, so equal readings keep the order they were given in. Otherwise
+/// (Windows) the readings keep the sensor order, and each keeps the index of its own sensor, so a sensor that gave
+/// no number leaves a gap in the numbering. The label of each reading travels with it.
+fn sensor_entries(
+    prefix: &str,
+    mut readings: Vec<SensorReading>,
+    largest_first: bool,
+    text: impl Fn(f32) -> String,
+) -> Vec<Value> {
+    if largest_first {
+        readings.sort_by(|a, b| b.value.total_cmp(&a.value));
+    }
+    readings
+        .into_iter()
+        .enumerate()
+        .map(|(row, reading)| {
+            let index = if largest_first { row } else { reading.position };
+            let mut entry = text_entry(&format!("{prefix}_{index}"), text(reading.value));
+            if let Some(label) = reading.label {
+                entry["label"] = Value::String(label);
+            }
+            entry
+        })
+        .collect()
+}
+
+/// The temperature panel: the hottest zone as the hero, one number per zone (`zone_<n>`), the Wi-Fi module temperature
+/// as one more zone (labelled `TW0P`), one per fan (`fan_<n>`) and the power numbers (`power_<n>`, `power_total` and
+/// `power_system`, after the fans). On macOS the zones are listed hottest first (the Wi-Fi zone sorted with them) and
+/// the fans fastest first; on Windows the zones and the fans keep the sensor order and their own sensor indices, and
+/// the Wi-Fi zone takes the index after the last zone. It has no processes.
 fn temperature_panel(core: &Core) -> Value {
     let settings = core.current_settings();
     let locale = core.current_locale();
-    let (hero, numbers) = match core
-        .last_sample()
-        .and_then(|sample| sample.thermal.as_ref())
-    {
+    let sample = core.last_sample();
+    let largest_first = !core.os_is_windows();
+    let (hero, mut zones) = match sample.and_then(|sample| sample.thermal.as_ref()) {
         None => (
             hero_unavailable(Unit::Celsius, Reason::NoSensor),
             Vec::new(),
@@ -1033,22 +1249,154 @@ fn temperature_panel(core: &Core) -> Value {
             } else {
                 hero_unavailable(Unit::Celsius, Reason::DriverMissingField)
             };
-            let numbers = thermal
+            // The processor zones with the sensor's own name, as a code, when the platform gave one for the index.
+            let zones: Vec<SensorReading> = thermal
                 .zones
                 .iter()
                 .enumerate()
                 .filter(|(_, zone)| zone.is_finite())
-                .map(|(index, zone)| {
-                    text_entry(
-                        &format!("zone_{index}"),
-                        format::format_celsius(*zone, locale),
-                    )
+                .map(|(position, zone)| SensorReading {
+                    position,
+                    value: *zone,
+                    label: thermal.zone_names.get(position).cloned(),
                 })
                 .collect();
-            (hero, numbers)
+            (hero, zones)
         }
     };
+    // The Wi-Fi module temperature is read on its own, so it is listed even when the processor zones cannot be read.
+    // It is one more zone after the processor zones, and it is left out unless it is a number above zero and below
+    // 150 degrees Celsius: an absent key, a value that is not a number or an out-of-range value gives no row.
+    if let Some(Ok(celsius)) = sample.and_then(|sample| sample.wifi_temp_c.as_ref()) {
+        if wifi_temp_in_range(*celsius) {
+            // Its index follows the processor zones, counted before the finite filter, as it always has.
+            let zone_count = sample
+                .and_then(|sample| sample.thermal.as_ref())
+                .and_then(|thermal| thermal.as_ref().ok())
+                .map_or(0, |thermal| thermal.zones.len());
+            zones.push(SensorReading {
+                position: zone_count,
+                value: *celsius,
+                label: Some(WIFI_TEMP_NAME.to_owned()),
+            });
+        }
+    }
+    let mut numbers = sensor_entries("zone", zones, largest_first, |celsius| {
+        format::format_celsius(celsius, locale)
+    });
+    // The fans are independent of the zones: a machine whose temperatures cannot be read can still show them. A
+    // machine without fans, or whose SMC cannot be read, adds nothing, and a value that is not a number is
+    // left out, so no fan is ever shown as zero for lack of a reading.
+    if let Some(Ok(fans)) = sample.and_then(|sample| sample.fans.as_ref()) {
+        let readings: Vec<SensorReading> = fans
+            .iter()
+            .enumerate()
+            .filter(|(_, fan)| fan.rpm.is_finite())
+            .map(|(position, fan)| SensorReading {
+                position,
+                value: fan.rpm,
+                label: fan.name.clone(),
+            })
+            .collect();
+        numbers.extend(sensor_entries("fan", readings, largest_first, |rpm| {
+            format::format_rpm(rpm, locale)
+        }));
+    }
+    // The power of the components and of the system, after the fans. Each part is independent: a machine whose
+    // processor power cannot be read still shows the components and the system power that it can.
+    if let Some(Ok(energy)) = sample.and_then(|sample| sample.energy.as_ref()) {
+        numbers.extend(power_entries(energy, locale));
+    }
     envelope(Module::Tmp, hero, Vec::new(), numbers, Vec::new())
+}
+
+/// The component of the processor in an energy reading.
+const PROCESSOR_COMPONENT: &str = "CPU Energy";
+
+/// The processor power in watts: the `CPU Energy` component, when it is a number.
+fn processor_watts(energy: &EnergyReading) -> Option<f32> {
+    energy
+        .components
+        .iter()
+        .find(|component| component.name == PROCESSOR_COMPONENT)
+        .map(|component| component.watts)
+        .filter(|watts| watts.is_finite())
+}
+
+/// One power number of the Temperature panel before its key is assigned: the system power, the total of the
+/// components, or one component.
+enum PowerNumber<'a> {
+    System(f32),
+    Total(f32),
+    Component(&'a PowerComponent),
+}
+
+impl PowerNumber<'_> {
+    /// The watts of the number, the value it is ordered by.
+    fn watts(&self) -> f32 {
+        match *self {
+            Self::System(watts) | Self::Total(watts) => watts,
+            Self::Component(component) => component.watts,
+        }
+    }
+}
+
+/// The power numbers of the Temperature panel, all of them in one list ordered by value, largest first: the system
+/// power, the total and the components. The components are numbered `power_<n>` after the sort, so `power_0` is the
+/// one that uses the most power and each carries its own name as `label` (the shell maps it to a word). The system
+/// power and the total keep their names, `power_system` and `power_total`, wherever they fall in the list.
+///
+/// The total is the sum of the components and is sent only when the processor is among them, because a sum that
+/// leaves out the processor is not the power of the machine. The system power is the platform's own figure for the
+/// whole machine, and is sent when it is a positive number. On equal watts the system power comes first, then the
+/// total, then the components in the sampler's order.
+fn power_entries(energy: &EnergyReading, locale: &Locale) -> Vec<Value> {
+    let components: Vec<&PowerComponent> = energy
+        .components
+        .iter()
+        .filter(|component| component.watts.is_finite())
+        .collect();
+    let total: f64 = components
+        .iter()
+        .map(|component| f64::from(component.watts))
+        .sum();
+    // The order that breaks ties. The sort below is stable, so equal watts keep it.
+    let mut numbers: Vec<PowerNumber> = Vec::new();
+    if let Some(system) = energy
+        .system_w
+        .filter(|watts| watts.is_finite() && *watts > 0.0)
+    {
+        numbers.push(PowerNumber::System(system));
+    }
+    if processor_watts(energy).is_some() {
+        numbers.push(PowerNumber::Total(total as f32));
+    }
+    numbers.extend(components.into_iter().map(PowerNumber::Component));
+    numbers.sort_by(|a, b| b.watts().total_cmp(&a.watts()));
+    // The keys are assigned after the sort, so the components are numbered in their sorted order.
+    let mut entries = Vec::with_capacity(numbers.len());
+    let mut component_index = 0;
+    for number in numbers {
+        let entry = match number {
+            PowerNumber::System(watts) => {
+                text_entry("power_system", format::format_watts(watts, locale))
+            }
+            PowerNumber::Total(watts) => {
+                text_entry("power_total", format::format_watts(watts, locale))
+            }
+            PowerNumber::Component(component) => {
+                let mut entry = text_entry(
+                    &format!("power_{component_index}"),
+                    format::format_watts(component.watts, locale),
+                );
+                entry["label"] = Value::String(component.name.clone());
+                component_index += 1;
+                entry
+            }
+        };
+        entries.push(entry);
+    }
+    entries
 }
 
 #[cfg(test)]

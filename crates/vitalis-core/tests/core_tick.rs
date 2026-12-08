@@ -42,6 +42,11 @@ fn last_request(fake: &SharedFake) -> SourceSet {
     *fake.requests().last().expect("the sampler was called")
 }
 
+/// How many times the core called `suspend_optional` on the sampler.
+fn suspend_calls(fake: &SharedFake) -> usize {
+    fake.with(|sampler| sampler.suspend_calls())
+}
+
 /// Applies a settings patch through the core and checks that it was accepted.
 fn set_settings(core: &mut Core, patch: Value) {
     core.settings_update(&patch.to_string())
@@ -301,6 +306,29 @@ fn enabled_latency_and_fps_are_requested_and_their_settings_reach_the_sampler() 
     assert!(fps_enabled);
 }
 
+/// The `process_rows` setting reaches the sampler: the default on the first tick, and the new value after a change.
+#[test]
+fn the_process_rows_setting_reaches_the_sampler() {
+    let dir = TempDir::new("process-rows");
+    let fake = SharedFake::new();
+    let mut core = resident(&dir, &fake);
+
+    tick(&mut core, 0);
+    assert_eq!(
+        fake.with(|sampler| sampler.process_rows()),
+        Some(settings::DEFAULT_PROCESS_ROWS as usize),
+        "the default reaches the sampler on the first tick"
+    );
+
+    set_settings(&mut core, json!({"process_rows": 7}));
+    tick(&mut core, 1);
+    assert_eq!(
+        fake.with(|sampler| sampler.process_rows()),
+        Some(7),
+        "the new value reaches the sampler on the next tick"
+    );
+}
+
 #[test]
 fn capabilities_are_written_on_start_and_rewritten_with_a_flag_when_a_gpu_appears() {
     let dir = TempDir::new("capabilities");
@@ -526,6 +554,99 @@ fn a_paused_tick_returns_the_last_frame_without_computing_a_new_one() {
     core.set_activity(Activity::Active);
     let frame = core.tick(mono(2), wall(2), 0).expect("tick after resume");
     assert_eq!(frame.revision, revision + 1, "one frame per active tick");
+}
+
+#[test]
+fn a_pause_suspends_the_sampler_once_and_paused_ticks_do_not_repeat_it() {
+    let dir = TempDir::new("suspend-once");
+    let fake = SharedFake::new();
+    fake.with(|sampler| {
+        sampler.script_cpu((0..=4).map(cpu).collect());
+    });
+    let mut core = resident(&dir, &fake);
+    tick(&mut core, 0);
+    assert_eq!(suspend_calls(&fake), 0, "an active tick does not suspend");
+
+    core.set_activity(Activity::Paused);
+    assert_eq!(suspend_calls(&fake), 1, "the pause suspends once");
+
+    let requests = fake.requests().len();
+    core.set_activity(Activity::Paused);
+    for second in 1..=3 {
+        core.tick(mono(second), wall(second), 0)
+            .expect("a paused tick returns the last frame");
+    }
+    assert_eq!(
+        suspend_calls(&fake),
+        1,
+        "a repeated pause and paused ticks do not suspend again"
+    );
+    assert_eq!(
+        fake.requests().len(),
+        requests,
+        "paused ticks ask the sampler for nothing"
+    );
+}
+
+#[test]
+fn resuming_samples_normally_and_the_next_pause_suspends_again() {
+    let dir = TempDir::new("suspend-resume");
+    let fake = SharedFake::new();
+    fake.with(|sampler| {
+        sampler.script_cpu((0..=5).map(cpu).collect());
+    });
+    let mut core = resident(&dir, &fake);
+    tick(&mut core, 0);
+    core.set_activity(Activity::Paused);
+    core.tick(mono(1), wall(1), 0)
+        .expect("a paused tick returns the last frame");
+
+    core.set_activity(Activity::Active);
+    assert_eq!(suspend_calls(&fake), 1, "resuming does not suspend");
+    let requests = fake.requests().len();
+    tick(&mut core, 2);
+    assert_eq!(
+        fake.requests().len(),
+        requests + 1,
+        "the first tick after the resume samples"
+    );
+    assert!(
+        last_request(&fake).contains(SourceSet::CPU),
+        "{:?}",
+        last_request(&fake)
+    );
+
+    core.set_activity(Activity::Paused);
+    assert_eq!(suspend_calls(&fake), 2, "a later pause suspends again");
+}
+
+#[test]
+fn a_resumed_latency_probe_is_requested_again_on_the_first_tick() {
+    let dir = TempDir::new("suspend-latency");
+    let fake = SharedFake::new();
+    fake.with(|sampler| {
+        sampler.script_latency(vec![Ok(LatencyReading { ms: 12.5 })]);
+    });
+    let mut core = resident(&dir, &fake);
+    set_settings(
+        &mut core,
+        json!({"latency": {"enabled": true, "target": "gateway"}}),
+    );
+    tick(&mut core, 0);
+    assert!(last_request(&fake).contains(SourceSet::LATENCY));
+
+    core.set_activity(Activity::Paused);
+    assert_eq!(suspend_calls(&fake), 1, "the pause suspends the probe");
+    core.tick(mono(1), wall(1), 0)
+        .expect("a paused tick returns the last frame");
+
+    core.set_activity(Activity::Active);
+    tick(&mut core, 2);
+    assert!(
+        last_request(&fake).contains(SourceSet::LATENCY),
+        "the probe is requested again after the resume: {:?}",
+        last_request(&fake)
+    );
 }
 
 #[test]

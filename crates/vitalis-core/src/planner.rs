@@ -135,11 +135,15 @@ fn value_sources(id: &str, module: Module) -> SourceSet {
 
 /// The sources that the open panel of `module` adds. Each panel lists the value source it shows,
 /// except memory, which the commit charge needs even when the memory indicator is hidden, and which also
-/// lists the installed modules (`MEMORY_INFO`). The CPU panel also lists the thermal source for its
+/// lists the installed modules (`MEMORY_INFO`) and the memory pressure (`MEMORY_PRESSURE`). The CPU panel also lists the thermal source for its
 /// temperature subtitle (FR-002), even when Tmp is hidden, the usage of each logical processor for its
 /// ring card (`CPU_CORES`), the processor model (`CPU_MODEL`) and the system uptime for its uptime
 /// number (`UPTIME`). The network panel also lists the processes that use the network (`NET_PROCESSES`,
-/// ADR 0009) and the link of the active interface (`NET_LINK`).
+/// ADR 0009), the link of the active interface (`NET_LINK`) and the Wi-Fi module temperature (`WIFI_TEMP`). The
+/// temperature panel also lists the fan speeds (`FANS`) and the power of the components and of the system
+/// (`ENERGY`), which the CPU panel lists too (its processor power). The memory panel lists the memory temperature (`MEM_TEMP`) and the disk panel the
+/// temperature of the internal disk (`DISK_TEMP`). Each of those readings is open only while its panel is.
+/// The disk panel also lists the health of the solid-state disks (`DISK_HEALTH`).
 fn panel_sources(module: Module) -> SourceSet {
     match module {
         Module::Cpu => SourceSet::CPU_DETAIL
@@ -147,7 +151,8 @@ fn panel_sources(module: Module) -> SourceSet {
             .union(SourceSet::CPU_MODEL)
             .union(SourceSet::UPTIME)
             .union(SourceSet::PROCESSES)
-            .union(SourceSet::THERMAL),
+            .union(SourceSet::THERMAL)
+            .union(SourceSet::ENERGY),
         Module::Gpu => SourceSet::GPU
             .union(SourceSet::GPU_VRAM)
             .union(SourceSet::GPU_TEMP)
@@ -155,16 +160,27 @@ fn panel_sources(module: Module) -> SourceSet {
             .union(SourceSet::PROCESSES),
         Module::Mem => SourceSet::MEMORY
             .union(SourceSet::PROCESSES)
-            .union(SourceSet::MEMORY_INFO),
+            .union(SourceSet::MEMORY_INFO)
+            .union(SourceSet::MEM_TEMP)
+            .union(SourceSet::MEMORY_PRESSURE),
         Module::Disk => SourceSet::DISK_SPACE
             .union(SourceSet::DISK_IO)
-            .union(SourceSet::PROCESSES),
-        // The network panel also lists the processes that use the network, while it is open (ADR 0009),
-        // and the link of the active interface.
+            .union(SourceSet::PROCESSES)
+            .union(SourceSet::DISK_HEALTH)
+            .union(SourceSet::DISK_TEMP),
+        // The network panel also lists the processes that use the network, while it is open (ADR 0009), the link of
+        // the active interface, and the Wi-Fi module temperature, which its popup shows in the Wi-Fi line.
         Module::Net => SourceSet::NETWORK
             .union(SourceSet::NET_PROCESSES)
-            .union(SourceSet::NET_LINK),
-        Module::Tmp => SourceSet::THERMAL,
+            .union(SourceSet::NET_LINK)
+            .union(SourceSet::WIFI_TEMP),
+        // The temperature panel also lists the fans (`FANS`), whose connection is open only while it is open.
+        // The power of the components and of the system (`ENERGY`) is shared with the CPU panel. The Wi-Fi module
+        // temperature (`WIFI_TEMP`) is its own source, read only while this panel or the Network panel is open.
+        Module::Tmp => SourceSet::THERMAL
+            .union(SourceSet::FANS)
+            .union(SourceSet::ENERGY)
+            .union(SourceSet::WIFI_TEMP),
     }
 }
 

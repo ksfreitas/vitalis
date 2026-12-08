@@ -343,6 +343,8 @@ impl Core {
         if std::mem::take(&mut self.sampler_settings_stale) {
             rt.sampler.set_latency_target(&self.settings.latency.target);
             rt.sampler.set_fps_enabled(self.settings.fps.enabled);
+            rt.sampler
+                .set_process_rows(self.settings.process_rows as usize);
         }
         let wanted = rt.planner.plan(&self.settings, self.open_panel, mono_ms);
         let sample = rt.sampler.sample(wanted, mono_ms);
@@ -367,6 +369,7 @@ impl Core {
             mono_ms,
             locale: &self.locale,
             flags,
+            os_windows: self.os_windows,
         };
         rt.engine.compute(&input);
 
@@ -451,9 +454,10 @@ impl Core {
 
     /// Pauses or resumes sampling.
     ///
-    /// Pausing flushes the history and the state, and records a gap in the history from the last
-    /// tick on. Resuming drops the previous counters, so the first tick after it shows no rate spike,
-    /// and then samples normally: there is no catch-up.
+    /// Pausing flushes the history and the state, records a gap in the history from the last tick on,
+    /// and tells the sampler to stop its optional readings (for example the latency probe). Resuming
+    /// drops the previous counters, so the first tick after it shows no rate spike, and then samples
+    /// normally: there is no catch-up.
     pub fn set_activity(&mut self, activity: Activity) {
         self.assert_owner_thread();
         match activity {
@@ -475,11 +479,14 @@ impl Core {
         }
     }
 
-    /// Writes the history gap and flushes the history and the state, for a pause.
+    /// Stops the optional readings, writes the history gap and flushes the history and the state, for a
+    /// pause. It runs once per pause, from the transition in [`Core::set_activity`].
     fn flush_for_pause(&mut self) {
         let Some(rt) = self.runtime.as_mut() else {
             return;
         };
+        // Paused ticks sample nothing, so a probe left running here would run until the next resume.
+        rt.sampler.suspend_optional();
         let wall_ms = self.last_wall_ms.unwrap_or(0);
         let wall_s = wall_ms.div_euclid(1000);
         if let Some(history) = rt.history.as_mut() {
@@ -543,6 +550,11 @@ impl Core {
     }
 
     /// The settings in use, for the panel details.
+    /// True when the handle runs on Windows. The panels use it for the lists that Windows keeps at four rows.
+    pub(crate) fn os_is_windows(&self) -> bool {
+        self.os_windows
+    }
+
     pub(crate) fn current_settings(&self) -> &Settings {
         &self.settings
     }
@@ -917,7 +929,7 @@ fn reprobe(
     wall_ms: i64,
 ) -> u32 {
     let probe = rt.sampler.probe();
-    let changed = capabilities::changed(&rt.probe, &probe);
+    let changed = capabilities::changed_on(&rt.probe, &probe, os_windows);
     rt.probe = probe;
     if !changed {
         return 0;

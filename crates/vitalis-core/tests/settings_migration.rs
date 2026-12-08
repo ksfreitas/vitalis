@@ -7,7 +7,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use vitalis_core::catalog::{
-    default_indicator_ids, indicator, is_style_allowed_macos, macos_styles, windows_styles, Module,
+    default_indicator_ids, indicator, is_style_allowed_macos, macos_default_style, windows_styles,
+    Module,
 };
 use vitalis_core::settings::{
     self, DiskSetting, GpuTrayMode, IndicatorSetting, Settings, ValidationError, SETTINGS_FILE,
@@ -16,6 +17,7 @@ use vitalis_core::{Core, CoreError, CoreOptions, Os, Role};
 
 /// Positions of some indicators in the default list (catalog order).
 const CPU: usize = 0;
+const MEM: usize = 4;
 const DISK0: usize = 5;
 
 /// A scratch directory under the system temp folder, removed when the test ends.
@@ -157,7 +159,6 @@ fn entry_names(dir: &Path) -> Vec<String> {
 fn defaults_match_the_contract_example() {
     let defaults = Settings::default();
     assert_eq!(defaults.schema, 1);
-    assert_eq!(defaults.update_interval_s, 1);
     assert!(defaults.start_at_login);
     assert!(!defaults.crisp_icon);
     assert_eq!(defaults.gpu_tray_mode, GpuTrayMode::Busiest);
@@ -213,7 +214,7 @@ fn default_indicators_follow_the_catalog() {
 
         assert_eq!(
             item.style_macos,
-            macos_styles(def.module)[0],
+            macos_default_style(def.module),
             "macOS style of {}",
             item.id
         );
@@ -329,6 +330,61 @@ fn store_rejects_invalid_settings_and_keeps_the_file() {
 
     assert_eq!(fs::read(scratch.file()).expect("read the file"), before);
     assert_eq!(entry_names(scratch.path()), vec![SETTINGS_FILE.to_string()]);
+}
+
+// Update interval default: 3 s on macOS, 1 s on Windows (DEFAULT_UPDATE_INTERVAL_S)
+
+#[cfg(target_os = "macos")]
+#[test]
+fn the_default_update_interval_is_three_seconds_on_macos() {
+    assert_eq!(Settings::default().update_interval_s, 3);
+    assert_eq!(settings::DEFAULT_UPDATE_INTERVAL_S, 3);
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn the_default_update_interval_is_one_second_off_macos() {
+    assert_eq!(Settings::default().update_interval_s, 1);
+    assert_eq!(settings::DEFAULT_UPDATE_INTERVAL_S, 1);
+}
+
+#[test]
+fn a_stored_update_interval_is_kept_whatever_the_default_is() {
+    let scratch = Scratch::new("interval-kept");
+    // A value that differs from this platform's default, so the test cannot pass by accident.
+    let stored: u32 = if cfg!(target_os = "macos") { 1 } else { 3 };
+    let mut value = default_value();
+    value["update_interval_s"] = json!(stored);
+    assert_eq!(load_value(&scratch, &value).update_interval_s, stored);
+}
+
+#[test]
+fn a_missing_update_interval_takes_the_platform_default() {
+    let scratch = Scratch::new("interval-missing");
+    let mut value = default_value();
+    value
+        .as_object_mut()
+        .expect("the settings are an object")
+        .remove("update_interval_s");
+    assert_eq!(
+        load_value(&scratch, &value).update_interval_s,
+        settings::DEFAULT_UPDATE_INTERVAL_S
+    );
+}
+
+#[test]
+fn an_invalid_stored_update_interval_gives_the_platform_default() {
+    let scratch = Scratch::new("interval-invalid");
+    write_text(&scratch, r#"{"update_interval_s":"fast"}"#);
+    let outcome = settings::load(scratch.path());
+    assert!(
+        outcome.corrupt_backup,
+        "a text interval makes the file corrupt"
+    );
+    assert_eq!(
+        outcome.settings.update_interval_s,
+        settings::DEFAULT_UPDATE_INTERVAL_S
+    );
 }
 
 // Clamp on load
@@ -447,6 +503,20 @@ fn styles_outside_the_allowed_set_take_the_default_on_load() {
     assert_eq!(find(&loaded, "cpu").style_windows, "number");
     assert_eq!(find(&loaded, "cpu").style_macos, "chart");
     assert_eq!(find(&loaded, "disk:0").style_windows, "bar");
+}
+
+#[test]
+fn a_stored_bars_on_the_memory_or_the_disk_takes_the_default_on_load() {
+    // The memory and the disk no longer list `bars`. A file written before that still loads, and each
+    // takes the default of its module: the chart for the memory, `read_write` for the disk.
+    let scratch = Scratch::new("bars-load");
+    let mut value = default_value();
+    indicator_mut(&mut value, "mem")["style_macos"] = json!("bars");
+    indicator_mut(&mut value, "disk:0")["style_macos"] = json!("bars");
+    let loaded = load_value(&scratch, &value);
+
+    assert_eq!(find(&loaded, "mem").style_macos, "chart");
+    assert_eq!(find(&loaded, "disk:0").style_macos, "read_write");
 }
 
 #[test]
@@ -672,6 +742,30 @@ fn styles_must_be_allowed_on_update() {
     let mut columns = default_value();
     columns["indicators"][CPU]["style_windows"] = json!("columns");
     accepted(&defaults, &json!({"indicators": columns["indicators"]}));
+}
+
+#[test]
+fn the_ssd_ring_and_the_temperature_chart_and_ring_are_accepted_on_update() {
+    let defaults = Settings::default();
+
+    let mut ssd = default_value();
+    indicator_mut(&mut ssd, "disk:0")["style_macos"] = json!("ring");
+    let updated = accepted(&defaults, &json!({"indicators": ssd["indicators"]}));
+    assert_eq!(find(&updated, "disk:0").style_macos, "ring");
+
+    for style in ["chart", "ring"] {
+        let mut temperature = default_value();
+        indicator_mut(&mut temperature, "tmp")["style_macos"] = json!(style);
+        let updated = accepted(&defaults, &json!({"indicators": temperature["indicators"]}));
+        assert_eq!(find(&updated, "tmp").style_macos, style);
+    }
+
+    let mut memory = default_value();
+    memory["indicators"][MEM]["style_macos"] = json!("bars");
+    assert_eq!(
+        rejected(&defaults, &json!({"indicators": memory["indicators"]})),
+        error("indicators[4].style_macos", "invalid_value", None, None)
+    );
 }
 
 #[test]
@@ -1498,5 +1592,427 @@ fn a_reload_after_the_file_is_deleted_takes_the_defaults_and_creates_nothing() {
     assert!(
         !diagnostics.contains("settings_"),
         "a missing file is not reported: {diagnostics}"
+    );
+}
+
+/// The two indicators with a temperature scale: the temperature and the GPU temperature.
+const SCALE_IDS: [&str; 2] = ["tmp", "gtp"];
+
+/// Sets the temperature scale members of the entry `id` in a settings JSON value. A `null` bound leaves
+/// the member absent, which is the default.
+fn set_scale(value: &mut Value, id: &str, min: Value, max: Value) {
+    let item = indicator_mut(value, id);
+    for (member, bound) in [("scale_min_c", min), ("scale_max_c", max)] {
+        if bound.is_null() {
+            item.as_object_mut()
+                .expect("an indicator is an object")
+                .remove(member);
+        } else {
+            item[member] = bound;
+        }
+    }
+}
+
+/// The position of the indicator `id` in the `indicators` array of a settings JSON value.
+fn json_index_of(value: &Value, id: &str) -> usize {
+    value["indicators"]
+        .as_array()
+        .expect("indicators is an array")
+        .iter()
+        .position(|item| item["id"] == id)
+        .expect("the indicator is present")
+}
+
+#[test]
+fn the_temperature_scale_is_absent_in_the_defaults_and_reads_as_0_to_95() {
+    let scratch = Scratch::new("scale-defaults");
+    assert!(
+        !default_value().to_string().contains("scale_"),
+        "the defaults keep the scale members absent"
+    );
+    let loaded = load_value(&scratch, &default_value());
+    for id in SCALE_IDS {
+        let item = find(&loaded, id);
+        assert_eq!((item.scale_min_c, item.scale_max_c), (None, None), "{id}");
+        assert_eq!(item.scale_c(), (0, 95), "{id}");
+    }
+}
+
+#[test]
+fn a_valid_temperature_scale_loads_as_stored() {
+    let scratch = Scratch::new("scale-valid");
+    for id in SCALE_IDS {
+        let mut value = default_value();
+        set_scale(&mut value, id, json!(20), json!(80));
+        let loaded = load_value(&scratch, &value);
+        assert_eq!(find(&loaded, id).scale_c(), (20, 80), "{id}");
+    }
+}
+
+#[test]
+fn a_scale_bound_out_of_its_range_falls_back_to_its_default_on_load() {
+    let scratch = Scratch::new("scale-range-load");
+    for id in SCALE_IDS {
+        let mut value = default_value();
+        set_scale(&mut value, id, json!(-30), json!(200));
+        let loaded = load_value(&scratch, &value);
+        assert_eq!(find(&loaded, id).scale_c(), (0, 95), "{id}");
+
+        // The bound that is in range stays; only the one out of range takes its default.
+        let mut value = default_value();
+        set_scale(&mut value, id, json!(10), json!(200));
+        let loaded = load_value(&scratch, &value);
+        let item = find(&loaded, id);
+        assert_eq!(
+            (item.scale_min_c, item.scale_max_c),
+            (Some(10), None),
+            "{id}"
+        );
+        // The minimum stays and the maximum falls back to the default, so the scale loads as 10 to 95.
+        assert_eq!(item.scale_c(), (10, 95), "{id}");
+    }
+}
+
+#[test]
+fn a_scale_narrower_than_20_degrees_falls_back_to_the_defaults_on_load() {
+    let scratch = Scratch::new("scale-span-load");
+    for id in SCALE_IDS {
+        let mut value = default_value();
+        set_scale(&mut value, id, json!(90), json!(100));
+        let loaded = load_value(&scratch, &value);
+        let item = find(&loaded, id);
+        assert_eq!((item.scale_min_c, item.scale_max_c), (None, None), "{id}");
+
+        let mut value = default_value();
+        set_scale(&mut value, id, json!(20), json!(39));
+        let loaded = load_value(&scratch, &value);
+        assert_eq!(find(&loaded, id).scale_c(), (0, 95), "{id}");
+
+        // Exactly 20 degrees is allowed.
+        let mut value = default_value();
+        set_scale(&mut value, id, json!(20), json!(40));
+        let loaded = load_value(&scratch, &value);
+        assert_eq!(find(&loaded, id).scale_c(), (20, 40), "{id}");
+    }
+}
+
+#[test]
+fn a_scale_bound_that_is_not_a_whole_number_loads_as_the_default() {
+    let scratch = Scratch::new("scale-shape-load");
+    for id in SCALE_IDS {
+        let mut value = default_value();
+        set_scale(&mut value, id, json!(12.5), json!("80"));
+        let loaded = load_value(&scratch, &value);
+        assert_eq!(find(&loaded, id).scale_c(), (0, 95), "{id}");
+    }
+}
+
+#[test]
+fn the_temperature_scale_is_dropped_on_any_other_indicator_on_load() {
+    let scratch = Scratch::new("scale-other-load");
+    let mut value = default_value();
+    indicator_mut(&mut value, "cpu")["scale_min_c"] = json!(10);
+    indicator_mut(&mut value, "mem")["scale_max_c"] = json!(90);
+    let loaded = load_value(&scratch, &value);
+    assert_eq!(find(&loaded, "cpu").scale_min_c, None);
+    assert_eq!(find(&loaded, "mem").scale_max_c, None);
+    assert_eq!(find(&loaded, "mem").scale_c(), (0, 95));
+}
+
+#[test]
+fn a_stored_temperature_maximum_of_100_stays_100_on_load() {
+    // 100 was the default before 95 became the default; a stored 100 is an explicit choice and stays.
+    let scratch = Scratch::new("scale-max-100-load");
+    for id in SCALE_IDS {
+        let mut value = default_value();
+        set_scale(&mut value, id, json!(0), json!(100));
+        let loaded = load_value(&scratch, &value);
+        assert_eq!(find(&loaded, id).scale_c(), (0, 100), "{id}");
+    }
+}
+
+#[test]
+fn an_absent_temperature_maximum_is_95_on_update() {
+    let defaults = Settings::default();
+    for id in SCALE_IDS {
+        let mut value = default_value();
+        set_scale(&mut value, id, json!(40), Value::Null);
+        let updated = accepted(&defaults, &json!({"indicators": value["indicators"]}));
+        assert_eq!(find(&updated, id).scale_max_c, None, "{id}");
+        assert_eq!(find(&updated, id).scale_c(), (40, 95), "{id}");
+    }
+}
+
+#[test]
+fn a_temperature_scale_bound_is_range_checked_on_update() {
+    let defaults = Settings::default();
+    for id in SCALE_IDS {
+        let index = json_index_of(&default_value(), id);
+
+        let mut low = default_value();
+        set_scale(&mut low, id, json!(-21), Value::Null);
+        assert_eq!(
+            rejected(&defaults, &json!({"indicators": low["indicators"]})),
+            error(
+                &format!("indicators[{index}].scale_min_c"),
+                "out_of_range",
+                Some(-20.0),
+                Some(100.0)
+            ),
+            "{id}"
+        );
+
+        let mut high = default_value();
+        set_scale(&mut high, id, Value::Null, json!(151));
+        assert_eq!(
+            rejected(&defaults, &json!({"indicators": high["indicators"]})),
+            error(
+                &format!("indicators[{index}].scale_max_c"),
+                "out_of_range",
+                Some(20.0),
+                Some(150.0)
+            ),
+            "{id}"
+        );
+
+        let mut short = default_value();
+        set_scale(&mut short, id, Value::Null, json!(19));
+        assert_eq!(
+            rejected(&defaults, &json!({"indicators": short["indicators"]})),
+            error(
+                &format!("indicators[{index}].scale_max_c"),
+                "out_of_range",
+                Some(20.0),
+                Some(150.0)
+            ),
+            "{id}"
+        );
+    }
+}
+
+#[test]
+fn a_temperature_scale_needs_at_least_20_degrees_on_update() {
+    let defaults = Settings::default();
+    for id in SCALE_IDS {
+        let index = json_index_of(&default_value(), id);
+
+        let mut narrow = default_value();
+        set_scale(&mut narrow, id, json!(90), json!(100));
+        assert_eq!(
+            rejected(&defaults, &json!({"indicators": narrow["indicators"]})),
+            error(
+                &format!("indicators[{index}].scale_max_c"),
+                "invalid_value",
+                None,
+                None
+            ),
+            "{id}"
+        );
+
+        let mut edge = default_value();
+        set_scale(&mut edge, id, json!(100), json!(120));
+        let updated = accepted(&defaults, &json!({"indicators": edge["indicators"]}));
+        assert_eq!(find(&updated, id).scale_c(), (100, 120), "{id}");
+    }
+}
+
+#[test]
+fn a_scale_minimum_alone_is_checked_against_the_default_maximum() {
+    // With no maximum the scale ends at the default, 95 degrees: a minimum of 80 leaves 15 degrees, and 75 leaves 20.
+    let defaults = Settings::default();
+    for id in SCALE_IDS {
+        let index = json_index_of(&default_value(), id);
+
+        let mut high = default_value();
+        set_scale(&mut high, id, json!(80), Value::Null);
+        assert_eq!(
+            rejected(&defaults, &json!({"indicators": high["indicators"]})),
+            error(
+                &format!("indicators[{index}].scale_max_c"),
+                "invalid_value",
+                None,
+                None
+            ),
+            "{id}"
+        );
+
+        let mut edge = default_value();
+        set_scale(&mut edge, id, json!(75), Value::Null);
+        let updated = accepted(&defaults, &json!({"indicators": edge["indicators"]}));
+        assert_eq!(find(&updated, id).scale_c(), (75, 95), "{id}");
+    }
+}
+
+#[test]
+fn a_valid_temperature_scale_is_accepted_on_update_at_its_limits() {
+    for id in SCALE_IDS {
+        for (min, max) in [(-20, 20), (0, 100), (20, 150), (100, 120)] {
+            let mut value = default_value();
+            set_scale(&mut value, id, json!(min), json!(max));
+            let updated = accepted(
+                &Settings::default(),
+                &json!({"indicators": value["indicators"]}),
+            );
+            assert_eq!(
+                find(&updated, id).scale_c(),
+                (min, max),
+                "{id} {min} to {max}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_temperature_scale_on_another_indicator_is_refused_on_update() {
+    let defaults = Settings::default();
+    for id in ["cpu", "mem"] {
+        let index = json_index_of(&default_value(), id);
+        let mut value = default_value();
+        indicator_mut(&mut value, id)["scale_min_c"] = json!(10);
+        assert_eq!(
+            rejected(&defaults, &json!({"indicators": value["indicators"]})),
+            error(
+                &format!("indicators[{index}].scale_min_c"),
+                "not_supported",
+                None,
+                None
+            ),
+            "{id}"
+        );
+    }
+}
+
+#[test]
+fn a_temperature_scale_bound_that_is_not_a_whole_number_is_refused_on_update() {
+    let defaults = Settings::default();
+    for id in SCALE_IDS {
+        let index = json_index_of(&default_value(), id);
+
+        let mut fraction = default_value();
+        set_scale(&mut fraction, id, json!(12.5), Value::Null);
+        assert_eq!(
+            rejected(&defaults, &json!({"indicators": fraction["indicators"]})),
+            error(
+                &format!("indicators[{index}].scale_min_c"),
+                "invalid_value",
+                None,
+                None
+            ),
+            "{id}"
+        );
+
+        let mut text = default_value();
+        set_scale(&mut text, id, Value::Null, json!("80"));
+        assert_eq!(
+            rejected(&defaults, &json!({"indicators": text["indicators"]})),
+            error(
+                &format!("indicators[{index}].scale_max_c"),
+                "invalid_value",
+                None,
+                None
+            ),
+            "{id}"
+        );
+    }
+}
+
+#[test]
+fn a_null_temperature_scale_bound_takes_the_default_on_update() {
+    let defaults = Settings::default();
+    for id in SCALE_IDS {
+        let mut set = default_value();
+        set_scale(&mut set, id, json!(20), json!(80));
+        let stored = accepted(&defaults, &json!({"indicators": set["indicators"]}));
+        assert_eq!(find(&stored, id).scale_c(), (20, 80), "{id}");
+
+        // The minimum goes back to its default with an explicit null; the maximum stays at 80.
+        let mut reset = default_value();
+        indicator_mut(&mut reset, id)["scale_min_c"] = Value::Null;
+        indicator_mut(&mut reset, id)["scale_max_c"] = json!(80);
+        let updated = accepted(&stored, &json!({"indicators": reset["indicators"]}));
+        assert_eq!(find(&updated, id).scale_c(), (0, 80), "{id}");
+    }
+}
+
+// The process rows of the detail panels
+
+#[test]
+fn process_rows_is_a_global_member_that_defaults_to_ten() {
+    let defaults = Settings::default();
+    assert_eq!(defaults.process_rows, 10);
+    let stored: Value = serde_json::to_value(&defaults).expect("settings as JSON");
+    assert_eq!(stored["process_rows"], json!(10), "a top-level member");
+}
+
+#[test]
+fn process_rows_on_load_keeps_one_to_fifty_and_falls_back_to_ten() {
+    let scratch = Scratch::new("process-rows-load");
+    let cases = [
+        (json!(1), 1),
+        (json!(25), 25),
+        (json!(50), 50),
+        (json!(0), 10),
+        (json!(51), 10),
+        (json!(-4), 10),
+        (json!(5_000_000_000u64), 10),
+        (json!(2.5), 10),
+        (json!("twenty"), 10),
+        (json!(true), 10),
+        (json!(null), 10),
+    ];
+    for (stored, expected) in cases {
+        let mut value = default_value();
+        value["process_rows"] = stored.clone();
+        let loaded = load_value(&scratch, &value);
+        assert_eq!(loaded.process_rows, expected, "stored {stored}");
+    }
+    let mut value = default_value();
+    value
+        .as_object_mut()
+        .expect("an object")
+        .remove("process_rows");
+    assert_eq!(
+        load_value(&scratch, &value).process_rows,
+        10,
+        "a missing member"
+    );
+}
+
+#[test]
+fn process_rows_on_update_accepts_one_to_fifty_and_rejects_the_rest() {
+    let defaults = Settings::default();
+    assert_eq!(
+        accepted(&defaults, &json!({"process_rows": 25})).process_rows,
+        25
+    );
+    assert_eq!(
+        accepted(&defaults, &json!({"process_rows": 50})).process_rows,
+        50
+    );
+    assert_eq!(
+        rejected(&defaults, &json!({"process_rows": 0})),
+        error("process_rows", "out_of_range", Some(1.0), Some(50.0))
+    );
+    assert_eq!(
+        rejected(&defaults, &json!({"process_rows": 51})),
+        error("process_rows", "out_of_range", Some(1.0), Some(50.0))
+    );
+    assert_eq!(
+        rejected(&defaults, &json!({"process_rows": 2.5})),
+        error("process_rows", "invalid_value", None, None)
+    );
+    assert_eq!(
+        rejected(&defaults, &json!({"process_rows": "ten"})),
+        error("process_rows", "invalid_value", None, None)
+    );
+}
+
+#[test]
+fn process_rows_reset_to_null_takes_the_default() {
+    let defaults = Settings::default();
+    let raised = accepted(&defaults, &json!({"process_rows": 25}));
+    assert_eq!(
+        accepted(&raised, &json!({"process_rows": null})).process_rows,
+        10
     );
 }

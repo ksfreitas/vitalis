@@ -241,13 +241,25 @@ pub fn windows_styles() -> &'static [&'static str] {
 /// macOS display styles allowed for a module.
 pub fn macos_styles(module: Module) -> &'static [&'static str] {
     // The design preview (components/MenuBarItems/preview.html) lists no entry for GPU:
-    // GPU follows CPU. `columns` is in no module's list.
+    // GPU follows CPU. The preview also lacks the temperature chart and ring and the disk ring,
+    // which the owner added on 2026-12-08. `columns` is in no module's list.
     match module {
         Module::Cpu | Module::Gpu => &["chart", "bars", "ring", "glyph", "text"],
-        Module::Mem => &["bars", "ring", "glyph", "text"],
-        Module::Disk => &["read_write", "bars", "glyph", "text"],
+        Module::Mem => &["chart", "ring", "glyph", "text"],
+        Module::Disk => &["read_write", "ring", "glyph", "text"],
         Module::Net => &["chart", "text"],
-        Module::Tmp => &["glyph", "text"],
+        Module::Tmp => &["chart", "ring", "glyph", "text"],
+    }
+}
+
+/// The macOS style of a new indicator of `module`. It is always a member of `macos_styles(module)`.
+/// It is not the first member of every list: the temperature keeps `glyph`, its default before
+/// `chart` and `ring` were offered.
+pub fn macos_default_style(module: Module) -> &'static str {
+    match module {
+        Module::Cpu | Module::Gpu | Module::Mem | Module::Net => "chart",
+        Module::Disk => "read_write",
+        Module::Tmp => "glyph",
     }
 }
 
@@ -519,14 +531,38 @@ mod tests {
     fn macos_styles_per_module() {
         assert_macos_styles(Module::Cpu, &["chart", "bars", "ring", "glyph", "text"]);
         assert_macos_styles(Module::Gpu, &["chart", "bars", "ring", "glyph", "text"]);
-        assert_macos_styles(Module::Mem, &["bars", "ring", "glyph", "text"]);
-        assert_macos_styles(Module::Disk, &["read_write", "bars", "glyph", "text"]);
+        assert_macos_styles(Module::Mem, &["chart", "ring", "glyph", "text"]);
+        assert_macos_styles(Module::Disk, &["read_write", "ring", "glyph", "text"]);
         assert_macos_styles(Module::Net, &["chart", "text"]);
-        assert_macos_styles(Module::Tmp, &["glyph", "text"]);
+        assert_macos_styles(Module::Tmp, &["chart", "ring", "glyph", "text"]);
         for module in ALL_MODULES {
             assert!(
                 !macos_styles(module).contains(&"columns"),
                 "columns is not a macOS style of {module:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn macos_defaults_are_members_of_their_lists() {
+        // Temperature keeps `glyph`, its default before `chart` and `ring` were offered, although
+        // `chart` now comes first in its list.
+        for (module, expected) in [
+            (Module::Cpu, "chart"),
+            (Module::Gpu, "chart"),
+            (Module::Mem, "chart"),
+            (Module::Disk, "read_write"),
+            (Module::Net, "chart"),
+            (Module::Tmp, "glyph"),
+        ] {
+            assert_eq!(
+                macos_default_style(module),
+                expected,
+                "default of {module:?}"
+            );
+            assert!(
+                macos_styles(module).contains(&expected),
+                "{expected} must be a style of {module:?}"
             );
         }
     }
@@ -538,6 +574,28 @@ mod tests {
         assert!(!is_style_allowed_macos("cpu", "columns"));
         assert!(is_style_allowed_macos("disk:0", "read_write"));
         assert!(is_style_allowed_macos("disk:7", "read_write"));
+        assert!(
+            is_style_allowed_macos("disk:0", "ring"),
+            "the SSD offers the ring"
+        );
+        assert!(
+            !is_style_allowed_macos("disk:0", "bars"),
+            "the SSD no longer offers bars"
+        );
+        assert!(is_style_allowed_macos("mem", "chart"));
+        assert!(
+            !is_style_allowed_macos("mem", "bars"),
+            "the memory no longer offers bars"
+        );
+        assert!(
+            is_style_allowed_macos("tmp", "chart"),
+            "the temperature offers the chart"
+        );
+        assert!(
+            is_style_allowed_macos("tmp", "ring"),
+            "the temperature offers the ring"
+        );
+        assert!(is_style_allowed_macos("tmp", "glyph"));
         assert!(is_style_allowed_macos("net.down", "chart"));
         assert!(is_style_allowed_macos("net.up", "text"));
         assert!(!is_style_allowed_macos("net.up", "ring"));

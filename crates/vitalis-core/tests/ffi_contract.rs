@@ -2,9 +2,11 @@
 //! temporary data folder. A resident handle with a fake sampler is made by the Rust-only
 //! `ffi::create_with_sampler`; every other handle is made by `vt_create`.
 
+use std::cell::RefCell;
 use std::ffi::{c_char, CStr, CString};
 use std::path::{Path, PathBuf};
 use std::ptr::{self, NonNull};
+use std::rc::Rc;
 use std::slice;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -15,11 +17,15 @@ use vitalis_core::ffi::{
     self, VtBuffer, VtCore, VtStatus, VT_ACTIVE, VT_ERR_INVALID_ARGUMENT, VT_ERR_INVALID_HANDLE,
     VT_ERR_IO, VT_ERR_UNSUPPORTED, VT_ERR_VALIDATION, VT_OK, VT_PAUSED,
 };
-use vitalis_core::frame::{VtFrame, VtReading};
+use vitalis_core::frame::{VtFrame, VtReading, VT_FRAME_CAPABILITIES_CHANGED};
 use vitalis_core::history::file::{HistoryFile, TIER_STEPS_S};
 use vitalis_core::history::query;
+use vitalis_core::{Core, CoreOptions, Os, Role};
 use vitalis_sensors::fake::FakeSampler;
-use vitalis_sensors::{CpuReading, GpuInfo, GpuKind, MemoryReading, ProbeResult, Reason, Sampler};
+use vitalis_sensors::{
+    CpuReading, GpuInfo, GpuKind, MemoryReading, ProbeResult, Reason, Sample, Sampler, SourceSet,
+    VolumeInfo,
+};
 
 /// The tests of this file share the process-wide handle registry. Running them one at a time keeps a
 /// stale pointer from meeting a handle that another test created at the same address.
@@ -496,20 +502,159 @@ fn oversized_options_are_rejected() {
 }
 
 #[test]
+#[cfg(windows)]
+fn the_resident_role_builds_the_windows_sampler() {
+    let _serial = serial();
+    let dir = DataDir::new("platform");
+    let (status, handle) = create_from_c(&options(&dir.path, "resident"));
+    assert_eq!(status, VT_OK, "the Windows sampler is built");
+    unsafe { ffi::vt_destroy(handle) };
+}
+
+#[test]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn the_resident_role_needs_the_platform_sampler() {
     let _serial = serial();
     let dir = DataDir::new("platform");
     let (status, handle) = create_from_c(&options(&dir.path, "resident"));
-    if cfg!(windows) {
-        assert_eq!(status, VT_OK, "the Windows sampler is built");
-        unsafe { ffi::vt_destroy(handle) };
-    } else {
-        assert_eq!(
-            status, VT_ERR_UNSUPPORTED,
-            "no sampler exists on this platform yet"
-        );
-        assert!(handle.is_null());
+    assert_eq!(
+        status, VT_ERR_UNSUPPORTED,
+        "no sampler exists on this platform"
+    );
+    assert!(handle.is_null());
+}
+
+/// The resident role made by `vt_create` on macOS: the handle samples with the macOS sampler, one
+/// tick answers, and the handle is destroyed. The data folder is temporary, so the real Application
+/// Support folder is not touched.
+#[test]
+#[cfg(target_os = "macos")]
+fn the_resident_role_samples_with_the_macos_sampler() {
+    let _serial = serial();
+    let dir = DataDir::new("macos-resident");
+    let text = json!({
+        "data_dir": dir.path.to_string_lossy(),
+        "role": "resident",
+        "decimal_sep": ",",
+        "group_sep": ".",
+        "os": "macos",
+    })
+    .to_string();
+    let (status, core) = create_from_c(&text);
+    assert_eq!(status, VT_OK, "the macOS sampler is built");
+    assert!(!core.is_null());
+
+    let (status, frame) = tick(core, 1_000, now_ms());
+    assert_eq!(status, VT_OK, "a tick of the resident handle answers");
+    assert!(!frame.is_null());
+
+    unsafe { ffi::vt_destroy(core) };
+}
+
+/// The Network panel of a resident handle on macOS lists the processes that use the network (private
+/// NetworkStatistics, ADR 0007): after a panel is set and two ticks, the details carry a `processes` array
+/// that decodes, with the rates of the rows as text. A Mac without the framework leaves the key out with the
+/// reason code, and the test then checks that instead. The traffic is a loopback transfer made inside the test.
+#[test]
+#[cfg(target_os = "macos")]
+fn the_macos_network_panel_lists_the_processes_that_use_the_network() {
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    use std::thread;
+    use std::time::Duration;
+
+    let _serial = serial();
+    let dir = DataDir::new("macos-net-processes");
+    let text = json!({
+        "data_dir": dir.path.to_string_lossy(),
+        "role": "resident",
+        "decimal_sep": ".",
+        "group_sep": ",",
+        "os": "macos",
+    })
+    .to_string();
+    let (status, core) = create_from_c(&text);
+    assert_eq!(status, VT_OK, "the macOS sampler is built");
+    assert_eq!(set_panel(core, Some("net")), VT_OK);
+
+    let wall = now_ms();
+    let (status, _) = tick(core, 1_000, wall);
+    assert_eq!(status, VT_OK);
+
+    // A loopback transfer inside this process, running across the second tick.
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback port");
+    let address = listener.local_addr().expect("the local address");
+    let stop = Arc::new(AtomicBool::new(false));
+    let reader_stop = Arc::clone(&stop);
+    let reader = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("the writer connects");
+        stream
+            .set_read_timeout(Some(Duration::from_millis(100)))
+            .expect("a read timeout");
+        let mut buffer = vec![0u8; 128 * 1024];
+        while !reader_stop.load(Ordering::Relaxed) {
+            if let Ok(0) = stream.read(&mut buffer) {
+                break;
+            }
+        }
+    });
+    let writer_stop = Arc::clone(&stop);
+    let writer = thread::spawn(move || {
+        let mut stream = TcpStream::connect(address).expect("the reader accepts");
+        let chunk = vec![0x5au8; 64 * 1024];
+        while !writer_stop.load(Ordering::Relaxed) {
+            if stream.write_all(&chunk).is_err() {
+                return;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+    });
+    thread::sleep(Duration::from_millis(600));
+    let (status, _) = tick(core, 2_000, wall + 1_000);
+    assert_eq!(status, VT_OK);
+    let details = details_of(core);
+    stop.store(true, Ordering::Relaxed);
+    let _ = writer.join();
+    let _ = reader.join();
+
+    assert_eq!(details["module"], "net");
+    match details.get("processes") {
+        Some(list) => {
+            let rows = list.as_array().expect("`processes` is an array");
+            assert!(
+                !rows.is_empty(),
+                "the transfer makes this process a row: {details}"
+            );
+            assert!(
+                rows.len() <= 10,
+                "the panel shows at most process_rows rows, ten by default"
+            );
+            for row in rows {
+                assert!(
+                    row["name"].as_str().is_some_and(|name| !name.is_empty()),
+                    "{row}"
+                );
+                assert!(
+                    row["value"].as_f64().is_some_and(|value| value > 0.0),
+                    "{row}"
+                );
+                assert!(row["text"].is_string(), "{row}");
+                assert!(row["down_text"].is_string(), "{row}");
+                assert!(row["up_text"].is_string(), "{row}");
+            }
+            assert!(details.get("processes_reason").is_none());
+        }
+        None => assert_eq!(
+            details["processes_reason"],
+            json!(Reason::UnsupportedOs.code()),
+            "without the list the reason code says why: {details}"
+        ),
     }
+
+    assert_eq!(set_panel(core, None), VT_OK);
+    unsafe { ffi::vt_destroy(core) };
 }
 
 #[test]
@@ -747,7 +892,10 @@ fn settings_role_serves_settings_and_capabilities_but_not_ticks() {
     assert_eq!(status, VT_OK);
 
     assert_eq!(tick(core, 1_000, now_ms()).0, VT_ERR_UNSUPPORTED);
-    assert_eq!(json_of(&settings_get(core))["update_interval_s"], 1);
+    assert_eq!(
+        json_of(&settings_get(core))["update_interval_s"],
+        vitalis_core::settings::DEFAULT_UPDATE_INTERVAL_S
+    );
 
     let (status, capabilities) = read_buffer(|out| unsafe { ffi::vt_capabilities(core, out) });
     assert_eq!(status, VT_OK);
@@ -844,6 +992,87 @@ fn an_older_capabilities_file_is_returned_unchanged_and_still_parses() {
     let text = std::str::from_utf8(&bytes).expect("the document is UTF-8");
     assert!(capabilities::parse(text).is_ok(), "{text}");
     unsafe { ffi::vt_destroy(core) };
+}
+
+/// A sampler with one volume whose connection the test changes between ticks.
+struct VolumeSampler {
+    volume: Rc<RefCell<VolumeInfo>>,
+}
+
+impl Sampler for VolumeSampler {
+    fn probe(&mut self) -> ProbeResult {
+        ProbeResult {
+            volumes: vec![self.volume.borrow().clone()],
+            ..ProbeResult::default()
+        }
+    }
+
+    fn sample(&mut self, _wanted: SourceSet, _now_mono_ms: u64) -> Sample {
+        Sample::default()
+    }
+}
+
+/// The `connected` member of the first volume of the capabilities file at `path`.
+fn connected_in_file(path: &Path) -> Value {
+    let text = std::fs::read_to_string(path).expect("the capabilities file");
+    let value: Value = serde_json::from_str(&text).expect("the file is JSON");
+    value["volumes"][0]["connected"].clone()
+}
+
+#[test]
+fn a_disconnected_volume_rewrites_the_capabilities_document_on_macos_only() {
+    // The second tick is a minute later, so the resident core probes again and sees the disconnect.
+    for (os, rewritten) in [(Os::Macos, true), (Os::Windows, false)] {
+        let dir = DataDir::new(if rewritten {
+            "volume-macos"
+        } else {
+            "volume-windows"
+        });
+        std::fs::create_dir_all(&dir.path).expect("the folder exists");
+        let volume = Rc::new(RefCell::new(VolumeInfo {
+            id: "vol-sys".to_owned(),
+            mount: "/".to_owned(),
+            name: "Macintosh HD".to_owned(),
+            system: true,
+            connected: true,
+            total_bytes: 1 << 40,
+            free_bytes: Some(1 << 39),
+            physical_disk: Some(0),
+        }));
+        let options = CoreOptions {
+            data_dir: dir.path.clone(),
+            role: Role::Resident,
+            decimal_sep: ",".to_owned(),
+            group_sep: ".".to_owned(),
+            os,
+        };
+        let sampler = VolumeSampler {
+            volume: Rc::clone(&volume),
+        };
+        let mut core =
+            Core::new(options, Some(Box::new(sampler))).expect("the resident core is created");
+        let file = dir.path.join(capabilities::CAPABILITIES_FILE);
+        core.tick(0, 1_000, 0).expect("tick");
+        assert_eq!(
+            connected_in_file(&file),
+            json!(true),
+            "the document at start"
+        );
+
+        volume.borrow_mut().connected = false;
+        let flags = core.tick(60_000, 61_000, 0).expect("tick").flags;
+
+        assert_eq!(
+            (flags & VT_FRAME_CAPABILITIES_CHANGED) != 0,
+            rewritten,
+            "the changed flag, rewritten {rewritten}"
+        );
+        assert_eq!(
+            connected_in_file(&file),
+            json!(!rewritten),
+            "the connected member, rewritten {rewritten}"
+        );
+    }
 }
 
 /// A debug build checks that a handle stays on the thread that created it. A call from another

@@ -7,7 +7,7 @@
 //! file written by a newer version keeps its extra members.
 
 use crate::catalog::{
-    default_indicator_ids, indicator, is_style_allowed_macos, macos_styles, windows_styles,
+    default_indicator_ids, indicator, is_style_allowed_macos, macos_default_style, windows_styles,
     IndicatorDef, Module, Unit,
 };
 use crate::strict_json;
@@ -38,12 +38,39 @@ const MAX_DISK_ID_CHARS: usize = 128;
 const MAX_TARGET_CHARS: usize = 253;
 /// Latency target used when the stored one is unusable.
 const DEFAULT_TARGET: &str = "gateway";
+
+/// Default sampling interval in seconds, used when the member is absent, when `settings.json` is corrupt and by a
+/// reset: 3 on macOS, where a longer interval keeps the menu bar app lighter, and 1 on Windows. The compile target picks
+/// it, because [`load`], [`apply_patch`] and [`Settings::default`] take no platform argument.
+pub const DEFAULT_UPDATE_INTERVAL_S: u32 = if cfg!(target_os = "macos") { 3 } else { 1 };
+
+/// Processes that each detail panel lists on macOS when the setting is absent or invalid.
+pub const DEFAULT_PROCESS_ROWS: u32 = 10;
+
+/// The largest `process_rows`: the range of the setting is 1 to this value. The sensors keep at most this many rows
+/// per ranking (`MAX_PROCESS_ROWS` in `vitalis-sensors`).
+pub const MAX_PROCESS_ROWS: u32 = 50;
 /// Disk label used when the stored one is empty.
 const DEFAULT_DISK_LABEL: &str = "SSD";
 /// Highest warning or critical threshold for percentages.
 const MAX_PERCENT_THRESHOLD: f32 = 100.0;
 /// Highest warning or critical threshold for temperatures in degrees Celsius.
 const MAX_TEMPERATURE_THRESHOLD: f32 = 120.0;
+/// `true` for the indicators with a temperature scale: the temperature (`tmp`) and the GPU temperature
+/// (`gtp`). Every rule of the scale members goes through this one predicate.
+pub fn is_temperature_indicator(id: &str) -> bool {
+    matches!(id, "tmp" | "gtp")
+}
+/// Default lower end of the temperature scale in degrees Celsius, when `scale_min_c` is absent.
+pub const DEFAULT_SCALE_MIN_C: i32 = 0;
+/// Default upper end of the temperature scale in degrees Celsius, when `scale_max_c` is absent.
+pub const DEFAULT_SCALE_MAX_C: i32 = 95;
+/// Range of `scale_min_c`, in degrees Celsius, inclusive.
+const SCALE_MIN_RANGE: std::ops::RangeInclusive<i32> = -20..=100;
+/// Range of `scale_max_c`, in degrees Celsius, inclusive.
+const SCALE_MAX_RANGE: std::ops::RangeInclusive<i32> = 20..=150;
+/// Least number of degrees between `scale_min_c` and `scale_max_c`.
+const SCALE_MIN_SPAN_C: i32 = 20;
 
 /// The UTF-8 byte order mark, which PowerShell 5.1 writes with `-Encoding utf8`.
 const UTF8_BOM: &[u8] = &[0xEF, 0xBB, 0xBF];
@@ -60,9 +87,13 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 pub struct Settings {
     /// Schema version, always 1.
     pub schema: u32,
-    /// Sampling interval in seconds, 1 to 10.
+    /// Sampling interval in seconds, 1 to 10. The default is [`DEFAULT_UPDATE_INTERVAL_S`]: 3 on macOS, 1 on Windows.
     #[serde(deserialize_with = "saturating_u32")]
     pub update_interval_s: u32,
+    /// Processes that each detail panel lists on macOS, 1 to 50. The rest of the list scrolls. Windows lists four
+    /// whatever the value.
+    #[serde(deserialize_with = "lenient_process_rows")]
+    pub process_rows: u32,
     /// Start the app when the user signs in.
     pub start_at_login: bool,
     /// Windows only: render the tray icon at the crisp size.
@@ -120,6 +151,20 @@ pub struct IndicatorSetting {
     /// automatic and is never written. Every other indicator must leave it absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unit: Option<String>,
+    /// Lower end of the temperature scale in degrees Celsius, from -20 to 100. `tmp` and `gtp` only; absent means 0.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient_whole_number"
+    )]
+    pub scale_min_c: Option<i32>,
+    /// Upper end of the temperature scale in degrees Celsius, from 20 to 150. `tmp` and `gtp` only; absent means 95.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient_whole_number"
+    )]
+    pub scale_max_c: Option<i32>,
     /// Members this version does not know, kept for the next writer.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -162,6 +207,29 @@ impl IndicatorSetting {
             .and_then(NetUnit::from_member)
             .unwrap_or_default()
     }
+
+    /// The temperature scale of this indicator as (minimum, maximum) in degrees Celsius. Only `tmp` and
+    /// `gtp` have one: any other indicator, and a temperature without the members, uses the defaults 0
+    /// and 95.
+    pub fn scale_c(&self) -> (i32, i32) {
+        if !is_temperature_indicator(&self.id) {
+            return (DEFAULT_SCALE_MIN_C, DEFAULT_SCALE_MAX_C);
+        }
+        (
+            self.scale_min_c.unwrap_or(DEFAULT_SCALE_MIN_C),
+            self.scale_max_c.unwrap_or(DEFAULT_SCALE_MAX_C),
+        )
+    }
+}
+
+/// `true` when the minimum and the maximum of a temperature scale leave at least 20 degrees between
+/// them. An absent bound is its default.
+fn scale_span_is_wide_enough(min: Option<i32>, max: Option<i32>) -> bool {
+    let (min, max) = (
+        min.unwrap_or(DEFAULT_SCALE_MIN_C),
+        max.unwrap_or(DEFAULT_SCALE_MAX_C),
+    );
+    max - min >= SCALE_MIN_SPAN_C
 }
 
 /// One entry of `disks`: a monitored volume and the label of its indicator.
@@ -211,7 +279,8 @@ pub struct ValidationError {
     /// Path of the field, for example `indicators[2].warn`.
     pub field: String,
     /// Code: `out_of_range`, `invalid_value`, `duplicate`, `unknown_indicator`, `invalid_json`,
-    /// `too_long` or `not_supported` (a `unit` on an indicator that has none).
+    /// `too_long` or `not_supported` (a `unit` on an indicator that has none, or a temperature scale on an
+    /// indicator other than `tmp` and `gtp`).
     pub code: String,
     /// Lowest allowed value or length, when the rule has one.
     pub min: Option<f64>,
@@ -269,7 +338,8 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             schema: SCHEMA_VERSION,
-            update_interval_s: 1,
+            update_interval_s: DEFAULT_UPDATE_INTERVAL_S,
+            process_rows: DEFAULT_PROCESS_ROWS,
             start_at_login: true,
             crisp_icon: false,
             gpu_tray_mode: GpuTrayMode::Busiest,
@@ -294,6 +364,8 @@ impl Default for IndicatorSetting {
             alert_color: true,
             keep_history_hidden: keep_history_by_default(),
             unit: None,
+            scale_min_c: None,
+            scale_max_c: None,
             extra: Map::new(),
         }
     }
@@ -322,17 +394,23 @@ impl Default for LatencySettings {
 
 /// Clamps stored values into their ranges. Used on load; [`apply_patch`] does not call it.
 ///
-/// Changes made here: the schema becomes 1; the interval goes into 1 to 10; disks with a slot
+/// Changes made here: the schema becomes 1; the interval goes into 1 to 10; a `process_rows` outside 1 to 50
+/// takes the default; disks with a slot
 /// outside 0 to 7 or a repeated slot are dropped, labels are cut to 4 characters (an empty
 /// label becomes `SSD`) and ids to 128 characters; indicators with an unknown id, a repeated id or a
 /// `disk:<slot>` without a matching disk are dropped; styles outside the allowed set take the default; thresholds are
 /// clamped (0 to 100, or 0 to 120 for temperatures), a missing one takes the default, and a pair in
 /// the wrong order is swapped; latency targets that are empty or contain disallowed characters
 /// become `gateway`; a `unit` other than `kib` or `mib`, or any `unit` on an indicator without one,
-/// is dropped (the rate is automatic).
+/// is dropped (the rate is automatic); a temperature scale bound out of its range takes its default, a
+/// scale narrower than 20 degrees takes the defaults for both bounds, and the scale of any other
+/// indicator is dropped.
 pub fn clamp(settings: &mut Settings) {
     settings.schema = SCHEMA_VERSION;
     settings.update_interval_s = settings.update_interval_s.clamp(1, 10);
+    if !(1..=MAX_PROCESS_ROWS).contains(&settings.process_rows) {
+        settings.process_rows = DEFAULT_PROCESS_ROWS;
+    }
     clamp_disks(settings);
     clamp_indicators(settings);
     clamp_latency(&mut settings.latency);
@@ -346,6 +424,13 @@ pub fn validate(settings: &Settings) -> Result<(), ValidationError> {
     }
     if !(1..=10).contains(&settings.update_interval_s) {
         return Err(out_of_range("update_interval_s", 1.0, 10.0));
+    }
+    if !(1..=MAX_PROCESS_ROWS).contains(&settings.process_rows) {
+        return Err(out_of_range(
+            "process_rows",
+            1.0,
+            f64::from(MAX_PROCESS_ROWS),
+        ));
     }
     validate_disks(&settings.disks)?;
     validate_indicators(&settings.indicators, &settings.disks)?;
@@ -493,15 +578,36 @@ fn merge_patch(target: &mut Value, patch: &Value) {
 }
 
 /// Refuses a fraction in the members that must be whole numbers. On load a fraction is truncated
-/// (see [`saturating_u32`] and [`saturating_slot`]); a patch must not change a value silently.
+/// (see [`saturating_u32`] and [`saturating_slot`]), and a temperature scale bound that is not a whole
+/// number reads as absent (see [`lenient_whole_number`]); a patch must not change a value silently, so
+/// it refuses both.
 fn reject_fractions(patch: &Value) -> Result<(), ValidationError> {
     if patch.get("update_interval_s").is_some_and(is_fraction) {
         return Err(invalid_value("update_interval_s"));
+    }
+    // A fraction or a text is refused in a patch; the load reads it as the default instead.
+    if patch
+        .get("process_rows")
+        .is_some_and(|value| !value.is_null() && !is_whole_number(value))
+    {
+        return Err(invalid_value("process_rows"));
     }
     if let Some(Value::Array(disks)) = patch.get("disks") {
         for (index, disk) in disks.iter().enumerate() {
             if disk.get("slot").is_some_and(is_fraction) {
                 return Err(invalid_value(format!("disks[{index}].slot")));
+            }
+        }
+    }
+    if let Some(Value::Array(indicators)) = patch.get("indicators") {
+        for (index, item) in indicators.iter().enumerate() {
+            for member in ["scale_min_c", "scale_max_c"] {
+                let damaged = item
+                    .get(member)
+                    .is_some_and(|value| !value.is_null() && whole_i32(value).is_none());
+                if damaged {
+                    return Err(invalid_value(format!("indicators[{index}].{member}")));
+                }
             }
         }
     }
@@ -511,6 +617,11 @@ fn reject_fractions(patch: &Value) -> Result<(), ValidationError> {
 /// `true` for a JSON number with a fraction part.
 fn is_fraction(value: &Value) -> bool {
     value.as_f64().is_some_and(|number| number.fract() != 0.0)
+}
+
+/// `true` for a JSON number without a fraction part. A text, a boolean and a fraction are not whole numbers.
+fn is_whole_number(value: &Value) -> bool {
+    value.as_f64().is_some_and(|number| number.fract() == 0.0)
 }
 
 /// Drops a leading UTF-8 byte order mark, which the strict parser would refuse.
@@ -656,6 +767,8 @@ fn default_indicator(id: &str) -> IndicatorSetting {
         alert_color: true,
         keep_history_hidden: keep_history_by_default(),
         unit: None,
+        scale_min_c: None,
+        scale_max_c: None,
         extra: Map::new(),
     }
 }
@@ -675,9 +788,10 @@ fn default_style_windows(id: &str) -> &'static str {
     }
 }
 
-/// macOS style of a new indicator: the first style the catalog allows for its module.
+/// macOS style of a new indicator: the catalog's default for its module. A stored style that the
+/// catalog does not allow for the module falls back to this on load.
 fn default_style_macos(module: Module) -> &'static str {
-    macos_styles(module)[0]
+    macos_default_style(module)
 }
 
 /// Disk slot of a `disk:<slot>` id, or `None` for any other id.
@@ -750,6 +864,7 @@ fn clamp_indicators(settings: &mut Settings) {
         }
         clamp_thresholds(&def, &mut item);
         item.unit = clamp_unit(&def, item.unit.take());
+        clamp_scale(&mut item);
         kept.push(item);
     }
     settings.indicators = kept;
@@ -761,6 +876,33 @@ fn clamp_unit(def: &IndicatorDef, unit: Option<String>) -> Option<String> {
     match unit.as_deref().and_then(NetUnit::from_member) {
         Some(NetUnit::Kib | NetUnit::Mib) if def.module == Module::Net => unit,
         _ => None,
+    }
+}
+
+/// Keeps the temperature scale of `tmp` and `gtp` as far as it is valid. A bound out of its range takes
+/// its default. A pair with less than 20 degrees between its ends takes the defaults for both. The
+/// members of any other indicator are dropped.
+fn clamp_scale(item: &mut IndicatorSetting) {
+    if !is_temperature_indicator(&item.id) {
+        item.scale_min_c = None;
+        item.scale_max_c = None;
+        return;
+    }
+    if !item
+        .scale_min_c
+        .is_some_and(|min| SCALE_MIN_RANGE.contains(&min))
+    {
+        item.scale_min_c = None;
+    }
+    if !item
+        .scale_max_c
+        .is_some_and(|max| SCALE_MAX_RANGE.contains(&max))
+    {
+        item.scale_max_c = None;
+    }
+    if !scale_span_is_wide_enough(item.scale_min_c, item.scale_max_c) {
+        item.scale_min_c = None;
+        item.scale_max_c = None;
     }
 }
 
@@ -871,8 +1013,55 @@ fn validate_indicators(
         }
         validate_unit(item, def.module, &prefix)?;
         validate_thresholds(&def, item, &prefix)?;
+        validate_scale(item, &prefix)?;
     }
     Ok(())
+}
+
+/// The temperature scale members: only `tmp` and `gtp` have them. Each bound that is present is in its
+/// range, and at least 20 degrees lie between the two.
+fn validate_scale(item: &IndicatorSetting, prefix: &str) -> Result<(), ValidationError> {
+    if !is_temperature_indicator(&item.id) {
+        for (member, bound) in [
+            ("scale_min_c", item.scale_min_c),
+            ("scale_max_c", item.scale_max_c),
+        ] {
+            if bound.is_some() {
+                return Err(coded(
+                    format!("{prefix}.{member}"),
+                    "not_supported",
+                    None,
+                    None,
+                ));
+            }
+        }
+        return Ok(());
+    }
+    if item
+        .scale_min_c
+        .is_some_and(|min| !SCALE_MIN_RANGE.contains(&min))
+    {
+        return Err(out_of_range(
+            format!("{prefix}.scale_min_c"),
+            f64::from(*SCALE_MIN_RANGE.start()),
+            f64::from(*SCALE_MIN_RANGE.end()),
+        ));
+    }
+    if item
+        .scale_max_c
+        .is_some_and(|max| !SCALE_MAX_RANGE.contains(&max))
+    {
+        return Err(out_of_range(
+            format!("{prefix}.scale_max_c"),
+            f64::from(*SCALE_MAX_RANGE.start()),
+            f64::from(*SCALE_MAX_RANGE.end()),
+        ));
+    }
+    if scale_span_is_wide_enough(item.scale_min_c, item.scale_max_c) {
+        Ok(())
+    } else {
+        Err(invalid_value(format!("{prefix}.scale_max_c")))
+    }
 }
 
 /// The `unit` member: only network indicators have one, and it is `auto`, `kib` or `mib`.
@@ -951,11 +1140,39 @@ fn validate_file_size(settings: &Settings) -> Result<(), ValidationError> {
     Ok(())
 }
 
+/// The whole number of a JSON value that fits an `i32`, or `None` for any other value (a fraction, a
+/// text, a boolean, a number out of the `i32` range).
+fn whole_i32(value: &Value) -> Option<i32> {
+    let number = value.as_f64()?;
+    (number.fract() == 0.0 && number.abs() <= f64::from(i32::MAX)).then_some(number as i32)
+}
+
+/// Reads an optional temperature scale bound. A value that is not a whole number reads as absent, so
+/// a damaged bound takes its default on load and never fails the file; [`reject_fractions`] refuses
+/// the same values in a patch.
+fn lenient_whole_number<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<i32>, D::Error> {
+    let value = Option::<Value>::deserialize(deserializer)?;
+    Ok(value.as_ref().and_then(whole_i32))
+}
+
 /// Reads any JSON number as `u32`, saturating: negatives become 0 and huge values `u32::MAX`, so
 /// an out-of-range interval is clamped on load and rejected on update instead of failing the file.
 fn saturating_u32<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
     let number = f64::deserialize(deserializer)?;
     Ok(number as u32)
+}
+
+/// Reads `process_rows`. A whole number is kept, saturated to `u32`, so that a value out of 1 to 50 is clamped on
+/// load and rejected on update. Any other value (a fraction, a text, a boolean, null) reads as the default, so the
+/// load never fails for it.
+fn lenient_process_rows<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
+    let value = Value::deserialize(deserializer)?;
+    Ok(match value.as_f64() {
+        Some(number) if number.fract() == 0.0 => number as u32,
+        _ => DEFAULT_PROCESS_ROWS,
+    })
 }
 
 /// Reads any JSON number as a disk slot. Values outside 0 to 255 become 255, which is no valid

@@ -170,6 +170,7 @@ fn thermal(t: u64) -> Sampled<ThermalReading> {
     Ok(ThermalReading {
         hottest_c,
         zones: vec![hottest_c],
+        zone_names: Vec::new(),
     })
 }
 
