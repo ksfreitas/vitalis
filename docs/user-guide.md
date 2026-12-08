@@ -1,6 +1,6 @@
 # Vitalis user guide
 
-This guide describes the Windows app as it is in this repository. The macOS app is planned and is not covered here.
+This guide describes the Windows app as it is in this repository. The macOS app is implemented, and the last section of this guide lists what differs or is new on macOS. The owner has not yet validated the macOS app on hardware.
 
 **Status.** The Windows app is implemented. Its checks on hardware are not finished. The validation records in [`specs/archived/vitalis-system-monitor/validation/`](../specs/archived/vitalis-system-monitor/validation/) show which checks have run and what they found. Anything this guide describes that is not in those records is marked **not verified yet**.
 
@@ -120,7 +120,7 @@ Every panel has:
 - a history chart with the range buttons **1 hour** (the default), **6 hours**, **12 hours**, **24 hours** and **7 days**. Each start of Vitalis selects 1 hour; a range you choose stays selected while Vitalis runs. Hovering over the chart shows the time and the value of each series at that point;
 - **Period peak**, the highest value in the selected range.
 
-The CPU, graphics, memory and disk panels also list the four processes that use the resource most. A process list is collected only while its panel is open. When a list has no process to show, its card keeps its height and shows one line that says so, for example **No process using the GPU**.
+The CPU, graphics, memory and disk panels also list the processes that use the resource most: four on Windows. On macOS the number is set by **Listed processes** (see the macOS section). A process list is collected only while its panel is open. When a list has no process to show, its card keeps its height and shows one line that says so, for example **No process using the GPU**.
 
 | Panel | What it shows | Chart |
 |---|---|---|
@@ -300,4 +300,11 @@ To remove your data, quit Vitalis and delete the folder. Or run the uninstaller 
 
 ## macOS
 
-The macOS app is planned for a later phase. It uses the same core and settings as the Windows app. It is not built or verified yet, so this guide does not describe it.
+The macOS app is implemented, but the owner has not yet validated it on hardware. It uses the same core and settings as the Windows app. The rest of this guide describes Windows only. The items below are the settings that differ or are new on macOS, and each is **not verified yet**.
+
+- **Update interval**: 3 s by default on macOS, where Windows starts at 1 s. A longer interval keeps the menu bar app lighter. A settings file that already has an interval keeps its value. The range is 1 to 10 s.
+- **Show in Dock** (**Settings > General > Startup**): off by default, and the app lives in the menu bar only. When it is on, Vitalis also shows an icon in the Dock; the menu bar item stays either way. The setting applies at once.
+- **Listed processes** (**Settings > General > Panels**): how many processes each detail panel lists, from 1 to 50, 10 by default. The list has a fixed height and scrolls to show the rest. Its rows are sorted from the largest value down. The Network panel lists the processes that use the network in the same way, without administrator rights.
+- **Wi-Fi temperature** (Network panel, and as a zone in the Temperature panel): it reads the SMC key `TW0P`, which the community's key tables name as the Wi-Fi module, and this reading is **not verified on hardware yet**.
+- **Temperature scale** (**Settings > Indicators**: open the **Temperature** or **Graphics card temperature** row, with the chart or ring style): the lowest and the highest degree of the scale, 0 to 95 °C by default. The two ends need at least 20 °C between them. Windows uses a fixed scale of 20 to 100 °C.
+- **Settings window**: it opens at 880 by 640 points and can be resized from 820 by 520 up to 956 by 1200 points. When an indicator's options sheet is taller than the sheet allows, the sheet scrolls.

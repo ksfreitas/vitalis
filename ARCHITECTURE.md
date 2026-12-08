@@ -2,9 +2,9 @@
 
 ## Summary
 
-Vitalis is a lightweight system monitor for Windows 10 22H2, Windows 11 (x64) and macOS 14 or later on Apple Silicon. The shared core and the Windows app are built; the macOS shell is planned (phases M1 to M3). A Rust core owns the platform-free logic: settings, the metric catalog, thresholds and states, number formatting, history, daily totals and the logic of the optional network features. It also exports the C ABI. A sibling Rust crate owns the platform samplers. Each platform has a thin native shell that owns the clock, the operating-system surfaces, power and session events, and HTTP.
+Vitalis is a lightweight system monitor for Windows 10 22H2, Windows 11 (x64) and macOS 14 or later on Apple Silicon. The shared core and the Windows app are built; the macOS app is implemented (phases M1 to M3), and its hands-on validation is not run. A Rust core owns the platform-free logic: settings, the metric catalog, thresholds and states, number formatting, history, daily totals and the logic of the optional network features. It also exports the C ABI. A sibling Rust crate owns the platform samplers. Each platform has a thin native shell that owns the clock, the operating-system surfaces, power and session events, and HTTP.
 
-On Windows the always-running process is plain Win32 with Direct2D and no XAML. The WinUI 3 settings window runs in its own process, which exists only while the window is open. On macOS, which is planned (phases M1 to M3), one Swift and AppKit process is meant to host the menu bar items, the popovers and a SwiftUI settings window.
+On Windows the always-running process is plain Win32 with Direct2D and no XAML. The WinUI 3 settings window runs in its own process, which exists only while the window is open. On macOS, which is implemented (phases M1 to M3) and not yet validated on hardware, one Swift and AppKit process hosts the menu bar items, the popovers and a SwiftUI settings window.
 
 This document summarizes the design. The full text, with alternatives and trade-offs, is in the feature folder:
 
@@ -32,7 +32,7 @@ Implementation follows the plan. Nothing is verified on hardware until its valid
 13. **Sources are public APIs, plus two private macOS APIs.** Windows uses public APIs only. macOS adds IOReport and the HID temperature services, which are recorded in an ADR.
 14. **Conventions come from telaviva-oled.** A Cargo workspace, `adr/`, en-US documentation and commits, and the MIT license. The phasing rule of this feature replaces its platform-parity rule.
 
-ADRs 0001 to 0007 (plan tasks T009 to T013) record decisions 1, 3, 4, 5, 6, 12 and 13. ADR 0008 records the Windows context menu (FR-025), which no numbered decision covers. ADR 0009 records the per-process network list (FR-018) and ADR 0010 the optional elevated mode (FR-032), which no numbered decision above covers. Of the ten ADRs, nine are Accepted. ADR 0007 is Proposed since 2026-12-07, until the owner confirms its trade-off. See the ADR index under Implementation notes.
+ADRs 0001 to 0007 (plan tasks T009 to T013) record decisions 1, 3, 4, 5, 6, 12 and 13. ADR 0008 records the Windows context menu (FR-025), which no numbered decision covers. ADR 0009 records the per-process network list (FR-018) and ADR 0010 the optional elevated mode (FR-032), which no numbered decision above covers. There are 13 ADRs: 11 are Accepted, and 2 are Proposed, ADR 0007 since 2026-12-07 (until the owner confirms its trade-off) and ADR 0013 since 2026-12-08. See the ADR index under Implementation notes.
 
 ## Component Structure
 
@@ -43,7 +43,7 @@ ADRs 0001 to 0007 (plan tasks T009 to T013) record decisions 1, 3, 4, 5, 6, 12 a
 - **`native/windows/Platform/`**: the UI-free static library (tray renderer, icon cache, efficiency controller, HTTP, paths, log, settings IPC and login item).
 - **`native/windows/Vitalis/`**: the resident app, with `Host/` for the tray and message window and `Panels/` for the charts, layouts and accessibility.
 - **`native/windows/VitalisSettings/`**: the WinUI 3 settings process, with General, Indicators, Disks, Optional and About pages.
-- **`native/windows/Strings/`** and **`native/macos/`**: shell strings in pt-BR and en-US. The macOS app (core bridge, status items, menu bar renderer, popovers and settings) is planned (phases M1 to M3); only `Vitalis/Tokens.swift` exists so far.
+- **`native/windows/Strings/`** and **`native/macos/`**: shell strings in pt-BR and en-US. The macOS app (core bridge, status items, menu bar renderer, popovers and settings) is implemented (phases M1 to M3); its hands-on validation is not run.
 - **`tools/gen-tokens`** and **`tools/gen-assets`**: build-time generators from the design package. They are not shipped.
 - **Other folders**: `adr/`, `licenses/`, `packaging/`, `scripts/`, `docs/`, `.github/workflows/` and `specs/`.
 
@@ -68,7 +68,7 @@ ADRs 0001 to 0007 (plan tasks T009 to T013) record decisions 1, 3, 4, 5, 6, 12 a
 
 ## Implementation notes
 
-Status 2026-12-06. Built: the shared core and the C ABI (`crates/`, `include/`), the Windows resident app and the WinUI 3 settings app (`native/windows/`), the Windows packaging and the CI native job. Not built: the macOS shell and the macOS samplers. These notes state what the code does. Hardware and resource results are in `specs/archived/vitalis-system-monitor/validation/`.
+Status 2026-12-07. Built: the shared core and the C ABI (`crates/`, `include/`), the Windows resident app and the WinUI 3 settings app (`native/windows/`), the Windows packaging and the CI native job. Implemented on a Mac (2026-12-07), with the automated checks passing there: the macOS samplers, the macOS app (`native/macos/`) and its packaging. Their hands-on validation is not run. These notes state what the code does. Hardware and resource results are in `specs/archived/vitalis-system-monitor/validation/`.
 
 ### Processes and IPC (Windows)
 
@@ -133,21 +133,23 @@ The optional elevated mode (ADR 0010) makes Vitalis run elevated only when the u
 - The strings are one `.resw` file per area and language (for example `Settings.Indicators.resw` and `Panels.Gpu.resw`), plus `Resources.resw`, not one file per language.
 - `Host/` holds `App`, `CoreBridge`, `MessageWindow`, `TrayHost`, `PowerEvents`, `TrayMenuWindow` and `TrayMenuAccessibility`, the context menu of ADR 0008 (a Direct2D window since its amendment of 2026-12-06).
 - `Platform/` also holds units the plan does not list, among them `PanelSizing`, `PanelA11yModel`, `GpuPanelModel`, `ChartGeometry`, `ChartReadout`, `RangeSelection`, `ProcessRows`, `WindowSizing`, `Win32Efficiency` and `UpdateChecker`.
-- `crates/vitalis-core/src/` also has `engine.rs` and `panel.rs`. `panel.rs` ranks the processes of a panel and keeps at most four of them.
+- `crates/vitalis-core/src/` also has `engine.rs` and `panel.rs`. `panel.rs` ranks the processes of a panel and keeps at most four of them on Windows, and `process_rows` of them on macOS (1 to 50, default 10).
 
 ### ADR index
 
 - 0001: Two-process Windows shell with Win32 Direct2D panels (Accepted; amended 2026-12-06).
 - 0002: Platform samplers in a separate Rust crate (Accepted).
 - 0003: The shell owns the clock and the core is synchronous (Accepted).
-- 0004: Binary hot path and JSON cold path in the C ABI (Accepted; amended 2026-12-05).
+- 0004: Binary hot path and JSON cold path in the C ABI (Accepted; amended 2026-12-05, 2026-12-07 and 2026-12-08).
 - 0005: Persistent history in a fixed-size tiered round-robin file (Accepted; amended 2026-12-06).
 - 0006: Network use limited to the update check and the ICMP latency probe (Accepted; amended 2026-12-06).
-- 0007: Private IOReport and IOHIDEventSystemClient APIs for macOS readings (Proposed since 2026-12-07; macOS not built).
+- 0007: Private IOReport and IOHIDEventSystemClient APIs for macOS readings (Proposed since 2026-12-07; macOS readings implemented, not validated on hardware).
 - 0008: Tray context menu, first a native menu with the undocumented dark-mode opt-in, then a custom drawn Direct2D window (Accepted; amended 2026-12-06).
 - 0009: Per-process network usage from ETW, only while the Network panel is open and only elevated (Accepted).
 - 0010: Optional elevated mode, a logon task with highest privileges (Accepted).
 - 0011: Platform-free Rust core behind a C ABI, with thin native shells per platform, built for minimum CPU and memory (Accepted, 2026-12-07).
+- 0012: XcodeGen generates the macOS Xcode project from `native/macos/project.yml`, and the generated project is committed (Accepted, 2026-12-07).
+- 0013: Solid-state disk health from the public NVMe SMART plug-in of IOKit, for the macOS Disk panel (Proposed since 2026-12-08; amended 2026-12-08).
 
 ## CodeAdvisor Conventions
 
@@ -163,15 +165,15 @@ Documentation and commit messages are en-US. Permanent decision records live in 
 
 ## vitalis-system-monitor — 2026-12-07
 
-Windows is built. macOS is planned (phases M1 to M3). The final shape of the feature:
+Windows is built. macOS is implemented (phases M1 to M3), and its hands-on validation is not run. The final shape of the feature:
 
 - **Core.** `crates/vitalis-core` holds the platform-free logic and exports the C ABI in `include/vitalis_core.h`. It returns codes and numbers, not display text, and starts no thread.
-- **Samplers.** `crates/vitalis-sensors` holds the `Sampler` trait, the Windows samplers and a fake sampler for tests. The macOS samplers are planned, not built.
+- **Samplers.** `crates/vitalis-sensors` holds the `Sampler` trait, the Windows samplers, the macOS samplers and a fake sampler for tests. The macOS samplers are implemented; their hands-on checks are not run.
 - **Tick.** The shell owns the clock and calls `vt_tick`. The planner decides what each tick reads, and a disabled indicator is not sampled.
 - **Windows shell.** `Vitalis.exe` is the resident Win32 process, with tray icons and click-opened Direct2D panels, and it never loads XAML. `VitalisSettings.exe` is the WinUI 3 settings window and runs only while it is open. The settings process writes `settings.json` through the core.
 - **Files.** `settings.json`, `state.json`, `capabilities.json` and `history.vtr` (a fixed-size round-robin file, no database) live under `%LOCALAPPDATA%\Vitalis\`.
 - **Network.** Only the update check and the ICMP latency probe, each with an ADR (ADR 0006).
 - **Elevation.** None by default. The optional elevated mode (ADR 0010) runs Vitalis elevated only for the per-process network list (ADR 0009).
-- **macOS.** One Swift and AppKit process is planned for phases M1 to M3. It is not built, and its checklist is not run.
+- **macOS.** One Swift and AppKit process is implemented for phases M1 to M3, built on a Mac on 2026-12-07. Its checklist is not run.
 - **Sources.** The archived spec files are in `specs/archived/vitalis-system-monitor/`: `spec.md`, `architecture.md`, `contracts.md`, `plan.md` and `validation/`. The decision record is [ADR 0011](adr/0011-vitalis-system-monitor.md). The review is `specs/codereview/codereview-vitalis-system-monitor.md`.
-- **Count.** ADR 0011 was added on 2026-12-07, so the count of ten ADRs in Decisions above predates it. Ten of the eleven ADRs are Accepted, and ADR 0007 is Proposed.
+- **Count.** There are 13 ADRs, 0001 to 0013. 11 are Accepted, and 2 are Proposed: ADR 0007 and ADR 0013.

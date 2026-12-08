@@ -4,25 +4,28 @@
 
 Vitalis is a lightweight system monitor for the Windows notification area and the macOS menu bar. The Rust core in `crates/` holds all platform-free logic and the C ABI. The native shells in `native/` draw the surfaces and own the operating-system events.
 
-The feature is specified in `specs/archived/vitalis-system-monitor/` and built in this repository, Windows first. The macOS phases run later on a Mac. Nothing is verified on hardware until its validation record says so.
+The feature is specified in `specs/archived/vitalis-system-monitor/` and built in this repository, Windows first. The macOS phases were built on a Mac on 2026-12-07. Their automated checks ran there, and their hands-on checklist items are Not run. Nothing is verified on hardware until its validation record says so.
 
 ## Project map
 
 - `crates/vitalis-core/`: settings, catalog, planner, thresholds, formatting, history, the update-check logic and the C ABI.
-- `crates/vitalis-sensors/`: the `Sampler` trait, the Windows samplers, the fake sampler used by tests and the macOS samplers (not built yet).
+- `crates/vitalis-sensors/`: the `Sampler` trait, the Windows samplers, the fake sampler used by tests and the macOS samplers (built in phase M1).
 - `include/`: the hand-written C header, checked against the Rust ABI by a contract test.
 - `api.md`: the consumer reference of the C ABI.
 - `native/windows/`: the resident Win32 app (`Vitalis/`), the UI-free `Platform/` library, the WinUI 3 settings app (`VitalisSettings/`), the string files (`Strings/`) and the native tests (`Tests/`).
-- `native/macos/`: the Swift and AppKit app (macOS phases, not built yet).
+- `native/macos/`: the Swift and AppKit app, built on a Mac (phases M2 and M3). `project.yml` is the XcodeGen spec of the committed `Vitalis.xcodeproj` (ADR 0012).
 - `design/vitalis-design-system/`: the design package, the visual standard. Generated code comes from it through `tools/`, and generated files are not edited by hand.
 - `specs/archived/vitalis-system-monitor/`: specification, architecture, contracts, plan and validation records.
 - `adr/`: architecture decision records, named `NNNN-slug.md`.
 - `docs/user-guide.md`: the user guide.
 - `licenses/`: licenses and provenance of dependencies and assets.
-- `packaging/windows/`: `build-app.ps1` (app folder and release zip), `Install-Vitalis.ps1`, `Uninstall-Vitalis.ps1` and `Test-InstallRoundTrip.ps1`. `packaging/macos/` comes with the macOS phases.
+- `packaging/windows/`: `build-app.ps1` (app folder and release zip), `Install-Vitalis.ps1`, `Uninstall-Vitalis.ps1` and `Test-InstallRoundTrip.ps1`.
+- `packaging/macos/`: `build-app.sh` (the ad-hoc signed release zip and its SHA-256 file) and `smoke-test.sh` (starts the unpacked app once).
 - `scripts/build-windows.ps1`: MSBuild of the native solution, the package and `tests.exe`.
+- `scripts/build-macos.sh`: the Xcode build of the macOS app, and its unit tests with `--test`.
 - `tools/`: the generators `gen-tokens` and `gen-assets` (build-time, not shipped), and `tools/windows/` with the build and validation scripts, including `tools/windows/validate/`.
-- `.github/workflows/`: `windows.yml` and `macos.yml`.
+- `tools/tests/`: the macOS checks, the pt-BR and en-US strings parity test and the menu bar golden test.
+- `.github/workflows/`: `windows.yml` and `macos.yml`. The `native` job of `macos.yml` is written but has not run on GitHub Actions.
 
 ## Development guidance
 
@@ -46,7 +49,7 @@ This feature replaces the platform-parity rule of telaviva-oled, which requires 
 
 - Shared phases S1 to S4 (workspace, core, sampler trait and C ABI) run on the Windows development machine. They are checked there and, through CI, on macOS.
 - Windows phases W1 to W6 run on the Windows development machine.
-- macOS phases M1 to M3 run later, on a Mac, following the same plan. Each one ends with a macOS checklist that is executed on the Mac. Until then every macOS item stays "Not run". Do not mark a macOS item as Pass from another machine.
+- macOS phases M1 to M3 follow the same plan. They were built on a Mac on 2026-12-07, and their automated checks ran there. Each one ends with a macOS checklist that is executed on the Mac. Every hands-on macOS item stays "Not run" until it is executed. Do not mark a macOS item as Pass from another machine.
 - Polish (P) is platform-neutral documentation. It runs after W6 for the Windows release and is refreshed after M3.
 - `/codeadvisor-dev:implement` on the Windows machine runs the S and W phases only.
 

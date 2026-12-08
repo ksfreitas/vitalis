@@ -8,7 +8,7 @@ The owner's phasing decision (spec, Decision 1) shapes the plan:
 
 - **Shared phases (S1 to S4)** build the Rust core, the sampler trait and the C ABI. They run here and are checked on Windows and, through CI, on macOS.
 - **Windows phases (W1 to W6)** run on this computer.
-- **macOS phases (M1 to M3)** use the same plan later on a Mac. Each one ends with a **macOS checklist** that is executed on the Mac, not here. Until then every macOS item stays "Not run". `/codeadvisor-dev:implement` on this computer executes S and W phases only.
+- **macOS phases (M1 to M3)** were built on a Mac on 2026-12-07, with the same plan. Each one ends with a **macOS checklist** that is executed on the Mac, not here. Every checklist item stays "Not run" until a run on a Mac records it. `/codeadvisor-dev:implement` on this computer executes S and W phases only.
 - **Polish (P)** is platform-neutral documentation; run it after W6 for the Windows release and refresh it after M3.
 
 Tests come before the code they verify (the spec's success criteria and the telaviva-oled conventions require them). Each test task must fail first.
@@ -226,71 +226,91 @@ Task IDs are sequential. `[P]` marks tasks that touch different files with no or
 
 **Notes**: The build, package, install and uninstall scripts and the native job of `windows.yml` are committed (commit f89c520). The CI native job has not run on GitHub Actions yet. T117 (the full Windows validation, SC-001 to SC-014) is open, and several of its items are owner-only, as recorded in `validation/windows-checklist.md`.
 
-## Phase M1: macOS samplers (US-001, US-004, US-006) ⏳ (~16h) — run on a Mac (status: Not run, deferred to a Mac by owner decision)
+## Phase M1: macOS samplers (US-001, US-004, US-006) ⏰ (~16h) — run on a Mac (status: sampler code and spike done on a Mac, 2026-12-07; the Activity Monitor comparison is still open)
 
 **Goal**: every macOS source of architecture Decision 13 behind the `Sampler` trait.
 
-- [ ] T118 [P] [US1] Implement `crates/vitalis-sensors/src/macos/cpu.rs` (`host_processor_info`, P and E clusters from `hw.perflevel*`, panel-only frequency through IOReport).
-- [ ] T119 [P] [US1] Implement `crates/vitalis-sensors/src/macos/memory.rs` (`host_statistics64` app, wired and compressed; `vm.swapusage`; pressure level).
-- [ ] T120 [P] [US6] Implement `crates/vitalis-sensors/src/macos/disk.rs` (volumes with UUIDs, `statfs`, `IOBlockStorageDriver` statistics, mount and unmount).
-- [ ] T121 [P] [US1] Implement `crates/vitalis-sensors/src/macos/network.rs` (`getifaddrs` `if_data`, primary interface type).
-- [ ] T122 [P] [US4] Implement `crates/vitalis-sensors/src/macos/ioreport.rs` and `gpu.rs` (Apple Silicon GPU usage, frequency, power; memory in use from the accelerator statistics).
-- [ ] T123 [P] [US1] Implement `crates/vitalis-sensors/src/macos/hid_temps.rs` (processor and GPU temperatures for `tmp` and `gtp`). Battery part removed 2026-12-06: no `battery.rs` (`IOPSCopyPowerSourcesInfo`).
-- [ ] T124 [P] [US3] Implement `crates/vitalis-sensors/src/macos/processes.rs` (`proc_listpids`, `proc_pid_rusage`; per-process GPU unavailable with a reason).
-- [ ] T125 [P] [US10] Implement `crates/vitalis-sensors/src/macos/latency.rs` (unprivileged ICMP datagram socket, same rules as Windows).
-- [ ] T126 [US1] Implement `crates/vitalis-sensors/src/macos/mod.rs`, extend `examples/probe.rs` and `tests/macos_smoke.rs`, and record `validation/macos-sources-spike.md`.
+- [x] T118 [P] [US1] Implement `crates/vitalis-sensors/src/macos/cpu.rs` (`host_processor_info`, P and E clusters from `hw.perflevel*`, panel-only frequency through IOReport).
+- [x] T119 [P] [US1] Implement `crates/vitalis-sensors/src/macos/memory.rs` (`host_statistics64` app, wired and compressed; `vm.swapusage`; pressure level).
+- [x] T120 [P] [US6] Implement `crates/vitalis-sensors/src/macos/disk.rs` (volumes with UUIDs, `statfs`, `IOBlockStorageDriver` statistics, mount and unmount).
+- [x] T121 [P] [US1] Implement `crates/vitalis-sensors/src/macos/network.rs` (`getifaddrs` `if_data`, primary interface type).
+- [x] T122 [P] [US4] Implement `crates/vitalis-sensors/src/macos/ioreport.rs` and `gpu.rs` (Apple Silicon GPU usage, frequency, power; memory in use from the accelerator statistics).
+- [x] T123 [P] [US1] Implement `crates/vitalis-sensors/src/macos/hid_temps.rs` (processor and GPU temperatures for `tmp` and `gtp`). Battery part removed 2026-12-06: no `battery.rs` (`IOPSCopyPowerSourcesInfo`).
+- [x] T124 [P] [US3] Implement `crates/vitalis-sensors/src/macos/processes.rs` (`proc_listpids`, `proc_pid_rusage`; per-process GPU unavailable with a reason).
+- [x] T125 [P] [US10] Implement `crates/vitalis-sensors/src/macos/latency.rs` (unprivileged ICMP datagram socket, same rules as Windows).
+- [x] T126 [US1] Implement `crates/vitalis-sensors/src/macos/mod.rs`, extend `examples/probe.rs` and `tests/macos_smoke.rs`, and record `validation/macos-sources-spike.md`.
 
-### macOS checklist M1 (execute on a Mac; status Not run)
+### macOS checklist M1 (execute on a Mac; status: partly Pass, see `validation/macos-checklist.md`)
 
-- [ ] `cargo test --workspace --locked` passes on Apple Silicon, macOS 14 or later.
-- [ ] `cargo run -p vitalis-sensors --example probe` reports every source or its reason; results recorded in `validation/macos-sources-spike.md`.
-- [ ] Readings match Activity Monitor within SC-007 tolerances; recorded in `validation/accuracy.md` (macOS column).
-- [ ] Frame rate reports `unsupported_os`; per-process network is absent as designed.
+- [x] `cargo test --workspace --locked` passes on Apple Silicon, macOS 14 or later. Pass on macOS 27.2.1 only; macOS 14 not run.
+- [x] `cargo run -p vitalis-sensors --example probe` reports every source or its reason; results recorded in `validation/macos-sources-spike.md`.
+- [ ] Readings match Activity Monitor within SC-007 tolerances; recorded in `validation/accuracy.md` (macOS column). Not run.
+- [x] Frame rate reports `unsupported_os`. Pass on macOS 27.2.1. Per-process network is read from NetworkStatistics (ADR 0007 amendment of 2026-12-07); its comparison with `nettop` is Not run.
 
-**Checkpoint**: ✋ macOS sources complete.
+**Checkpoint**: ✋ macOS sources complete. (gate partly met: Activity Monitor comparison Not run)
 
-## Phase M2: macOS menu bar and popovers (US-001, US-002, US-003, US-008, US-012, US-013) ⏳ (~22h) — run on a Mac (status: Not run, deferred to a Mac by owner decision)
+**Notes**: Built and checked on a Mac on 2026-12-07 (Apple M5 Pro, macOS 27.2.1, Xcode 27.2, Rust 1.100.1). The test-first rule was followed per module by the workers, with some exceptions. The ADR 0007 exception for the private IOReport and IOKit HID APIs still awaits the owner; the amendment of 2026-12-07 in the ADR records the status as Proposed. `mach2` stays a dependency (used by `cpu.rs` and `memory.rs`). A clippy lint of Rust 1.100 in `crates/vitalis-core/src/history/tiers.rs` failed the gate at the previous commit too; it is fixed here. The cost optimization of 2026-12-07 (temperature and GPU detail reads) and the measured costs are in `validation/macos-sources-spike.md`. Follow-ups: the Activity Monitor comparison (SC-007) and the other macOS versions (14 to 26).
+
+## Phase M2: macOS menu bar and popovers (US-001, US-002, US-003, US-008, US-012, US-013) ⏰ (~22h) — built on a Mac (2026-12-07); the checklist is Not run
 
 **Goal**: one menu bar item per indicator in every allowed format, click popovers with history.
 
-- [ ] T127 Create `native/macos/Vitalis.xcodeproj` and `native/macos/Vitalis/Info.plist` (`LSUIElement`, `LSMinimumSystemVersion` 14.0, bundle id `com.vitalis.monitor`, `CFBundleDevelopmentRegion` pt-BR), the bridging header, a build phase linking `libvitalis_core.a` for `aarch64-apple-darwin`, and `scripts/build-macos.sh`.
-- [ ] T128 [US1] Implement `native/macos/Vitalis/CoreBridge.swift` (options with locale separators, tick, layout, panel details, history queries, buffer release).
-- [ ] T129 [US1] Write golden-image tests in `tools/tests/test-menubar-renderer.sh` and implement `native/macos/Vitalis/MenuBarRenderer.swift` (chart, read/write, columns, bars, ring, glyph, text; template images; 18 pt height; 1x and 2x).
-- [ ] T130 [US1] Implement `native/macos/Vitalis/StatusItems.swift` (one `NSStatusItem` per indicator in order, update only changed items, accessibility labels with name, value and state).
-- [ ] T131 [US8] Implement the clock and activity in `AppDelegate.swift`: `DispatchSourceTimer` with leeway, `NSWorkspace` sleep, wake, screen and session notifications to `vt_set_activity`, `.utility` QoS, App Nap allowed while no popover is open.
-- [ ] T132 [US3] Implement click popovers (rule of 2026-12-06, as FR-017): a click on a status item, or Enter or Space on a focused one, opens a transient `NSPopover`; a click outside, Esc, or a second click on the same item closes it; the status item's tooltip is the only hover feedback; `vt_set_panel`.
-- [ ] T133 [US3] Implement `native/macos/Vitalis/PopoverPanels/*.swift` for all modules with SwiftUI `Canvas` charts (stacked, mirrored, lines), range selector, hover readout, reduce motion.
-- [ ] T134 [P] [US12] Create `native/macos/Vitalis/{pt-BR,en-US}.lproj/Localizable.strings` and a parity test script in `tools/tests/`.
-- [ ] T135 [US7] Add the item menu with Settings, About and Quit.
+- [x] T127 Create `native/macos/Vitalis.xcodeproj` and `native/macos/Vitalis/Info.plist` (`LSUIElement`, `LSMinimumSystemVersion` 14.0, bundle id `com.vitalis.monitor`, `CFBundleDevelopmentRegion` pt-BR), the bridging header, a build phase linking `libvitalis_core.a` for `aarch64-apple-darwin`, and `scripts/build-macos.sh`. The project is generated by XcodeGen 2.49 from `native/macos/project.yml` and committed with it (ADR 0012).
+- [x] T128 [US1] Implement `native/macos/Vitalis/CoreBridge.swift` (options with locale separators, tick, layout, panel details, history queries, buffer release).
+- [x] T129 [US1] Write golden-image tests in `tools/tests/test-menubar-renderer.sh` and implement `native/macos/Vitalis/MenuBarRenderer.swift` (chart, read/write, columns, bars, ring, glyph, text; template images; 18 pt height; 1x and 2x).
+- [x] T130 [US1] Implement `native/macos/Vitalis/StatusItems.swift` (one `NSStatusItem` per indicator in order, update only changed items, accessibility labels with name, value and state).
+- [x] T131 [US8] Implement the clock and activity in `AppDelegate.swift`: `DispatchSourceTimer` with leeway, `NSWorkspace` sleep, wake, screen and session notifications to `vt_set_activity`, `.utility` QoS, App Nap allowed while no popover is open.
+- [x] T132 [US3] Implement click popovers (rule of 2026-12-06, as FR-017): a click on a status item, or Enter or Space on a focused one, opens a transient `NSPopover`; a click outside, Esc, or a second click on the same item closes it; the status item's tooltip is the only hover feedback; `vt_set_panel`.
+- [x] T133 [US3] Implement `native/macos/Vitalis/PopoverPanels/*.swift` for all modules with SwiftUI `Canvas` charts (stacked, mirrored, lines), range selector, hover readout, reduce motion.
+- [x] T134 [P] [US12] Create `native/macos/Vitalis/{pt-BR,en-US}.lproj/Localizable.strings` and a parity test script in `tools/tests/`. The tables are `Localizable`, `Popover`, `Panels` and `Settings`; the parity check passes (290 keys in both languages). The strings are not checked on screen.
+- [x] T135 [US7] Add the item menu with Settings, About and Quit.
 
 ### macOS checklist M2 (execute on a Mac; status Not run)
 
 - [ ] Every indicator appears in every allowed format, in light and dark menu bars, at 1x and 2x (golden tests pass).
+  automated: `tools/tests/test-menubar-renderer.sh` passed on 2026-12-07. Not seen on screen.
 - [ ] Popovers open within 150 ms of a click (SC-009) and close on a click outside, Esc, or a second click on the same item.
 - [ ] Lock, display sleep and system sleep stop the timer; wake resumes without catch-up (SC-006).
 - [ ] VoiceOver reads name, value and state of each item and chart (FR-036).
 - [ ] Idle CPU and memory measured and recorded in `resource-baseline.md` (macOS column, SC-001 to SC-003).
 
-**Checkpoint**: ✋ macOS indicators and popovers complete.
+**Checkpoint**: ✋ macOS indicators and popovers complete. (gate not met: hands-on checklist Not run)
 
-## Phase M3: macOS settings, optional readings and packaging (US-005, US-006, US-007, US-010) ⏳ (~16h) — run on a Mac (status: Not run, deferred to a Mac by owner decision)
+**Notes**: Built on a Mac on 2026-12-07 (Apple M5 Pro, macOS 27.2.1, Xcode 27.2). The checklist above is Not run. Deviations and limits:
 
-- [ ] T136 [US5] Implement `native/macos/Vitalis/Settings/` (SwiftUI window like TelaViva OLED, fixed size, tabs General, Indicators, Disks, Optional, About) calling the same core handle (no IPC on macOS).
-- [ ] T137 [US5] Implement the Indicators tab with the live preview from `MenuBarRenderer`, and the Disks tab.
-- [ ] T138 [US10] Implement the Optional tab (frame rate shown unavailable, latency). (Weather removed 2026-12-06 by owner decision: no geocoding, no `URLSession` weather request and no `VT_FRAME_WEATHER_DUE` transport.)
-- [ ] T139 [US7] Implement the About tab (update check through `URLSession`, attribution, licenses) and start at login with `SMAppService.mainApp`.
-- [ ] T140 Write `packaging/macos/build-app.sh` (ad-hoc codesign, `ditto` zip) and add `Info.plist` to the version consistency test.
-- [ ] T141 Extend `.github/workflows/macos.yml` with the native arm64 job (build, `tools/tests`, package smoke test).
+- T127: `scripts/build-macos.sh` regenerates the project with XcodeGen when XcodeGen is installed; otherwise it builds the committed project (ADR 0012).
+- T128: `vt_tick` takes the UTC offset in minutes, as `include/vitalis_core.h` says.
+- T130: the status items are created last slot first, because macOS adds a new item to the left of the existing ones. The order on screen matches the indicator order, but the creation order is not the one the task text gives.
+- T129: the renderer draws the `columns` format, although the catalog lists it for no macOS module. The chart and bar formats use the five columns of the reading. The disk read and write bars read the core history and fall back to flat ticks when no series exists; whether the core records disk history for a visible disk slot on macOS is not confirmed.
+- T133: macOS records only the `mem.used` history series, with no cached, app, wired or compressed series, and no memory pressure number is shown.
+
+## Phase M3: macOS settings, optional readings and packaging (US-005, US-006, US-007, US-010) ⏰ (~16h) — built on a Mac (2026-12-07); the checklist is Not run
+
+- [x] T136 [US5] Implement `native/macos/Vitalis/Settings/` (SwiftUI window like TelaViva OLED, fixed size, tabs General, Indicators, Disks, Optional, About) calling the same core handle (no IPC on macOS).
+- [x] T137 [US5] Implement the Indicators tab with the live preview from `MenuBarRenderer`, and the Disks tab.
+- [x] T138 [US10] Implement the Optional tab (frame rate shown unavailable, latency). (Weather removed 2026-12-06 by owner decision: no geocoding, no `URLSession` weather request and no `VT_FRAME_WEATHER_DUE` transport.)
+- [x] T139 [US7] Implement the About tab (update check through `URLSession`, attribution, licenses) and start at login with `SMAppService.mainApp`.
+- [x] T140 Write `packaging/macos/build-app.sh` (ad-hoc codesign, `ditto` zip) and add `Info.plist` to the version consistency test.
+- [x] T141 Extend `.github/workflows/macos.yml` with the native arm64 job (build, `tools/tests`, package smoke test). CI not run: there is no remote yet, and the macOS sources are not committed.
 
 ### macOS checklist M3 (execute on a Mac; status Not run)
 
 - [ ] Every Settings option changes the menu bar within one interval and survives a restart (SC-011).
 - [ ] Every string exists in pt-BR and en-US; another system language falls back to pt-BR (SC-012).
+  automated: the parity check passes (290 keys in both languages, 2026-12-07). The fallback to pt-BR and the on-screen check are not run.
 - [ ] Network capture shows only the update check, plus latency while enabled (SC-014).
 - [ ] History survives app and system restarts (SC-010).
 - [ ] Full macOS pass of `validation/macos-checklist.md` with every applicable success criterion marked Pass or Fail.
 
-**Checkpoint**: ✋ macOS complete and validated.
+**Checkpoint**: ✋ macOS complete and validated. (gate not met: hands-on checklist Not run)
+
+**Notes**: Built on a Mac on 2026-12-07; the checklist above is Not run. Deviations and limits:
+
+- T136: the Settings window is SwiftUI, 880 x 640 pt, with the tabs General, Indicators, Disks, Optional and About. It calls the same core handle; there is no IPC.
+- Omitted on macOS: the crisp tray icon, the elevated mode, and weather (removed from the product, T138).
+- T139: start at login goes through `SMAppService` behind a protocol; the environment variable `VITALIS_NO_LOGIN_ITEM=1` makes it inert. The update check runs through `URLSession`: the core builds and parses the request and the answer, and no request is sent while the repository constant is empty. The About tab shows the licenses from the bundled `THIRD-PARTY-NOTICES.md`.
+- T140: the app is signed ad-hoc (`codesign --sign -`), without a Developer ID, and it is not notarized. The zip is written with `ditto --norsrc`, so it holds no AppleDouble (`._`) entries. `Info.plist` is in the version consistency test. ADR 0007 is still Proposed.
+- T141: the `native` job of `macos.yml` has not run on GitHub Actions, because there is no remote yet and the macOS sources are not committed.
 
 ## Final Phase: Polish ⏳ (~6h)
 
@@ -356,5 +376,6 @@ Status at commit 9ececaa. A task counts as implemented when its code is committe
 - W4 ⏰: implemented. Open: T108 (SC-011, SC-012).
 - W5 ⏰: T109 and T110 implemented and wired. Open: T112 (SC-004 cost, SC-014 capture).
 - W6 ⏰: T113 to T116 implemented. Open: T117 (full Windows validation). The CI native job has not run on GitHub Actions yet.
-- M1 to M3 ⏳: not run; they run on a Mac.
-- Polish ⏳: T142 to T146 open; it runs after W6 for the Windows release.
+- M1 ⏰: implemented on a Mac (2026-12-07); its checklist is partly Pass, and the Activity Monitor comparison is open.
+- M2 ⏰ and M3 ⏰: implemented on a Mac (2026-12-07), with their automated checks passing there. Their checklists are Not run until someone executes them on a Mac. The CI native job has not run on GitHub Actions yet.
+- Polish ⏳: T142 to T146 untouched. It runs after W6 for the Windows release, and it is refreshed after M3.

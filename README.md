@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://github.com/ksfreitas/vitalis/actions/workflows/windows.yml"><img alt="Windows checks" src="https://github.com/ksfreitas/vitalis/actions/workflows/windows.yml/badge.svg"></a>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
-  <img alt="Platforms: Windows 10/11, macOS planned" src="https://img.shields.io/badge/platforms-Windows%2010%2F11%20%7C%20macOS%20planned-lightgrey.svg">
+  <img alt="Platforms: Windows 10/11, macOS implemented" src="https://img.shields.io/badge/platforms-Windows%2010%2F11%20%7C%20macOS%20implemented-lightgrey.svg">
 </p>
 
 <p align="center">
@@ -23,7 +23,7 @@
 Vitalis has no main window. Each enabled indicator is one small icon in the Windows notification area, and it shows one live reading.
 
 - **Indicators.** Processor (`CPU`), graphics (`GPU`, or one icon per GPU), memory (`MEM`), the system disk (`SSD`, with up to eight disks in total), network download and upload (`DN` and `UP`) are on by default. Temperature (`TMP`), graphics temperature (`GTP`) and video memory (`VRAM`) are off by default. Each indicator shows its number, a bar, or the last five samples as columns.
-- **Panels.** Click an indicator, or press Enter or Space on it, to open its panel. Hovering shows only the tooltip. A panel shows the current value and its state, the secondary numbers, and a history chart with ranges from 1 hour to 7 days. The processor, graphics, memory and disk panels also list the four processes that use each resource most.
+- **Panels.** Click an indicator, or press Enter or Space on it, to open its panel. Hovering shows only the tooltip. A panel shows the current value and its state, the secondary numbers, and a history chart with ranges from 1 hour to 7 days. The processor, graphics, memory and disk panels also list the processes that use each resource most: four on Windows, and `process_rows` (1 to 50, default 10) on macOS.
 - **States.** Most indicators have a warning and a critical threshold that you can change in Settings; the network rates have none. The state is also written in words, so it never depends on color alone.
 - **History.** A fixed-size file keeps up to seven days of history. A hidden indicator keeps recording history unless you turn off **Keep history while hidden**, which is on by default.
 - **Settings.** A separate window with the pages General, Indicators, Disks, Optional and About. It runs only while it is open.
@@ -35,13 +35,13 @@ Screenshots: not added yet.
 
 ## Status
 
-The Windows requirements are Windows 10 version 22H2 or Windows 11, 64-bit. The validation records so far come from Windows 11 only. macOS 14 or later on Apple Silicon is planned.
+The Windows requirements are Windows 10 version 22H2 or Windows 11, 64-bit. The validation records so far come from Windows 11, and from one Mac running macOS 27.2.1 for the macOS automated checks. macOS 14 or later on Apple Silicon is implemented. Every hands-on macOS check is Not run.
 
 | Area | State |
 | --- | --- |
 | Windows | Implemented. The shared core, the tray indicators, the panels, the settings window, the history, the optional readings and the installer are in the repository. Automated tests pass on the last run. |
 | Hardware checks | Partial. The records are in [`specs/archived/vitalis-system-monitor/validation/`](specs/archived/vitalis-system-monitor/validation/). Many checks are not run yet or need the owner. Anything that is not in a record is not verified yet. |
-| macOS | Planned. The macOS shell has not been started, and nothing has been built or run on a Mac. |
+| macOS | Implemented, and its automated checks pass on one Mac. The hands-on validation is not run yet: see [`specs/archived/vitalis-system-monitor/validation/macos-checklist.md`](specs/archived/vitalis-system-monitor/validation/macos-checklist.md). |
 | Update check | Not configured. This build has no release repository set, so About shows "Updates are not configured" and sends no request. |
 | Release | None published yet. The Windows zip is not code-signed. |
 
@@ -86,6 +86,31 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-windows.ps1
 
 Both scripts accept `-Configuration`, `-VitalisBuildRoot <folder>` and `-NoZip`, which writes the app folder only, without the zip and its `.sha256` file. Pass the same values to both.
 
+### Requirements (macOS)
+
+- An Apple Silicon Mac (arm64), with macOS 14 or later as the deployment target.
+- Xcode in `/Applications/Xcode.app`, or in the folder that `DEVELOPER_DIR` names. The command line tools alone do not build the app.
+- Rust 1.80 or newer from rustup. The build script adds the `aarch64-apple-darwin` target.
+- XcodeGen is needed only to regenerate `native/macos/Vitalis.xcodeproj` from `native/macos/project.yml` (`brew install xcodegen`). The generated project is committed, so the build works without XcodeGen.
+
+### Commands (macOS)
+
+Run these from the repository root:
+
+```sh
+scripts/build-macos.sh
+scripts/build-macos.sh --test
+packaging/macos/build-app.sh
+packaging/macos/smoke-test.sh
+```
+
+- `scripts/build-macos.sh` builds the Rust core and the Swift app, and writes `build/macos/Vitalis.app`.
+- `scripts/build-macos.sh --test` runs the unit tests of the app. The variable `VITALIS_TEST_ONLY` limits the run to the tests it names.
+- `packaging/macos/build-app.sh` builds the app, signs it ad-hoc and writes `dist/Vitalis-<version>-macos-arm64.zip` with its `.sha256` file. The zip is not notarized.
+- `packaging/macos/smoke-test.sh` unpacks the zip into a temporary folder and starts the app once against a temporary data folder. [`packaging/macos/README.md`](packaging/macos/README.md) lists the steps.
+
+The shell checks in `tools/tests/` (`test-strings-parity.sh` and `test-menubar-renderer.sh`) run from the repository root too.
+
 ### Tests and quality gates
 
 These are the gates that run before each commit (see [`AGENTS.md`](AGENTS.md)):
@@ -101,14 +126,14 @@ The native code builds at MSVC warning level 4, and `native\windows\Platform` tr
 ### Continuous integration
 
 - `.github/workflows/windows.yml` (workflow "Windows checks") has two jobs. `rust` runs the format, lint and test gates. `native` builds the solution, runs the native tests, builds the package and zip, and runs the install round trip twice: on a fake package and on the packaged folder. The job uploads the zip and its `.sha256` file. CI runs no hardware checks.
-- `.github/workflows/macos.yml` runs the Rust gates on macOS 14. The native macOS job is added in phase M3.
+- `.github/workflows/macos.yml` runs on macOS 14 with two jobs. `rust` runs the Rust gates, and `native` builds the Swift app, runs its tests and runs the smoke test of the release zip. The `native` job has not run on GitHub Actions yet.
 
 ## Repository layout
 
 | Path | Contents |
 | --- | --- |
 | `crates/vitalis-core/` | The platform-free core: settings, catalog, planner, thresholds, formatting, history, optional network logic and the C ABI. |
-| `crates/vitalis-sensors/` | The sampler trait, the Windows samplers, the macOS samplers (planned, phase M1), and a fake sampler for tests. |
+| `crates/vitalis-sensors/` | The sampler trait, the Windows samplers, the macOS samplers (implemented, hands-on checks not run), and a fake sampler for tests. |
 | `include/` | The hand-written C header `vitalis_core.h`. |
 | `native/windows/` | The resident Win32 app, the UI-free `Platform/` library, the WinUI 3 settings app, the native strings and the native tests. |
 | `native/macos/` | The Swift and AppKit app (macOS phases). |

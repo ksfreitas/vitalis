@@ -2,7 +2,7 @@
 
 ## Purpose
 
-This page is the consumer reference for the C ABI of `vitalis-core`, which the Windows shell calls and the macOS shell will call. The header is [`include/vitalis_core.h`](include/vitalis_core.h). The header is the source of truth: this page describes it, and where the header is silent it says what the Rust code does. The contract behind the ABI is in [`specs/archived/vitalis-system-monitor/contracts.md`](specs/archived/vitalis-system-monitor/contracts.md), and the JSON formats are defined there, not here.
+This page is the consumer reference for the C ABI of `vitalis-core`, which the Windows shell calls and the macOS shell calls through `CoreBridge` (`native/macos/Vitalis/CoreBridge.swift`). The header is [`include/vitalis_core.h`](include/vitalis_core.h). The header is the source of truth: this page describes it, and where the header is silent it says what the Rust code does. The contract behind the ABI is in [`specs/archived/vitalis-system-monitor/contracts.md`](specs/archived/vitalis-system-monitor/contracts.md), and the JSON formats are defined there, not here.
 
 The header contract test, [`crates/vitalis-core/tests/header_contract.rs`](crates/vitalis-core/tests/header_contract.rs), checks the names, prototypes, constants, struct layouts and status values of the header against the Rust exports. Any change to the header or to `ffi.rs` must keep that test passing.
 
@@ -25,7 +25,7 @@ Every function that returns `VtStatus` returns one of these values. `ffi.rs` map
 | `VT_ERR_VALIDATION` | 3 | `vt_settings_update` rejected the patch. The error object is in `out_error_or_null` when that pointer is not NULL. |
 | `VT_ERR_IO` | 4 | A file the call needs cannot be written, or `settings.json` cannot be read (`vt_settings_update`, which then writes nothing until `vt_settings_reload` reads the file). `vt_history_query` returns it when the history file is not open or cannot be read. On the settings role, `vt_capabilities` returns it when `capabilities.json` is missing, unreadable or invalid. |
 | `VT_ERR_PANIC` | 5 | A panic was caught inside the core. It did not unwind into the caller. |
-| `VT_ERR_UNSUPPORTED` | 6 | `vt_tick` and `vt_history_query` on the settings role. `vt_create` for the resident role in a build that has no sampler for its platform. This is the case for the core built for macOS in this repository, because the macOS sampler is planned. |
+| `VT_ERR_UNSUPPORTED` | 6 | `vt_tick` and `vt_history_query` on the settings role. `vt_create` for the resident role on a target that has no sampler. Windows and macOS have one; the other targets return this code for the resident role. |
 
 Limits enforced by `ffi.rs`:
 
@@ -122,7 +122,7 @@ One reading of the layout. The header asserts that it is 64 bytes, and the contr
 | 12 | 4 | `level` | `float` | 0 to 1, for the bar style. |
 | 16 | 20 | `columns` | `float[5]` | The last five samples, 0 to 1, oldest first. |
 | 36 | 8 | `tray_text` | `char[8]` | NUL-terminated number without the unit letter, for example `53`. |
-| 44 | 20 | `long_text` | `char[20]` | NUL-terminated text with the unit, for example `14,4 GiB`. 19 characters at most. |
+| 44 | 20 | `long_text` | `char[20]` | NUL-terminated text with the unit, for example `14,4 GiB`. 19 bytes at most: a longer text is cut at a character boundary, so a multi-byte character is never split (`crates/vitalis-core/src/format.rs`, `copy_to_fixed`). |
 
 The number format follows `vt_set_locale`.
 
@@ -163,7 +163,7 @@ The struct is 24 bytes on a 64-bit build and 20 bytes on a 32-bit build. The `re
 - One thread per handle. A shell calls a given handle from one thread only. Calls on the same handle never overlap across threads. This includes `vt_destroy`.
 - Handles are not shared between threads. A shell may create handles on several threads, because the registry of live handles is protected by a mutex.
 - The core records the thread that created a handle. Debug builds assert, in the core's methods, that calls run on that thread, and a failed assertion is reported as `VT_ERR_PANIC`. Release builds do not check it, so the rule is the shell's responsibility.
-- The core starts no thread of its own. The optional readings, latency and frame rate, each run a worker thread only while they are enabled. The per-process network list runs its ETW consumer thread only while the Network panel is open and the process is elevated (ADR 0009; `crates/vitalis-sensors/src/windows/net_processes.rs:644-646`).
+- The core starts no thread of its own. The optional readings, latency and frame rate, each run a worker thread only while they are enabled. The per-process network list runs its ETW consumer thread only while the Network panel is open and the process is elevated (ADR 0009; `crates/vitalis-sensors/src/windows/net_processes.rs:644-646`). On macOS the same list reads the private NetworkStatistics framework through a dispatch queue that exists only while the Network panel is open and needs no elevation (ADR 0007, amendment of 2026-12-07); it reports `VT_REASON_UNSUPPORTED_OS` in `processes_reason` when the framework is not available.
 
 ### Unwinding
 
@@ -251,6 +251,8 @@ Creates a handle and writes it to `*out`. `*out` is NULL until the call succeeds
  "decimal_sep": ",", "group_sep": ".", "os": "windows"}
 ```
 
+The Windows shell sends `"os": "windows"`. The macOS shell sends the same five keys with `"os": "macos"` and a `data_dir` under `~/Library/Application Support/Vitalis`.
+
 | Key | Values | Meaning |
 |---|---|---|
 | `data_dir` | an absolute folder path | Where `settings.json`, `state.json`, `history.vtr`, `capabilities.json` and the log are kept. Must not be empty. |
@@ -325,7 +327,7 @@ VtStatus vt_panel_details(VtCore* core, VtBuffer* out);
 
 Writes the JSON of the open panel to `*out`. Free it with `vt_buffer_free`. With no panel open the JSON is `{"module": null}`.
 
-The envelope has the keys `module`, `hero`, `subtitle`, `numbers` and `processes`. `hero` has `value`, `unit`, `text` and `state`, and `warn` and `crit` when its indicator has thresholds and the value is a number. The disk panel has `free_total_bytes` and the memory panel has `total_bytes`. `numbers` is a list of `{key, text}` entries. Each module uses its own keys, for example `user`, `system`, `uptime`, `efficiency_cores` and `performance_cores` for the processor, `app`, `cached`, `free`, `commit` and `swap` for memory, and `down`, `up`, `today_down`, `today_up` and `latency` for the network. The processor's `uptime` entry is the system uptime as `days:hours:minutes:seconds` (for example `1:22:15:20`), and it is left out when the uptime cannot be read. `processes` holds at most four entries, for the processor, graphics, memory, disk and network panels. The network panel leaves `processes` out when the list needs elevation, and then `processes_reason` holds the reason code as a number (9 = `VT_REASON_NEEDS_ELEVATION`), so the shell hides that card. The full shape and an example are in `contracts.md`.
+The envelope has the keys `module`, `hero`, `subtitle`, `numbers` and `processes`. `hero` has `value`, `unit`, `text` and `state`, and `warn` and `crit` when its indicator has thresholds and the value is a number. The disk panel has `free_total_bytes` and the memory panel has `total_bytes`, and each entry of its `disks` list may have `health` (1 verified, 2 failing) and `health_pct_used` (0 to 100), the SMART health and the endurance used of the disk behind the volume. They are macOS only and absent when the disk reports none, when the source cannot be read and on Windows; a shell shows no row then (ADR 0013). `numbers` is a list of `{key, text}` entries. The temperature panel's `zone_<n>` entries may also have a `label` member: the platform's own name of that sensor (for example `PMU tdie3` on macOS), passed through as a code and never translated. `label` is absent when the platform gives no names (Windows), and a shell ignores it when it does not know it. On macOS the Wi-Fi module temperature is one more `zone_<n>` entry, after the processor zones, with the label `TW0P`; it is left out unless the SMC gives a value above zero and below 150 degrees Celsius. On macOS the temperature panel's `numbers` also lists the fans, after the zones: one `fan_<n>` entry per fan, with `text` the speed from `format_rpm` (for example `2.150 rpm` or `2,150 rpm` by the locale separators) and an optional `label`, the fan's own name when the SMC gives one (many Macs give none), passed through as a code. There is no `fan_<n>` entry when the machine has no fan, when the fans cannot be read, or on Windows, and a fan whose reading is not a number is left out, never shown as zero. The fans do not depend on the zones: they are listed even when the zones are unavailable. On macOS the temperature panel also lists the power of the components after the fans, from the IOReport `Energy Model` group and the SMC key `PSTR`: one `power_<n>` entry per component, with `text` from `format_watts` and `label` the component's raw name (for example `GPU Energy`), passed through as a code that the shell maps to its own text; a `power_total` entry, only when the processor component is present; and a `power_system` entry, the whole-system power from the SMC. All the power entries are ordered by value, largest first, the total and the system power included, and the `power_<n>` numbers follow that order, so `power_0` is the largest component. A component with no reading is left out, never shown as zero, and there are no power entries on Windows or when no energy reading is available. The processor panel has a `power` entry, from the same source, left out when the processor energy cannot be read. The memory panel has a `temperature` entry (the SMC memory sensors, macOS only) after `swap` and before `pressure`, and the disk panel has a `temperature` entry for the internal volume (the NAND sensors, macOS only); each `disks[i]` entry may also have `temp_text`, the text of the temperature of that volume, absent when the disk has no reading. Each is left out when the machine gives no reading. The history and the hero are not affected. Each module uses its own keys, for example `user`, `system`, `uptime`, `efficiency_cores` and `performance_cores` for the processor, `app`, `cached`, `free`, `commit` and `swap` for memory, and `down`, `up`, `today_down`, `today_up` and `latency` for the network. The network's `total` entry is the download and the upload together as a rate text (the sum of `down` and `up`), the hero of the Network panel on macOS; it is left out when neither rate is known. On macOS the network's `wifi_temp` entry is the Wi-Fi module temperature as a Celsius text (the same format as the zones), left out when the link is known to be Ethernet or to be neither, and when the SMC gives no value above zero and below 150 degrees Celsius. On macOS the memory panel's `numbers` also has a `pressure` entry, the last one: `text` is the pressure in percent from `format_percent` (for example `37%`, or an empty text when the platform gives the level only) and `state` is a number with the `VT_STATE_*` value of the pressure level (0 normal, 1 warning, 2 critical). The entry is left out when the pressure cannot be read and on Windows. The shell owns the words. The processor's `uptime` entry is the system uptime as `days:hours:minutes:seconds` (for example `1:22:15:20`), and it is left out when the uptime cannot be read. `processes` holds at most four entries on Windows, and at most `process_rows` entries on macOS (1 to 50, see `process_rows` below), for the processor, graphics, memory, disk and network panels. The network panel leaves `processes` out when the list needs elevation, and then `processes_reason` holds the reason code as a number (9 = `VT_REASON_NEEDS_ELEVATION`), so the shell hides that card. The full shape and an example are in `contracts.md`.
 
 The Network panel also has the `link` key, the link of the active interface, when a reading exists. An Ethernet link is `{"kind":"ethernet","speed_text":"1 Gbps"}`. `speed_text` uses the separators set by `vt_set_locale` and is left out when the speed is unknown or not above zero. A Wi-Fi link is `{"kind":"wifi","standard":"wifi6e","band":"6","channel":37}`, where each of `standard`, `band` and `channel` is left out when it is unknown. The codes are: `standard`, one of `legacy` (older than 802.11n), `wifi4` (802.11n), `wifi5` (802.11ac), `wifi6` (802.11ax), `wifi6e` (802.11ax on 6 GHz) or `wifi7` (802.11be); `band`, the text `2.4`, `5` or `6` (GHz); `channel`, a number. The key is absent for other interface kinds, when there is no reading, and when the reading cannot be read.
 
@@ -359,7 +361,7 @@ The settings role returns `VT_ERR_UNSUPPORTED`. If the history file is not open,
 VtStatus vt_capabilities(VtCore* core, VtBuffer* out);
 ```
 
-Writes the capabilities as JSON to `*out`, in the same shape as `capabilities.json`. Free it with `vt_buffer_free`. The shape is in `contracts.md`. On the settings role it returns `VT_ERR_IO` with an empty buffer while no valid `capabilities.json` exists, and a resident handle answers from its own probe instead.
+Writes the capabilities as JSON to `*out`, in the same shape as `capabilities.json`. Free it with `vt_buffer_free`. The shape is in `contracts.md`. Each entry of `volumes` has `id`, `mount`, `name`, `system` and `total_bytes`, and `connected` (boolean, an additive member): `false` while the volume's disk is disconnected, for example an external disk that is unplugged, and `true` otherwise. On macOS a volume whose disk disconnects stays in the list, marked `connected: false`. On the settings role it returns `VT_ERR_IO` with an empty buffer while no valid `capabilities.json` exists, and a resident handle answers from its own probe instead.
 
 ### `vt_settings_get`
 
@@ -368,6 +370,8 @@ VtStatus vt_settings_get(VtCore* core, VtBuffer* out);
 ```
 
 Writes the current settings as JSON to `*out`. Free it with `vt_buffer_free`. The field names are the ones in `settings.json` in `contracts.md`. The core keeps keys it does not know and writes them back unchanged.
+
+The global member `process_rows` is the number of processes that each detail panel lists on macOS. It is an integer from 1 to 50, and its default is 10. It is not per indicator. The list keeps its height, and the rows beyond the visible ones scroll. The list is sorted by the module's own metric, largest first (CPU share, memory, GPU share, disk rate, network rate). A row whose rate is not known yet comes after the rows with a number, with a null `value` and the text `—`. Windows lists four rows whatever the value. On load, a value out of 1 to 50 or a value that is not an integer reads as 10, and the file still loads. On update, a value out of 1 to 50 is refused with `out_of_range` (`min` 1, `max` 50), and a fraction or a text is refused with `invalid_value`.
 
 ### `vt_settings_update`
 
@@ -384,7 +388,7 @@ Applies a JSON patch to the settings.
 - `out_error_or_null` is cleared on every call. The patch is refused with `VT_ERR_INVALID_ARGUMENT` when it is NULL, is not UTF-8 or is longer than 64 KiB.
 - A UTF-8 byte order mark at the start of the patch is accepted.
 - `VT_ERR_IO` means the settings file could not be written, or it cannot be read. The previous settings stay in force. While `settings.json` cannot be read, the call writes nothing and fails with `VT_ERR_IO` until `vt_settings_reload` reads the file again.
-- A fraction in `update_interval_s` or in a disk `slot` is refused with `invalid_value`. Nothing is truncated.
+- A fraction in `update_interval_s`, in `process_rows` or in a disk `slot` is refused with `invalid_value`. Nothing is truncated.
 
 The error object:
 
@@ -397,14 +401,18 @@ The error object:
 | Code | Meaning |
 |---|---|
 | `out_of_range` | A number is outside its range. `min` and `max` are present. |
-| `invalid_value` | A value has the wrong type or is not allowed by the rules of its field. A fraction in `update_interval_s` or in a disk `slot` is `invalid_value`. |
+| `invalid_value` | A value has the wrong type or is not allowed by the rules of its field. A fraction in `update_interval_s`, in `process_rows` or in a disk `slot` is `invalid_value`. |
 | `duplicate` | A disk slot or a disk id appears twice. |
 | `unknown_indicator` | An indicator id is not in the catalog. |
 | `invalid_json` | The patch is not one JSON object, or it has repeated keys or trailing data. |
 | `too_long` | A list or text is longer than its limit: more than eight disks, a disk label of more than 4 characters (`disks[i].label`), a disk id of more than 128 characters (`disks[i].id`), or a `settings.json` that would be larger than 256 KiB (field `settings`). |
-| `not_supported` | A member is set on an indicator that has no such member, for example `unit` on any indicator other than `net.down` and `net.up`. |
+| `not_supported` | A member is set on an indicator that has no such member, for example `unit` on any indicator other than `net.down` and `net.up`, or `scale_min_c` and `scale_max_c` on any indicator other than `tmp` and `gtp`. |
+
+The default of `update_interval_s` is 3 s on macOS and 1 s on Windows, and a `null` resets it to that default. On load the stored value is clamped to 1 to 10, and a file that holds a text for it is corrupt, so the defaults apply.
 
 The ranges and the defaults are in `contracts.md` ("settings.json").
+
+The temperature scale of the `tmp` (temperature) and `gtp` (GPU temperature) indicators is two optional whole numbers in degrees Celsius, `scale_min_c` (-20 to 100) and `scale_max_c` (20 to 150), with at least 20 degrees between them. The macOS tray chart and ring show the reading as `(value - scale_min_c) / (scale_max_c - scale_min_c)`, clamped to 0 to 1; an absent bound is its default, 0 and 95. An explicit `scale_max_c` of 100 is kept. On load, a bound out of its range or not a whole number takes its default, and a pair narrower than 20 degrees takes the defaults for both, so the file still loads. A patch with such a value is refused: `out_of_range`, `invalid_value` for a fraction or a span below 20 degrees. On Windows the scale is always 20 to 100 degrees and the two members do not change the frame.
 
 ### `vt_settings_reload`
 

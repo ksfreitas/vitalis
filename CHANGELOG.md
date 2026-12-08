@@ -28,15 +28,48 @@ All notable changes to this project are documented in this file. The format foll
 - CPU model and per-core readings in the CPU panel.
 - Up time row in the CPU panel, next to User and System, shown as days:hours:minutes:seconds when the system reports it.
 - Numbers and rates follow the decimal mark and digit grouping of the Windows region.
+- macOS: the fan speeds are in the Temperature panel, below the zones, read from the System Management Controller while the panel is open. A Mac without fans shows no card.
+- macOS: the Memory panel shows the memory pressure, as the state word (Normal, Warning or Critical) and the pressure in percent, from two public `sysctl` values read only while the panel is open.
+- macOS: the CPU panel shows the processor power, and the Temperature panel has a Power card with the power of each component and of the whole system, from the IOReport Energy Model and the SMC key `PSTR`. A reading that is not available is left out, never shown as zero. Both sources are read only while their panel is open (ADR 0007).
+- macOS: the GPU temperature falls back to the SMC `Tg` keys when the HID services have no GPU sensor. Not verified against another monitor.
+- macOS: the Disk panel shows the temperature of the internal volume (NAND sensors), and the Memory panel shows the memory temperature from the SMC `Tm` keys. Each is read only while its panel is open.
 - Restore defaults on the General and Indicators pages.
 - Keep history while hidden is on for every indicator by default.
+- macOS samplers behind the sampler trait: processor usage, clusters and frequency, memory, disk, network, graphics usage, memory in use, clock and power, temperatures, processes and latency. The graphics clock and power and the temperatures use private macOS interfaces, and each reading reports an unavailable state when its interface fails. ADR 0007 is still Proposed.
+- macOS menu bar app in Swift and AppKit: one status item per indicator, popovers with the history and the range selector opened by a click, and an item menu with Settings, About and Quit. The hands-on checks of the macOS checklist are not run yet.
+- macOS Settings window with General, Indicators, Disks, Optional and About pages. It starts at login through `SMAppService`, and its update check sends no request while no release repository is set.
+- macOS Network panel: the list of the processes that use the network, from the private NetworkStatistics framework (ADR 0007), without administrator rights. It exists only while the panel is open, and the card stays hidden when the framework is not available. The hands-on comparison with `nettop` is not run yet.
+- macOS packaging: `scripts/build-macos.sh`, `packaging/macos/build-app.sh` (an ad-hoc signed zip with a SHA-256 file, not notarized) and `packaging/macos/smoke-test.sh`.
+- macOS Disk panel: the health of the solid-state disk when it reports one, as the health that remains in percent (for example `Health 97%`), and the word Failing in the critical color for a failing disk that reports no percentage. It uses the public NVMe SMART plug-in of IOKit (ADR 0013), reads once when the panel opens and then at most every ten minutes, and shows no row when the disk reports nothing. Not verified on hardware other than the development Mac.
+- macOS menu bar charts: an item offers the chart ("Label and chart"), drawn at one width (32 pt) and one resolution (30 points per series). A stored bar, column or read/write style is drawn as the chart. The SSD draws a mirrored write (above) and read (below) chart. Upload and download are one item, with one Settings row, when both are visible; the text style draws the two lines without a chart. Not verified on the real menu bar.
+- macOS menu bar styles: the SSD offers the ring, the memory offers the chart and the ring, and the temperature offers the chart and the ring; the temperature keeps the glyph as its default. Not run on the Mac yet.
+- macOS temperature and GPU temperature chart and ring: the scale is 0 to 95 °C by default, and each item's options set its own minimum (-20 to 100 °C) and maximum (20 to 150 °C), at least 20 °C apart. Windows keeps 20 to 100 °C. Not run on the Mac yet.
+- macOS Temperature panel: readable names for the processor sensors in pt-BR and en-US, with the raw sensor name kept as secondary text, and the Wi-Fi module temperature (SMC key `TW0P`) as one more zone when the Mac reports it.
+- macOS Network panel: the Wi-Fi module temperature (SMC key `TW0P`, community-documented and not verified on hardware) as the tail of the Wi-Fi line, read only while the panel is open and only on a Wi-Fi link (ADR 0007).
+- macOS detail panels: the `process_rows` setting (Settings, General, Panels; from 1 to 50, default 10) sets how many processes each panel lists, and the list scrolls past the visible rows.
+- macOS Settings: **Show in Dock** (Settings, General, Startup; off by default) adds a Dock icon to the menu bar app, and the menu bar item stays. Not run on the Mac yet.
 
 ### Changed
 
+- macOS: the default refresh interval is 3 seconds (Windows keeps 1 second, and an interval already stored is kept).
 - `build-windows.ps1` also writes the app folder and the release zip; `-NoZip` skips the zip.
 - Vitalis and its settings window use the integrated GPU by default (Windows per-app GPU preference); a choice made in Windows Graphics settings is kept.
+- macOS panels: the state line is no longer drawn (the state is still spoken), the subtitle sits under the title, the hero takes its state color, and the Network panel is one item with the sum of download and upload as its hero.
+- macOS Temperature panel: the Power card is ordered from the largest to the smallest power, the total and the system power included.
+- macOS Settings window: the content column stays at most 560 pt wide (640 pt on Barra de menus), as the design sets it, and the window resizes between 820 x 520 and 956 x 1200 pt, so it no longer grows far past its content.
+- macOS: memory is returned to the system after the Settings window or a popover closes.
+- macOS item options sheet: the sheet scrolls when its content is taller than the window allows, and the header and the footer stay in view.
+- macOS detail panels: the process lists are sorted largest first, and rows whose rate is not known yet come last; the Temperature panel lists the zones from the hottest and the fans from the fastest. Windows keeps its four-row lists.
+- macOS Settings window: choosing Settings from the menu brings an open window to the front on the first click, also when it is minimized, behind other windows or while the menu is still closing.
+- macOS panels: the Disk panel lists three volumes and scrolls the rest, and a panel taller than the popover scrolls instead of cutting its bottom.
+- macOS panels: the processor and Wi-Fi temperatures are shown as a row in the details card, like memory and disk, instead of in the subtitle.
+- macOS menu bar: each item has the fixed width of its image, an item whose content did not change is not drawn again, chart images are no longer kept in the cache, only a colored item watches the appearance, an image with the same pixels as the one shown is not assigned again, and the tooltip and the label are written only when their text changes.
+- macOS: the latency probe stops while the app is paused (display off, session lock or sleep) and starts again on the first tick after the resume.
 
 ### Fixed
 
 - Settings window: the page content follows the window width instead of stopping at 1000 DIP.
 - Elevated mode: Settings opened a Windows Explorer window instead of the settings window.
+- macOS menu bar: the disk chart redraws on every tick, not only when its text changes.
+- macOS: a pause releases the panel-only and process readers as well as the latency probe, and they open again on the first tick after the resume.
+- macOS Settings: the Disks page shows the real size of each volume, and a volume unplugged during the session shows as disconnected.
