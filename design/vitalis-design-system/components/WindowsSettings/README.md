@@ -11,6 +11,7 @@ O consumidor fornece a janela nativa (Mica, barra de título do sistema), os con
 **Geral**
 
 - Inicialização: Iniciar com o Windows (`ToggleSwitch`) e Intervalo de atualização (`ComboBox` com 0,5 s, 1 s, 2 s e 5 s, em vez de campo numérico).
+- Processos listados: `NumberBox` com número de 1 a 50.
 - Bandeja: Várias placas gráficas (`ComboBox`, em vez de botões de opção) e Ícone nítido a 100%.
 
 **Indicadores**
@@ -39,7 +40,7 @@ O consumidor fornece a janela nativa (Mica, barra de título do sistema), os con
 
 **Janela estreita**
 
-- Nada é cortado: o controle de um cartão desce para a linha de baixo, alinhado à direita, quando não cabe ao lado do texto (no WinUI, `SettingsCard` faz isso sozinho abaixo de 476 px de largura).
+- Nada é cortado: o controle de um cartão desce para a linha de baixo, alinhado à direita, quando não cabe ao lado do texto (no WinUI, `SettingsCard` faz isso sozinho abaixo de 476 px de largura). A lista de discos rola dentro do próprio cartão.
 - Atenção e Crítico quebram como pares, nunca separando o rótulo do campo.
 - Abaixo de 780 px a navegação mostra só os ícones (`PaneDisplayMode="LeftCompact"`).
 
