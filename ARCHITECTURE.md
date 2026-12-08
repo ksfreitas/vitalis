@@ -32,7 +32,7 @@ Implementation follows the plan. Nothing is verified on hardware until its valid
 13. **Sources are public APIs, plus two private macOS APIs.** Windows uses public APIs only. macOS adds IOReport and the HID temperature services, which are recorded in an ADR.
 14. **Conventions come from telaviva-oled.** A Cargo workspace, `adr/`, en-US documentation and commits, and the MIT license. The phasing rule of this feature replaces its platform-parity rule.
 
-ADRs 0001 to 0007 (plan tasks T009 to T013) record decisions 1, 3, 4, 5, 6, 12 and 13. ADR 0008 records the Windows context menu (FR-025), which no numbered decision covers. ADR 0009 records the per-process network list (FR-018) and ADR 0010 the optional elevated mode (FR-032), which no numbered decision above covers. There are 13 ADRs: 11 are Accepted, and 2 are Proposed, ADR 0007 since 2026-12-07 (until the owner confirms its trade-off) and ADR 0013 since 2026-12-08. See the ADR index under Implementation notes.
+ADRs 0001 to 0007 (plan tasks T009 to T013) record decisions 1, 3, 4, 5, 6, 12 and 13. ADR 0008 records the Windows context menu (FR-025), which no numbered decision covers. ADR 0009 records the per-process network list (FR-018) and ADR 0010 the optional elevated mode (FR-032), which no numbered decision above covers. There are 15 ADRs: 13 are Accepted, and 2 are Proposed, ADR 0007 since 2026-12-07 (until the owner confirms its trade-off) and ADR 0013 since 2026-12-08. See the ADR index under Implementation notes.
 
 ## Component Structure
 
@@ -150,6 +150,8 @@ The optional elevated mode (ADR 0010) makes Vitalis run elevated only when the u
 - 0011: Platform-free Rust core behind a C ABI, with thin native shells per platform, built for minimum CPU and memory (Accepted, 2026-12-07).
 - 0012: XcodeGen generates the macOS Xcode project from `native/macos/project.yml`, and the generated project is committed (Accepted, 2026-12-07).
 - 0013: Solid-state disk health from the public NVMe SMART plug-in of IOKit, for the macOS Disk panel (Proposed since 2026-12-08; amended 2026-12-08).
+- 0014: Draw the macOS menu bar items into a layer (Accepted, 2026-12-08).
+- 0015: Network rates in bits per second, a fourth unit with lowercase tray letters (Accepted, 2026-12-08).
 
 ## CodeAdvisor Conventions
 
@@ -176,4 +178,4 @@ Windows is built. macOS is implemented (phases M1 to M3), and its hands-on valid
 - **Elevation.** None by default. The optional elevated mode (ADR 0010) runs Vitalis elevated only for the per-process network list (ADR 0009).
 - **macOS.** One Swift and AppKit process is implemented for phases M1 to M3, built on a Mac on 2026-12-07. Its checklist is not run.
 - **Sources.** The archived spec files are in `specs/archived/vitalis-system-monitor/`: `spec.md`, `architecture.md`, `contracts.md`, `plan.md` and `validation/`. The decision record is [ADR 0011](adr/0011-vitalis-system-monitor.md). The review is `specs/codereview/codereview-vitalis-system-monitor.md`.
-- **Count.** There are 13 ADRs, 0001 to 0013. 11 are Accepted, and 2 are Proposed: ADR 0007 and ADR 0013.
+- **Count.** There are 15 ADRs, 0001 to 0015. 13 are Accepted, and 2 are Proposed: ADR 0007 and ADR 0013.

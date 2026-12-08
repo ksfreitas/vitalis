@@ -1,7 +1,8 @@
 //! Net glyph sets for the tray network icon, read from `data/net-glyphs.json` and emitted as C++20 tables.
 //!
-//! The file holds three sets: 3 x 5 letters (D N U P K M G), 4 x 7 digits and units (0 to 9, K, M, G) and
-//! two 5 x 5 arrows. Each glyph is a list of rows of `0` and `1`, 1 = lit pixel. Every set must match its
+//! The file holds three sets: 3 x 5 letters (D N U P K M G k m g t), 4 x 7 digits and units (0 to 9, K, M, G,
+//! k, m, g, t) and two 5 x 5 arrows. The lowercase k, m, g and t are the bit/s units (decimal steps).
+//! Each glyph is a list of rows of `0` and `1`, 1 = lit pixel. Every set must match its
 //! rule below exactly: grid, keys (each once, none extra) and row widths.
 
 use serde::Deserialize;
@@ -29,7 +30,7 @@ const LETTERS: SetRule = SetRule {
     indexed: true,
     cols: 3,
     rows: 5,
-    keys: &["D", "N", "U", "P", "K", "M", "G"],
+    keys: &["D", "N", "U", "P", "K", "M", "G", "k", "m", "g", "t"],
 };
 
 const DIGITS: SetRule = SetRule {
@@ -39,7 +40,7 @@ const DIGITS: SetRule = SetRule {
     cols: 4,
     rows: 7,
     keys: &[
-        "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "K", "M", "G",
+        "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "K", "M", "G", "k", "m", "g", "t",
     ],
 };
 
@@ -385,7 +386,7 @@ mod tests {
 
         assert_eq!(
             counts,
-            vec![("Letters3x5", 7), ("Digits4x7", 13), ("Arrow5x5", 2)]
+            vec![("Letters3x5", 11), ("Digits4x7", 17), ("Arrow5x5", 2)]
         );
     }
 
@@ -460,6 +461,18 @@ mod tests {
         let message = error_of(parse_value(&value));
 
         assert!(message.contains("unknown set `letters-5x3`"), "{message}");
+    }
+
+    #[test]
+    fn rejects_a_lowercase_glyph_that_is_not_a_bit_unit() {
+        let mut value = shipped_value();
+        let set = set_index(&value, "letters-3x5");
+        let glyph = glyph_index(&value, "letters-3x5", "k");
+        value["sets"][set]["glyphs"][glyph]["key"] = json!("b");
+
+        let message = error_of(parse_value(&value));
+
+        assert!(message.contains("unknown glyph `b`"), "{message}");
     }
 
     #[test]
@@ -586,18 +599,54 @@ mod tests {
     }
 
     #[test]
+    fn lowercase_bit_unit_glyphs_follow_the_capitals_in_both_sets() {
+        let net = parse_net_glyphs(&shipped_json()).unwrap();
+        let text = render_tables(&net);
+
+        // The bit/s units k, m, g and t come after K, M and G, so a symbol's index is its row in the table.
+        assert!(text
+            .contains("inline constexpr std::string_view kLetters3x5Symbols = \"DNUPKMGkmgt\";\n"));
+        assert!(text.contains(
+            "inline constexpr std::string_view kDigits4x7Symbols = \"0123456789KMGkmgt\";\n"
+        ));
+        assert!(text.contains(
+            "    // k: 100 101 110 101 101\n    {1, 0, 0, 1, 0, 1, 1, 1, 0, 1, 0, 1, 1, 0, 1},\n"
+        ));
+        assert!(text.contains(
+            "    // m: 000 111 111 101 101\n    {0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 0, 1},\n"
+        ));
+        assert!(text.contains(
+            "    // g: 011 101 011 001 110\n    {0, 1, 1, 1, 0, 1, 0, 1, 1, 0, 0, 1, 1, 1, 0},\n"
+        ));
+        assert!(text.contains(
+            "    // t: 010 111 010 010 011\n    {0, 1, 0, 1, 1, 1, 0, 1, 0, 0, 1, 0, 0, 1, 1},\n"
+        ));
+        assert!(text.contains(
+            "    // k: 1000 1000 1001 1010 1100 1010 1001\n    {1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1, 1, 0, 1, 0, 1, 1, 0, 0, 1, 0, 1, 0, 1, 0, 0, 1},\n"
+        ));
+        assert!(text.contains(
+            "    // m: 0000 0000 1110 1111 1001 1001 1001\n    {0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1},\n"
+        ));
+        assert!(text.contains(
+            "    // g: 0000 0111 1001 1001 0111 0001 0110\n    {0, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 1, 1, 0, 0, 1, 0, 1, 1, 1, 0, 0, 0, 1, 0, 1, 1, 0},\n"
+        ));
+        assert!(text.contains(
+            "    // t: 0100 0100 1110 0100 0100 0100 0011\n    {0, 1, 0, 0, 0, 1, 0, 0, 1, 1, 1, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1},\n"
+        ));
+    }
+
+    #[test]
     fn rendered_tables_keep_symbols_and_rows_in_file_order() {
         let net = parse_net_glyphs(&shipped_json()).unwrap();
         let text = render_tables(&net);
 
-        assert!(
-            text.contains("inline constexpr std::string_view kLetters3x5Symbols = \"DNUPKMG\";\n")
-        );
+        assert!(text
+            .contains("inline constexpr std::string_view kLetters3x5Symbols = \"DNUPKMGkmgt\";\n"));
         assert!(text.contains(
             "    // D: 110 101 101 101 110\n    {1, 1, 0, 1, 0, 1, 1, 0, 1, 1, 0, 1, 1, 1, 0},\n"
         ));
         assert!(text.contains(
-            "inline constexpr std::string_view kDigits4x7Symbols = \"0123456789KMG\";\n"
+            "inline constexpr std::string_view kDigits4x7Symbols = \"0123456789KMGkmgt\";\n"
         ));
         assert!(text.contains(
             "    // 1: 0010 0110 0010 0010 0010 0010 0111\n    {0, 0, 1, 0, 0, 1, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1, 1, 1},\n"

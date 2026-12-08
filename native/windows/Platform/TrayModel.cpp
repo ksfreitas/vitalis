@@ -216,9 +216,9 @@ constexpr std::string_view kDashUtf8 = "\xE2\x80\x94";
 Rendering BuildRendering(const LayoutSlot& slot, const VtReading& reading, std::uint32_t sizePx, bool lightTaskbar,
                          bool crisp)
 {
-    // The label is the slot's label ("DN" or "UP" for the network). A network value gets its binary unit letter
-    // glued to it ("25K"); the unavailable dash keeps no letter. The text is part of the key, so the key follows
-    // the final text.
+    // The label is the slot's label ("DN" or "UP" for the network). A network value gets its unit letter glued to
+    // it: K, M or G for bytes (binary, "25K"), k, m, g or t for bit/s (decimal, "25k"). The unavailable dash keeps
+    // no letter. The text is part of the key, so the key follows the final text.
     // The digits inside the icon are never grouped with a thousands separator (owner decision, 2026-12-06): an icon
     // has room for four characters at most. The core's tray_text is used as it comes; only the tooltip is grouped.
     const NetArrow arrow = ArrowOf(slot.indicator);

@@ -147,8 +147,9 @@ pub struct IndicatorSetting {
     /// sampling and no history write. On by default for every indicator, and a stored value is kept.
     #[serde(default = "keep_history_by_default")]
     pub keep_history_hidden: bool,
-    /// Unit of the tray number of `net.down` and `net.up`: `"auto"`, `"kib"` or `"mib"`. Absent means
-    /// automatic and is never written. Every other indicator must leave it absent.
+    /// Unit of the tray number of `net.down` and `net.up`: `"auto"`, `"kib"`, `"mib"` or `"bit"`.
+    /// A fresh settings file defaults both to `"bit"`; an absent member in an existing file still
+    /// means automatic. Absent is never written. Every other indicator must leave it absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unit: Option<String>,
     /// Lower end of the temperature scale in degrees Celsius, from -20 to 100. `tmp` and `gtp` only; absent means 0.
@@ -174,22 +175,27 @@ pub struct IndicatorSetting {
 /// member: the unit follows the rate, as in contracts.md ("Network labels").
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum NetUnit {
-    /// The unit follows the rate: KiB/s, MiB/s or GiB/s (the default).
+    /// The unit follows the rate: KiB/s, MiB/s or GiB/s. This is the absent member, which is also
+    /// how a user's Automatic choice is stored: an `auto` value in a file is dropped on load.
     #[default]
     Auto,
     /// KiB/s, shown with the letter `K`.
     Kib,
     /// MiB/s, shown with the letter `M`.
     Mib,
+    /// bit/s with decimal steps, shown with the lowercase letters `k`, `m`, `g` and `t`. A fresh
+    /// settings file uses it on both network indicators.
+    Bit,
 }
 
 impl NetUnit {
-    /// Parses a member value: `auto`, `kib` or `mib`. Any other text gives `None`.
+    /// Parses a member value: `auto`, `kib`, `mib` or `bit`. Any other text gives `None`.
     pub fn from_member(text: &str) -> Option<NetUnit> {
         match text {
             "auto" => Some(NetUnit::Auto),
             "kib" => Some(NetUnit::Kib),
             "mib" => Some(NetUnit::Mib),
+            "bit" => Some(NetUnit::Bit),
             _ => None,
         }
     }
@@ -401,8 +407,8 @@ impl Default for LatencySettings {
 /// `disk:<slot>` without a matching disk are dropped; styles outside the allowed set take the default; thresholds are
 /// clamped (0 to 100, or 0 to 120 for temperatures), a missing one takes the default, and a pair in
 /// the wrong order is swapped; latency targets that are empty or contain disallowed characters
-/// become `gateway`; a `unit` other than `kib` or `mib`, or any `unit` on an indicator without one,
-/// is dropped (the rate is automatic); a temperature scale bound out of its range takes its default, a
+/// become `gateway`; a `unit` other than `kib`, `mib` or `bit`, or any `unit` on an indicator
+/// without one, is dropped (the rate is automatic); a temperature scale bound out of its range takes its default, a
 /// scale narrower than 20 degrees takes the defaults for both bounds, and the scale of any other
 /// indicator is dropped.
 pub fn clamp(settings: &mut Settings) {
@@ -766,7 +772,9 @@ fn default_indicator(id: &str) -> IndicatorSetting {
         crit: def.default_crit,
         alert_color: true,
         keep_history_hidden: keep_history_by_default(),
-        unit: None,
+        // A fresh file reads the network indicators in bit/s. An absent member in an existing
+        // file stays automatic.
+        unit: (def.module == Module::Net).then(|| "bit".to_string()),
         scale_min_c: None,
         scale_max_c: None,
         extra: Map::new(),
@@ -870,11 +878,12 @@ fn clamp_indicators(settings: &mut Settings) {
     settings.indicators = kept;
 }
 
-/// The `unit` member as it is kept on load: `kib` or `mib` on a network indicator. Anything else
-/// (`auto`, an unknown value, or any value on another indicator) is dropped, so the rate is automatic.
+/// The `unit` member as it is kept on load: `kib`, `mib` or `bit` on a network indicator. Anything
+/// else (`auto`, an unknown value, or any value on another indicator) is dropped, and the rate is
+/// automatic.
 fn clamp_unit(def: &IndicatorDef, unit: Option<String>) -> Option<String> {
     match unit.as_deref().and_then(NetUnit::from_member) {
-        Some(NetUnit::Kib | NetUnit::Mib) if def.module == Module::Net => unit,
+        Some(NetUnit::Kib | NetUnit::Mib | NetUnit::Bit) if def.module == Module::Net => unit,
         _ => None,
     }
 }
@@ -1064,7 +1073,7 @@ fn validate_scale(item: &IndicatorSetting, prefix: &str) -> Result<(), Validatio
     }
 }
 
-/// The `unit` member: only network indicators have one, and it is `auto`, `kib` or `mib`.
+/// The `unit` member: only network indicators have one, and it is `auto`, `kib`, `mib` or `bit`.
 fn validate_unit(
     item: &IndicatorSetting,
     module: Module,

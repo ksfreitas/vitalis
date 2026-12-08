@@ -10,7 +10,7 @@ Vitalis é um monitor de sistema para Windows e macOS. O mesmo app aparece em du
 ## Conteúdo e tom
 
 - Idioma padrão: português do Brasil, com todos os textos traduzíveis. Trate a pessoa por "você" e escreva rótulos como substantivos curtos: "Processador", "Memória", "Rede", "Sensores", "Bateria".
-- Unidades sempre separadas do número por espaço e com o separador decimal do idioma do sistema: `14,4 GiB`, `3,82 GHz`, `79°`, `1.513 rpm`, `25 KiB/s`. Unidades de tamanho e de taxa são binárias (KiB, MiB, GiB). Porcentagem sem espaço: `53%`.
+- Unidades sempre separadas do número por espaço e com o separador decimal do idioma do sistema: `14,4 GiB`, `3,82 GHz`, `79°`, `1.513 rpm`, `25 KiB/s`. Unidades de tamanho e de taxa são binárias (KiB, MiB, GiB), com uma exceção: a taxa de rede em bit/s é decimal (kbit/s, Mbit/s, Gbit/s, Tbit/s; ver ADR 0015). Porcentagem sem espaço: `53%`.
 - Estados têm palavra: "Normal", "Atenção", "Crítico". Nunca comunique estado só por cor.
 - Sem emoji, sem exclamação, sem texto de marketing dentro do painel. Exemplo de linha de lista: `Editor de código — 22,5 GiB`.
 
@@ -32,7 +32,7 @@ Vitalis é um monitor de sistema para Windows e macOS. O mesmo app aparece em du
 
 **Ícone de bandeja do Windows: rótulo em cima, número embaixo.** A bandeja é pequena e precisa ser lida de relance, então cada ícone diz *o quê* e *quanto* sempre no mesmo lugar:
 
-- Rótulo curto em caixa alta: `CPU`, `GPU` (com o índice `GPU0`, `GPU1`… quando há uma por GPU), `MEM`, `SSD`, `TMP`, `BAT`. Rede: na linha do rótulo, uma seta sólida seguida de `DN` (download) ou `UP` (upload); na linha do número, o valor com a letra da unidade binária colada, no mesmo tamanho (`25K`, `181K`, `2M`; K, M, G = KiB/s, MiB/s, GiB/s). Seta no vetor: 30% da altura e 26% da largura do ícone, haste fina (18% da largura da seta, mínimo 1 px) e ponta longa (60% da altura), com a base na linha de base do rótulo. Com quatro caracteres (`181K`) o número cai para 50% da altura do ícone. A 16 px no mestre de pixels: seta de 5 × 5 (haste de 1 px, ponta de 5 × 3) mais `DN`/`UP` em 3 × 5; número em dígitos de 4 × 7, ou de 3 × 5 quando tem quatro caracteres. Nunca use o caractere de seta da fonte.
+- Rótulo curto em caixa alta: `CPU`, `GPU` (com o índice `GPU0`, `GPU1`… quando há uma por GPU), `MEM`, `SSD`, `TMP`, `BAT`. Rede: na linha do rótulo, uma seta sólida seguida de `DN` (download) ou `UP` (upload); na linha do número, o valor com a letra da unidade colada, no mesmo tamanho: K, M, G para bytes (`25K`, `181K`, `2M`; K, M, G = KiB/s, MiB/s, GiB/s) e k, m, g, t para bit/s, em passos decimais de 1000 (`850k`, `12m`, `12t`; k, m, g, t = kbit/s, Mbit/s, Gbit/s, Tbit/s; ver ADR 0015). Seta no vetor: 30% da altura e 26% da largura do ícone, haste fina (18% da largura da seta, mínimo 1 px) e ponta longa (60% da altura), com a base na linha de base do rótulo. Com quatro caracteres (`181K`) o número cai para 50% da altura do ícone. A 16 px no mestre de pixels: seta de 5 × 5 (haste de 1 px, ponta de 5 × 3) mais `DN`/`UP` em 3 × 5; número em dígitos de 4 × 7, ou de 3 × 5 quando tem quatro caracteres. Nunca use o caractere de seta da fonte.
 - Número grande: dois dígitos, ou três quando preciso, sempre tabulares. Porcentagem sem o sinal de %.
 - Fonte igual à do relógio da barra de tarefas: Segoe UI Variable Text (no Windows 10, Segoe UI). O número usa peso regular (400), como a hora e a data; o rótulo usa seminegrito (600) por ser bem menor. As duas linhas do ícone espelham as duas linhas do relógio.
 - Estado: só o número muda de cor, para `status-warn` (≥70) ou `status-crit` (≥90), e a dica escreve o estado em palavra. O rótulo fica sempre em `tray-ink`.
@@ -58,7 +58,7 @@ O tamanho do ícone na bandeja depende da escala da tela. Numa tela 4K a 150% ou
 **Regras.**
 
 - Não redesenhe um glifo ou rótulo para um módulo só.
-- Unidades sempre binárias: KiB, MiB, GiB, KiB/s, MiB/s. Nunca KB, MB ou GB.
+- Unidades sempre binárias: KiB, MiB, GiB, KiB/s, MiB/s. Nunca KB, MB ou GB. Exceção: a taxa de rede em bit/s é decimal, com passos de 1000 (kbit/s, Mbit/s, Gbit/s, Tbit/s); ver ADR 0015.
 - Antes de aprovar uma arte nova de bandeja: confira a 16, 20, 24, 32 e 48 px, sobre `taskbar` claro e escuro, ampliada com grade de pixels.
 
 ## Plataformas

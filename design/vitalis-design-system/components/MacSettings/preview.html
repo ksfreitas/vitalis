@@ -174,8 +174,8 @@ var MODS=[
  {g:'gpu',lab:'GPU',n:'Placa gráfica',on:true,mac:'columns',v:7,t:'7%',f:'cpu',a:70,c:90,u:'%'},
  {g:'memory',lab:'MEM',n:'Memória',on:true,mac:'bars',v:49,t:'49%',f:'cpu',a:70,c:90,u:'%'},
  {g:'disk',lab:'SSD',n:'Disco · SSD',on:true,mac:'io',v:38,t:'38%',io:'29 MiB/s',r:45,w:12,f:'disk',a:80,c:95,u:'%'},
- {g:'network',lab:'↓ REDE',n:'Download',on:true,mac:'graph',v:22,t:'25 KiB/s',net:1,seed:3,f:'net'},
- {g:'network',lab:'↑ REDE',n:'Upload',on:true,mac:'columns',v:60,t:'181 KiB/s',net:1,seed:9,f:'net'},
+ {g:'network',lab:'↓ REDE',n:'Download',on:true,mac:'graph',v:22,t:'205 kbit/s',net:1,seed:3,f:'net'},
+ {g:'network',lab:'↑ REDE',n:'Upload',on:true,mac:'columns',v:60,t:'1,5 Mbit/s',net:1,seed:9,f:'net'},
  {g:'sensors',lab:'TEMP',n:'Temperatura da CPU',on:false,mac:'glyph',v:67,t:'67°',f:'cpu',a:80,c:90,u:'°C'},
  {g:'battery',lab:'BAT',n:'Bateria',on:false,mac:'ring',v:84,t:'84%',inv:true,f:'cpu',a:30,c:15,u:'%'}];
 var DISKS=[{l:'SSD',n:'Macintosh HD',sz:'2 TB',u:38,sys:true},{l:'EXT',n:'Backup',sz:'4 TB',u:71}];
@@ -205,7 +205,7 @@ function render(){var m=document.getElementById('W').dataset.mode;
  document.getElementById('ttl').textContent=NAV.filter(function(n){return n[0]===CUR})[0][1];
  var sc=document.getElementById('sc'),st=sc.scrollTop;sc.innerHTML=PAGES[CUR]();sc.scrollTop=st;bind()}
 function sheet(i){var m=MODS[i],d=document.getElementById('dim');
- var rows=(m.a!=null?ROW('Atenção a partir de','',STP(m.a,m.u))+ROW('Crítico a partir de',m.inv?'Na bateria, o alerta vale abaixo do valor.':'',STP(m.c,m.u))+ROW('Colorir valor em alerta','',SW(m.col!==false,'c'+i)):ROW('Unidade','Sempre binária.',POP([['a','Automática'],['K','KiB/s'],['M','MiB/s']],'a')))+ROW('Manter histórico enquanto oculto','',SW(true));
+ var rows=(m.a!=null?ROW('Atenção a partir de','',STP(m.a,m.u))+ROW('Crítico a partir de',m.inv?'Na bateria, o alerta vale abaixo do valor.':'',STP(m.c,m.u))+ROW('Colorir valor em alerta','',SW(m.col!==false,'c'+i)):ROW('Unidade','Bytes binários. Bit/s é decimal.',POP([['a','Automática'],['K','KiB/s'],['M','MiB/s'],['b','bit/s']],'b')))+ROW('Manter histórico enquanto oculto','',SW(true));
  d.innerHTML='<div class="sheet" role="dialog" aria-label="Opções de '+m.n+'"><h2><span class="chip" data-theme="'+document.getElementById('W').dataset.mode+'">'+item(m)+'</span>'+m.n+'</h2><div class="grp">'+rows+'</div><div class="acts"><button class="btn">Restaurar padrão</button><button class="btn acc" id="ok">OK</button></div></div>';
  d.classList.add('on');document.getElementById('ok').onclick=function(){d.classList.remove('on')};d.onclick=function(e){if(e.target===d)d.classList.remove('on')};bindCtl(d)}
 function bindCtl(root){

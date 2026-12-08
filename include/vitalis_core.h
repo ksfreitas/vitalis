@@ -72,7 +72,7 @@ typedef struct VtReading {
   uint8_t  state;         /* VtState */
   uint8_t  unit;          /* VtUnit */
   uint8_t  changed;       /* 1 if the tray text, long text, state, unit letter or columns changed since the previous frame */
-  uint8_t  unit_letter;   /* 'K','M','G' for network readings, shown with the number; 0 otherwise */
+  uint8_t  unit_letter;   /* 'K','M','G' for network byte rates, 'k','m','g','t' for network bit/s rates, shown with the number; 0 otherwise */
   uint8_t  reason;        /* unavailable reason code, 0 if available */
   uint8_t  reserved;
   float    value;         /* NaN when unavailable */

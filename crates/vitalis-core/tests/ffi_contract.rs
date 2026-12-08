@@ -263,8 +263,8 @@ fn set_locale(core: *mut VtCore, decimal_sep: *const c_char, group_sep: *const c
     unsafe { ffi::vt_set_locale(core, decimal_sep, group_sep) }
 }
 
-/// The long text of the reading of the indicator `indicator` in `frame`, the frame of the last tick.
-fn long_text_of(core: *mut VtCore, frame: *const VtFrame, indicator: &str) -> String {
+/// The reading of the indicator `indicator` in `frame`, the frame of the last tick.
+fn reading_of(core: *mut VtCore, frame: *const VtFrame, indicator: &str) -> VtReading {
     let layout = layout_of(core);
     let slot = layout["slots"]
         .as_array()
@@ -277,8 +277,13 @@ fn long_text_of(core: *mut VtCore, frame: *const VtFrame, indicator: &str) -> St
     // SAFETY: the frame holds `count` readings, valid until the next tick or destroy.
     let readings: &[VtReading] =
         unsafe { slice::from_raw_parts(frame.readings, frame.count as usize) };
-    let text =
-        CStr::from_bytes_until_nul(&readings[slot].long_text).expect("the text is NUL-terminated");
+    readings[slot]
+}
+
+/// The long text of the reading of the indicator `indicator` in `frame`, the frame of the last tick.
+fn long_text_of(core: *mut VtCore, frame: *const VtFrame, indicator: &str) -> String {
+    let reading = reading_of(core, frame, indicator);
+    let text = CStr::from_bytes_until_nul(&reading.long_text).expect("the text is NUL-terminated");
     text.to_str().expect("the text is UTF-8").to_owned()
 }
 
@@ -1126,10 +1131,29 @@ fn diagnostics_drain_returns_the_pending_events_once() {
     unsafe { ffi::vt_destroy(core) };
 }
 
+/// Writes the default settings with `net.down` on the automatic unit (`"auto"`, stored as absent).
+/// The defaults of a fresh file read the network indicators in bit/s, so a test that checks the
+/// byte text of `net.down` writes this file first.
+fn write_settings_with_automatic_net_down(dir: &Path) {
+    let mut settings = serde_json::to_value(vitalis_core::settings::Settings::default())
+        .expect("the defaults serialize");
+    for item in settings["indicators"]
+        .as_array_mut()
+        .expect("the defaults list the indicators")
+    {
+        if item["id"] == "net.down" {
+            item["unit"] = json!("auto");
+        }
+    }
+    std::fs::create_dir_all(dir).expect("the folder exists");
+    std::fs::write(dir.join("settings.json"), settings.to_string()).expect("write the settings");
+}
+
 #[test]
 fn set_locale_changes_the_separators_of_the_reading_text() {
     let _serial = serial();
     let dir = DataDir::new("locale");
+    write_settings_with_automatic_net_down(&dir.path);
     let core = ffi::create_with_sampler(&options(&dir.path, "resident"), network_sampler())
         .expect("the resident handle is created");
     assert_eq!(tick(core, 1_000, now_ms()).0, VT_OK);
@@ -1145,6 +1169,22 @@ fn set_locale_changes_the_separators_of_the_reading_text() {
     let (status, frame) = tick(core, 3_000, now_ms());
     assert_eq!(status, VT_OK);
     assert_eq!(long_text_of(core, frame, "net.down"), "1.5 KiB/s");
+    unsafe { ffi::vt_destroy(core) };
+}
+
+#[test]
+fn net_down_text_is_bit_per_second_from_the_default_settings() {
+    let _serial = serial();
+    // No settings file: the defaults apply, and they read the network indicators in bit/s.
+    let dir = DataDir::new("net-default-unit");
+    let core = ffi::create_with_sampler(&options(&dir.path, "resident"), network_sampler())
+        .expect("the resident handle is created");
+    assert_eq!(tick(core, 1_000, now_ms()).0, VT_OK);
+    let (status, frame) = tick(core, 2_000, now_ms());
+    assert_eq!(status, VT_OK);
+    // 1 536 B/s is 12 288 bit/s, that is 12 kbit/s, and the tray letter is the lowercase `k`.
+    assert_eq!(long_text_of(core, frame, "net.down"), "12 kbit/s");
+    assert_eq!(reading_of(core, frame, "net.down").unit_letter, b'k');
     unsafe { ffi::vt_destroy(core) };
 }
 

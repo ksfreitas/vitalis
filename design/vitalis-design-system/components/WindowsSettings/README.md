@@ -18,7 +18,7 @@ O consumidor fornece a janela nativa (Mica, barra de título do sistema), os con
 - No topo, a pré-visualização nas barras clara e escura lado a lado, a 150%, com o relógio.
 - Uma `SettingsExpander` por indicador. O `HeaderIcon` é o ícone real da bandeja, desenhado a 32 px sobre um quadrado de 40 px na cor da barra de tarefas. A descrição resume o estilo e os limiares, ou diz "Oculto na bandeja".
 - No cabeçalho: alça de arrastar à esquerda (`ListView` com `CanReorderItems`), interruptor "Mostrar na bandeja" à direita. Arrastar substitui os botões de subir e descer.
-- Dentro: Estilo, Limiares (Atenção e Crítico em `NumberBox` com a unidade), Colorir valor em alerta, Manter histórico enquanto oculto. Download e upload trocam Limiares por Unidade (Automática, KiB/s, MiB/s).
+- Dentro: Estilo, Limiares (Atenção e Crítico em `NumberBox` com a unidade), Colorir valor em alerta, Manter histórico enquanto oculto. Download e upload trocam Limiares por Unidade (Automática, KiB/s, MiB/s, bit/s).
 - "Restaurar padrão" ao lado do título da seção.
 
 **Discos**

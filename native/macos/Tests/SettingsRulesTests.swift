@@ -323,8 +323,13 @@ final class SettingsRulesTests: XCTestCase {
             }
         }
         // The keys built from a code: units, styles and tab titles.
+        for language in AppLanguage.allCases {
+            let strings = SettingsStrings(language: language, bundle: bundle)
+            for unit in NetUnitChoice.allCases {
+                XCTAssertTrue(strings.keys.contains("settings.indicators.unit.\(unit.rawValue)"), "\(language) lacks the unit \(unit.rawValue)")
+            }
+        }
         let strings = SettingsStrings(language: .enUS, bundle: bundle)
-        for unit in NetUnitChoice.allCases { XCTAssertTrue(strings.keys.contains("settings.indicators.unit.\(unit.rawValue)")) }
         for tab in SettingsTab.allCases { XCTAssertTrue(strings.keys.contains(tab.titleKey)) }
     }
 

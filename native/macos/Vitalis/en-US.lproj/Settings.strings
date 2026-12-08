@@ -94,11 +94,12 @@
 "settings.indicators.warning.named" = "Warning threshold of %@";
 "settings.indicators.critical.named" = "Critical threshold of %@";
 "settings.indicators.rate.unit" = "Unit";
-"settings.indicators.rate.unit.description" = "Automatic picks KiB/s or MiB/s by the speed.";
+"settings.indicators.rate.unit.description" = "Automatic picks KiB/s, MiB/s or GiB/s by the speed. bit/s counts in steps of 1000.";
 "settings.indicators.rate.unit.named" = "Unit of %@";
 "settings.indicators.unit.auto" = "Automatic";
 "settings.indicators.unit.kib" = "KiB/s";
 "settings.indicators.unit.mib" = "MiB/s";
+"settings.indicators.unit.bit" = "bit/s";
 "settings.indicators.unit.percent" = "%";
 "settings.indicators.unit.celsius" = "°C";
 "settings.indicators.alert_color" = "Color the value on alert";

@@ -119,7 +119,7 @@
     <value>Unit</value>
   </data>
   <data name="settings.indicators.rate.unit.description" xml:space="preserve">
-    <value>Automatic picks KiB/s or MiB/s by the speed.</value>
+    <value>Automatic picks KiB/s, MiB/s or GiB/s by the speed. bit/s counts in steps of 1000.</value>
   </data>
   <data name="settings.indicators.rate.unit.named" xml:space="preserve">
     <value>Unit of {0}</value>
@@ -132,6 +132,9 @@
   </data>
   <data name="settings.indicators.unit.mib" xml:space="preserve">
     <value>MiB/s</value>
+  </data>
+  <data name="settings.indicators.unit.bit" xml:space="preserve">
+    <value>bit/s</value>
   </data>
   <data name="settings.indicators.alert_color" xml:space="preserve">
     <value>Color the value on alert</value>

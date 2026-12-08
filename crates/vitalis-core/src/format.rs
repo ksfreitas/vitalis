@@ -4,7 +4,8 @@
 //! between a number and its unit, `%` and `°` attached to the number, binary units (`KiB`,
 //! `MiB`, `GiB`, `TiB`, `KiB/s`) and the separators of the system locale. Thousands take the
 //! group separator, as in `1.513 rpm` (pt-BR). Unavailable values (NaN or infinite) show an em
-//! dash, `—`.
+//! dash, `—`. The one exception is bit/s, the unit of network rates chosen by the user: it uses
+//! decimal steps (`kbit/s`, `Mbit/s`, `Gbit/s`, `Tbit/s`), as link speeds do.
 
 use crate::catalog::Unit;
 use crate::settings::NetUnit;
@@ -23,6 +24,18 @@ const BINARY_UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
 
 /// Network tray letters, in ascending order: KiB/s, MiB/s and GiB/s.
 const NET_LETTERS: &[u8; 3] = b"KMG";
+
+/// Tray letters of bit/s, in ascending order: kbit/s, Mbit/s, Gbit/s and Tbit/s. They are
+/// lowercase, so `12m` (12 Mbit/s) never reads as `12M` (12 MiB/s). The tray starts at kbit/s, so
+/// letter `i` is the unit `BIT_UNITS[i + 1]`.
+const BIT_LETTERS: &[u8; 4] = b"kmgt";
+
+/// Units of the bit/s long text, in ascending order: bit/s, kbit/s, Mbit/s, Gbit/s and Tbit/s.
+const BIT_UNITS: [&str; 5] = ["bit/s", "kbit/s", "Mbit/s", "Gbit/s", "Tbit/s"];
+
+/// Largest bit rate of the bit/s long text, 999.9 Tbit/s. A faster rate reads as this value, so
+/// the text never needs more than 12 characters and is never cut inside its unit.
+const BIT_RATE_MAX: f64 = 999.9e12;
 
 /// Largest tray number of a network rate: three digits, as the tray holds them.
 const TRAY_NUMBER_MAX: f64 = 999.0;
@@ -98,16 +111,37 @@ pub fn net_tray(bytes_per_s: f64) -> (String, u8) {
     (number.to_string(), NET_LETTERS[index])
 }
 
+/// Tray number and unit letter (`b'k'`, `b'm'`, `b'g'` or `b't'`) of a byte rate in bit/s.
+///
+/// The rate is `bytes_per_s * 8` bit/s, and the steps are decimal: the number is in kbit/s, and it
+/// moves up a letter while the rounded number reaches 1000, as [`net_tray`] does for bytes. So
+/// 125 000 B/s (1000 kbit/s) reads `1` `m`, and above 999 Tbit/s the number stays at 999. Negative
+/// rates count as 0; NaN and infinite rates give `—` with `k`.
+pub fn net_tray_bits(bytes_per_s: f64) -> (String, u8) {
+    if !bytes_per_s.is_finite() {
+        return (UNAVAILABLE.to_string(), BIT_LETTERS[0]);
+    }
+    let mut scaled = bytes_per_s.max(0.0) * 8.0 / 1000.0;
+    let mut index = 0;
+    while index + 1 < BIT_LETTERS.len() && scaled.round() >= 1000.0 {
+        scaled /= 1000.0;
+        index += 1;
+    }
+    let number = scaled.round().min(TRAY_NUMBER_MAX) as u32;
+    (number.to_string(), BIT_LETTERS[index])
+}
+
 /// Tray number and unit letter of a byte rate in the unit chosen for a network indicator.
 ///
-/// [`NetUnit::Auto`] is [`net_tray`]. A fixed unit gives the whole number of KiB/s (`K`) or MiB/s
-/// (`M`), rounded to the nearest integer like the automatic tray, so a rate below half a unit shows
-/// `0`; the owner chose that. A number above 999 has more digits than the tray holds, so that reading
-/// uses the automatic unit instead and no digit is cut. NaN and infinite rates give `—` with the
-/// chosen letter.
+/// [`NetUnit::Auto`] is [`net_tray`] and [`NetUnit::Bit`] is [`net_tray_bits`]. A fixed unit gives
+/// the whole number of KiB/s (`K`) or MiB/s (`M`), rounded to the nearest integer like the
+/// automatic tray, so a rate below half a unit shows `0`; the owner chose that. A number above 999
+/// has more digits than the tray holds, so that reading uses the automatic unit instead and no digit
+/// is cut. NaN and infinite rates give `—` with the chosen letter.
 pub fn net_tray_in(bytes_per_s: f64, unit: NetUnit) -> (String, u8) {
     let (divisor, letter) = match unit {
         NetUnit::Auto => return net_tray(bytes_per_s),
+        NetUnit::Bit => return net_tray_bits(bytes_per_s),
         NetUnit::Kib => (1024.0, NET_LETTERS[0]),
         NetUnit::Mib => (1024.0 * 1024.0, NET_LETTERS[1]),
     };
@@ -156,6 +190,23 @@ pub fn format_bytes(bytes: u64, locale: &Locale) -> String {
 /// Byte rate with binary units and `/s`, for example `25 KiB/s`.
 pub fn format_rate(bytes_per_s: f64, locale: &Locale) -> String {
     format_binary(bytes_per_s, "/s", locale)
+}
+
+/// Byte rate shown in bit/s with decimal units, for example `850 kbit/s`, `12,4 Mbit/s` or
+/// `1,2 Gbit/s`. The rate is `bytes_per_s * 8`; whole bit/s and kbit/s, one decimal place from
+/// Mbit/s up, and the decimal places are trimmed. A rate above 999.9 Tbit/s reads as
+/// `999,9 Tbit/s`. At most 19 characters, as [`long_text`]. NaN gives `—`, and a negative rate
+/// reads as 0.
+pub fn format_rate_bits(bytes_per_s: f64, locale: &Locale) -> String {
+    if !bytes_per_s.is_finite() {
+        return UNAVAILABLE.to_string();
+    }
+    // The cap follows the `* 8`, so a rate whose bit count overflows to infinity is capped as well.
+    let bits = (bytes_per_s.max(0.0) * 8.0).min(BIT_RATE_MAX);
+    let (scaled, index) = scale_decimal_bits(bits);
+    let digits = number(scaled, bit_decimals(index), true, locale);
+    let unit = BIT_UNITS[index];
+    truncate_chars(format!("{digits} {unit}"), LONG_TEXT_MAX_CHARS)
 }
 
 /// Percentage with `decimals` places and no space before `%`, for example `53%`.
@@ -296,6 +347,28 @@ fn scale_binary(bytes: f64) -> (f64, usize) {
 /// Decimal places of a binary unit: whole bytes, then one decimal place.
 fn binary_decimals(index: usize) -> u32 {
     if index == 0 {
+        0
+    } else {
+        1
+    }
+}
+
+/// Scales `bits` per second by 1000 to the largest bit unit whose number, rounded for display,
+/// stays below 1000. So 999.96 Mbit/s rounds to 1000,0 and moves up to 1 Gbit/s. Returns the scaled
+/// value and its index in `BIT_UNITS`.
+fn scale_decimal_bits(bits: f64) -> (f64, usize) {
+    let mut scaled = bits;
+    let mut index = 0;
+    while index + 1 < BIT_UNITS.len() && round_to(scaled, bit_decimals(index)) >= 1000.0 {
+        scaled /= 1000.0;
+        index += 1;
+    }
+    (scaled, index)
+}
+
+/// Decimal places of a bit unit: whole numbers of bit/s and kbit/s, then one decimal place.
+fn bit_decimals(index: usize) -> u32 {
+    if index < 2 {
         0
     } else {
         1
@@ -732,6 +805,219 @@ mod tests {
                 bytes = bytes * 1.37 + 1.0;
             }
         }
+    }
+
+    #[test]
+    fn bit_tray_is_kbit_and_moves_up_with_lowercase_letters() {
+        assert_eq!(net_tray_in(0.0, NetUnit::Bit), ("0".to_string(), b'k'));
+        // 125 B/s is 1000 bit/s, that is 1 kbit/s.
+        assert_eq!(net_tray_in(125.0, NetUnit::Bit), ("1".to_string(), b'k'));
+        assert_eq!(
+            net_tray_in(12_500.0, NetUnit::Bit),
+            ("100".to_string(), b'k')
+        );
+        // 1 250 000 B/s is 10 Mbit/s.
+        assert_eq!(
+            net_tray_in(1_250_000.0, NetUnit::Bit),
+            ("10".to_string(), b'm')
+        );
+        // 999.4 kbit/s stays in kbit/s; 1000 kbit/s (125 000 B/s) moves to Mbit/s.
+        assert_eq!(
+            net_tray_in(124_925.0, NetUnit::Bit),
+            ("999".to_string(), b'k')
+        );
+        assert_eq!(
+            net_tray_in(125_000.0, NetUnit::Bit),
+            ("1".to_string(), b'm')
+        );
+    }
+
+    #[test]
+    fn bit_tray_rolls_over_up_to_tbit_and_stays_at_999() {
+        // 999.4 Gbit/s is 124 925 000 000 B/s and stays in Gbit/s.
+        assert_eq!(
+            net_tray_in(124_925_000_000.0, NetUnit::Bit),
+            ("999".to_string(), b'g')
+        );
+        // 1000 Gbit/s is 1 Tbit/s: 125 000 000 000 B/s.
+        assert_eq!(
+            net_tray_in(125_000_000_000.0, NetUnit::Bit),
+            ("1".to_string(), b't')
+        );
+        // Above 999 Tbit/s the number stays at 999 with `t`; 1e16 B/s is 80 000 Tbit/s.
+        assert_eq!(net_tray_in(1e16, NetUnit::Bit), ("999".to_string(), b't'));
+    }
+
+    #[test]
+    fn bit_tray_negative_is_zero_and_unavailable_keeps_the_dash() {
+        let dash = "\u{2014}";
+        assert_eq!(net_tray_in(-5.0, NetUnit::Bit), ("0".to_string(), b'k'));
+        assert_eq!(
+            net_tray_in(f64::NAN, NetUnit::Bit),
+            (dash.to_string(), b'k')
+        );
+        assert_eq!(
+            net_tray_in(f64::INFINITY, NetUnit::Bit),
+            (dash.to_string(), b'k')
+        );
+    }
+
+    #[test]
+    fn bit_tray_text_is_at_most_three_digits_and_a_bit_letter() {
+        // Exact (number, letter) of byte rates. The rate in bit/s is `bytes * 8`, the number is in
+        // the unit of the letter, and halves round away from zero.
+        let cases: [(f64, &str, u8); 11] = [
+            (0.0, "0", b'k'),
+            // 500 bit/s is 0.5 kbit/s, which rounds to 1.
+            (62.5, "1", b'k'),
+            // 850 kbit/s.
+            (106_250.0, "850", b'k'),
+            // 999.5 kbit/s rounds to 1000 kbit/s, so the value moves up to 1 Mbit/s.
+            (124_937.5, "1", b'm'),
+            // 12.4 Mbit/s.
+            (1_550_000.0, "12", b'm'),
+            // 10 Gbit/s.
+            (1_250_000_000.0, "10", b'g'),
+            // 1 Tbit/s.
+            (125_000_000_000.0, "1", b't'),
+            // 1000 Tbit/s: the number holds three digits at most, so it stays at 999.
+            (1.25e14, "999", b't'),
+            // 1e16 B/s is 80 000 Tbit/s.
+            (1e16, "999", b't'),
+            (1e21, "999", b't'),
+            (f64::MAX, "999", b't'),
+        ];
+        for (bytes, text, letter) in cases {
+            assert_eq!(
+                net_tray_in(bytes, NetUnit::Bit),
+                (text.to_string(), letter),
+                "{bytes} B/s"
+            );
+        }
+        let mut bytes = 0.0_f64;
+        while bytes < 1e18 {
+            let (text, letter) = net_tray_in(bytes, NetUnit::Bit);
+            assert!(text.len() <= 3, "{bytes} gave {text}");
+            assert!(text.bytes().all(|b| b.is_ascii_digit()), "{text}");
+            assert!(matches!(letter, b'k' | b'm' | b'g' | b't'), "{letter}");
+            bytes = bytes * 1.37 + 1.0;
+        }
+    }
+
+    #[test]
+    fn bit_long_text_examples() {
+        let pt = pt();
+        let en = en();
+        // 106 250 B/s is 850 kbit/s.
+        assert_eq!(format_rate_bits(106_250.0, &pt), "850 kbit/s");
+        // 1 550 000 B/s is 12.4 Mbit/s.
+        assert_eq!(format_rate_bits(1_550_000.0, &pt), "12,4 Mbit/s");
+        assert_eq!(format_rate_bits(1_550_000.0, &en), "12.4 Mbit/s");
+        // 150 000 000 B/s is 1.2 Gbit/s.
+        assert_eq!(format_rate_bits(150_000_000.0, &pt), "1,2 Gbit/s");
+        // 125 000 000 000 B/s is 1 Tbit/s, 150 000 000 000 B/s is 1.2 Tbit/s and
+        // 1 500 000 000 000 B/s is 12 Tbit/s.
+        assert_eq!(format_rate_bits(125_000_000_000.0, &pt), "1 Tbit/s");
+        assert_eq!(format_rate_bits(150_000_000_000.0, &pt), "1,2 Tbit/s");
+        assert_eq!(format_rate_bits(1_500_000_000_000.0, &pt), "12 Tbit/s");
+    }
+
+    #[test]
+    fn bit_long_text_rolls_over_after_rounding() {
+        let pt = pt();
+        // 124.95 B/s is 999.6 bit/s, which rounds to 1000 bit/s and reads as 1 kbit/s.
+        assert_eq!(format_rate_bits(124.95, &pt), "1 kbit/s");
+        // 124 995 B/s is 999.96 kbit/s, which rounds to 1000 kbit/s and reads as 1 Mbit/s.
+        assert_eq!(format_rate_bits(124_995.0, &pt), "1 Mbit/s");
+        // 124 995 000 B/s is 999.96 Mbit/s, which rounds to 1000,0 Mbit/s and reads as 1 Gbit/s.
+        assert_eq!(format_rate_bits(124_995_000.0, &pt), "1 Gbit/s");
+    }
+
+    #[test]
+    fn bit_long_text_is_at_most_19_bytes() {
+        let pt = pt();
+        let en = en();
+        let dash = "\u{2014}";
+        // Exact texts in pt-BR and en-US. The rate is capped at 999.9 Tbit/s, so the rows from
+        // 1e15 B/s up read the cap. 1e14 B/s is 800 Tbit/s, below the cap.
+        let cases: [(f64, &str, &str); 15] = [
+            (0.0, "0 bit/s", "0 bit/s"),
+            (1.0, "8 bit/s", "8 bit/s"),
+            (124.95, "1 kbit/s", "1 kbit/s"),
+            (1e3, "8 kbit/s", "8 kbit/s"),
+            (1e6, "8 Mbit/s", "8 Mbit/s"),
+            (1e9, "8 Gbit/s", "8 Gbit/s"),
+            (1e12, "8 Tbit/s", "8 Tbit/s"),
+            (1e14, "800 Tbit/s", "800 Tbit/s"),
+            (1e15, "999,9 Tbit/s", "999.9 Tbit/s"),
+            (1e21, "999,9 Tbit/s", "999.9 Tbit/s"),
+            (1e30, "999,9 Tbit/s", "999.9 Tbit/s"),
+            (f64::from(f32::MAX), "999,9 Tbit/s", "999.9 Tbit/s"),
+            (-1.0, "0 bit/s", "0 bit/s"),
+            (f64::NAN, dash, dash),
+            (f64::INFINITY, dash, dash),
+        ];
+        for (value, expected_pt, expected_en) in cases {
+            assert_eq!(
+                format_rate_bits(value, &pt),
+                expected_pt,
+                "pt-BR of {value} B/s"
+            );
+            assert_eq!(
+                format_rate_bits(value, &en),
+                expected_en,
+                "en-US of {value} B/s"
+            );
+        }
+        let values = [
+            0.0,
+            1.0,
+            124.95,
+            1e3,
+            1e6,
+            1e9,
+            1e12,
+            1e15,
+            1e18,
+            1e21,
+            1e30,
+            f64::from(f32::MAX),
+            -1.0,
+            f64::NAN,
+            f64::INFINITY,
+        ];
+        for value in values {
+            for locale in [&pt, &en] {
+                let text = format_rate_bits(value, locale);
+                assert!(text.len() <= 19, "{value} gave {text:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn bit_long_text_is_capped_at_999_9_tbit() {
+        let pt = pt();
+        let en = en();
+        // 999.9 Tbit/s is 999.9e12 bit/s, that is 999.9e12 / 8 B/s: the cap itself.
+        assert_eq!(format_rate_bits(999.9e12 / 8.0, &pt), "999,9 Tbit/s");
+        assert_eq!(format_rate_bits(999.9e12 / 8.0, &en), "999.9 Tbit/s");
+        // 999.8 Tbit/s is below the cap and keeps its own digit.
+        assert_eq!(format_rate_bits(999.8e12 / 8.0, &pt), "999,8 Tbit/s");
+        // Faster rates read as the cap, and the text is never cut inside its unit. 1e21 B/s is
+        // 8e21 bit/s, and f64::MAX times 8 overflows to infinity before the cap applies.
+        assert_eq!(format_rate_bits(1e21, &pt), "999,9 Tbit/s");
+        assert_eq!(format_rate_bits(1e21, &en), "999.9 Tbit/s");
+        assert_eq!(format_rate_bits(f64::MAX, &pt), "999,9 Tbit/s");
+        assert_eq!(format_rate_bits(f64::MAX, &en), "999.9 Tbit/s");
+    }
+
+    #[test]
+    fn bit_long_text_negative_is_zero_and_unavailable_is_a_dash() {
+        let pt = pt();
+        let dash = "\u{2014}";
+        assert_eq!(format_rate_bits(-1.0, &pt), "0 bit/s");
+        assert_eq!(format_rate_bits(f64::NAN, &pt), dash);
+        assert_eq!(format_rate_bits(f64::INFINITY, &pt), dash);
     }
 
     #[test]

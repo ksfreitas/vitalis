@@ -5,5 +5,5 @@ O consumidor fornece o tema da barra de tarefas, a escala de tela, os módulos a
 - Ordem padrão: CPU, GPU, MEM, SSD, ↓DN, ↑UP, TMP. A pessoa reordena e desliga em Configurações.
 - Download e upload são ícones separados.
 - O ícone é desenhado no tamanho real de pixels da escala (16, 20, 24, 32, 48), nunca esticado.
-- A dica (tooltip) traz o nome do componente, o valor com unidade binária e o estado em palavra.
+- A dica (tooltip) traz o nome do componente, o valor com a unidade (binária; a taxa de rede em bit/s é decimal, ver ADR 0015) e o estado em palavra.
 - No Windows 11 o ícone pode ir para o menu de ícones ocultos: oriente a pessoa a fixá-lo.

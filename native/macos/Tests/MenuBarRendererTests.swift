@@ -381,7 +381,7 @@ final class MenuBarRendererTests: XCTestCase {
         let widest: [MenuBarItemSpec.ValueUnit: [String]] = [
             .percent: ["100%", "0%", "99%", "999%"],
             .celsius: ["100°", "-99°", "0°", "999°"],
-            .rate: ["999K", "999M", "999G", "25K", "0K", "1M", "—K"],
+            .rate: ["999K", "999M", "999G", "999k", "999m", "999g", "999t", "25K", "0K", "1M", "1m", "—K"],
         ]
         for (unit, texts) in widest {
             for text in texts {
@@ -407,7 +407,8 @@ final class MenuBarRendererTests: XCTestCase {
 
     func testTheBarDrawsTheCompactRateAndThePanelsKeepTheLongOne() {
         let slot = LayoutSlot(slot: 0, indicator: "net.down", label: "DN", style: "text", module: "net", gpuSlot: nil, alertColor: true)
-        for (tray, letter, long) in [("0", Character("K"), "0 B/s"), ("25", "K", "25 KiB/s"), ("999", "M", "999 MiB/s"), ("1", "G", "1,0 GiB/s")] {
+        for (tray, letter, long) in [("0", Character("K"), "0 B/s"), ("25", "K", "25 KiB/s"), ("999", "M", "999 MiB/s"), ("1", "G", "1,0 GiB/s"),
+                                     ("12", "m", "12 Mbit/s"), ("850", "k", "850 kbit/s")] {
             let reading = Reading(slot: 0, state: .normal, unit: .bytesPerSecond, changed: true, unitLetter: letter, reasonCode: 0, value: 0, level: 0.5, columns: [0, 0, 0, 0, 0], trayText: tray, longText: long)
             XCTAssertEqual(MenuBarItemSpec(slot: slot, reading: reading).value, tray + String(letter))
             XCTAssertEqual(reading.longText, long, "the reading keeps its long text for the panels")
@@ -480,6 +481,86 @@ final class MenuBarRendererTests: XCTestCase {
             }
             XCTAssertGreaterThan(iconInk, 0, "\(indicator): the icon is drawn on the right")
             XCTAssertEqual(gapInk, 0, "\(indicator): the gap between the value and the icon is empty")
+        }
+    }
+
+    // MARK: Rate units in a fixed slot
+
+    /// A compact rate is split into its digits and its unit letter; any other text is not split.
+    func testASplitRateTextHasItsDigitsAndItsUnitLetter() {
+        for (text, number, letter) in [("205k", "205", "k"), ("1m", "1", "m"), ("25K", "25", "K"), ("—K", "—", "K"), ("999G", "999", "G"), ("999t", "999", "t")] {
+            let split = MenuBarDrawing.splitRateText(text)
+            XCTAssertEqual(split?.number, number, text)
+            XCTAssertEqual(split?.letter, letter, text)
+        }
+        for text in ["100%", "79°", "12", "K", "5 K", "25 KiB/s", "5x", ""] {
+            XCTAssertNil(MenuBarDrawing.splitRateText(text), text)
+        }
+    }
+
+    /// The unit slot is the widest unit letter: every letter fits it, and the width of a rate does not depend on its letter.
+    /// A text that is not a rate keeps its advance.
+    func testTheWidthOfARateDoesNotDependOnItsUnitLetter() {
+        let stack = NSFont.monospacedDigitSystemFont(ofSize: MenuBarDrawing.stackValueSize, weight: .semibold)
+        let sideFont = NSFont.monospacedDigitSystemFont(ofSize: MenuBarDrawing.sideValueSize, weight: .medium)
+        let letters = ["k", "m", "g", "t", "K", "M", "G"]
+        for font in [stack, sideFont] {
+            let slot = MenuBarDrawing.unitSlotWidth(font: font)
+            for letter in letters {
+                XCTAssertLessThanOrEqual(MenuBarDrawing.valueTextWidth(letter, font: font), slot + 0.001, "\(letter) fits the unit slot")
+            }
+            for digits in ["1", "25", "999"] {
+                let widths = letters.map { MenuBarDrawing.valueTextWidth(digits + $0, font: font) }
+                XCTAssertEqual(widths.min() ?? -1, widths.max() ?? -2, accuracy: 0.001, "\(digits): the width does not depend on the letter")
+                XCTAssertEqual(widths.first ?? -1, MenuBarDrawing.valueTextWidth(digits, font: font) + slot, accuracy: 0.001, "\(digits): the digits and the slot")
+            }
+        }
+        XCTAssertEqual(MenuBarDrawing.valueTextWidth("100%", font: stack), MenuBarDrawing.valueWidth("100%", side: false), accuracy: 0.001, "a percent keeps its advance")
+        XCTAssertEqual(MenuBarDrawing.valueTextWidth("79°", font: sideFont), MenuBarDrawing.valueWidth("79°", side: true), accuracy: 0.001, "a temperature keeps its advance")
+    }
+
+    /// The digits of two rates in one column end at the same x whatever their unit letter: `205k` and `1m` (the upload over
+    /// the download of a fused item) line up. The digits end where the unit slot starts; the letter is right-aligned by its
+    /// ink (see the next test).
+    func testTheDigitsOfRatesEndAtTheSameXWhateverTheirUnitLetter() throws {
+        for style in ["chart", "ring", "glyph", "text"] {
+            let short = fitSpec(indicator: "net.up", module: "net", style: style, unit: .bytesPerSecond, text: "205k")
+            let long = fitSpec(indicator: "net.up", module: "net", style: style, unit: .bytesPerSecond, text: "1m")
+            let shortColumn = try XCTUnwrap(MenuBarDrawing.valueColumn(of: short))
+            let longColumn = try XCTUnwrap(MenuBarDrawing.valueColumn(of: long))
+            let shortFit = try XCTUnwrap(MenuBarDrawing.valueFit(of: short))
+            let longFit = try XCTUnwrap(MenuBarDrawing.valueFit(of: long))
+            XCTAssertEqual(shortFit.fontSize, shortFit.baseSize, "\(style): 205k uses the full size")
+            XCTAssertEqual(longFit.fontSize, longFit.baseSize, "\(style): 1m uses the full size")
+            XCTAssertEqual(shortColumn.x + shortColumn.width, longColumn.x + longColumn.width, accuracy: 0.001, style)
+            // The digits of each text run from its minX over the width of its digits, in the font of its column.
+            let shortDigitsEnd = shortFit.minX + MenuBarDrawing.valueWidth("205", side: shortColumn.side)
+            let longDigitsEnd = longFit.minX + MenuBarDrawing.valueWidth("1", side: longColumn.side)
+            XCTAssertEqual(shortDigitsEnd, longDigitsEnd, accuracy: 0.001, "\(style): the digits end at the same x")
+            // The digits end where the unit slot starts, so both texts have the same slot after their digits.
+            let slot = shortColumn.x + shortColumn.width - shortDigitsEnd
+            XCTAssertEqual(longColumn.x + longColumn.width - longDigitsEnd, slot, accuracy: 0.001, "\(style): the same slot")
+            for letter in ["k", "m", "K", "M"] {
+                XCTAssertLessThanOrEqual(MenuBarDrawing.valueWidth(letter, side: shortColumn.side), slot + 0.001, "\(style): \(letter) fits the slot")
+            }
+        }
+    }
+
+    /// The unit letter of a rate is right-aligned by its ink at the right edge of its column, as the whole text of any other
+    /// value is: the last ink of `205k`, `1m`, `25K` and `999M` is the column edge in every style, so the visible gap to the
+    /// art does not change with the letter. Measured on the 2x bitmap, to a pixel.
+    func testTheUnitLetterOfARateEndsAtTheRightEdgeOfItsColumn() throws {
+        for style in ["chart", "ring", "glyph", "text"] {
+            for text in ["205k", "1m", "25K", "999M"] {
+                let spec = fitSpec(indicator: "net.down", module: "net", style: style, unit: .bytesPerSecond, text: text)
+                let column = try XCTUnwrap(MenuBarDrawing.valueColumn(of: spec))
+                let bits = try bitmap(of: spec)
+                // The chart and the ring have the label line above the value; the other styles have only the value line.
+                let rows = style == "chart" || style == "ring" ? 16..<36 : 0..<36
+                let columns = 0..<(Int(((column.x + column.width) * 2).rounded()) + 2)
+                let ink = try XCTUnwrap(bits.inkExtent(columns: columns, rows: rows), "\(style) \(text): value ink")
+                XCTAssertEqual(CGFloat(ink.last + 1), (column.x + column.width) * 2, accuracy: 1, "\(style) \(text): the letter ends at the column edge")
+            }
         }
     }
 
@@ -641,7 +722,7 @@ final class MenuBarRendererTests: XCTestCase {
 
     /// The values wider than the room of their unit, and one that fits.
     private static let fitCases: [(unit: ReadingUnit, normal: String, wide: [String])] = [
-        (.bytesPerSecond, "999M", ["1000M", "12345G"]),
+        (.bytesPerSecond, "999M", ["1000M", "9999G"]),
         (.celsius, "999°", ["1000°"]),
         (.percent, "100%", ["1000%"]),
     ]
@@ -770,7 +851,7 @@ final class MenuBarRendererTests: XCTestCase {
     /// wider than the room.
     private static let fitRows: [(name: String, indicator: String, module: String, style: String, unit: ReadingUnit, label: String, values: [String])] = [
         ("net-down-text", "net.down", "net", "text", .bytesPerSecond, "DN", ["25K", "999M", "1000M"]),
-        ("net-up-text", "net.up", "net", "text", .bytesPerSecond, "UP", ["25K", "999G", "12345G"]),
+        ("net-up-text", "net.up", "net", "text", .bytesPerSecond, "UP", ["25K", "999G", "9999G"]),
         ("net-down-chart", "net.down", "net", "chart", .bytesPerSecond, "DN", ["25K", "999M", "1000M"]),
         ("net-up-glyph", "net.up", "net", "glyph", .bytesPerSecond, "UP", ["25K", "999M", "1000M"]),
         ("cpu-text", "cpu", "cpu", "text", .percent, "CPU", ["53%", "100%", "1000%"]),

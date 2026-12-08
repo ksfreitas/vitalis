@@ -55,6 +55,7 @@ namespace winrt::VitalisSettings::implementation
             vitalis::strings::IDS_SETTINGS_INDICATORS_UNIT_AUTO,
             vitalis::strings::IDS_SETTINGS_INDICATORS_UNIT_KIB,
             vitalis::strings::IDS_SETTINGS_INDICATORS_UNIT_MIB,
+            vitalis::strings::IDS_SETTINGS_INDICATORS_UNIT_BIT,
         };
 
         // The preview bars sit side by side from this content width: two bars of 330 DIP and the 8 DIP gap between them.

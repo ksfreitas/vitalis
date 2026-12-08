@@ -67,7 +67,8 @@ void DrawDigits(BGRA* dst, int stride, int x, int y, std::string_view digits, st
 // (source-over with colorPremultiplied, clipped to the square).
 
 // True for a net value of two to four characters: one to three ASCII digits and then a unit
-// letter K, M or G, such as "25K", "5K", "181K" or "2M". Other strings fall back to the vector path.
+// letter. K, M or G is a byte unit (binary), k, m, g or t a bit/s unit (decimal), as in "25K",
+// "181K", "2M" or "12m". Other strings fall back to the vector path.
 bool CanRenderCrispNet(std::wstring_view number);
 
 // Draws the network label for download (down = true: arrow down and "DN") or upload (arrow up

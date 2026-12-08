@@ -471,7 +471,7 @@ final class SettingsViewLogicTests: XCTestCase {
         XCTAssertEqual(cpu?.style, "ring", "the format is not one of the options of the sheet")
         model.setUnit("net", .mib)
         model.restoreIndicator("net")
-        XCTAssertEqual(model.row("net")?.unit, .auto)
+        XCTAssertEqual(model.row("net")?.unit, .bit, "the catalog default of a rate is bit/s")
     }
 
     func testTheCatalogDefaultsMatchTheRealCore() throws {
@@ -489,6 +489,7 @@ final class SettingsViewLogicTests: XCTestCase {
             XCTAssertEqual(row.crit, defaults?.crit, "crit of \(row.id)")
             XCTAssertTrue(row.alertColor, row.id)
             XCTAssertTrue(row.keepHistoryHidden, row.id)
+            if row.policy.isRate { XCTAssertEqual(row.unit, .bit, "the core's default unit of a rate is bit/s: \(row.id)") }
         }
         // Breaking one item and restoring it brings back what the core calls the default.
         XCTAssertTrue(model.setThreshold("mem", .warn, text: "10"))

@@ -156,6 +156,21 @@ TrayIconSpec::Style StyleOfName(std::string_view style)
     return TrayIconSpec::Style::Number;
 }
 
+// The text of a bit/s rate given in kbit/s. The value moves up in decimal steps of 1000 through k, m, g and t
+// (lowercase, as the core writes them) while it rounds to 1000 or more, and stops at the last letter.
+std::wstring BitRateText(double kbit)
+{
+    constexpr wchar_t kLetters[] = {L'k', L'm', L'g', L't'};
+    constexpr std::size_t kLastLetter = sizeof(kLetters) / sizeof(kLetters[0]) - 1;
+    double value = kbit;
+    std::size_t letter = 0;
+    while (std::lround(value) >= 1000 && letter < kLastLetter) {
+        value /= 1000.0;
+        ++letter;
+    }
+    return std::to_wstring(static_cast<long long>(std::lround(value))) + kLetters[letter];
+}
+
 // The spec of one indicator with its sample reading.
 TrayIconSpec SpecOf(const IndicatorView& view, const IndicatorPolicy& policy, const ModuleState& availability,
                     const json::JsonArray& disks)
@@ -171,9 +186,13 @@ TrayIconSpec SpecOf(const IndicatorView& view, const IndicatorPolicy& policy, co
     // 2026-12-06). Only text such as the tooltip and the panels follows the regional format.
     if (view.id == "net.down" || view.id == "net.up") {
         spec.arrow = view.id == "net.down" ? vitalis::NetArrow::Down : vitalis::NetArrow::Up;
-        // The unit letter is glued to the value: a MiB/s unit shows the sample in MiB/s, every other choice in KiB/s.
+        // The unit letter is glued to the value: a MiB/s unit shows the sample in MiB/s, a bit/s unit in kbit/s to
+        // Tbit/s (decimal steps, lowercase letters, as the core writes them), every other choice in KiB/s.
         if (view.unit == "mib") {
             spec.text = std::to_wstring(static_cast<long long>(std::lround(sample.mibValue))) + L"M";
+        } else if (view.unit == "bit") {
+            // One KiB/s is 1024 * 8 bit/s, that is 8.192 kbit/s.
+            spec.text = BitRateText(sample.value * 8.192);
         } else {
             spec.text = std::to_wstring(static_cast<long long>(std::lround(sample.value))) + L"K";
         }

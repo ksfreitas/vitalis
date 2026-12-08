@@ -92,6 +92,7 @@ settings::RowTexts TextsOf(const Entries& entries)
     texts.rateUnitNames[0] = Text(entries, "settings.indicators.unit.auto");
     texts.rateUnitNames[1] = Text(entries, "settings.indicators.unit.kib");
     texts.rateUnitNames[2] = Text(entries, "settings.indicators.unit.mib");
+    texts.rateUnitNames[3] = Text(entries, "settings.indicators.unit.bit");
     return texts;
 }
 
@@ -186,6 +187,8 @@ TEST(indicators_row_summary_rate_units_both_languages)
     CHECK_EQ(settings::RowSummary(Rate(true, settings::RateUnit::Auto), TextsOf(en)), std::wstring(L"Number \u00B7 Automatic"));
     CHECK_EQ(settings::RowSummary(Rate(true, settings::RateUnit::Kib), TextsOf(en)), std::wstring(L"Number \u00B7 KiB/s"));
     CHECK_EQ(settings::RowSummary(Rate(true, settings::RateUnit::Mib), TextsOf(en)), std::wstring(L"Number \u00B7 MiB/s"));
+    CHECK_EQ(settings::RowSummary(Rate(true, settings::RateUnit::Bit), TextsOf(pt)), std::wstring(L"N\u00FAmero \u00B7 bit/s"));
+    CHECK_EQ(settings::RowSummary(Rate(true, settings::RateUnit::Bit), TextsOf(en)), std::wstring(L"Number \u00B7 bit/s"));
 }
 
 TEST(indicators_row_summary_without_thresholds_is_the_style_only)
@@ -215,23 +218,27 @@ TEST(indicators_row_style_choices)
 
 TEST(indicators_row_rate_unit_choices_and_values)
 {
-    // The ComboBox items are Automatic, KiB/s and MiB/s, in that order.
-    CHECK_EQ(std::size(settings::kRateUnitChoices), std::size_t{3});
+    // The ComboBox items are Automatic, KiB/s, MiB/s and bit/s, in that order.
+    CHECK_EQ(std::size(settings::kRateUnitChoices), std::size_t{4});
     CHECK(settings::kRateUnitChoices[0] == settings::RateUnit::Auto);
     CHECK(settings::kRateUnitChoices[1] == settings::RateUnit::Kib);
     CHECK(settings::kRateUnitChoices[2] == settings::RateUnit::Mib);
+    CHECK(settings::kRateUnitChoices[3] == settings::RateUnit::Bit);
 
-    // The stored values of the contract: auto, kib and mib, and nothing else.
+    // The stored values of the contract: auto, kib, mib and bit, and nothing else.
     CHECK_EQ(settings::RateUnitValue(settings::RateUnit::Auto), std::string_view("auto"));
     CHECK_EQ(settings::RateUnitValue(settings::RateUnit::Kib), std::string_view("kib"));
     CHECK_EQ(settings::RateUnitValue(settings::RateUnit::Mib), std::string_view("mib"));
+    CHECK_EQ(settings::RateUnitValue(settings::RateUnit::Bit), std::string_view("bit"));
     for (const settings::RateUnit unit : settings::kRateUnitChoices) {
         const auto back = settings::RateUnitOf(settings::RateUnitValue(unit));
         CHECK(back.has_value());
         CHECK(back.value_or(settings::RateUnit::Mib) == unit);
     }
+    CHECK(settings::RateUnitOf("bit").value_or(settings::RateUnit::Auto) == settings::RateUnit::Bit);
     CHECK(!settings::RateUnitOf("gib").has_value());
     CHECK(!settings::RateUnitOf("KIB").has_value());
+    CHECK(!settings::RateUnitOf("BIT").has_value());
     CHECK(!settings::RateUnitOf("").has_value());
 }
 

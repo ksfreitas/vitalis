@@ -28,12 +28,13 @@ std::optional<std::size_t> StyleIndexOf(std::string_view style);
 
 // ---- Network unit (the "unit" member of net.down and net.up, contracts.md, "Network labels")
 
-enum class RateUnit { Auto, Kib, Mib };
+enum class RateUnit { Auto, Kib, Mib, Bit };
 
-// The items of the unit ComboBox, in order: automatic, KiB/s, MiB/s.
-inline constexpr RateUnit kRateUnitChoices[] = { RateUnit::Auto, RateUnit::Kib, RateUnit::Mib };
+// The items of the unit ComboBox, in order: automatic, KiB/s, MiB/s, bit/s. Bit is appended last so the positions of the
+// older items do not move.
+inline constexpr RateUnit kRateUnitChoices[] = { RateUnit::Auto, RateUnit::Kib, RateUnit::Mib, RateUnit::Bit };
 
-// The stored value of a unit: "auto", "kib" or "mib".
+// The stored value of a unit: "auto", "kib", "mib" or "bit".
 std::string_view RateUnitValue(RateUnit unit);
 
 // The unit of a stored value, or nullopt for any other text.
@@ -48,7 +49,7 @@ struct RowTexts {
     std::wstring thresholds;             // "{0} - atencao em {1} - critico em {2}": style, warning, critical
     std::wstring rate;                   // "{0} - {1}": style, rate unit
     std::wstring styleNames[3];          // the names of kStyleValues, in order
-    std::wstring rateUnitNames[3];       // the names of kRateUnitChoices, in order
+    std::wstring rateUnitNames[4];       // the names of kRateUnitChoices, in order
 };
 
 // What the summary line of one row needs.

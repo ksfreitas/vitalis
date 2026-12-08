@@ -5,6 +5,7 @@
 #include "Platform/PixelMasterData.h"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <initializer_list>
 #include <string>
@@ -392,7 +393,7 @@ int CountNotOpaqueWhite(const Icon& icon)
 }  // namespace
 
 // The net number and label are drawn with 1 px cells. CanRenderCrispNet accepts one to three digits and
-// then a unit letter K, M or G; every other string falls back to the vector path.
+// then a unit letter: K, M, G for bytes, or k, m, g, t for bit/s. Every other string falls back to the vector path.
 TEST(pm_net_can_render_crisp_accepts_digits_and_unit)
 {
     CHECK(CanRenderCrispNet(L"25K"));
@@ -401,6 +402,11 @@ TEST(pm_net_can_render_crisp_accepts_digits_and_unit)
     CHECK(CanRenderCrispNet(L"2M"));
     CHECK(CanRenderCrispNet(L"7G"));
     CHECK(CanRenderCrispNet(L"0K"));
+    CHECK(CanRenderCrispNet(L"25k"));
+    CHECK(CanRenderCrispNet(L"12m"));
+    CHECK(CanRenderCrispNet(L"850k"));
+    CHECK(CanRenderCrispNet(L"5g"));
+    CHECK(CanRenderCrispNet(L"5t"));
 }
 
 TEST(pm_net_can_render_crisp_rejects_other_strings)
@@ -410,7 +416,8 @@ TEST(pm_net_can_render_crisp_rejects_other_strings)
     CHECK(!CanRenderCrispNet(L"25"));
     CHECK(!CanRenderCrispNet(L"1234K"));
     CHECK(!CanRenderCrispNet(L"2X"));
-    CHECK(!CanRenderCrispNet(L"25k"));
+    CHECK(!CanRenderCrispNet(L"5T"));
+    CHECK(!CanRenderCrispNet(L"5b"));
     CHECK(!CanRenderCrispNet(L"K5"));
     CHECK(!CanRenderCrispNet(L"-5K"));
 }
@@ -583,4 +590,253 @@ TEST(pm_net_draws_the_given_ink)
 
     CHECK_EQ(Packed(icon.px[8 * 16 + 3]), 0x80800000u);
     CHECK_EQ(Packed(icon.px[0]), 0x00000000u);
+}
+
+namespace {
+
+// The first cols columns of every row of a Picture() result. Picture writes 16 rows of 16 characters and a newline.
+std::string LeftColumns(const std::string& picture, std::size_t cols)
+{
+    std::string out;
+    for (std::size_t row = 0; row < 16; ++row) {
+        out += picture.substr(row * 17, cols);
+        out += '\n';
+    }
+    return out;
+}
+
+}  // namespace
+
+// "12m" is 12 Mbit/s: the 4 x 7 digits and the lowercase m at x 11 to 14, on rows 8 to 14 (gap 1 px).
+TEST(pm_net_bit_unit_12m_is_pixel_exact)
+{
+    Icon icon;
+    DrawNetNumber16(icon.data(), 16, L"12m", kOpaqueWhite);
+    const std::string expected = Rows({
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "...#...##.......",
+        "..##..#..#......",
+        "...#.....#.###..",
+        "...#....#..####.",
+        "...#...#...#..#.",
+        "...#..#....#..#.",
+        "..###.####.#..#.",
+        "................",
+    });
+    CHECK_EQ(Picture(icon.data(), 16), expected);
+}
+
+// "5k" is 5 kbit/s: two 4 x 7 glyphs with a 2 px gap, total width 10, starting at x = 3 (cols 3-6 and 9-12).
+TEST(pm_net_bit_unit_5k_is_pixel_exact)
+{
+    Icon icon;
+    DrawNetNumber16(icon.data(), 16, L"5k", kOpaqueWhite);
+    const std::string expected = Rows({
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "...####..#......",
+        "...#.....#......",
+        "...###...#..#...",
+        "......#..#.#....",
+        "......#..##.....",
+        "...#..#..#.#....",
+        "....##...#..#...",
+        "................",
+    });
+    CHECK_EQ(Picture(icon.data(), 16), expected);
+}
+
+// "5t" is 5 Tbit/s: the same layout as "5k", with the t at cols 9 to 12.
+TEST(pm_net_bit_unit_5t_is_pixel_exact)
+{
+    Icon icon;
+    DrawNetNumber16(icon.data(), 16, L"5t", kOpaqueWhite);
+    const std::string expected = Rows({
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "...####...#.....",
+        "...#......#.....",
+        "...###...###....",
+        "......#...#.....",
+        "......#...#.....",
+        "...#..#...#.....",
+        "....##.....##...",
+        "................",
+    });
+    CHECK_EQ(Picture(icon.data(), 16), expected);
+}
+
+// "5g" is 5 Gbit/s: the same layout as "5k", with the g at cols 9 to 12.
+TEST(pm_net_bit_unit_5g_is_pixel_exact)
+{
+    Icon icon;
+    DrawNetNumber16(icon.data(), 16, L"5g", kOpaqueWhite);
+    const std::string expected = Rows({
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "...####.........",
+        "...#......###...",
+        "...###...#..#...",
+        "......#..#..#...",
+        "......#...###...",
+        "...#..#.....#...",
+        "....##....##....",
+        "................",
+    });
+    CHECK_EQ(Picture(icon.data(), 16), expected);
+}
+
+// "850k" is 850 kbit/s: four 3 x 5 glyphs on rows 9 to 13 from x = 0, one px apart (cols 0-2, 4-6, 8-10, 12-14).
+TEST(pm_net_bit_unit_850k_uses_three_by_five_glyphs)
+{
+    Icon icon;
+    DrawNetNumber16(icon.data(), 16, L"850k", kOpaqueWhite);
+    const std::string expected = Rows({
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "###.###.###.#...",
+        "#.#.#...#.#.#.#.",
+        "###.###.#.#.##..",
+        "#.#...#.#.#.#.#.",
+        "###.###.###.#.#.",
+        "................",
+        "................",
+    });
+    CHECK_EQ(Picture(icon.data(), 16), expected);
+}
+
+// "850m" is 850 Mbit/s: the same layout as "850k", with the m at cols 12 to 14.
+TEST(pm_net_bit_unit_850m_uses_three_by_five_glyphs)
+{
+    Icon icon;
+    DrawNetNumber16(icon.data(), 16, L"850m", kOpaqueWhite);
+    const std::string expected = Rows({
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "###.###.###.....",
+        "#.#.#...#.#.###.",
+        "###.###.#.#.###.",
+        "#.#...#.#.#.#.#.",
+        "###.###.###.#.#.",
+        "................",
+        "................",
+    });
+    CHECK_EQ(Picture(icon.data(), 16), expected);
+}
+
+// "850g" is 850 Gbit/s: the same layout as "850k", with the g at cols 12 to 14.
+TEST(pm_net_bit_unit_850g_uses_three_by_five_glyphs)
+{
+    Icon icon;
+    DrawNetNumber16(icon.data(), 16, L"850g", kOpaqueWhite);
+    const std::string expected = Rows({
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "###.###.###..##.",
+        "#.#.#...#.#.#.#.",
+        "###.###.#.#..##.",
+        "#.#...#.#.#...#.",
+        "###.###.###.##..",
+        "................",
+        "................",
+    });
+    CHECK_EQ(Picture(icon.data(), 16), expected);
+}
+
+// "850t" is 850 Tbit/s: the same layout as "850k", with the t at cols 12 to 14.
+TEST(pm_net_bit_unit_850t_uses_three_by_five_glyphs)
+{
+    Icon icon;
+    DrawNetNumber16(icon.data(), 16, L"850t", kOpaqueWhite);
+    const std::string expected = Rows({
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "###.###.###..#..",
+        "#.#.#...#.#.###.",
+        "###.###.#.#..#..",
+        "#.#...#.#.#..#..",
+        "###.###.###..##.",
+        "................",
+        "................",
+    });
+    CHECK_EQ(Picture(icon.data(), 16), expected);
+}
+
+// A bit/s letter is glued after the same digits as a byte letter, on the same cells: only the unit columns differ.
+TEST(pm_net_bit_unit_keeps_the_digits_of_the_byte_unit)
+{
+    Icon megabit;
+    DrawNetNumber16(megabit.data(), 16, L"12m", kOpaqueWhite);
+    Icon megabyte;
+    DrawNetNumber16(megabyte.data(), 16, L"12M", kOpaqueWhite);
+    CHECK_EQ(LeftColumns(Picture(megabit.data(), 16), 11), LeftColumns(Picture(megabyte.data(), 16), 11));
+
+    Icon kilobit;
+    DrawNetNumber16(kilobit.data(), 16, L"850k", kOpaqueWhite);
+    Icon kilobyte;
+    DrawNetNumber16(kilobyte.data(), 16, L"850K", kOpaqueWhite);
+    CHECK_EQ(LeftColumns(Picture(kilobit.data(), 16), 12), LeftColumns(Picture(kilobyte.data(), 16), 12));
+
+    Icon fiveKilobit;
+    DrawNetNumber16(fiveKilobit.data(), 16, L"5k", kOpaqueWhite);
+    Icon fiveKilobyte;
+    DrawNetNumber16(fiveKilobyte.data(), 16, L"5K", kOpaqueWhite);
+    CHECK_EQ(LeftColumns(Picture(fiveKilobit.data(), 16), 9), LeftColumns(Picture(fiveKilobyte.data(), 16), 9));
+
+    Icon fiveTerabit;
+    DrawNetNumber16(fiveTerabit.data(), 16, L"5t", kOpaqueWhite);
+    CHECK_EQ(LeftColumns(Picture(fiveTerabit.data(), 16), 9), LeftColumns(Picture(fiveKilobyte.data(), 16), 9));
 }

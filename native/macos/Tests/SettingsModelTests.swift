@@ -381,13 +381,95 @@ final class SettingsModelTests: XCTestCase {
         XCTAssertEqual(core.patches.count, 2, "only the rates have a unit")
     }
 
+    func testTheBitUnitIsWrittenOnBothNetworkIndicators() {
+        let model = makeModel()
+        model.setUnit("net", .bit)
+        for id in ["net.down", "net.up"] {
+            XCTAssertEqual(indicatorPatch.first { $0["id"] as? String == id }?["unit"] as? String, "bit", "\(id) takes bit/s")
+        }
+        XCTAssertEqual(core.patches.count, 1, "one patch for both")
+        XCTAssertEqual(model.row("net")?.unit, .bit)
+    }
+
+    /// Stores the two network indicators as given, in place of the default ones. The other indicators stay as the defaults have them.
+    private func storeNetwork(down: [String: Any], up: [String: Any]) {
+        let indicators = FakeSettingsCore.defaultSettings()["indicators"] as? [[String: Any]] ?? []
+        var list: [[String: Any]] = []
+        for entry in indicators {
+            let id = entry["id"] as? String
+            if id == "net.down" {
+                list.append(down)
+            } else if id == "net.up" {
+                list.append(up)
+            } else {
+                list.append(entry)
+            }
+        }
+        core.settings["indicators"] = list
+    }
+
+    func testTheFusedNetworkRowTakesTheUnitOfItsVisibleIndicator() {
+        storeNetwork(down: FakeSettingsCore.indicator("net.down", visible: false, style: "chart", warn: nil, crit: nil, unit: "bit"),
+                     up: FakeSettingsCore.indicator("net.up", style: "chart", warn: nil, crit: nil, unit: "mib"))
+        XCTAssertEqual(makeModel().row("net")?.unit, .mib, "the hidden download is skipped: the row shows the unit of the upload")
+        storeNetwork(down: FakeSettingsCore.indicator("net.down", style: "chart", warn: nil, crit: nil, unit: "bit"),
+                     up: FakeSettingsCore.indicator("net.up", visible: false, style: "chart", warn: nil, crit: nil, unit: "mib"))
+        XCTAssertEqual(makeModel().row("net")?.unit, .bit, "the hidden upload is skipped: the row shows the unit of the download")
+    }
+
+    func testSettingTheUnitWritesOnlyTheMemberThatDiffers() {
+        storeNetwork(down: FakeSettingsCore.indicator("net.down", style: "chart", warn: nil, crit: nil, unit: "bit"),
+                     up: FakeSettingsCore.indicator("net.up", style: "chart", warn: nil, crit: nil, unit: "kib"))
+        let model = makeModel()
+        XCTAssertEqual(model.row("net")?.unit, .bit, "the row shows the unit of its first member")
+        model.setUnit("net", .bit)
+        XCTAssertEqual(indicatorPatch.first { $0["id"] as? String == "net.up" }?["unit"] as? String, "bit", "the member with another unit takes bit/s")
+        XCTAssertEqual(indicatorPatch.first { $0["id"] as? String == "net.down" }?["unit"] as? String, "bit", "the member with bit/s keeps it")
+        XCTAssertEqual(core.patches.count, 1, "one patch, for the one member that differs")
+        XCTAssertEqual(model.row("net")?.unit, .bit)
+        model.setUnit("net", .bit)
+        XCTAssertEqual(core.patches.count, 1, "both members have bit/s now: nothing is sent")
+    }
+
+    func testRestoringTheNetworkIndicatorWritesBitPerSecond() {
+        let model = makeModel()
+        model.setUnit("net", .mib)
+        model.restoreIndicator("net")
+        for id in ["net.down", "net.up"] {
+            XCTAssertEqual(indicatorPatch.first { $0["id"] as? String == id }?["unit"] as? String, "bit", "\(id): the catalog default is bit/s")
+        }
+        XCTAssertEqual(model.row("net")?.unit, .bit)
+    }
+
+    func testThePreviewOfBitPerSecondIsKilobitsAndMegabitsWithLowercaseLetters() throws {
+        let model = makeModel()
+        model.setUnit("net", .bit)
+        // 25 KiB/s is 204.8 kbit/s, which reads as 205 kbit/s. 181 KiB/s is about 1483 kbit/s, which reads as 1.5 Mbit/s.
+        let down = PreviewReading.make(for: try XCTUnwrap(model.entryRows.first { $0.id == "net.down" }), slot: 0, strings: model.strings)
+        XCTAssertEqual(down.unitLetter, "k")
+        XCTAssertEqual(down.trayTextWithUnit, "205k")
+        XCTAssertEqual(down.longText, "205 kbit/s")
+        XCTAssertEqual(down.state, .noThresholds)
+        let up = PreviewReading.make(for: try XCTUnwrap(model.entryRows.first { $0.id == "net.up" }), slot: 1, strings: model.strings)
+        XCTAssertEqual(up.unitLetter, "m")
+        XCTAssertEqual(up.trayTextWithUnit, "1m")
+        XCTAssertEqual(up.longText, "1.5 Mbit/s", "from Mbit/s up the long text has one decimal, with the English decimal point")
+        // The same sample in Portuguese: the decimal comma of the language of the window.
+        let portuguese = makeModel(language: .ptBR)
+        portuguese.setUnit("net", .bit)
+        let upPortuguese = PreviewReading.make(for: try XCTUnwrap(portuguese.entryRows.first { $0.id == "net.up" }), slot: 1, strings: portuguese.strings)
+        XCTAssertEqual(upPortuguese.longText, "1,5 Mbit/s")
+    }
+
     func testUnitChoiceConversion() {
         XCTAssertEqual(NetUnitChoice(member: nil), .auto)
         XCTAssertEqual(NetUnitChoice(member: "kib"), .kib)
         XCTAssertEqual(NetUnitChoice(member: "mib"), .mib)
+        XCTAssertEqual(NetUnitChoice(member: "bit"), .bit)
         XCTAssertEqual(NetUnitChoice(member: "gib"), .auto, "an unknown value is automatic")
         XCTAssertNil(NetUnitChoice.auto.memberValue)
         XCTAssertEqual(NetUnitChoice.kib.memberValue, "kib")
+        XCTAssertEqual(NetUnitChoice.bit.memberValue, "bit")
     }
 
     func testProcessRowsPatchIsSentClampedToItsRange() {

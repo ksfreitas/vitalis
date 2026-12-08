@@ -354,9 +354,10 @@ enum MenuBarDrawing {
     /// The texts that set the room of the value column: the widest ordinary reading of any unit. The room
     /// is the same for every unit, so a network item has the text column of a percent item. A rate is
     /// the compact tray text with its letter (`999M`: at most 3 digits and a letter, from the core's
-    /// `net_tray`). A text wider than the room (`1000%`) is drawn in a smaller font.
+    /// `net_tray`), in upper case and in lower case (`999k`, `999m`, `999g`, `999t`); its room is its digits
+    /// and the unit slot (`valueTextWidth`). A text wider than the room (`1000%`) is drawn in a smaller font.
     private static func referenceTexts(_ unit: MenuBarItemSpec.ValueUnit) -> [String] {
-        ["100%", "100°", "999K", "999M", "999G"]
+        ["100%", "100°", "999K", "999M", "999G", "999k", "999m", "999g", "999t"]
     }
 
     /// Width of the room of the value column, in a stack (11 pt) or beside a glyph or the arrow (13 pt).
@@ -371,15 +372,56 @@ enum MenuBarDrawing {
     private static func reservedWidths(font: NSFont) -> [MenuBarItemSpec.ValueUnit: CGFloat] {
         var widths: [MenuBarItemSpec.ValueUnit: CGFloat] = [:]
         for unit in MenuBarItemSpec.ValueUnit.allCases {
-            let widest = referenceTexts(unit).map { attributed($0, font: font, color: nil).size().width }.max() ?? 0
+            let widest = referenceTexts(unit).map { valueTextWidth($0, font: font) }.max() ?? 0
             widths[unit] = ceil(widest)
         }
         return widths
     }
 
-    /// Width of `text` in the font of a stack or of the side value.
+    /// Width of `text` in the font of a stack or of the side value, as a value column takes it (`valueTextWidth`).
     static func valueWidth(_ text: String, side: Bool) -> CGFloat {
-        measuredWidth(text, font: side ? sideValueFont : stackValueFont)
+        valueTextWidth(text, font: side ? sideValueFont : stackValueFont)
+    }
+
+    // MARK: Rate units in a fixed slot
+
+    /// The unit letters of a compact rate: the kilo, mega, giga and tera prefixes, in lower case (bits) and upper case (bytes).
+    private static let rateUnitLetters: Set<Character> = ["k", "m", "g", "t", "K", "M", "G"]
+
+    /// Splits a compact rate text into its digits and its unit letter: `205k` gives `205` and `k`, and `—K` gives `—`
+    /// and `K`. Nil for any other text, such as `100%`, `79°` or `12`.
+    static func splitRateText(_ text: String) -> (number: String, letter: String)? {
+        guard let letter = text.last, rateUnitLetters.contains(letter) else { return nil }
+        let number = text.dropLast()
+        guard let digit = number.last, (digit.isASCII && digit.isNumber) || digit == "—" else { return nil }
+        return (String(number), String(letter))
+    }
+
+    /// A font for the unit slot cache: the name and the size identify the monospaced value fonts.
+    private struct SlotKey: Hashable {
+        var fontName: String
+        var pointSize: CGFloat
+    }
+    private static var unitSlotCache: [SlotKey: CGFloat] = [:]
+
+    /// The unit slot of a rate in `font`: the advance of the widest of `k m g t K M G`. The digits of a rate end where the
+    /// slot starts, so the digits of the rates in a column end at the same x whatever their letter, and every letter fits
+    /// in it. Measured once per font name and size.
+    static func unitSlotWidth(font: NSFont) -> CGFloat {
+        let key = SlotKey(fontName: font.fontName, pointSize: font.pointSize)
+        if let known = unitSlotCache[key] { return known }
+        let widest = rateUnitLetters.map { measuredWidth(String($0), font: font) }.max() ?? 0
+        if unitSlotCache.count >= measureCacheLimit { unitSlotCache.removeAll(keepingCapacity: true) }
+        unitSlotCache[key] = widest
+        return widest
+    }
+
+    /// The width of `text` in `font` as a value column takes it: a rate is its digits and the unit slot after them, and any
+    /// other text is its advance. The width of a rate does not depend on its letter, so the digits of the rates stacked in
+    /// one column line up when they are drawn (`drawValue`).
+    static func valueTextWidth(_ text: String, font: NSFont) -> CGFloat {
+        guard let rate = splitRateText(text) else { return measuredWidth(text, font: font) }
+        return measuredWidth(rate.number, font: font) + unitSlotWidth(font: font)
     }
 
     static func labelWidth(_ spec: MenuBarItemSpec) -> CGFloat {
@@ -499,7 +541,7 @@ enum MenuBarDrawing {
     struct ValueFit {
         /// The font that draws the text (the base font when the text fits).
         var font: NSFont
-        /// The width of the text in `font`.
+        /// The width of the text in `font`, as `valueTextWidth` measures it (a rate counts its unit slot).
         var textWidth: CGFloat
         /// True when the text is wider than the column even at the smallest size: it is then drawn from
         /// the left edge and clipped at the right edge.
@@ -509,11 +551,11 @@ enum MenuBarDrawing {
 
     /// The one fit function of every value text. Returns the base font when `text` fits in `width`;
     /// otherwise the largest size, not below `minimumValueScale` of the base, at which it fits. The
-    /// scale is uniform, so the glyph proportions hold.
+    /// scale is uniform, so the glyph proportions hold. The width is `valueTextWidth`, so a rate fits with its unit slot.
     static func fitValue(_ text: String, side: Bool, width: CGFloat, size: CGFloat? = nil) -> ValueFit {
         // The fused size and the two base fonts are made once; any other size is made here.
         let base = size.map { $0 == fusedValueSize && !side ? fusedValueFont : valueFont(size: $0, side: side) } ?? (side ? sideValueFont : stackValueFont)
-        func measured(_ font: NSFont) -> CGFloat { measuredWidth(text, font: font) }
+        func measured(_ font: NSFont) -> CGFloat { valueTextWidth(text, font: font) }
         let natural = measured(base)
         guard natural > width, natural > 0 else { return ValueFit(font: base, textWidth: natural, clipped: false) }
         let floorSize = base.pointSize * minimumValueScale
@@ -530,7 +572,8 @@ enum MenuBarDrawing {
     }
 
     /// The font size and the horizontal bounds (in points from the left edge of the image) that the
-    /// value of `spec` is drawn with. The drawing uses the same fit.
+    /// value of `spec` is drawn with. The drawing uses the same fit. For a rate, `minX` is the start of its digits
+    /// (its width is the digits and the unit slot), and `maxX` is the right edge of the column, the ink edge of its unit letter.
     static func valueFit(of spec: MenuBarItemSpec) -> (fontSize: CGFloat, baseSize: CGFloat, minX: CGFloat, maxX: CGFloat, clipped: Bool)? {
         guard let column = valueColumn(of: spec) else { return nil }
         let fit = fitValue(spec.value, side: column.side, width: column.width)
@@ -540,21 +583,33 @@ enum MenuBarDrawing {
     }
 
     /// Draws `text` against the right edge of the column `x ..< x + width`, in the font that
-    /// `fitValue` chose, with its baseline at `baseline(font)`. A text that does not fit even at the
-    /// smallest size is drawn from the left edge and clipped, so it never overflows into the next part
-    /// nor changes the width of the item.
+    /// `fitValue` chose, with its baseline at `baseline(font)`. A rate is drawn in two parts: its digits end where
+    /// the unit slot starts (the widest letter, `unitSlotWidth`), so the digits of rates stacked in one column line up
+    /// whatever their letter, and its unit letter is right-aligned by its ink at the right edge of the column, as the
+    /// whole text of any other value is. A text that does not fit even at the smallest size is drawn from the left
+    /// edge and clipped, so it never overflows into the next part nor changes the width of the item.
     private static func drawValue(_ text: String, side: Bool, color: CGColor, x: CGFloat, width: CGFloat, baseline: (NSFont) -> CGFloat, size: CGFloat? = nil, in context: CGContext) {
         let fit = fitValue(text, side: side, width: width, size: size)
-        let attributedText = attributed(text, font: fit.font, color: color)
         let lineBaseline = baseline(fit.font)
         if fit.clipped {
+            let attributedText = attributed(text, font: fit.font, color: color)
             context.saveGState()
             context.clip(to: CGRect(x: x, y: 0, width: width, height: height))
             drawText(attributedText, x: x, baseline: lineBaseline)
             context.restoreGState()
+        } else if let rate = splitRateText(text) {
+            // The digits end where the unit slot starts, so every rate has its digits at the same x. The letter is
+            // right-aligned by its ink at the right edge of the column, so the ink of the rate ends there as it does for
+            // any value; the gap between the digits and the letter varies with the width of the letter. Both parts share
+            // the font, the color and the baseline.
+            let slotStart = x + width - unitSlotWidth(font: fit.font)
+            drawText(attributed(rate.number, font: fit.font, color: color), x: slotStart - measuredWidth(rate.number, font: fit.font), baseline: lineBaseline)
+            let letterWidth = measuredWidth(rate.letter, font: fit.font)
+            drawText(attributed(rate.letter, font: fit.font, color: color), x: x + width - inkMaxX(rate.letter, font: fit.font, fallback: letterWidth), baseline: lineBaseline)
         } else {
             // Right-aligned by ink, so the visible gap to the part on the right does not depend on the
             // side bearing of the last character (`%`, `°`, `K`, a digit).
+            let attributedText = attributed(text, font: fit.font, color: color)
             drawText(attributedText, x: x + width - inkMaxX(text, font: fit.font, fallback: fit.textWidth), baseline: lineBaseline)
         }
     }

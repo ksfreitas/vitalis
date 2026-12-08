@@ -123,6 +123,44 @@ fn indicators_reset_gives_the_catalog_defaults_and_keeps_the_rest() {
     assert_eq!(after.extra, custom.extra);
 }
 
+/// The `unit` member of the indicator `id`.
+fn unit_of(settings: &Settings, id: &str) -> Option<String> {
+    settings
+        .indicators
+        .iter()
+        .find(|item| item.id == id)
+        .expect("the indicator is listed")
+        .unit
+        .clone()
+}
+
+/// `current` with the automatic unit on `net.down`, as a user who chose `auto` has it: the member
+/// is stored as absent.
+fn with_automatic_net_down(current: &Settings) -> Settings {
+    let mut value = serde_json::to_value(current).expect("the settings serialize");
+    for item in value["indicators"].as_array_mut().expect("indicators") {
+        if item["id"] == "net.down" {
+            item["unit"] = json!("auto");
+        }
+    }
+    apply(&Settings::default(), &value)
+}
+
+#[test]
+fn indicators_reset_gives_bit_again_after_the_user_chose_automatic() {
+    let chose_auto = with_automatic_net_down(&Settings::default());
+    assert_eq!(
+        unit_of(&chose_auto, "net.down"),
+        None,
+        "automatic is stored as absent"
+    );
+
+    let after = apply(&chose_auto, &json!({"indicators": null}));
+    assert_eq!(unit_of(&after, "net.down").as_deref(), Some("bit"));
+    assert_eq!(unit_of(&after, "net.up").as_deref(), Some("bit"));
+    assert_eq!(after.indicators, Settings::default().indicators);
+}
+
 #[test]
 fn indicators_reset_drops_the_default_disk_entry_when_no_disk_zero_exists() {
     // A document whose only disk is slot 1: the default list has disk:0, which would have no disk.

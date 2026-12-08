@@ -23,7 +23,8 @@ All notable changes to this project are documented in this file. The format foll
 - A first-run message that explains how to pin icons on Windows 11.
 - Packaging: a deterministic zip with a SHA-256 file, and per-user install and uninstall scripts that need no administrator rights.
 - Optional elevated mode, off by default. The user turns it on in Settings and confirms the UAC prompt. Vitalis then starts elevated through a logon task with the highest privileges. The mode is needed only for the per-process network list. Not verified on hardware yet.
-- Network unit option: automatic, KiB or MiB for the tray numbers of download and upload.
+- Network unit option: automatic, KiB, MiB or bit/s for the tray numbers of download and upload. Bit/s uses decimal steps up to Tbit/s, with the lowercase letters `k`, `m`, `g` and `t`.
+- Bit/s is the default network unit of new installations; existing installations keep their unit.
 - Network panel: link speed on Ethernet and Wi-Fi standard, band and channel on Wi-Fi.
 - CPU model and per-core readings in the CPU panel.
 - Up time row in the CPU panel, next to User and System, shown as days:hours:minutes:seconds when the system reports it.
@@ -68,8 +69,8 @@ All notable changes to this project are documented in this file. The format foll
 - macOS menu bar: each item has the fixed width of its image, an item whose content did not change is not drawn again, chart images are no longer kept in the cache, only a colored item watches the appearance, an image with the same pixels as the one shown is not assigned again, and the tooltip and the label are written only when their text changes.
 - macOS: the latency probe stops while the app is paused (display off, session lock or sleep) and starts again on the first tick after the resume.
 - macOS: the automatic update check is on by default. It only checks and tells you; it does not install. Turn it off in About. Not run on the Mac yet.
-
 - macOS: the menu bar items are drawn into a layer with the `tray-ink` color of the menu bar, the disk chart asks its history once per bar and the die temperature reads only the hottest sensors while no panel lists them, to lower the CPU cost of each update (ADR 0014). Not run on the Mac yet.
+
 ### Fixed
 
 - Settings window: the page content follows the window width instead of stopping at 1000 DIP.

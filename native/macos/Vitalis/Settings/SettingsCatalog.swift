@@ -22,11 +22,13 @@ struct IndicatorPolicy: Equatable {
     var isRate: Bool { module == "net" }
 }
 
-/// A unit choice of a network rate (`unit` of `net.down` and `net.up`).
+/// A unit choice of a network rate (`unit` of `net.down` and `net.up`): automatic (KiB/s, MiB/s or GiB/s by the rate), a fixed
+/// binary unit (KiB/s or MiB/s) or bit/s, a decimal unit whose tray letters are the lowercase `k`, `m`, `g` and `t`.
 enum NetUnitChoice: String, CaseIterable, Equatable {
     case auto
     case kib
     case mib
+    case bit
 
     /// The member written to settings. `auto` is the absent member and is never written.
     var memberValue: String? { self == .auto ? nil : rawValue }
@@ -56,6 +58,9 @@ enum SettingsCatalog {
 
     /// The two indicators of the network row, in the order of the catalog.
     static let networkMembers = [StatusItemFusion.downloadIndicator, StatusItemFusion.uploadIndicator]
+
+    /// The unit a network rate has by default, as the core writes it for a new file: bit/s. Restore default goes back to it.
+    static let defaultRateUnit = NetUnitChoice.bit
 
     /// The ids a row stands for: the two network indicators for the network row, the row's own id for any other.
     static func members(of id: String) -> [String] {
@@ -262,20 +267,20 @@ struct IndicatorRow: Identifiable, Equatable {
 
 /// The preview reading of a row: a sample value in the middle of the range, in the state the row's thresholds give.
 enum PreviewReading {
-    static func make(for row: IndicatorRow, slot: Int) -> Reading {
+    /// `strings` gives the decimal mark of the long text of a bit/s rate; the window passes its own. Without it that text rounds to
+    /// whole numbers.
+    static func make(for row: IndicatorRow, slot: Int, strings: SettingsStrings? = nil) -> Reading {
         guard row.unavailableReason == nil else {
             return Reading(slot: slot, state: .unavailable, unit: .none, changed: true, unitLetter: nil, reasonCode: row.unavailableReason ?? 0,
                            value: .nan, level: 0, columns: [0, 0, 0, 0, 0], trayText: "", longText: "")
         }
         let sample = SettingsCatalog.sample(for: row.id)
         if row.policy.isRate {
-            let mib = row.unit == .mib
-            let value = mib ? sample.mibValue : sample.value
-            let text = String(Int(value.rounded()))
-            let letter: Character = mib ? "M" : "K"
-            return Reading(slot: slot, state: .noThresholds, unit: .bytesPerSecond, changed: true, unitLetter: letter, reasonCode: 0,
+            let rate = rateText(sample, unit: row.unit, strings: strings)
+            let value = row.unit == .mib ? sample.mibValue : sample.value
+            return Reading(slot: slot, state: .noThresholds, unit: .bytesPerSecond, changed: true, unitLetter: rate.letter, reasonCode: 0,
                            value: Float(value), level: Float(sample.columns.last ?? 0), columns: sample.columns,
-                           trayText: text, longText: "\(text) \(mib ? "MiB" : "KiB")/s")
+                           trayText: rate.text, longText: rate.longText)
         }
         let isCelsius = row.policy.maxThreshold > 100
         var state = ReadingState.normal
@@ -293,6 +298,32 @@ enum PreviewReading {
         return Reading(slot: slot, state: state, unit: isCelsius ? .celsius : .percent, changed: true, unitLetter: nil, reasonCode: 0,
                        value: Float(sample.value), level: level, columns: sample.columns,
                        trayText: text, longText: text + (isCelsius ? "°" : "%"))
+    }
+
+    /// The tray number, its unit letter and the long text of a rate sample in the unit of the rate. The bytes are binary (`K`,
+    /// `M`, KiB/s, MiB/s). bit/s is decimal: a KiB/s sample is 8.192 kbit/s, and every step of 1000 moves to the next unit, up to
+    /// Tbit/s, as the core writes it. The letters `k`, `m`, `g` and `t` are lowercase, so they do not read as bytes. From Mbit/s
+    /// up the long text has one decimal, with the decimal mark of the window's language (`strings`), as the core writes it.
+    private static func rateText(_ sample: SettingsCatalog.Sample, unit: NetUnitChoice, strings: SettingsStrings?) -> (text: String, letter: Character, longText: String) {
+        switch unit {
+        case .bit:
+            let steps: [(letter: Character, name: String)] = [("k", "kbit/s"), ("m", "Mbit/s"), ("g", "Gbit/s"), ("t", "Tbit/s")]
+            var value = sample.value * 8.192
+            var step = 0
+            while step + 1 < steps.count && Int(value.rounded()) >= 1000 {
+                value /= 1000
+                step += 1
+            }
+            let text = String(Int(value.rounded()))
+            let number = step == 0 ? text : (strings?.number(value) ?? text)
+            return (text, steps[step].letter, "\(number) \(steps[step].name)")
+        case .mib:
+            let text = String(Int(sample.mibValue.rounded()))
+            return (text, "M", "\(text) MiB/s")
+        case .auto, .kib:
+            let text = String(Int(sample.value.rounded()))
+            return (text, "K", "\(text) KiB/s")
+        }
     }
 
     /// The layout slot the renderer draws for a row.

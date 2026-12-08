@@ -451,6 +451,31 @@ TEST(tray_model_network_up_icon_has_the_up_arrow_and_three_digits)
     CHECK(rig.icons.lastSpec.arrow == vitalis::NetArrow::Up);
 }
 
+// A bit/s reading carries its lowercase letter from the core (k, m, g, t); the shell glues it as it comes.
+TEST(tray_model_network_bit_unit_letters_are_glued_as_they_come)
+{
+    Rig rig;
+    rig.model.ApplyLayout(MakeLayout(1, {Slot(0, "net.down", "DN", "net")}));
+    VtReading kilobit = Reading(0, 0, 1, "850", "850 kbit/s");
+    kilobit.unit_letter = 'k';
+    std::vector<VtReading> first = {kilobit};
+    rig.model.ApplyFrame(first);
+    CHECK(rig.icons.lastSpec.label == L"DN");
+    CHECK(rig.icons.lastSpec.text == L"850k");
+
+    VtReading megabit = Reading(0, 0, 1, "12", "12 Mbit/s");
+    megabit.unit_letter = 'm';
+    std::vector<VtReading> second = {megabit};
+    rig.model.ApplyFrame(second);
+    CHECK(rig.icons.lastSpec.text == L"12m");
+
+    VtReading terabit = Reading(0, 0, 1, "5", "5 Tbit/s");
+    terabit.unit_letter = 't';
+    std::vector<VtReading> third = {terabit};
+    rig.model.ApplyFrame(third);
+    CHECK(rig.icons.lastSpec.text == L"5t");
+}
+
 // The unavailable state keeps the dash and never gets a unit letter.
 TEST(tray_model_network_unavailable_shows_the_dash_without_unit_letter)
 {

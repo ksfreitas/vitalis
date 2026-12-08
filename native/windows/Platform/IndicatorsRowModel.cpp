@@ -55,6 +55,8 @@ std::string_view RateUnitValue(RateUnit unit)
         return "kib";
     case RateUnit::Mib:
         return "mib";
+    case RateUnit::Bit:
+        return "bit";
     case RateUnit::Auto:
         break;
     }
@@ -71,6 +73,9 @@ std::optional<RateUnit> RateUnitOf(std::string_view value)
     }
     if (value == "mib") {
         return RateUnit::Mib;
+    }
+    if (value == "bit") {
+        return RateUnit::Bit;
     }
     return std::nullopt;
 }

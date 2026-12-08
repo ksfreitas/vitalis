@@ -94,11 +94,12 @@
 "settings.indicators.warning.named" = "Limite de atenção de %@";
 "settings.indicators.critical.named" = "Limite crítico de %@";
 "settings.indicators.rate.unit" = "Unidade";
-"settings.indicators.rate.unit.description" = "Automática escolhe KiB/s ou MiB/s conforme a velocidade.";
+"settings.indicators.rate.unit.description" = "Automática escolhe KiB/s, MiB/s ou GiB/s pela velocidade. bit/s conta em passos de 1000.";
 "settings.indicators.rate.unit.named" = "Unidade de %@";
 "settings.indicators.unit.auto" = "Automática";
 "settings.indicators.unit.kib" = "KiB/s";
 "settings.indicators.unit.mib" = "MiB/s";
+"settings.indicators.unit.bit" = "bit/s";
 "settings.indicators.unit.percent" = "%";
 "settings.indicators.unit.celsius" = "°C";
 "settings.indicators.alert_color" = "Colorir o valor em alerta";

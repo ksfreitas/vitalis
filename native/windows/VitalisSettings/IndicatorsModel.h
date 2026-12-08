@@ -46,7 +46,7 @@ struct IndicatorView {
     std::optional<double> crit;
     bool alertColor = true;
     bool keepHistory = false;
-    std::string unit = "auto";  // net.down and net.up only: "auto", "kib" or "mib" (absent means auto)
+    std::string unit = "auto";  // net.down and net.up only: "auto", "kib", "mib" or "bit" (absent means auto; a fresh file has "bit")
 };
 
 IndicatorView ReadIndicator(const winrt::Windows::Data::Json::JsonObject& object);

@@ -167,7 +167,7 @@ struct Reading: Equatable {
     var unit: ReadingUnit
     /// True when the tray text, long text, state, unit letter or columns changed since the previous frame.
     var changed: Bool
-    /// `K`, `M` or `G` for network readings, shown glued to `trayText`; nil otherwise.
+    /// `K`, `M` or `G` for byte rates, `k`, `m`, `g` or `t` for bit/s rates, shown glued to `trayText`; nil otherwise.
     var unitLetter: Character?
     /// The raw reason code, 0 when the reading is available.
     var reasonCode: UInt8
@@ -477,7 +477,7 @@ struct IndicatorSetting: Decodable, Equatable {
     var crit: Double?
     var alertColor: Bool
     var keepHistoryHidden: Bool
-    /// `auto`, `kib` or `mib`; network indicators only. Nil means automatic.
+    /// `auto`, `kib`, `mib` or `bit`; network indicators only. Nil means automatic.
     var unit: String?
     /// Lower end of the temperature scale in degrees Celsius; the temperature only. Nil means the default, 0.
     var scaleMinC: Int?

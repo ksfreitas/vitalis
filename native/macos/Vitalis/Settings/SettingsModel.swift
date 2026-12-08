@@ -291,9 +291,20 @@ final class SettingsModel: ObservableObject {
         change("style_macos", stored, of: id)
     }
 
+    /// Sets the unit of a network rate. The row shows the unit of its first member, so the members can store different units:
+    /// each member that has another unit gets this one, and nothing is sent when every member has it already.
     func setUnit(_ id: String, _ unit: NetUnitChoice) {
-        guard let row = row(id), row.policy.isRate, unit != row.unit else { return }
-        change("unit", unit.memberValue, of: id)
+        guard let row = row(id), row.policy.isRate else { return }
+        var list = rawIndicators
+        var differs = false
+        for stored in SettingsCatalog.members(of: id) {
+            let current = rawIndicators.first { $0["id"] as? String == stored }?["unit"] as? String
+            guard NetUnitChoice(member: current) != unit else { continue }
+            list = SettingsPatch.setting("unit", to: unit.memberValue, ofIndicator: stored, in: list)
+            differs = true
+        }
+        guard differs else { return }
+        apply(SettingsPatch.indicators(list))
     }
 
     enum ThresholdField: String {
@@ -406,7 +417,7 @@ final class SettingsModel: ObservableObject {
         apply(SettingsPatch.resetIndicators)
     }
 
-    /// Brings one indicator back to the thresholds, alert color and history of the catalog (the rate unit goes back to automatic,
+    /// Brings one indicator back to the thresholds, alert color and history of the catalog (the rate unit goes back to bit/s,
     /// and the temperature scale to 0 to 95 degrees).
     func restoreIndicator(_ id: String) {
         guard let row = row(id) else { return }
@@ -418,7 +429,9 @@ final class SettingsModel: ObservableObject {
             }
             list = SettingsPatch.setting("alert_color", to: true, ofIndicator: stored, in: list)
             list = SettingsPatch.setting("keep_history_hidden", to: true, ofIndicator: stored, in: list)
-            if row.policy.isRate { list = SettingsPatch.setting("unit", to: nil, ofIndicator: stored, in: list) }
+            if row.policy.isRate {
+                list = SettingsPatch.setting("unit", to: SettingsCatalog.defaultRateUnit.memberValue, ofIndicator: stored, in: list)
+            }
             if SettingsCatalog.hasScale(stored) {
                 list = SettingsPatch.setting(ScaleBound.minimum.rawValue, to: nil, ofIndicator: stored, in: list)
                 list = SettingsPatch.setting(ScaleBound.maximum.rawValue, to: nil, ofIndicator: stored, in: list)
@@ -443,7 +456,7 @@ final class SettingsModel: ObservableObject {
         var items: [PreviewItem] = []
         let visible = entryRows.filter(\.visible)
         let slots = visible.enumerated().map { PreviewReading.slot(for: $0.element, index: $0.offset) }
-        let readings = Dictionary(uniqueKeysWithValues: visible.enumerated().map { ($0.offset, PreviewReading.make(for: $0.element, slot: $0.offset)) })
+        let readings = Dictionary(uniqueKeysWithValues: visible.enumerated().map { ($0.offset, PreviewReading.make(for: $0.element, slot: $0.offset, strings: strings)) })
         for item in StatusItemFusion.fuse(slots: slots) {
             switch item {
             case .network(let upload, let download):
@@ -472,14 +485,14 @@ final class SettingsModel: ObservableObject {
             guard let down = entryRows.first(where: { $0.id == StatusItemFusion.downloadIndicator }),
                   let up = entryRows.first(where: { $0.id == StatusItemFusion.uploadIndicator }) else { return nil }
             // The row preview is always the fused item, whichever of the two indicators is on.
-            let fused = previewFused(upload: PreviewReading.slot(for: up, index: 0), uploadReading: PreviewReading.make(for: up, slot: 0),
-                                     download: PreviewReading.slot(for: down, index: 1), downloadReading: PreviewReading.make(for: down, slot: 1))
+            let fused = previewFused(upload: PreviewReading.slot(for: up, index: 0), uploadReading: PreviewReading.make(for: up, slot: 0, strings: strings),
+                                     download: PreviewReading.slot(for: down, index: 1), downloadReading: PreviewReading.make(for: down, slot: 1, strings: strings))
             return renderer.image(for: MenuBarItemSpec(fused: fused), dark: dark)
         }
         guard let index = entryRows.firstIndex(where: { $0.id == id }) else { return nil }
         let row = entryRows[index]
         let slot = PreviewReading.slot(for: row, index: index)
-        let spec = MenuBarItemSpec(slot: slot, reading: PreviewReading.make(for: row, slot: index), io: MenuBarStyle.isDiskChart(slot) ? SettingsCatalog.sampleDiskIO : nil, networkName: localization.menuBarNetworkLabel(row.id), levels: SettingsCatalog.sampleLevels(for: row.id))
+        let spec = MenuBarItemSpec(slot: slot, reading: PreviewReading.make(for: row, slot: index, strings: strings), io: MenuBarStyle.isDiskChart(slot) ? SettingsCatalog.sampleDiskIO : nil, networkName: localization.menuBarNetworkLabel(row.id), levels: SettingsCatalog.sampleLevels(for: row.id))
         return renderer.image(for: spec, dark: dark)
     }
 

@@ -11,7 +11,7 @@ use crate::catalog::{
     SERIES_CPU_USER, SERIES_GPU_FPS, SERIES_MEM_CACHED, SERIES_MEM_COMMIT, SERIES_MEM_USED,
     SERIES_NET_LATENCY, SERIES_NET_RX, SERIES_NET_TX, SERIES_TMP_MAX,
 };
-use crate::format::{copy_to_fixed, long_text, net_tray_in, tray_text, Locale};
+use crate::format::{copy_to_fixed, format_rate_bits, long_text, net_tray_in, tray_text, Locale};
 use crate::settings::{
     DiskSetting, GpuTrayMode, IndicatorSetting, NetUnit, Settings, DEFAULT_SCALE_MAX_C,
     DEFAULT_SCALE_MIN_C,
@@ -46,8 +46,9 @@ pub struct VtReading {
     pub unit: u8,
     /// 1 when the tray text, state, unit letter or columns differ from the previous frame.
     pub changed: u8,
-    /// `b'K'`, `b'M'` or `b'G'` for network readings, 0 otherwise. The shell shows the letter in the
-    /// number row, glued to `tray_text`; the label of a network slot is `DN` or `UP`, without it.
+    /// `b'K'`, `b'M'` or `b'G'` for network byte rates, `b'k'`, `b'm'`, `b'g'` or `b't'` for
+    /// network bit/s rates, 0 otherwise. The shell shows the letter in the number row, glued to
+    /// `tray_text`; the label of a network slot is `DN` or `UP`, without it.
     pub unit_letter: u8,
     /// Unavailable reason code (`Reason::code`), 0 when the reading is available.
     pub reason: u8,
@@ -900,7 +901,13 @@ impl FrameEngine {
         } else {
             (tray_text(unit, value), 0)
         };
-        let long = long_text(unit, value, locale);
+        // A network rate in bit/s has its own long text, with decimal units. Every other reading
+        // keeps the text of `long_text`.
+        let long = if unit == Unit::BytesPerS && shown.net_unit == NetUnit::Bit {
+            format_rate_bits(f64::from(value), locale)
+        } else {
+            long_text(unit, value, locale)
+        };
         let mut reading = VtReading {
             slot: index as u16,
             state: state.code(),
@@ -1735,9 +1742,10 @@ mod tests {
             1000,
         );
         assert_close(readings[0].value, 1_048_576.0);
-        assert_eq!(text(&readings[0].long_text), "1 MiB/s");
-        assert_eq!(text(&readings[0].tray_text), "1");
-        assert_eq!(readings[0].unit_letter, b'M');
+        // The default unit of a network indicator is bit/s: 1 048 576 B/s is 8,4 Mbit/s.
+        assert_eq!(text(&readings[0].long_text), "8,4 Mbit/s");
+        assert_eq!(text(&readings[0].tray_text), "8");
+        assert_eq!(readings[0].unit_letter, b'm');
         assert_eq!(readings[0].unit, Unit::BytesPerS.code());
         assert_eq!(readings[0].state, State::NoThresholds.code());
         assert_close(series_value(&engine, "net.rx").unwrap(), 1_048_576.0);
@@ -1816,6 +1824,20 @@ mod tests {
     }
 
     #[test]
+    fn a_bit_unit_shows_the_bit_rate_with_the_lowercase_letter() {
+        // 25 KiB/s is 204 800 bit/s, which is 205 kbit/s: the tray shows 205 with `k`.
+        let reading = net_down_reading(Some("bit"), 25 * 1024);
+        assert_eq!(text(&reading.tray_text), "205");
+        assert_eq!(reading.unit_letter, b'k');
+        assert_eq!(text(&reading.long_text), "205 kbit/s");
+        // 1 MiB/s is 8,4 Mbit/s: the tray shows 8 with `m`.
+        let reading = net_down_reading(Some("bit"), 1_048_576);
+        assert_eq!(text(&reading.tray_text), "8");
+        assert_eq!(reading.unit_letter, b'm');
+        assert_eq!(text(&reading.long_text), "8,4 Mbit/s");
+    }
+
+    #[test]
     fn the_automatic_unit_is_the_same_whether_absent_or_auto() {
         for rate in [25 * 1024, 1_048_576, 3 * 1_073_741_824u64] {
             let absent = net_down_reading(None, rate);
@@ -1823,6 +1845,11 @@ mod tests {
             assert_eq!(absent.tray_text, auto.tray_text, "tray of {rate}");
             assert_eq!(absent.unit_letter, auto.unit_letter, "letter of {rate}");
         }
+        // The automatic long text keeps the byte unit, with and without the member.
+        let absent = net_down_reading(None, 25 * 1024);
+        let auto = net_down_reading(Some("auto"), 25 * 1024);
+        assert_eq!(text(&absent.long_text), "25 KiB/s", "absent member");
+        assert_eq!(text(&auto.long_text), "25 KiB/s", "auto member");
     }
 
     #[test]
@@ -1843,7 +1870,8 @@ mod tests {
             1000,
         );
         assert_close(readings[0].value, 500.0);
-        assert_eq!(text(&readings[0].long_text), "500 B/s");
+        // The default unit is bit/s: 500 B/s is 4 kbit/s.
+        assert_eq!(text(&readings[0].long_text), "4 kbit/s");
     }
 
     #[test]

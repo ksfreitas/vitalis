@@ -78,9 +78,10 @@ bool IsAsciiDigit(wchar_t c)
     return c >= L'0' && c <= L'9';
 }
 
+// The byte units K, M, G and the bit/s units k, m, g, t (lowercase, decimal steps).
 bool IsNetUnit(wchar_t c)
 {
-    return c == L'K' || c == L'M' || c == L'G';
+    return c == L'K' || c == L'M' || c == L'G' || c == L'k' || c == L'm' || c == L'g' || c == L't';
 }
 
 // Source-over of one 1 px cell at (x, y), dropped when it falls outside the 16 x 16 square.

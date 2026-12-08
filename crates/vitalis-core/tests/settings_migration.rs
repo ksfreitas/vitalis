@@ -11,7 +11,8 @@ use vitalis_core::catalog::{
     Module,
 };
 use vitalis_core::settings::{
-    self, DiskSetting, GpuTrayMode, IndicatorSetting, Settings, ValidationError, SETTINGS_FILE,
+    self, DiskSetting, GpuTrayMode, IndicatorSetting, NetUnit, Settings, ValidationError,
+    SETTINGS_FILE,
 };
 use vitalis_core::{Core, CoreError, CoreOptions, Os, Role};
 
@@ -1227,18 +1228,82 @@ fn unit_patch(current: &Settings, id: &str, unit: Value) -> Value {
 }
 
 #[test]
-fn net_unit_is_absent_by_default_and_automatic_is_never_written() {
+fn net_unit_is_bit_by_default_on_the_network_indicators_only() {
     let defaults = Settings::default();
     for item in &defaults.indicators {
-        assert_eq!(item.unit, None, "unit of {}", item.id);
+        let expected = matches!(item.id.as_str(), "net.down" | "net.up").then_some("bit");
+        assert_eq!(item.unit.as_deref(), expected, "unit of {}", item.id);
     }
-    let scratch = Scratch::new("net-unit-absent");
+    assert_eq!(
+        IndicatorSetting::default().unit,
+        None,
+        "the struct default stays absent"
+    );
+}
+
+#[test]
+fn net_unit_is_bit_by_default_and_automatic_is_never_written() {
+    let defaults = Settings::default();
+    let scratch = Scratch::new("net-unit-default");
     settings::store(scratch.path(), &defaults).expect("store");
     let text = fs::read_to_string(scratch.file()).expect("read the file");
-    assert!(!text.contains("\"unit\""), "no unit member by default");
+    assert_eq!(
+        text.matches("\"unit\"").count(),
+        2,
+        "only net.down and net.up have a unit"
+    );
+    assert!(text.contains("\"unit\": \"bit\""), "{text}");
 
+    // auto is the absent member: the patch removes the unit of net.down, and nothing is written.
     let patched = accepted(&defaults, &unit_patch(&defaults, "net.down", json!("auto")));
-    assert_eq!(patched, defaults, "auto is the absent member");
+    assert_eq!(
+        find(&patched, "net.down").unit,
+        None,
+        "auto is the absent member"
+    );
+    assert_eq!(find(&patched, "net.up").unit.as_deref(), Some("bit"));
+    settings::store(scratch.path(), &patched).expect("store");
+    let text = fs::read_to_string(scratch.file()).expect("read the file");
+    assert!(
+        !text.contains("\"auto\""),
+        "automatic is never written: {text}"
+    );
+}
+
+#[test]
+fn net_unit_bit_is_accepted_on_both_network_indicators_and_round_trips() {
+    let scratch = Scratch::new("net-unit-bit");
+    let defaults = Settings::default();
+    let stage = accepted(&defaults, &unit_patch(&defaults, "net.down", json!("kib")));
+    let settings = accepted(&stage, &unit_patch(&stage, "net.up", json!("bit")));
+    assert_eq!(find(&settings, "net.down").unit.as_deref(), Some("kib"));
+    assert_eq!(find(&settings, "net.up").unit.as_deref(), Some("bit"));
+    let back = accepted(&settings, &unit_patch(&settings, "net.down", json!("bit")));
+    assert_eq!(find(&back, "net.down").unit.as_deref(), Some("bit"));
+
+    settings::store(scratch.path(), &back).expect("store");
+    let outcome = settings::load(scratch.path());
+    assert!(!outcome.corrupt_backup);
+    assert_eq!(outcome.settings, back);
+}
+
+#[test]
+fn net_unit_auto_is_stored_as_absent_and_does_not_come_back_as_bit() {
+    let scratch = Scratch::new("net-unit-auto");
+    let defaults = Settings::default();
+    let auto = accepted(&defaults, &unit_patch(&defaults, "net.down", json!("auto")));
+    settings::store(scratch.path(), &auto).expect("store");
+    let text = fs::read_to_string(scratch.file()).expect("read the file");
+    assert!(!text.contains("\"auto\""), "{text}");
+
+    let loaded = settings::load(scratch.path()).settings;
+    assert_eq!(
+        find(&loaded, "net.down").unit,
+        None,
+        "automatic survives a round trip"
+    );
+    assert_eq!(find(&loaded, "net.down").net_unit(), NetUnit::Auto);
+    assert_eq!(loaded, auto);
 }
 
 #[test]
@@ -1260,7 +1325,7 @@ fn net_unit_kib_and_mib_round_trip_on_both_network_indicators() {
 }
 
 #[test]
-fn net_unit_other_than_auto_kib_or_mib_is_invalid_and_names_the_field() {
+fn net_unit_other_than_auto_kib_mib_or_bit_is_invalid_and_names_the_field() {
     let defaults = Settings::default();
     let index = position_of(&defaults, "net.down");
     assert_eq!(
@@ -1280,7 +1345,11 @@ fn net_unit_other_than_auto_kib_or_mib_is_invalid_and_names_the_field() {
 #[test]
 fn net_unit_on_another_indicator_is_not_supported_even_when_automatic() {
     let defaults = Settings::default();
-    for (id, value) in [("cpu", json!("kib")), ("disk:0", json!("auto"))] {
+    for (id, value) in [
+        ("cpu", json!("kib")),
+        ("cpu", json!("bit")),
+        ("disk:0", json!("auto")),
+    ] {
         let index = position_of(&defaults, id);
         assert_eq!(
             rejected(&defaults, &unit_patch(&defaults, id, value)),
@@ -1317,10 +1386,57 @@ fn net_unit_on_load_drops_unknown_and_misplaced_values() {
 }
 
 #[test]
-fn a_file_without_the_unit_member_loads_unchanged() {
+fn net_unit_bit_on_another_indicator_is_dropped_on_load_and_bit_on_a_network_indicator_stays() {
+    let scratch = Scratch::new("net-unit-bit-load");
+    let mut value = default_value();
+    indicator_mut(&mut value, "cpu")["unit"] = json!("bit");
+    indicator_mut(&mut value, "net.down")["unit"] = json!("auto");
+    let loaded = load_value(&scratch, &value);
+    assert_eq!(
+        find(&loaded, "cpu").unit,
+        None,
+        "a bit unit on cpu is dropped"
+    );
+    assert_eq!(
+        find(&loaded, "net.down").unit,
+        None,
+        "auto is dropped on load"
+    );
+    assert_eq!(find(&loaded, "net.up").unit.as_deref(), Some("bit"));
+}
+
+#[test]
+fn net_unit_a_file_without_the_unit_member_keeps_it_absent_and_automatic() {
     let scratch = Scratch::new("net-unit-missing");
-    let loaded = load_value(&scratch, &default_value());
-    assert_eq!(loaded, Settings::default());
+    let mut value = default_value();
+    for id in ["net.down", "net.up"] {
+        indicator_mut(&mut value, id)
+            .as_object_mut()
+            .expect("an indicator is an object")
+            .remove("unit");
+    }
+    let loaded = load_value(&scratch, &value);
+    assert_eq!(
+        find(&loaded, "net.down").unit,
+        None,
+        "an old file keeps the absent member"
+    );
+    assert_eq!(find(&loaded, "net.up").unit, None);
+    assert_eq!(
+        find(&loaded, "net.down").net_unit(),
+        NetUnit::Auto,
+        "the rate stays automatic"
+    );
+    assert_eq!(find(&loaded, "net.up").net_unit(), NetUnit::Auto);
+
+    // Nothing else changes: the file equals the defaults without the two units.
+    let mut expected = Settings::default();
+    for item in &mut expected.indicators {
+        if item.id == "net.down" || item.id == "net.up" {
+            item.unit = None;
+        }
+    }
+    assert_eq!(loaded, expected);
 }
 
 // Unreadable, damaged and oversized files, byte order marks and whole-number fields

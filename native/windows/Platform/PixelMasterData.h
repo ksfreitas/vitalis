@@ -42,14 +42,14 @@ inline constexpr std::array<std::array<std::uint8_t, 15>, 10> kDigits3x5 = {{
 }};
 
 // Net tray icon (crisp mode): these tables are drawn with 1 px cells.
-// Glyph source: reference implementation in the owner's design package, components/bundle.js lines 19, 23-25; N corrected by the orchestrator.
+// Glyph source: reference implementation in the owner's design package, components/bundle.js lines 19, 23-25; N corrected by the orchestrator; k, m, g and t drawn for the bit/s unit (2026-12-08).
 
 inline constexpr int kLetters3x5Cols = 3;
 inline constexpr int kLetters3x5Rows = 5;
-inline constexpr std::string_view kLetters3x5Symbols = "DNUPKMG";
+inline constexpr std::string_view kLetters3x5Symbols = "DNUPKMGkmgt";
 
 // Glyphs in the order of kLetters3x5Symbols: 3 x 5 cells, row-major, 1 = lit pixel.
-inline constexpr std::array<std::array<std::uint8_t, 15>, 7> kLetters3x5 = {{
+inline constexpr std::array<std::array<std::uint8_t, 15>, 11> kLetters3x5 = {{
     // D: 110 101 101 101 110
     {1, 1, 0, 1, 0, 1, 1, 0, 1, 1, 0, 1, 1, 1, 0},
     // N: 101 111 111 111 101
@@ -64,15 +64,23 @@ inline constexpr std::array<std::array<std::uint8_t, 15>, 7> kLetters3x5 = {{
     {1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 0, 1},
     // G: 111 100 101 101 111
     {1, 1, 1, 1, 0, 0, 1, 0, 1, 1, 0, 1, 1, 1, 1},
+    // k: 100 101 110 101 101
+    {1, 0, 0, 1, 0, 1, 1, 1, 0, 1, 0, 1, 1, 0, 1},
+    // m: 000 111 111 101 101
+    {0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 0, 1},
+    // g: 011 101 011 001 110
+    {0, 1, 1, 1, 0, 1, 0, 1, 1, 0, 0, 1, 1, 1, 0},
+    // t: 010 111 010 010 011
+    {0, 1, 0, 1, 1, 1, 0, 1, 0, 0, 1, 0, 0, 1, 1},
 }};
 static_assert(kLetters3x5Symbols.size() == kLetters3x5.size(), "one symbol per glyph");
 
 inline constexpr int kDigits4x7Cols = 4;
 inline constexpr int kDigits4x7Rows = 7;
-inline constexpr std::string_view kDigits4x7Symbols = "0123456789KMG";
+inline constexpr std::string_view kDigits4x7Symbols = "0123456789KMGkmgt";
 
 // Glyphs in the order of kDigits4x7Symbols: 4 x 7 cells, row-major, 1 = lit pixel.
-inline constexpr std::array<std::array<std::uint8_t, 28>, 13> kDigits4x7 = {{
+inline constexpr std::array<std::array<std::uint8_t, 28>, 17> kDigits4x7 = {{
     // 0: 0110 1001 1001 1001 1001 1001 0110
     {0, 1, 1, 0, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 0, 1, 1, 0},
     // 1: 0010 0110 0010 0010 0010 0010 0111
@@ -99,6 +107,14 @@ inline constexpr std::array<std::array<std::uint8_t, 28>, 13> kDigits4x7 = {{
     {1, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1},
     // G: 0110 1001 1000 1011 1001 1001 0110
     {0, 1, 1, 0, 1, 0, 0, 1, 1, 0, 0, 0, 1, 0, 1, 1, 1, 0, 0, 1, 1, 0, 0, 1, 0, 1, 1, 0},
+    // k: 1000 1000 1001 1010 1100 1010 1001
+    {1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1, 1, 0, 1, 0, 1, 1, 0, 0, 1, 0, 1, 0, 1, 0, 0, 1},
+    // m: 0000 0000 1110 1111 1001 1001 1001
+    {0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1},
+    // g: 0000 0111 1001 1001 0111 0001 0110
+    {0, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 1, 1, 0, 0, 1, 0, 1, 1, 1, 0, 0, 0, 1, 0, 1, 1, 0},
+    // t: 0100 0100 1110 0100 0100 0100 0011
+    {0, 1, 0, 0, 0, 1, 0, 0, 1, 1, 1, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1},
 }};
 static_assert(kDigits4x7Symbols.size() == kDigits4x7.size(), "one symbol per glyph");
 

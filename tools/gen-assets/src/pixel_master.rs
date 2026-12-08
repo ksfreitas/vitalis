@@ -217,7 +217,7 @@ mod tests {
         assert!(digits_at < letters_at && letters_at < close_at);
         assert!(header.contains("#include <string_view>\n"));
         assert!(header.contains(
-            "inline constexpr std::array<std::array<std::uint8_t, 28>, 13> kDigits4x7 = {{\n"
+            "inline constexpr std::array<std::array<std::uint8_t, 28>, 17> kDigits4x7 = {{\n"
         ));
     }
 

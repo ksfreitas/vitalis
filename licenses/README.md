@@ -93,11 +93,11 @@ Contents, kept as delivered:
 - `assets/Tray/`: `digits-3x5.json` (tray digit data, input of `tools/gen-assets`) and `README.md`.
 - `components/`: 13 component folders (specifications and previews) and `bundle.js`.
 
-## Tray glyph data derived from the design package (`tools/gen-assets/data/net-glyphs.json`)
+## Tray glyph data derived from the design package and drawn for bit/s (`tools/gen-assets/data/net-glyphs.json`)
 
-- **Provenance**: the glyph shapes of the network tray icon (3 x 5 letters D N U P K M G, 4 x 7 digits and the units K M G, and the 5 x 5 down and up arrows) come from the reference implementation in the design package, `components/bundle.js`: lines 19 and 23 to 25, with the letter N from line 27 (the package defines N there as 110/101/101/101/101).
-- **Ownership and license**: the same design package as above, owned by the project owner and used under the project's MIT license. It is not a third-party asset.
-- **Changes made**: the letter N is 101/111/111/111/101 instead of the shipped 110/101/101/101/101, which has no diagonal and reads as a broken D. The owner's design package itself is not edited. The file records the change in its `correction` field. No other glyph was changed.
+- **Provenance**: the glyph shapes of the network tray icon (3 x 5 letters D N U P K M G, 4 x 7 digits and the units K M G, and the 5 x 5 down and up arrows) come from the reference implementation in the design package, `components/bundle.js`: lines 19 and 23 to 25, with the letter N from line 27 (the package defines N there as 110/101/101/101/101). The lowercase k, m, g and t (3 x 5 and 4 x 7, for the bit/s unit) are not in the design package: they were drawn in this repository on 2026-12-08, from no third-party source.
+- **Ownership and license**: the same design package as above, owned by the project owner and used under the project's MIT license. It is not a third-party asset. The lowercase k, m, g and t are drawn in this repository and fall under the same MIT license.
+- **Changes made**: the letter N is 101/111/111/111/101 instead of the shipped 110/101/101/101/101, which has no diagonal and reads as a broken D. The provenance note of the file records this change. `components/bundle.js` is not edited. The other glyphs keep the design package shapes; the lowercase k, m, g and t are added on top of them, as described in Provenance.
 - **Use**: input of `tools/gen-assets`, which writes the net tables into `native/windows/Platform/PixelMasterData.h`. The generated tables are compiled into the app.
 
 ## Module icon geometry derived from the design package (`native/windows/Platform/ModuleIconData.h`, `native/windows/VitalisSettings/ModuleIcons.xaml`)
