@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ## Unreleased
 
+## 0.1.0 - 2026-12-08
+
 ### Added
 
 - Project scaffolding: Rust workspace, documentation and architecture decision records.
@@ -79,3 +81,4 @@ All notable changes to this project are documented in this file. The format foll
 - macOS menu bar: the disk chart redraws on every tick, not only when its text changes.
 - macOS: a pause releases the panel-only and process readers as well as the latency probe, and they open again on the first tick after the resume.
 - macOS Settings: the Disks page shows the real size of each volume, and a volume unplugged during the session shows as disconnected.
+- macOS Settings: the disk preview shows the real used share of the monitored volume instead of a fixed sample of 88%.
