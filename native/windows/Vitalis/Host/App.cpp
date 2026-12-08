@@ -10,6 +10,7 @@
 #include "Platform/SettingsIpc.h"
 #include "Platform/SettingsLauncher.h"
 #include "Platform/Strings.h"
+#include "Platform/TickPace.h"
 #include "Platform/TrayModel.h"
 #include "StringIds.h"
 
@@ -334,11 +335,12 @@ int App::Start()
 
     // A pause that the power events reported already stops the clock: it must not tick until it resumes.
     if (!paused_) {
-        if (!window_->StartTick(intervalMs_)) {
+        const UINT tickMs = vitalis::TickPaceMs(intervalMs_, panelOpen_);
+        if (!window_->StartTick(tickMs)) {
             log_.log(LogLevel::Error, "tick timer could not start");
             return kExitFailed;
         }
-        log_.log(LogLevel::Info, "tick every " + std::to_string(intervalMs_) + " ms");
+        log_.log(LogLevel::Info, "tick every " + std::to_string(tickMs) + " ms");
     }
 
     if (options_.exitAfterSeconds) {
@@ -373,12 +375,13 @@ int App::Start()
 
 void App::Shutdown()
 {
-    if (window_) {
-        window_->StopTick();
-    }
     // The panel goes first: it reads the core's panel state and its window belongs to the message window.
     ClosePanel();
     panelWindow_.reset();
+    // The tick stops after the panel closes, because closing the panel re-arms the timer (ApplyTickPace).
+    if (window_) {
+        window_->StopTick();
+    }
     if (core_) {
         // Pausing flushes history and records a gap; vt_destroy flushes again.
         core_->SetActivity(VT_PAUSED);
@@ -451,12 +454,23 @@ void App::SetPaused(const ActivityChange& change)
         return;
     }
     core_->SetActivity(VT_ACTIVE);
-    if (!window_->StartTick(intervalMs_)) {
+    if (!window_->StartTick(vitalis::TickPaceMs(intervalMs_, panelOpen_))) {
         log_.log(LogLevel::Error, "tick timer could not restart");
     }
     log_.log(LogLevel::Notice, "clock resumed" + detail);
     // One tick at once and no catch-up for the time that passed.
     OnTick();
+}
+
+void App::ApplyTickPace()
+{
+    // A paused clock stays paused; the pace applies when it resumes.
+    if (paused_ || !window_) {
+        return;
+    }
+    if (!window_->StartTick(vitalis::TickPaceMs(intervalMs_, panelOpen_))) {
+        log_.log(LogLevel::Error, "tick timer could not restart with the panel pace");
+    }
 }
 
 void App::ShowFirstRunHint()
@@ -589,7 +603,7 @@ void App::OnSettingsChanged()
     const elevated::StartInputs inputs{taskInstalled_, settings->startAtLogin, false, false};
     ApplyStartAtLogin(elevated::PlanStart(inputs).runValue == elevated::RunValueAction::Write, taskInstalled_);
     // A paused clock stays paused; the new interval applies when it resumes.
-    if (!paused_ && window_ && !window_->StartTick(intervalMs_)) {
+    if (!paused_ && window_ && !window_->StartTick(vitalis::TickPaceMs(intervalMs_, panelOpen_))) {
         log_.log(LogLevel::Error, "tick timer could not restart with the new interval");
     }
 }
@@ -727,6 +741,7 @@ bool App::OpenPanel(const std::string& module, const RECT& anchor)
         return false;
     }
     panelOpen_ = true;
+    ApplyTickPace();
     RefreshPanel();
     return true;
 }
@@ -760,6 +775,7 @@ void App::ClosePanel()
         core_->SetPanel(std::nullopt);
     }
     controller_.SetPanelOpen(false);
+    ApplyTickPace();
 }
 
 void App::ReleaseDestroyedPanel()

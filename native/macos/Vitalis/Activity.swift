@@ -23,6 +23,15 @@ enum TickTimerRule {
         TimeInterval(min(max(seconds, intervalRange.lowerBound), intervalRange.upperBound))
     }
 
+    /// The interval while a popover is open, in seconds. The setting paces the menu bar only.
+    static let popoverInterval: TimeInterval = 1
+
+    /// The interval the timer uses: `popoverInterval` while a popover is open, otherwise the settings value (clamped).
+    static func interval(forSettingsSeconds seconds: Int, popoverOpen: Bool) -> TimeInterval {
+        let configured = interval(forSettingsSeconds: seconds)
+        return popoverOpen ? min(configured, popoverInterval) : configured
+    }
+
     /// The leeway for an interval: 10% of it, never more than 250 ms.
     static func leeway(forInterval interval: TimeInterval) -> TimeInterval {
         min(interval * 0.1, maxLeeway)

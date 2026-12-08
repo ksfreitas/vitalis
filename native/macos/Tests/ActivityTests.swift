@@ -11,6 +11,19 @@ final class ActivityTests: XCTestCase {
         XCTAssertEqual(TickTimerRule.interval(forSettingsSeconds: 60), 10)
     }
 
+    func testPopoverOpenRunsAtOneSecondWhateverTheSetting() {
+        XCTAssertEqual(TickTimerRule.interval(forSettingsSeconds: 1, popoverOpen: true), 1)
+        XCTAssertEqual(TickTimerRule.interval(forSettingsSeconds: 3, popoverOpen: true), 1)
+        XCTAssertEqual(TickTimerRule.interval(forSettingsSeconds: 10, popoverOpen: true), 1)
+    }
+
+    func testPopoverClosedUsesTheSettingsInterval() {
+        XCTAssertEqual(TickTimerRule.interval(forSettingsSeconds: 1, popoverOpen: false), 1)
+        XCTAssertEqual(TickTimerRule.interval(forSettingsSeconds: 3, popoverOpen: false), 3)
+        XCTAssertEqual(TickTimerRule.interval(forSettingsSeconds: 10, popoverOpen: false), 10)
+        XCTAssertEqual(TickTimerRule.interval(forSettingsSeconds: 60, popoverOpen: false), 10)
+    }
+
     func testLeewayIsTenPercentCappedAt250Milliseconds() {
         XCTAssertEqual(TickTimerRule.leeway(forInterval: 1), 0.1, accuracy: 1e-9)
         XCTAssertEqual(TickTimerRule.leeway(forInterval: 2), 0.2, accuracy: 1e-9)

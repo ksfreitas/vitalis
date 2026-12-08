@@ -83,6 +83,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// True when the handle can sample (the resident role). False when only the settings role exists.
     private var canSample = false
     private var intervalSeconds = IntervalRule.defaultValue
+    /// True while a popover is open. The timer then runs at 1 s, whatever the update interval is.
+    private var popoverOpen = false
     private var tickCount: UInt64 = 0
     private var lastTickFailed = false
 
@@ -273,15 +275,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Tells the app that a popover is open (true) or that the last one closed (false). While one is
-    /// open the app asks the system to keep it responsive; otherwise App Nap may run.
+    /// open the app asks the system to keep it responsive, and the timer runs at 1 s; otherwise App Nap
+    /// may run and the timer uses the update interval setting.
     func popoverVisibilityChanged(_ open: Bool) {
         appNap.setPopoverOpen(open)
+        guard open != popoverOpen else { return }
+        popoverOpen = open
+        // Only a running clock changes pace: a paused app or a settings-only handle has no timer.
+        guard canSample, !activity.isPaused else { return }
+        startTimer()
+        if open {
+            // The popover shows the last frame; take a fresh sample right after it appears instead of waiting one interval.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.popoverOpen else { return }
+                self.tick()
+            }
+        }
     }
 
     // MARK: Clock
 
     private func startTimer() {
-        timer.start(interval: TickTimerRule.interval(forSettingsSeconds: intervalSeconds)) { [weak self] in
+        timer.start(interval: TickTimerRule.interval(forSettingsSeconds: intervalSeconds, popoverOpen: popoverOpen)) { [weak self] in
             self?.tick()
         }
     }

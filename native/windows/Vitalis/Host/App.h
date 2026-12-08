@@ -96,6 +96,8 @@ private:
     // Pauses (session lock, display off, suspend) or resumes the clock and the core's activity. The change names
     // the event and its raw value, which the log line reports.
     void SetPaused(const ActivityChange& change);
+    // Restarts the tick timer at the pace of the open panel (TickPaceMs). A paused clock stays paused.
+    void ApplyTickPace();
     void ShowFirstRunHint();
     void RedrawIcons();
 
