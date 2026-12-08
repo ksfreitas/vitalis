@@ -1,4 +1,7 @@
-# macOS checks: Rust workspace only (rustfmt, clippy, tests) on macos-14 (Apple Silicon).
+# macOS checks on macos-14 (Apple Silicon): the rust job (Rust workspace: rustfmt, clippy, tests) and the native job
+# (strings parity, app unit tests, menu bar renderer tests, app build, release zip and smoke test).
+#
+# The native job does not sign or notarize. Its zip is ad-hoc signed and goes up as a workflow artifact only.
 
 name: macOS checks
 
@@ -32,4 +35,37 @@ jobs:
       - name: Test workspace
         run: cargo +stable test --workspace --all-targets --locked
 
-  # Native arm64 job is added in phase M3.
+  # Native job: the Swift app on Apple Silicon, its tests, the release zip and the smoke test of that zip.
+  # Runs after the rust job, so a formatting, lint or test failure stops it early.
+  # The job uses the committed Vitalis.xcodeproj. It does not install XcodeGen, so scripts/build-macos.sh skips
+  # the project generation.
+  native:
+    needs: rust
+    runs-on: macos-14
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          # The job never pushes, so the token that checkout would keep in the git config is not needed.
+          persist-credentials: false
+      - name: Install Rust tools
+        run: rustup toolchain install stable --profile minimal
+      - name: Check strings parity
+        run: sh tools/tests/test-strings-parity.sh
+      - name: Run app unit tests
+        run: scripts/build-macos.sh --test
+      - name: Check menu bar renderer
+        run: sh tools/tests/test-menubar-renderer.sh
+      - name: Build app, release zip and SHA-256
+        run: packaging/macos/build-app.sh
+      - name: Smoke test the release zip
+        run: packaging/macos/smoke-test.sh
+      - name: Upload release zip and SHA-256
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: vitalis-macos-arm64
+          path: |
+            dist/Vitalis-*-macos-arm64.zip
+            dist/Vitalis-*-macos-arm64.zip.sha256
+          if-no-files-found: error
+          retention-days: 7
