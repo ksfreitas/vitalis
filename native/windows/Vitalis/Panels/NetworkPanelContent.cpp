@@ -55,6 +55,58 @@ unsigned ConnectionWordId(const std::string& key)
     return strings::IDS_PANEL_NET_CONNECTION_UNKNOWN;
 }
 
+// The string id of a Wi-Fi standard key of WifiStandardKey, or 0 for an empty key.
+unsigned WifiStandardWordId(const std::string& key)
+{
+    if (key == "panel.net.wifi.standard.legacy") {
+        return strings::IDS_PANEL_NET_WIFI_STANDARD_LEGACY;
+    }
+    if (key == "panel.net.wifi.standard.wifi4") {
+        return strings::IDS_PANEL_NET_WIFI_STANDARD_WIFI4;
+    }
+    if (key == "panel.net.wifi.standard.wifi5") {
+        return strings::IDS_PANEL_NET_WIFI_STANDARD_WIFI5;
+    }
+    if (key == "panel.net.wifi.standard.wifi6") {
+        return strings::IDS_PANEL_NET_WIFI_STANDARD_WIFI6;
+    }
+    if (key == "panel.net.wifi.standard.wifi6e") {
+        return strings::IDS_PANEL_NET_WIFI_STANDARD_WIFI6E;
+    }
+    if (key == "panel.net.wifi.standard.wifi7") {
+        return strings::IDS_PANEL_NET_WIFI_STANDARD_WIFI7;
+    }
+    return 0;
+}
+
+// The string id of a Wi-Fi band key of WifiBandKey, or 0 for an empty key.
+unsigned WifiBandWordId(const std::string& key)
+{
+    if (key == "panel.net.wifi.band.ghz_2_4") {
+        return strings::IDS_PANEL_NET_WIFI_BAND_GHZ_2_4;
+    }
+    if (key == "panel.net.wifi.band.ghz_5") {
+        return strings::IDS_PANEL_NET_WIFI_BAND_GHZ_5;
+    }
+    if (key == "panel.net.wifi.band.ghz_6") {
+        return strings::IDS_PANEL_NET_WIFI_BAND_GHZ_6;
+    }
+    return 0;
+}
+
+// The words of the link row, from the string table. A part that the link does not have, or a code the table does not know,
+// gives an empty word, which the row text leaves out.
+LinkWords LinkWordsOf(const PanelLink& link)
+{
+    LinkWords words;
+    const unsigned standardId = WifiStandardWordId(WifiStandardKey(link.standard));
+    const unsigned bandId = WifiBandWordId(WifiBandKey(link.band));
+    words.standard = standardId == 0 ? std::wstring() : panel::Text(standardId);
+    words.band = bandId == 0 ? std::wstring() : panel::Text(bandId);
+    words.channelFormat = panel::Text(strings::IDS_PANEL_NET_WIFI_CHANNEL);
+    return words;
+}
+
 // The panel data with the connection and the connected flag turned into words. The core sends the connection as a
 // code and the flag as a boolean; the latency number is dropped when the data has no latency line.
 PanelData NetworkView(const PanelData& raw)
@@ -88,11 +140,19 @@ PanelData NetworkView(const PanelData& raw)
                                           [](const PanelText& entry) { return entry.key == "latency"; }),
                            view.numbers.end());
     }
+    // The link row: the speed of an ethernet link, or the Wi-Fi standard, band and channel. It is a number of the numbers card,
+    // so it is added only when the core sent a link with a part to show (LinkRowKey gives the key of its spec entry).
+    if (raw.link) {
+        const std::string key = LinkRowKey(*raw.link);
+        if (!key.empty()) {
+            view.numbers.push_back(PanelText{key, LinkRowText(*raw.link, LinkWordsOf(*raw.link))});
+        }
+    }
     return view;
 }
 
 // The layout of the network panel: the chart mirrors the received and the sent rate, the numbers are the rates and
-// the latency, and the process card (its rows are NetworkPanelContent's own) is drawn when the core sends the list.
+// the latency, the link, and the process card (its rows are NetworkPanelContent's own) is drawn when the core sends the list.
 ModulePanelSpec MakeNetworkSpec()
 {
     ModulePanelSpec spec;
@@ -113,6 +173,8 @@ ModulePanelSpec MakeNetworkSpec()
         {"down", strings::IDS_MODULE_NET_DOWN_NAME},
         {"up", strings::IDS_MODULE_NET_UP_NAME},
         {"latency", strings::IDS_PANEL_NET_NUMBER_LATENCY},
+        {"link_speed", strings::IDS_PANEL_NUMBER_LINK_SPEED},
+        {"link_wifi", strings::IDS_PANEL_NUMBER_LINK_WIFI},
     };
     spec.hasProcesses = true;  // the card exists; HasProcessCard decides whether it is shown
     return spec;

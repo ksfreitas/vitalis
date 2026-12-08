@@ -17,6 +17,9 @@ namespace {
 // The string key of the connection code "unknown" and of any code the table does not know.
 constexpr char kUnknownConnectionKey[] = "panel.net.connection.unknown";
 
+// The separator between the parts of a Wi-Fi link row: a middle dot (U+00B7) with a space on each side.
+const wchar_t kLinkSeparator[] = L" \x00B7 ";
+
 // The text of a number entry with the given key, or nullptr when the data has none.
 const PanelText* FindNumber(const PanelData& data, const char* key)
 {
@@ -93,6 +96,66 @@ std::string ConnectionKey(const std::string& code)
         return "net.connection." + code;
     }
     return kUnknownConnectionKey;
+}
+
+std::string WifiStandardKey(const std::string& code)
+{
+    if (code == "legacy" || code == "wifi4" || code == "wifi5" || code == "wifi6" || code == "wifi6e" || code == "wifi7") {
+        return "panel.net.wifi.standard." + code;
+    }
+    return {};
+}
+
+std::string WifiBandKey(const std::string& code)
+{
+    if (code == "2.4") {
+        return "panel.net.wifi.band.ghz_2_4";
+    }
+    if (code == "5") {
+        return "panel.net.wifi.band.ghz_5";
+    }
+    if (code == "6") {
+        return "panel.net.wifi.band.ghz_6";
+    }
+    return {};
+}
+
+std::string LinkRowKey(const PanelLink& link)
+{
+    if (link.kind == "ethernet") {
+        return link.speedText.empty() ? std::string() : std::string("link_speed");
+    }
+    if (link.kind == "wifi") {
+        const bool known = !WifiStandardKey(link.standard).empty() || !WifiBandKey(link.band).empty() || link.channel.has_value();
+        return known ? std::string("link_wifi") : std::string();
+    }
+    return {};
+}
+
+std::string LinkRowText(const PanelLink& link, const LinkWords& words)
+{
+    if (link.kind == "ethernet") {
+        return link.speedText;
+    }
+    if (link.kind != "wifi") {
+        return {};
+    }
+    std::wstring text;
+    const auto append = [&text](const std::wstring& part) {
+        if (part.empty()) {
+            return;
+        }
+        if (!text.empty()) {
+            text += kLinkSeparator;
+        }
+        text += part;
+    };
+    append(words.standard);
+    append(words.band);
+    if (link.channel.has_value()) {
+        append(FillPlaceholder(words.channelFormat, std::to_wstring(*link.channel)));
+    }
+    return ToUtf8(text);
 }
 
 std::optional<DayTotals> DayTotalsOf(const PanelData& data)

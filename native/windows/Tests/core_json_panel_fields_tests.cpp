@@ -1,5 +1,5 @@
 // Parsing of the panel-detail fields added for the CPU cores card, the Memory hardware line and the Network process
-// list (contracts.md, "vt_panel_details"): present, absent (an older core), the gap reading, the unavailable reason and
+// list and link (contracts.md, "vt_panel_details"): present, absent (an older core), the gap reading, the unavailable reason and
 // the malformed values that must be refused.
 #include "TestHarness.h"
 
@@ -59,6 +59,18 @@ constexpr const char* kNetProcesses = R"json({
 
 // The process list without elevation: the key is absent and the reason is needs_elevation (code 9).
 constexpr const char* kNetNeedsElevation = R"json({"module": "net", "hero": {"text": "3 MiB/s"}, "processes_reason": 9})json";
+
+// The Network panel on an ethernet link, with the speed the core formats.
+constexpr const char* kNetEthernetLink = R"json({
+  "module": "net",
+  "hero": {"value": 1887436.8, "text": "1,8 MiB/s", "unit": 3, "state": 4},
+  "link": {"kind": "ethernet", "speed_text": "1 Gbps"}})json";
+
+// The Network panel on a Wi-Fi link: the standard, the band and the channel codes.
+constexpr const char* kNetWifiLink = R"json({
+  "module": "net",
+  "hero": {"value": 1887436.8, "text": "1,8 MiB/s", "unit": 3, "state": 4},
+  "link": {"kind": "wifi", "standard": "wifi6e", "band": "5", "channel": 36}})json";
 
 }  // namespace
 
@@ -265,4 +277,86 @@ TEST(core_json_panel_fields_refuses_malformed_network_processes)
 {
     CHECK(!vitalis::ParsePanelDetails(R"json({"module": "net", "hero": {"text": "1"}, "processes": [{"name": "x"}]})json").has_value());
     CHECK(!vitalis::ParsePanelDetails(R"json({"module": "net", "hero": {"text": "1"}, "processes_reason": 0})json").has_value());
+}
+
+TEST(core_json_panel_fields_present_ethernet_link)
+{
+    const std::optional<vitalis::PanelData> data = vitalis::ParsePanelDetails(kNetEthernetLink);
+    CHECK(data.has_value());
+    if (!data || !data->link) {
+        CHECK(data.has_value() && data->link.has_value());
+        return;
+    }
+    CHECK_EQ(data->link->kind, std::string("ethernet"));
+    CHECK_EQ(data->link->speedText, std::string("1 Gbps"));
+    CHECK(data->link->standard.empty());
+    CHECK(data->link->band.empty());
+    CHECK(!data->link->channel.has_value());
+}
+
+TEST(core_json_panel_fields_present_wifi_link)
+{
+    const std::optional<vitalis::PanelData> data = vitalis::ParsePanelDetails(kNetWifiLink);
+    CHECK(data.has_value());
+    if (!data || !data->link) {
+        CHECK(data.has_value() && data->link.has_value());
+        return;
+    }
+    CHECK_EQ(data->link->kind, std::string("wifi"));
+    CHECK_EQ(data->link->standard, std::string("wifi6e"));
+    CHECK_EQ(data->link->band, std::string("5"));
+    CHECK(data->link->channel.has_value());
+    CHECK_EQ(data->link->channel.value_or(0u), 36u);
+    CHECK(data->link->speedText.empty());
+}
+
+TEST(core_json_panel_fields_absent_link_is_empty)
+{
+    // The Network panel without link information (no "link" key): the panel still parses and has no link.
+    const std::optional<vitalis::PanelData> data = vitalis::ParsePanelDetails(kNetProcesses);
+    CHECK(data.has_value());
+    if (data) {
+        CHECK(!data->link.has_value());
+    }
+}
+
+TEST(core_json_panel_fields_malformed_link_is_left_out_and_the_panel_parses)
+{
+    // A link without a kind, and a link that is not an object: the panel parses and has no link.
+    const std::optional<vitalis::PanelData> noKind = vitalis::ParsePanelDetails(
+        R"json({"module": "net", "hero": {"text": "1"}, "link": {"speed_text": "1 Gbps"}})json");
+    CHECK(noKind.has_value());
+    if (noKind) {
+        CHECK(!noKind->link.has_value());
+    }
+    const std::optional<vitalis::PanelData> notObject = vitalis::ParsePanelDetails(
+        R"json({"module": "net", "hero": {"text": "1"}, "link": "wifi"})json");
+    CHECK(notObject.has_value());
+    if (notObject) {
+        CHECK(!notObject->link.has_value());
+    }
+    // A channel that is not a number, or is outside 1 to 233, is left out; the rest of the link stays.
+    const std::optional<vitalis::PanelData> badChannel = vitalis::ParsePanelDetails(
+        R"json({"module": "net", "hero": {"text": "1"}, "link": {"kind": "wifi", "band": "5", "channel": "36"}})json");
+    CHECK(badChannel.has_value() && badChannel->link.has_value());
+    if (badChannel && badChannel->link) {
+        CHECK(!badChannel->link->channel.has_value());
+        CHECK_EQ(badChannel->link->band, std::string("5"));
+    }
+    const std::optional<vitalis::PanelData> zeroChannel = vitalis::ParsePanelDetails(
+        R"json({"module": "net", "hero": {"text": "1"}, "link": {"kind": "wifi", "channel": 0}})json");
+    CHECK(zeroChannel.has_value() && zeroChannel->link.has_value());
+    if (zeroChannel && zeroChannel->link) {
+        CHECK(!zeroChannel->link->channel.has_value());
+    }
+}
+
+TEST(core_json_panel_fields_only_the_network_panel_reads_the_link)
+{
+    const std::optional<vitalis::PanelData> data = vitalis::ParsePanelDetails(
+        R"json({"module": "cpu", "hero": {"text": "1"}, "link": {"kind": "ethernet", "speed_text": "1 Gbps"}})json");
+    CHECK(data.has_value());
+    if (data) {
+        CHECK(!data->link.has_value());
+    }
 }

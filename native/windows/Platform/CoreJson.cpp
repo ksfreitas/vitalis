@@ -574,6 +574,25 @@ std::optional<PanelNetProcess> ParseNetProcess(const json::JsonObject& object)
     return process;
 }
 
+// The "link" object of the Network panel. kind is required. The other members are lenient: a string of another type is left
+// empty, and a channel that is not a whole number from 1 to 233 is left out (233 is the highest 6 GHz channel).
+std::optional<PanelLink> ParsePanelLink(const json::JsonObject& object)
+{
+    const std::optional<std::string> kind = StringMember(object, L"kind");
+    if (!kind) {
+        return std::nullopt;
+    }
+    PanelLink link;
+    link.kind = *kind;
+    link.speedText = StringMember(object, L"speed_text").value_or(std::string());
+    link.standard = StringMember(object, L"standard").value_or(std::string());
+    link.band = StringMember(object, L"band").value_or(std::string());
+    if (const std::optional<std::int64_t> channel = IntegerMember(object, L"channel", 1, 233)) {
+        link.channel = static_cast<unsigned>(*channel);
+    }
+    return link;
+}
+
 // The hero: text is required; value, unit, state and the limits warn and crit are optional and keep their defaults when absent.
 std::optional<PanelHero> ParsePanelHero(const json::JsonObject& object)
 {
@@ -693,6 +712,13 @@ std::optional<PanelData> ParsePanelDetails(std::string_view text)
         }
         if (!ReadOptionalInteger(*root, L"processes_reason", 1, 9, data.netProcessesReason)) {
             return std::nullopt;
+        }
+
+        // Network panel: the link of the connection. A link that is not valid is left out; the panel still parses.
+        if (*module == "net") {
+            if (const std::optional<json::JsonObject> link = ObjectMember(*root, L"link")) {
+                data.link = ParsePanelLink(*link);
+            }
         }
         return data;
     } catch (...) {

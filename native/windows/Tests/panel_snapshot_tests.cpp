@@ -485,7 +485,7 @@ TEST(panel_snapshot_disk_fixture_has_two_disks)
     }
 }
 
-// The network fixtures differ in the process list only: the plain one hides it with the reason code 9 (needs elevation), the
+// The network fixtures differ in the process list and the link: the plain one hides the list with the reason code 9 (needs elevation), the
 // elevated one carries its processes.
 TEST(panel_snapshot_net_fixtures_differ_in_the_process_list)
 {

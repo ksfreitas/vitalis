@@ -1,6 +1,7 @@
 // Tests of the Disk and Network panel rules: the vt_panel_details fields they read (disk list, subtitle codes and
 // flags) and the pure views of the layouts (series keys, mirrored chart series, disk selection, day totals, the
-// latency line and the history scale). The layouts themselves draw with Direct2D and are checked on the machine.
+// latency line, the link row of the numbers card and the history scale). The layouts themselves draw with Direct2D and
+// are checked on the machine.
 #include "TestHarness.h"
 
 #include "Platform/CoreJson.h"
@@ -263,4 +264,122 @@ TEST(history_scale_keeps_gaps)
     CHECK(std::isnan(history.samples[0][1].avg));
     CHECK(std::isnan(history.samples[0][1].max));
     CHECK(std::fabs(history.peaks[0] - 4.0f) < 1e-4f);
+}
+
+// The string keys of the Wi-Fi codes of contracts.md: the standards and the bands. Any other code gives no key.
+TEST(wifi_standard_and_band_keys_map_the_core_codes)
+{
+    CHECK(vitalis::WifiStandardKey("legacy") == "panel.net.wifi.standard.legacy");
+    CHECK(vitalis::WifiStandardKey("wifi4") == "panel.net.wifi.standard.wifi4");
+    CHECK(vitalis::WifiStandardKey("wifi5") == "panel.net.wifi.standard.wifi5");
+    CHECK(vitalis::WifiStandardKey("wifi6") == "panel.net.wifi.standard.wifi6");
+    CHECK(vitalis::WifiStandardKey("wifi6e") == "panel.net.wifi.standard.wifi6e");
+    CHECK(vitalis::WifiStandardKey("wifi7") == "panel.net.wifi.standard.wifi7");
+    CHECK(vitalis::WifiStandardKey("wifi8").empty());
+    CHECK(vitalis::WifiStandardKey("").empty());
+    CHECK(vitalis::WifiBandKey("2.4") == "panel.net.wifi.band.ghz_2_4");
+    CHECK(vitalis::WifiBandKey("5") == "panel.net.wifi.band.ghz_5");
+    CHECK(vitalis::WifiBandKey("6") == "panel.net.wifi.band.ghz_6");
+    CHECK(vitalis::WifiBandKey("60").empty());
+    CHECK(vitalis::WifiBandKey("").empty());
+}
+
+// The row of the numbers card: the speed of an ethernet link, or a Wi-Fi link with at least one known part.
+TEST(link_row_key_is_the_speed_for_ethernet_and_a_known_part_for_wifi)
+{
+    vitalis::PanelLink ethernet;
+    ethernet.kind = "ethernet";
+    ethernet.speedText = "1 Gbps";
+    CHECK(vitalis::LinkRowKey(ethernet) == "link_speed");
+
+    vitalis::PanelLink ethernetNoSpeed;
+    ethernetNoSpeed.kind = "ethernet";
+    CHECK(vitalis::LinkRowKey(ethernetNoSpeed).empty());
+
+    vitalis::PanelLink wifi;
+    wifi.kind = "wifi";
+    wifi.standard = "wifi6e";
+    wifi.band = "5";
+    wifi.channel = 36u;
+    CHECK(vitalis::LinkRowKey(wifi) == "link_wifi");
+
+    vitalis::PanelLink onlyChannel;
+    onlyChannel.kind = "wifi";
+    onlyChannel.channel = 36u;
+    CHECK(vitalis::LinkRowKey(onlyChannel) == "link_wifi");
+
+    vitalis::PanelLink unknownParts;
+    unknownParts.kind = "wifi";
+    unknownParts.standard = "wifi9";
+    unknownParts.band = "60";
+    CHECK(vitalis::LinkRowKey(unknownParts).empty());
+
+    vitalis::PanelLink cellular;
+    cellular.kind = "cellular";
+    cellular.speedText = "1 Gbps";
+    CHECK(vitalis::LinkRowKey(cellular).empty());
+}
+
+namespace {
+
+// The words of a Wi-Fi link from the string table: the standard, the band and the channel template.
+vitalis::LinkWords WifiWords()
+{
+    vitalis::LinkWords words;
+    words.standard = L"Wi-Fi 6E";
+    words.band = L"5 GHz";
+    words.channelFormat = L"canal {0}";
+    return words;
+}
+
+}  // namespace
+
+// The row text of an ethernet link is the speed text the core formats.
+TEST(link_row_text_of_ethernet_is_the_speed_text)
+{
+    vitalis::PanelLink ethernet;
+    ethernet.kind = "ethernet";
+    ethernet.speedText = "2,5 Gbps";
+    CHECK(vitalis::LinkRowText(ethernet, WifiWords()) == "2,5 Gbps");
+}
+
+// The known parts of a Wi-Fi link in the order standard, band and channel, with a middle dot (U+00B7) between them.
+TEST(link_row_text_of_wifi_joins_the_parts_in_order)
+{
+    vitalis::PanelLink wifi;
+    wifi.kind = "wifi";
+    wifi.standard = "wifi6e";
+    wifi.band = "5";
+    wifi.channel = 36u;
+    CHECK(vitalis::LinkRowText(wifi, WifiWords()) == "Wi-Fi 6E \xC2\xB7 5 GHz \xC2\xB7 canal 36");
+}
+
+// A part that the link does not have, or whose code the table does not know, arrives as an empty word and is left out.
+TEST(link_row_text_leaves_out_the_absent_parts)
+{
+    vitalis::LinkWords noStandard = WifiWords();
+    noStandard.standard.clear();
+    vitalis::PanelLink band;
+    band.kind = "wifi";
+    band.band = "5";
+    CHECK(vitalis::LinkRowText(band, noStandard) == "5 GHz");
+
+    vitalis::LinkWords noStandardOrBand = noStandard;
+    noStandardOrBand.band.clear();
+    vitalis::PanelLink channel;
+    channel.kind = "wifi";
+    channel.channel = 37u;
+    CHECK(vitalis::LinkRowText(channel, noStandardOrBand) == "canal 37");
+
+    vitalis::PanelLink none;
+    none.kind = "wifi";
+    CHECK(vitalis::LinkRowText(none, noStandardOrBand).empty());
+}
+
+TEST(link_row_text_of_other_kinds_is_empty)
+{
+    vitalis::PanelLink cellular;
+    cellular.kind = "cellular";
+    cellular.speedText = "1 Gbps";
+    CHECK(vitalis::LinkRowText(cellular, WifiWords()).empty());
 }

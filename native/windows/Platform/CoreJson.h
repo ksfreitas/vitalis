@@ -15,8 +15,9 @@
 // of the wrong type and a required value out of range give std::nullopt. So does an optional member
 // of the wrong type or out of range, except the optional members that ParsePanelDetails reads
 // leniently: those keep their default. They are the hero's unit, state and reason; busiest_slot;
-// fps_reason; free_total_partial; a process's gpu_slot; the GPU texts; a disk's reason; and the text,
-// code or value of a subtitle or numbers entry while one of them is valid. Unknown members are
+// fps_reason; free_total_partial; a process's gpu_slot; the GPU texts; a disk's reason; the members of the link (a link
+// that is not valid is left out); and the text, code or value of a subtitle or numbers entry while one of them is valid.
+// Unknown members are
 // ignored, so a newer core can add fields without breaking this shell (additive changes keep the
 // contract version).
 
@@ -158,6 +159,16 @@ struct PanelNetProcess {
     std::string upText;           // upload, formatted; empty when absent
 };
 
+// The link of the Network panel: the "link" object of vt_panel_details. An ethernet link has the speed text; a wifi link
+// has the codes of its standard and band and the channel, each one optional.
+struct PanelLink {
+    std::string kind;                 // "ethernet" or "wifi"
+    std::string speedText;            // ethernet: the speed, formatted by the core (e.g. "1 Gbps"); empty when absent
+    std::string standard;             // wifi: the standard code ("legacy", "wifi4" to "wifi7"); empty when absent
+    std::string band;                 // wifi: the band code ("2.4", "5" or "6"); empty when absent
+    std::optional<unsigned> channel;  // wifi: the channel number; absent when the core left it out
+};
+
 // One GPU of the GPU panel (the "gpus" list of vt_panel_details). A text is empty when the core left the field
 // out, because the driver does not report it; the shell shows an em dash for it.
 struct PanelGpu {
@@ -197,11 +208,12 @@ struct PanelData {
     bool freeTotalPartial = false;                     // disk panel: a listed disk has no known free space and is left out
     std::optional<std::uint64_t> totalBytes;           // memory panel: physical total of this tick; absent while unavailable
     bool processListSent = false;                      // network panel: the "processes" key was sent, even as an empty list
+    std::optional<PanelLink> link;                     // network panel only: the link; absent when the core sends none or it is not valid
 };
 
 // Parses {"module", "hero", "subtitle", "numbers", "processes", "gpus", "busiest_slot", "fps_reason"}, and the fields of
 // the CPU, Memory and Network panels: "model", "cores", "core_groups", "cores_reason", "hardware", "hardware_reason" and
-// "processes_reason". module and hero (with text) are required; the lists are empty when absent. An entry needs a key and
+// "processes_reason" and "link". module and hero (with text) are required; the lists are empty when absent. An entry needs a key and
 // one of text, code or a boolean value; an entry without them gives nullopt. Each disk of "disks" needs id, label and
 // state (0 to 4); used_pct is optional and may be null, the texts and volume_id are optional strings, and reason (1 to 9)
 // is kept only when it is in range. Each GPU needs
@@ -209,7 +221,8 @@ struct PanelData {
 // 100) and class ("performance" or "efficiency"). A reason code is an integer from 1 to 9. The network list is read only
 // for the module "net", from the same "processes" array as the generic list. The hero's "warn" and "crit" are optional numbers;
 // the disk's "free_total_bytes" and "free_total_partial" and the memory's "total_bytes" are optional, and "processes" marks the
-// network list as sent (processListSent).
+// network list as sent (processListSent). The link is read for the module "net" only: a link that is not an object or has no
+// kind is left out, a speed_text, standard or band of another type is left empty, and a channel outside 1 to 233 is left out.
 std::optional<PanelData> ParsePanelDetails(std::string_view json);
 
 // The typed error of a rejected settings patch, e.g.

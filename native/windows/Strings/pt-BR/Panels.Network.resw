@@ -34,4 +34,34 @@
   <data name="panel.net.processes.empty" xml:space="preserve">
     <value>Nenhum processo usando a rede</value>
   </data>
+  <data name="panel.net.wifi.standard.legacy" xml:space="preserve">
+    <value>802.11a/b/g</value>
+  </data>
+  <data name="panel.net.wifi.standard.wifi4" xml:space="preserve">
+    <value>Wi-Fi 4</value>
+  </data>
+  <data name="panel.net.wifi.standard.wifi5" xml:space="preserve">
+    <value>Wi-Fi 5</value>
+  </data>
+  <data name="panel.net.wifi.standard.wifi6" xml:space="preserve">
+    <value>Wi-Fi 6</value>
+  </data>
+  <data name="panel.net.wifi.standard.wifi6e" xml:space="preserve">
+    <value>Wi-Fi 6E</value>
+  </data>
+  <data name="panel.net.wifi.standard.wifi7" xml:space="preserve">
+    <value>Wi-Fi 7</value>
+  </data>
+  <data name="panel.net.wifi.band.ghz_2_4" xml:space="preserve">
+    <value>2,4 GHz</value>
+  </data>
+  <data name="panel.net.wifi.band.ghz_5" xml:space="preserve">
+    <value>5 GHz</value>
+  </data>
+  <data name="panel.net.wifi.band.ghz_6" xml:space="preserve">
+    <value>6 GHz</value>
+  </data>
+  <data name="panel.net.wifi.channel" xml:space="preserve">
+    <value>canal {0}</value>
+  </data>
 </root>

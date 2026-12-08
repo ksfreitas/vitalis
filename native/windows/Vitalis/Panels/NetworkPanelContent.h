@@ -1,7 +1,7 @@
 #pragma once
 // Network panel (design ModuleDetails, "Rede"): the hero is the download rate, the subtitle is the connection (for
-// example "Wi-Fi \u00b7 Conectado") and the connected flag, the numbers are the download, the upload and the latency (only
-// when the latency reading is enabled), and the history chart mirrors the received rate above the axis and the sent
+// example "Wi-Fi \u00b7 Conectado") and the connected flag, the numbers are the download, the upload, the latency (only
+// when the latency reading is enabled) and the link row (the speed of an ethernet link, or the Wi-Fi parts), and the history chart mirrors the received rate above the axis and the sent
 // rate below it. The day totals card (received and sent since local midnight) sits between the numbers and the process card,
 // which lists the processes that use the network, most first, with the rate received and sent by each (ADR 0009). The card
 // is shown only when the core sends the list; without elevation the core sends a reason instead, and no card is drawn.

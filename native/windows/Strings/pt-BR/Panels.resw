@@ -88,6 +88,12 @@
   <data name="panel.number.swap" xml:space="preserve">
     <value>Arquivo de paginação</value>
   </data>
+  <data name="panel.number.link_speed" xml:space="preserve">
+    <value>Velocidade do link</value>
+  </data>
+  <data name="panel.number.link_wifi" xml:space="preserve">
+    <value>Rede sem fio</value>
+  </data>
   <data name="panel.state.alert_from" xml:space="preserve">
     <value>alerta a partir de {0}</value>
   </data>
