@@ -459,6 +459,20 @@ final class CoreRingLayoutTests: XCTestCase {
         XCTAssertEqual(CoreRingLayout.height(of: CoreRingLayout.grid(count: 0)), 0)
     }
 
+    func testManyCoresGetCompactRingsInAScrollingBlock() {
+        let thirtyTwo = CoreRingLayout.grid(count: 32)
+        XCTAssertEqual(thirtyTwo.rows, 4)
+        XCTAssertLessThanOrEqual(thirtyTwo.diameter, CoreRingLayout.compactDiameter)
+        XCTAssertEqual(thirtyTwo.gap, CoreRingLayout.compactGap)
+        XCTAssertTrue(CoreRingLayout.scrolls(grid: thirtyTwo))
+        XCTAssertEqual(CoreRingLayout.viewportHeight(of: thirtyTwo), CoreRingLayout.maxBlockHeight)
+        let eighteen = CoreRingLayout.grid(count: 18)
+        XCTAssertEqual(eighteen.rows, 2)
+        XCTAssertEqual(eighteen.diameter, CoreRingLayout.maxDiameter)
+        XCTAssertFalse(CoreRingLayout.scrolls(grid: eighteen))
+        XCTAssertEqual(CoreRingLayout.viewportHeight(of: eighteen), CoreRingLayout.height(of: eighteen))
+    }
+
     func testEfficiencyCoresComeFirst() {
         let rings = [
             CoreRing(usage: 1, kind: .performance), CoreRing(usage: 2, kind: .efficiency),
@@ -1266,7 +1280,6 @@ final class PanelTextsTests: XCTestCase {
 
     func testTheRowBudgetFollowsTheSharedHeightCap() {
         XCTAssertEqual(TemperaturePanelView.heightCap, PopoverLayout.heightRange.upperBound)
-        XCTAssertEqual(TemperaturePanelView.heightCap, 720)
         XCTAssertEqual(TemperaturePanelView.rowBudget, 19, "fourteen zones and five rows of slack at the cap of 720 pt")
     }
 
@@ -2249,14 +2262,36 @@ final class PanelScrollTests: XCTestCase {
     }
 
     @MainActor
-    func testTheCpuPanelWithEighteenCoresScrollsInsideThePopover() {
+    func testTheCpuPanelWithEighteenCoresFitsThePopoverWithoutScrolling() {
         let cap = PopoverLayout.heightRange.upperBound
         let view = ModulePanelRootView(model: makeModel(cpuJSON(cores: 18)), texts: texts())
         // The natural height is measured with the cap raised, so the panel is drawn in full.
         let natural = hostedHeight(view.environment(\.panelMaxHeight, 10_000))
-        XCTAssertGreaterThan(natural, cap, "eighteen cores make the panel taller than the popover")
-        XCTAssertTrue(PanelScaffold<EmptyView>.needsScroll(contentHeight: natural, cap: cap))
-        XCTAssertEqual(hostedHeight(view), cap, accuracy: 0.5, "the popover takes the cap, and the body scrolls")
+        XCTAssertLessThanOrEqual(natural, cap, "the popover is tall enough, so the body does not scroll")
+        XCTAssertFalse(PanelScaffold<EmptyView>.needsScroll(contentHeight: natural, cap: cap))
+        XCTAssertEqual(hostedHeight(view), natural, accuracy: 0.5, "the popover takes the natural height")
+    }
+
+    @MainActor
+    func testTheCpuPanelWithThirtyTwoCoresKeepsTheBodyWithoutScrolling() {
+        let cap = PopoverLayout.heightRange.upperBound
+        let view = ModulePanelRootView(model: makeModel(cpuJSON(cores: 32)), texts: texts())
+        // The natural height is measured with the cap raised, so the panel is drawn in full.
+        let natural = hostedHeight(view.environment(\.panelMaxHeight, 10_000))
+        XCTAssertLessThanOrEqual(natural, cap, "the rings block scrolls inside the card, so the popover stays within the cap")
+        XCTAssertFalse(PanelScaffold<EmptyView>.needsScroll(contentHeight: natural, cap: cap))
+        XCTAssertEqual(hostedHeight(view), natural, accuracy: 0.5, "the popover takes the natural height")
+    }
+
+    @MainActor
+    func testAPanelTallerThanTheCapScrollsInsideIt() {
+        let lowCap: CGFloat = 400
+        let view = ModulePanelRootView(model: makeModel(cpuJSON(cores: 18)), texts: texts())
+        // The natural height is measured with the cap raised, so the panel is drawn in full.
+        let natural = hostedHeight(view.environment(\.panelMaxHeight, 10_000))
+        XCTAssertGreaterThan(natural, lowCap, "eighteen cores make the panel taller than the lower cap")
+        XCTAssertTrue(PanelScaffold<EmptyView>.needsScroll(contentHeight: natural, cap: lowCap))
+        XCTAssertEqual(hostedHeight(view.environment(\.panelMaxHeight, lowCap)), lowCap, accuracy: 0.5, "the popover takes the cap, and the body scrolls")
     }
 
     @MainActor

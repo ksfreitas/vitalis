@@ -40,23 +40,27 @@ struct CoresCard: View {
         let theme = PanelTheme(scheme)
         let count = cores.rings.count
         let grid = CoreRingLayout.grid(count: count)
-        let reservedHeight = CoreRingLayout.height(of: CoreRingLayout.grid(count: Swift.max(count, reservedCount)))
+        let reservedGrid = CoreRingLayout.grid(count: Swift.max(count, reservedCount))
+        let reservedHeight = CoreRingLayout.height(of: reservedGrid)
+        let viewport = CoreRingLayout.viewportHeight(of: reservedGrid)
         let order = CoreRingLayout.displayOrder(cores.rings)
         let rows = CoreRingLayout.rows(of: order, grid: grid)
-        PanelCard(spacing: PanelLayout.tight) {
-            VStack(spacing: CoreRingLayout.gap) {
-                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                    HStack(spacing: CoreRingLayout.gap) {
-                        ForEach(row, id: \.self) { index in
-                            ring(index: index, diameter: grid.diameter, theme: theme)
-                        }
+        // The whole rings block at its natural height. ringsArea scrolls it when it is taller than the cap.
+        let ringsBlock = VStack(spacing: grid.gap) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                HStack(spacing: grid.gap) {
+                    ForEach(row, id: \.self) { index in
+                        ring(index: index, diameter: grid.diameter, theme: theme)
                     }
                 }
             }
-            .frame(width: PanelLayout.textWidth, height: reservedHeight, alignment: .top)
-            .padding(.bottom, PanelLayout.tight)
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel(texts.strings.string("panel.cpu.cores.group"))
+        }
+        .frame(width: PanelLayout.textWidth, height: reservedHeight, alignment: .top)
+        PanelCard(spacing: PanelLayout.tight) {
+            ringsArea(ringsBlock, scrolls: CoreRingLayout.scrolls(grid: reservedGrid), viewport: viewport)
+                .padding(.bottom, PanelLayout.tight)
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel(texts.strings.string("panel.cpu.cores.group"))
             ForEach(Array(legend.enumerated()), id: \.offset) { _, line in
                 HStack(spacing: PanelLayout.tight) {
                     RoundedRectangle(cornerRadius: 2).fill(theme.series(line.kind.seriesSlot)).frame(width: 8, height: 8)
@@ -69,6 +73,20 @@ struct CoresCard: View {
                 .accessibilityLabel(line.label)
                 .accessibilityValue(line.value)
             }
+        }
+    }
+
+    /// The rings block in the card. A block no taller than `CoreRingLayout.maxBlockHeight` is shown as it is; a taller
+    /// one scrolls vertically inside a frame `viewport` high, so the popover does not grow with the number of cores.
+    @ViewBuilder
+    private func ringsArea<Block: View>(_ block: Block, scrolls: Bool, viewport: CGFloat) -> some View {
+        if scrolls {
+            ScrollView(.vertical) {
+                block
+            }
+            .frame(width: PanelLayout.textWidth, height: viewport)
+        } else {
+            block
         }
     }
 
