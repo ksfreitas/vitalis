@@ -550,7 +550,7 @@ impl Core {
     }
 
     /// The settings in use, for the panel details.
-    /// True when the handle runs on Windows. The panels use it for the lists that Windows keeps at four rows.
+    /// True when the handle runs on Windows. The panels use it where the two systems differ, for example the processor temperature.
     pub(crate) fn os_is_windows(&self) -> bool {
         self.os_windows
     }

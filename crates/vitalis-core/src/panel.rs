@@ -26,9 +26,6 @@ use crate::format::{self, Locale};
 use crate::frame::{self, KEY_CPU_USAGE};
 use crate::settings::{DiskSetting, NetUnit, Settings};
 
-/// The processes of a panel list on Windows: the four that use the resource most, as before the `process_rows`
-/// setting. macOS lists `process_rows` rows, see [`process_list`].
-const PROCESS_LIMIT: usize = 4;
 /// The text of a value that is not available. It is the same em dash the tray uses.
 const UNAVAILABLE_TEXT: &str = "\u{2014}";
 
@@ -203,23 +200,18 @@ fn process_entry(name: &str, value: f64, text: impl FnOnce() -> String) -> Value
     }
 }
 
-/// How a process list is cut. Windows keeps [`PROCESS_LIMIT`] rows and macOS the `process_rows` setting. On both systems
-/// a row without a rate is listed after the rows that have a number.
+/// How a process list is cut. Every panel keeps the `process_rows` setting rows on both systems. A row without a rate
+/// is listed after the rows that have a number.
 #[derive(Debug, Clone, Copy)]
 struct ProcessList {
     limit: usize,
     keep_unrated: bool,
 }
 
-/// The cut of the process lists of this handle, by platform.
+/// The cut of the process lists of this handle: the `process_rows` setting.
 fn process_list(core: &Core) -> ProcessList {
-    let limit = if core.os_is_windows() {
-        PROCESS_LIMIT
-    } else {
-        core.current_settings().process_rows as usize
-    };
     ProcessList {
-        limit,
+        limit: core.current_settings().process_rows as usize,
         keep_unrated: true,
     }
 }

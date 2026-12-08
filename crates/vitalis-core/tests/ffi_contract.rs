@@ -644,8 +644,8 @@ fn the_macos_network_panel_lists_the_processes_that_use_the_network() {
                 "the transfer makes this process a row: {details}"
             );
             assert!(
-                rows.len() <= 10,
-                "the panel shows at most process_rows rows, ten by default"
+                rows.len() <= vitalis_core::settings::DEFAULT_PROCESS_ROWS as usize,
+                "the panel shows at most the default process_rows rows"
             );
             for row in rows {
                 assert!(

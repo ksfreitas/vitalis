@@ -37,6 +37,10 @@ use self::thermal::ThermalSampler;
 use self::uptime::UptimeSampler;
 use crate::{FpsReading, ProbeResult, Reason, Sample, Sampled, Sampler, SourceSet};
 
+/// Rows a process sampler keeps until `set_process_rows` says otherwise. It is the Windows default of `process_rows`,
+/// the same value as `DEFAULT_PROCESS_ROWS` of the core on Windows.
+pub(crate) const DEFAULT_ROWS: usize = 4;
+
 /// The Windows sampler: one sampler per source, the capability probe, and the settings of the
 /// optional readings that the shell switches on.
 pub struct WindowsSampler {
@@ -345,6 +349,13 @@ impl Sampler for WindowsSampler {
             self.set_frame_rate_running(false);
         }
     }
+
+    /// The row setting reaches the process list and the per-process network list. Both keep it, so a larger value
+    /// costs more names per tick, and only while their panel is open.
+    fn set_process_rows(&mut self, rows: usize) {
+        self.processes.set_rows(rows);
+        self.net_processes.set_rows(rows);
+    }
 }
 
 #[cfg(test)]
@@ -459,5 +470,23 @@ mod tests {
         // Not requested: no list and nothing held.
         let sample = sampler.sample(SourceSet::CPU, 1_000);
         assert_eq!(sample.net_processes, None);
+    }
+
+    /// The row setting reaches the process list and the per-process network list. The network list keeps the
+    /// larger of the setting and its floor of eight.
+    #[test]
+    fn set_process_rows_reaches_both_process_samplers() {
+        let mut sampler = WindowsSampler::new();
+        assert_eq!(
+            sampler.processes.rows(),
+            DEFAULT_ROWS,
+            "the Windows default at creation"
+        );
+        sampler.set_process_rows(10);
+        assert_eq!(sampler.processes.rows(), 10);
+        assert_eq!(sampler.net_processes.candidate_limit(), 10);
+        sampler.set_process_rows(4);
+        assert_eq!(sampler.processes.rows(), 4);
+        assert_eq!(sampler.net_processes.candidate_limit(), 8);
     }
 }

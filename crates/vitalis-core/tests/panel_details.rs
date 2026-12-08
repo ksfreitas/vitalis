@@ -388,6 +388,8 @@ fn cpu_processes_are_the_top_four_by_cpu_and_sorted() {
     let fake = SharedFake::new();
     script_cpu(&fake);
     let mut core = core_in(&dir, &fake, ",", ".");
+    // Pinned, so that the test does not depend on the default of the host.
+    patch(&mut core, json!({ "process_rows": 4 }));
     let details = details_after(&mut core, Module::Cpu, 2);
 
     let processes = details["processes"].as_array().expect("a list");
@@ -900,6 +902,8 @@ fn memory_panel_commit_swap_and_top_four_processes_by_memory() {
         })]);
     });
     let mut core = core_in(&dir, &fake, ",", ".");
+    // Pinned, so that the test does not depend on the default of the host.
+    patch(&mut core, json!({ "process_rows": 4 }));
     let details = details_after(&mut core, Module::Mem, 1);
 
     assert_eq!(
@@ -1142,6 +1146,8 @@ fn disk_panel_hero_subtitle_rates_processes_and_every_monitored_disk() {
         })]);
     });
     let mut core = core_in(&dir, &fake, ",", ".");
+    // Pinned, so that the test does not depend on the default of the host.
+    patch(&mut core, json!({ "process_rows": 4 }));
     patch(
         &mut core,
         json!({"disks": [
@@ -1399,6 +1405,8 @@ fn gpu_processes_are_the_top_four_across_gpus_with_their_slot() {
         })]);
     });
     let mut core = core_in(&dir, &fake, ",", ".");
+    // Pinned, so that the test does not depend on the default of the host.
+    patch(&mut core, json!({ "process_rows": 4 }));
     let details = details_after(&mut core, Module::Gpu, 1);
 
     let processes = details["processes"].as_array().expect("a list");
@@ -1857,6 +1865,8 @@ fn net_details_in(name: &str, rows: Sampled<Vec<NetProcessRow>>, unit: Option<&s
         f.script_net_processes(vec![rows]);
     });
     let mut core = core_in(&dir, &fake, ",", ".");
+    // Pinned, so that the rows of the list do not depend on the default of the host.
+    patch(&mut core, json!({ "process_rows": 4 }));
     set_net_units(&mut core, unit, unit);
     details_after(&mut core, Module::Net, 1)
 }
@@ -2922,6 +2932,87 @@ fn network_hero_has_no_thresholds_because_the_rates_have_none() {
     assert!(details["hero"].get("crit").is_none());
 }
 
+/// `count` processes with long names, for the size bound at 50 rows. Each one has a CPU, memory, I/O and GPU value,
+/// so that every process panel ranks it.
+fn long_processes(count: u32) -> Vec<ProcessUsage> {
+    (0..count)
+        .map(|index| {
+            let rank = f64::from(count - index);
+            ProcessUsage {
+                pid: index,
+                name: format!("Processo longo número {index:02}"),
+                cpu_pct: (rank / 2.0) as f32,
+                memory_bytes: rank as u64 * MIB,
+                io_bytes_per_s: rank * 1_000.0,
+                gpu_pct: Some((rank / 2.0) as f32),
+                gpu_slot: Some((index % 4) as u8),
+            }
+        })
+        .collect()
+}
+
+/// `count` network rows with long names, for the size bound at 50 rows.
+fn long_net_rows(count: u32) -> Vec<NetProcessRow> {
+    (0..count)
+        .map(|index| {
+            let rank = f64::from(count - index);
+            NetProcessRow {
+                pid: index,
+                name: format!("Processo longo número {index:02}"),
+                down_bytes_per_s: rank * 1_000.0,
+                up_bytes_per_s: rank * 500.0,
+            }
+        })
+        .collect()
+}
+
+/// The process-heavy panels at 50 rows, with sixty long process names scripted for each. Every panel lists fifty
+/// rows, and its JSON stays under 16 KiB. The bound is a chosen limit for this check, not a measured size.
+#[test]
+fn process_heavy_panels_at_fifty_rows_stay_under_16_kib() {
+    const BOUND: usize = 16 * 1024;
+    for module in [
+        Module::Cpu,
+        Module::Mem,
+        Module::Disk,
+        Module::Gpu,
+        Module::Net,
+    ] {
+        let dir = TempDir::new(&format!("panel-size-rows-50-{module:?}"));
+        let fake = SharedFake::new();
+        fake.with(|f| {
+            f.script_processes(vec![Ok(ProcessReading {
+                top: long_processes(60),
+            })]);
+            f.script_network(vec![Ok(NetworkReading {
+                interfaces: vec![InterfaceCounters {
+                    id: 1,
+                    rx_bytes: 0,
+                    tx_bytes: 0,
+                }],
+                connection: ConnectionKind::Ethernet,
+                connected: true,
+                interface_changed: false,
+            })]);
+            f.script_net_processes(vec![Ok(long_net_rows(60))]);
+        });
+        let mut core = core_in(&dir, &fake, ",", ".");
+        patch(&mut core, json!({ "process_rows": 50 }));
+        let details = details_after(&mut core, module, 2);
+        let text = details_json(&core);
+        assert!(
+            text.len() < BOUND,
+            "{module:?} panel is {} bytes",
+            text.len()
+        );
+        let rows = details["processes"]
+            .as_array()
+            .expect("a process list")
+            .len();
+        assert_eq!(rows, 50, "{module:?} lists fifty rows");
+    }
+}
+
 #[test]
 fn largest_panels_stay_under_8_kib() {
     // Four GPUs with every field and sixteen processes.
@@ -3776,6 +3867,8 @@ fn macos_process_rows_without_a_rate_come_after_every_number_with_no_value() {
         f.script_processes(vec![Ok(ProcessReading { top: processes })]);
     });
     let mut core = macos_core_in(&dir, &fake);
+    // The macOS default, set here so that the test does not depend on the default of the host.
+    patch(&mut core, json!({ "process_rows": 10 }));
     let details = details_after(&mut core, Module::Cpu, 1);
 
     let list = details["processes"].as_array().expect("a process list");
@@ -3792,8 +3885,10 @@ fn macos_process_rows_without_a_rate_come_after_every_number_with_no_value() {
 }
 
 #[test]
-fn a_fresh_core_lists_the_default_process_rows_on_macos_and_four_on_windows() {
-    // Nothing is patched: the macOS list keeps the default of 10 rows, and the Windows list stays at four.
+fn a_fresh_core_lists_the_default_process_rows() {
+    // Nothing is patched. The default comes from the compile target (4 on Windows, 10 on macOS), not from the OS
+    // of the core, so both fixtures list the same number of rows.
+    let expected = vitalis_core::settings::DEFAULT_PROCESS_ROWS as usize;
     for macos in [true, false] {
         let name = if macos {
             "fresh-rows-macos"
@@ -3813,18 +3908,13 @@ fn a_fresh_core_lists_the_default_process_rows_on_macos_and_four_on_windows() {
             core_in(&dir, &fake, ",", ".")
         };
         let details = details_after(&mut core, Module::Cpu, 1);
-        let expected = if macos {
-            vitalis_core::settings::DEFAULT_PROCESS_ROWS as usize
-        } else {
-            4
-        };
         assert_eq!(
             details["processes"]
                 .as_array()
                 .expect("a process list")
                 .len(),
             expected,
-            "{name}: thirty processes, the list keeps {expected}"
+            "{name}: thirty processes, the list keeps the default of {expected}"
         );
     }
 }
@@ -3839,8 +3929,9 @@ fn the_process_rows_limit_is_the_sampler_limit() {
 }
 
 #[test]
-fn windows_process_lists_stay_at_four_rows_whatever_process_rows_says() {
-    let dir = TempDir::new("win-lists-four");
+fn windows_process_lists_follow_process_rows() {
+    // The Windows list holds `process_rows` rows, the largest by CPU first: ten rows at 10, then one row at 1.
+    let dir = TempDir::new("win-lists-follow");
     let fake = SharedFake::new();
     fake.with(|f| {
         f.script_processes(vec![Ok(ProcessReading {
@@ -3848,14 +3939,20 @@ fn windows_process_lists_stay_at_four_rows_whatever_process_rows_says() {
         })]);
     });
     let mut core = core_in(&dir, &fake, ",", ".");
-    patch(&mut core, json!({ "process_rows": 25 }));
-    let details = details_after(&mut core, Module::Cpu, 1);
-    let expected = largest_first(
-        scrambled_processes(),
-        |process: &ProcessUsage| f64::from(process.cpu_pct),
-        4,
+    let by_cpu: ModuleSortKey = |process: &ProcessUsage| f64::from(process.cpu_pct);
+    patch(&mut core, json!({ "process_rows": 10 }));
+    let ten = details_after(&mut core, Module::Cpu, 1);
+    assert_eq!(
+        names_of(&ten["processes"]),
+        largest_first(scrambled_processes(), by_cpu, 10)
     );
-    assert_eq!(names_of(&details["processes"]), expected);
+    patch(&mut core, json!({ "process_rows": 1 }));
+    tick_at(&mut core, 2);
+    let one = details(&core);
+    assert_eq!(
+        names_of(&one["processes"]),
+        largest_first(scrambled_processes(), by_cpu, 1)
+    );
 }
 
 #[test]
@@ -3873,6 +3970,8 @@ fn windows_process_lists_list_a_row_without_a_rate_last_with_a_null_value() {
         f.script_processes(vec![Ok(ProcessReading { top: processes })]);
     });
     let mut core = core_in(&dir, &fake, ",", ".");
+    // Pinned, so that the test does not depend on the default of the host.
+    patch(&mut core, json!({ "process_rows": 4 }));
     let details = details_after(&mut core, Module::Cpu, 1);
 
     let list = details["processes"].as_array().expect("a process list");
