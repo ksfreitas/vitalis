@@ -14,6 +14,7 @@ pub mod gpu;
 pub mod latency;
 pub mod memory;
 mod memory_info;
+mod net_link;
 pub mod net_processes;
 pub mod network;
 pub mod processes;
@@ -28,6 +29,7 @@ use self::gpu::GpuSampler;
 use self::latency::LatencySampler;
 use self::memory::MemorySampler;
 use self::memory_info::MemoryInfoSampler;
+use self::net_link::NetLinkSampler;
 use self::net_processes::NetProcessSampler;
 use self::network::NetworkSampler;
 use self::processes::ProcessSampler;
@@ -56,6 +58,9 @@ pub struct WindowsSampler {
     net_processes: NetProcessSampler,
     /// The system uptime (panel only). Each request is one counter read, and nothing is kept between them.
     uptime: UptimeSampler,
+    /// The link of the active network interface (panel only). The WLAN handle is open only while NET_LINK is
+    /// requested, and `release` closes it on a tick that does not request it.
+    net_link: NetLinkSampler,
     /// The latency probe (T109). Its worker thread runs only while LATENCY is requested with a valid target.
     latency: LatencySampler,
     /// True while the latency probe is started. A tick without the source then makes no call.
@@ -99,6 +104,7 @@ impl WindowsSampler {
             processes: ProcessSampler::new(),
             net_processes: NetProcessSampler::new(),
             uptime: UptimeSampler,
+            net_link: NetLinkSampler::default(),
             latency: LatencySampler::new(),
             latency_running: false,
             fps: FpsSampler::new(),
@@ -237,6 +243,14 @@ impl Sampler for WindowsSampler {
         // The uptime is one counter read per request and nothing is kept (panel only, see uptime.rs).
         if wanted.contains(SourceSet::UPTIME) {
             sample.uptime_seconds = Some(self.uptime.sample());
+        }
+
+        // The link of the active interface is read only while the Network panel asks for it. Without the request
+        // the WLAN handle and the cached reading are released (disabled means free, see net_link.rs).
+        if wanted.contains(SourceSet::NET_LINK) {
+            sample.net_link = Some(self.net_link.sample());
+        } else {
+            self.net_link.release();
         }
 
         if wanted.contains(SourceSet::MEMORY) {

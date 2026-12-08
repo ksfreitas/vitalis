@@ -6,9 +6,9 @@
 
 use crate::{
     ConnectionKind, CoreReadings, CpuReading, DiskReading, FpsReading, GpuInfo, GpuReading,
-    InterfaceCounters, LatencyReading, MemoryInfo, MemoryReading, NetProcessRow, NetworkReading,
-    ProbeResult, ProcessReading, Reason, Sample, Sampled, Sampler, SourceSet, ThermalReading,
-    VolumeInfo,
+    InterfaceCounters, LatencyReading, MemoryInfo, MemoryReading, NetLink, NetProcessRow,
+    NetworkReading, ProbeResult, ProcessReading, Reason, Sample, Sampled, Sampler, SourceSet,
+    ThermalReading, VolumeInfo,
 };
 
 /// What a source reports when nothing was scripted for it. A test that forgets a script sees this
@@ -75,6 +75,7 @@ pub struct FakeSampler {
     processes: Script<ProcessReading>,
     net_processes: Script<Vec<NetProcessRow>>,
     uptime: Script<u64>,
+    net_link: Script<NetLink>,
     latency: Script<LatencyReading>,
     fps: Script<FpsReading>,
     /// Interfaces removed with `remove_interface` and not yet added back.
@@ -170,6 +171,12 @@ impl FakeSampler {
     /// Scripts the system uptime of `UPTIME` in seconds, one entry per requested tick.
     pub fn script_uptime(&mut self, entries: Vec<Sampled<u64>>) -> &mut Self {
         self.uptime.replace(entries);
+        self
+    }
+
+    /// Scripts the link of the active network interface (`NET_LINK`), one entry per requested tick.
+    pub fn script_net_link(&mut self, entries: Vec<Sampled<NetLink>>) -> &mut Self {
+        self.net_link.replace(entries);
         self
     }
 
@@ -339,6 +346,9 @@ impl Sampler for FakeSampler {
         }
         if wanted.contains(SourceSet::UPTIME) {
             sample.uptime_seconds = Some(self.uptime.next_or_unscripted());
+        }
+        if wanted.contains(SourceSet::NET_LINK) {
+            sample.net_link = Some(self.net_link.next_or_unscripted());
         }
         if wanted.contains(SourceSet::LATENCY) {
             sample.latency = Some(self.latency.next_or_unscripted());
@@ -823,6 +833,25 @@ mod tests {
         assert_eq!(
             fake.sample(SourceSet::UPTIME, 2_000).uptime_seconds,
             Some(Err(Reason::NoSensor)),
+            "the script advances only on a requested tick"
+        );
+    }
+
+    #[test]
+    fn scripted_net_link_follows_its_flag() {
+        let mut fake = FakeSampler::new();
+        let ethernet = NetLink::Ethernet {
+            speed_bps: Some(1_000_000_000),
+        };
+        fake.script_net_link(vec![Ok(ethernet), Ok(NetLink::None)]);
+        assert_eq!(fake.sample(SourceSet::CPU, 0).net_link, None);
+        assert_eq!(
+            fake.sample(SourceSet::NET_LINK, 1_000).net_link,
+            Some(Ok(ethernet))
+        );
+        assert_eq!(
+            fake.sample(SourceSet::NET_LINK, 2_000).net_link,
+            Some(Ok(NetLink::None)),
             "the script advances only on a requested tick"
         );
     }

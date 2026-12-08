@@ -114,6 +114,9 @@ impl SourceSet {
     pub const NET_PROCESSES: SourceSet = SourceSet(1 << 18);
     /// Seconds since the system started (panel only). One cheap read per request, nothing is kept.
     pub const UPTIME: SourceSet = SourceSet(1 << 19);
+    /// Link of the active network interface (panel only): the link speed of an Ethernet interface, or the Wi-Fi
+    /// standard, band and channel of a Wi-Fi one. The WLAN handle is open only while this flag is requested.
+    pub const NET_LINK: SourceSet = SourceSet(1 << 20);
 
     /// The set with no sources.
     pub const fn empty() -> SourceSet {
@@ -319,6 +322,47 @@ pub enum ConnectionKind {
     Other,
 }
 
+/// The Wi-Fi standard of a connection, from the PHY type of the association. `Wifi6E` is Wi-Fi 6 on the 6 GHz band.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WifiStandard {
+    /// 802.11a, b or g, or a PHY type that has no standard name here.
+    Legacy,
+    /// 802.11n (HT).
+    Wifi4,
+    /// 802.11ac (VHT).
+    Wifi5,
+    /// 802.11ax (HE).
+    Wifi6,
+    /// 802.11ax on the 6 GHz band.
+    Wifi6E,
+    /// 802.11be (EHT).
+    Wifi7,
+}
+
+/// The band of a Wi-Fi connection, from the centre frequency of its access point.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WifiBand {
+    Ghz2_4,
+    Ghz5,
+    Ghz6,
+}
+
+/// The link of the active network interface (`NET_LINK`). `None` means that the active interface is neither
+/// Ethernet nor Wi-Fi, or that there is no active interface.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NetLink {
+    /// An Ethernet interface. `speed_bps` is the link speed in bits per second, `None` when it is unknown.
+    Ethernet { speed_bps: Option<u64> },
+    /// A Wi-Fi interface. A field is `None` when it cannot be read; all three are `None` when it is not connected.
+    Wifi {
+        standard: Option<WifiStandard>,
+        band: Option<WifiBand>,
+        channel: Option<u32>,
+    },
+    /// Neither Ethernet nor Wi-Fi, or no active interface.
+    None,
+}
+
 /// GPUs present now. The sampler keeps state and computes the usage itself.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GpuReading {
@@ -469,6 +513,9 @@ pub struct Sample {
     /// Seconds since the system started (`UPTIME`). `Some` exactly when `UPTIME` was requested, and `Err` when
     /// the reading is unavailable.
     pub uptime_seconds: Option<Sampled<u64>>,
+    /// The link of the active network interface (`NET_LINK`). `Some` exactly when `NET_LINK` was requested, and
+    /// `Err` when the reading is unavailable.
+    pub net_link: Option<Sampled<NetLink>>,
     pub latency: Option<Sampled<LatencyReading>>,
     pub fps: Option<Sampled<FpsReading>>,
 }
@@ -540,7 +587,7 @@ pub trait Sampler {
 mod tests {
     use super::*;
 
-    const ALL_SOURCES: [SourceSet; 19] = [
+    const ALL_SOURCES: [SourceSet; 20] = [
         SourceSet::CPU,
         SourceSet::CPU_DETAIL,
         SourceSet::MEMORY,
@@ -560,6 +607,7 @@ mod tests {
         SourceSet::MEMORY_INFO,
         SourceSet::NET_PROCESSES,
         SourceSet::UPTIME,
+        SourceSet::NET_LINK,
     ];
 
     const REASONS: [Reason; 9] = [
@@ -586,12 +634,13 @@ mod tests {
             );
             all.insert(source);
         }
-        assert_eq!(all.0.count_ones(), 19);
+        assert_eq!(all.0.count_ones(), 20);
         // Bit 9 (the removed battery source) is not used by any source, so the other flags keep their values.
         assert_eq!(all.0 & (1 << 9), 0, "bit 9 is reserved");
         assert_eq!(SourceSet::CPU_CORES.0, 1 << 15);
         assert_eq!(SourceSet::NET_PROCESSES.0, 1 << 18);
         assert_eq!(SourceSet::UPTIME.0, 1 << 19);
+        assert_eq!(SourceSet::NET_LINK.0, 1 << 20);
         assert_eq!(SourceSet::CPU_MODEL.0, 1 << 16);
         assert_eq!(SourceSet::MEMORY_INFO.0, 1 << 17);
     }
@@ -680,5 +729,6 @@ mod tests {
         assert_eq!(sample.fps, None);
         assert_eq!(sample.net_processes, None);
         assert_eq!(sample.uptime_seconds, None);
+        assert_eq!(sample.net_link, None);
     }
 }

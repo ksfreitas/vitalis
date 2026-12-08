@@ -212,7 +212,7 @@ fn raw_from_row(row: &MIB_IF_ROW2) -> RawInterface {
 
 /// LUID of the interface of the route to 8.8.8.8, or `None` when there is no route. GetBestRoute2 is a
 /// table lookup and sends no packet.
-fn default_route_luid() -> Option<u64> {
+pub(super) fn default_route_luid() -> Option<u64> {
     // SAFETY: an all-zero SOCKADDR_INET is valid; its IPv4 member is set below before the call reads it.
     let mut destination: SOCKADDR_INET = unsafe { std::mem::zeroed() };
     destination.Ipv4.sin_family = AF_INET;

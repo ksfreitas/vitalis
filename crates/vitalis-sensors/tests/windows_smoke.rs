@@ -11,7 +11,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use vitalis_sensors::windows::WindowsSampler;
-use vitalis_sensors::{CoreClass, Reason, Sample, Sampler, SourceSet};
+use vitalis_sensors::{CoreClass, NetLink, Reason, Sample, Sampler, SourceSet};
 use windows_sys::Win32::System::Threading::{GetActiveProcessorCount, ALL_PROCESSOR_GROUPS};
 
 /// Gap between two samples, so that the rate sources (CPU, GPU, processes) have an interval.
@@ -132,6 +132,11 @@ fn assert_shape(sample: &Sample, wanted: SourceSet) {
             "uptime_seconds",
             sample.uptime_seconds.is_some(),
             wants(wanted, &[SourceSet::UPTIME]),
+        ),
+        (
+            "net_link",
+            sample.net_link.is_some(),
+            wants(wanted, &[SourceSet::NET_LINK]),
         ),
     ];
     for (field, present, requested) in fields {
@@ -598,4 +603,46 @@ fn uptime_reads_the_seconds_since_the_system_started() {
     };
     assert!(seconds > 0, "uptime is {seconds} s");
     println!("uptime: {seconds} s");
+}
+
+/// NET_LINK reads the link of the active interface (panel only): the speed of an Ethernet interface, or the Wi-Fi
+/// standard, band and channel of a Wi-Fi one. A machine may have either, both or neither, so every `Ok` variant
+/// passes. `Err(NoSensor)` passes too: it is the documented reason when the WLAN service cannot be opened. The
+/// test starts no Wi-Fi scan, and the reading is printed.
+#[test]
+fn net_link_reads_the_link_of_the_active_interface() {
+    let _serial = serial();
+    let start = Instant::now();
+    let mut sampler = WindowsSampler::new();
+    let sample = sampler.sample(SourceSet::NET_LINK, now_ms(start));
+
+    assert_shape(&sample, SourceSet::NET_LINK);
+    let Some(reading) = &sample.net_link else {
+        panic!("net_link was requested");
+    };
+    match reading {
+        Ok(link) => {
+            println!("net_link: {link:?}");
+            if let NetLink::Ethernet {
+                speed_bps: Some(speed),
+            } = link
+            {
+                assert!(
+                    *speed > 0 && *speed != u64::MAX,
+                    "link speed {speed} is not a value"
+                );
+            }
+            if let NetLink::Wifi {
+                channel: Some(channel),
+                ..
+            } = link
+            {
+                assert!(*channel > 0, "channel {channel} is not a number");
+            }
+        }
+        Err(reason) => {
+            assert_eq!(*reason, Reason::NoSensor, "net_link reason");
+            println!("net_link: unavailable: {reason:?}");
+        }
+    }
 }
