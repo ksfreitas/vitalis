@@ -279,8 +279,8 @@ ChartHit HitTest(const ChartGeometry& geometry, float x)
             continue;
         }
         // The same formatter as the peak label, so a value reads alike in both (and a non-finite one has no unit).
-        const std::wstring value =
-            FormatChartValue(series.samples[hit.index].avg, input.decimals, input.numbers, input.unit);
+        const std::wstring value = FormatRateValue(series.samples[hit.index].avg, input.decimals, input.numbers,
+                                                   input.unit, input.rateUnit);
         hit.valueTexts.push_back(series.name.empty() ? value : series.name + L" " + value);
     }
     hit.gap = hit.valueTexts.empty();

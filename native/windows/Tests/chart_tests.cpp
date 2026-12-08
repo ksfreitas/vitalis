@@ -468,6 +468,18 @@ TEST(chart_hit_test_groups_thousands_in_values)
     CHECK(!hit.valueTexts.empty() && hit.valueTexts[0] == L"Rx 14.776 KiB/s");
 }
 
+// In the bit/s mode the samples are bytes per second and the readout reads each one as bit/s; the unit suffix is not used.
+TEST(chart_hit_test_reads_bits_mode_as_bit_per_second)
+{
+    ChartInput input = Input(ChartKind::MirroredBars, kPlot, 2000000.0f, {Series(L"Rx", {Value(106250.0f)})});
+    input.rateUnit = vitalis::ChartRateUnit::Bits;
+    input.unit = L" KiB/s";
+    input.numbers = vitalis::PortugueseBrazilStyle();
+    const ChartGeometry g = ComputeChartGeometry(input);
+    const ChartHit hit = HitTest(g, 10.0f);
+    CHECK(!hit.valueTexts.empty() && hit.valueTexts[0] == L"Rx 850 kbit/s");
+}
+
 // A zero-size plot draws nothing, and hit testing neither divides by zero nor misses its edge.
 TEST(chart_zero_size_plot_is_safe)
 {

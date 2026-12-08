@@ -33,8 +33,14 @@ int PanelDipsToPixels(int dips, unsigned dpi);
 // A height in DIP in pixels at dpi, rounded up so that no row of the content is cut. A dpi of 0 counts as 96.
 int PanelHeightToPixels(float heightDip, unsigned dpi);
 
-// The window size in pixels of a panel whose content is heightDip high, at dpi. The width is kPanelWidthDip.
-PanelSize PanelSizeForDpi(float heightDip, unsigned dpi);
+// The window size in pixels of a panel whose content is heightDip high, at dpi. The width is kPanelWidthDip plus
+// extraWidthDip, the width of the scroll bar when the panel scrolls (0 when it does not). The extra width is rounded up
+// to whole pixels, as the height is.
+PanelSize PanelSizeForDpi(float heightDip, unsigned dpi, float extraWidthDip = 0.0f);
+
+// The height in DIP of the viewport of a panel: the content height, capped so that the panel keeps marginDip inside the
+// work area at the top and at the bottom. Never below 0. A panel capped this way scrolls (ScrollModel).
+float PanelViewportHeight(float contentHeightDip, float workAreaHeightDip, float marginDip);
 
 // The side the taskbar sits on, from the monitor rectangle and its work area. Equal rectangles (no taskbar): Bottom.
 PanelEdge PanelTaskbarEdge(const PanelRect& monitor, const PanelRect& work);
@@ -42,7 +48,8 @@ PanelEdge PanelTaskbarEdge(const PanelRect& monitor, const PanelRect& work);
 // The rectangle of a panel of size beside icon, on the side away from the taskbar. The panel is centred on the icon
 // along the taskbar: horizontally for a bottom or top taskbar, vertically for a left or right one (design HoverDetail).
 // gapPx separates the panel from the icon, and the panel is then kept marginPx inside work. A panel larger than the work
-// area keeps its top and left edges.
+// area keeps its top and left edges. A panel taller than the work area is capped by the caller (PanelViewportHeight)
+// before it is placed, so it scrolls instead of running past the edge.
 PanelRect PlacePanel(const PanelRect& icon, PanelSize size, const PanelRect& work, PanelEdge edge, int gapPx, int marginPx);
 
 }  // namespace vitalis

@@ -7,12 +7,14 @@
 #include "Platform/CoreJson.h"
 #include "Platform/HistoryResult.h"
 #include "Platform/PanelDetailViews.h"
+#include "Platform/PanelRules.h"
 
 #include <cmath>
 #include <cstddef>
 #include <limits>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -374,6 +376,74 @@ TEST(link_row_text_leaves_out_the_absent_parts)
     vitalis::PanelLink none;
     none.kind = "wifi";
     CHECK(vitalis::LinkRowText(none, noStandardOrBand).empty());
+}
+
+// The hero of the network panel is the total when the core sends it with text; without it, the hero text of the data
+// (the download rate).
+TEST(network_hero_is_the_total_when_present)
+{
+    PanelData data;
+    data.hero.text = "850 kbit/s";
+    data.numbers = {PanelText{"down", "850 kbit/s"}, PanelText{"total", "1,7 Mbit/s"}};
+    CHECK(vitalis::NetworkHeroText(data) == "1,7 Mbit/s");
+}
+
+TEST(network_hero_is_the_download_when_the_total_is_absent_or_empty)
+{
+    PanelData data;
+    data.hero.text = "1,2 MiB/s";
+    data.numbers = {PanelText{"down", "1,2 MiB/s"}};
+    CHECK(vitalis::NetworkHeroText(data) == "1,2 MiB/s");
+
+    // A total without text gives no hero text of its own.
+    data.numbers = {PanelText{"down", "1,2 MiB/s"}, PanelText{"total", ""}};
+    CHECK(vitalis::NetworkHeroText(data) == "1,2 MiB/s");
+}
+
+// The total is the hero, so the numbers card has no total row: the rows come from the card's keys only.
+TEST(network_numbers_card_has_no_total_row)
+{
+    const std::vector<std::string> keys = vitalis::NetworkNumberKeys();
+    CHECK_EQ(keys.size(), std::size_t{5});
+    std::vector<vitalis::NumberSpec> specs;
+    for (std::size_t i = 0; i < keys.size(); ++i) {
+        CHECK(keys[i] != "total");
+        specs.push_back(vitalis::NumberSpec{keys[i], static_cast<unsigned>(i + 1)});
+    }
+    PanelData data;
+    data.numbers = {PanelText{"down", "850 kbit/s"}, PanelText{"up", "120 kbit/s"}, PanelText{"total", "970 kbit/s"}};
+    const std::vector<vitalis::panel::NumberRow> rows =
+        vitalis::BuildNumberRows(specs, data.numbers, [](unsigned) { return std::wstring(); });
+    CHECK_EQ(rows.size(), std::size_t{2});
+}
+
+// The unit of the network chart: bit/s when the total text, else the download text, ends with bit/s.
+TEST(network_rates_are_bits_by_the_total_or_the_download_text)
+{
+    PanelData total;
+    total.numbers = {PanelText{"down", "12 KiB/s"}, PanelText{"total", "1,7 Mbit/s"}};
+    CHECK(vitalis::NetworkRatesAreBits(total));
+
+    // The total decides when it has text: a byte total is not bit/s, even with a bit/s download.
+    PanelData totalBytes;
+    totalBytes.numbers = {PanelText{"down", "850 kbit/s"}, PanelText{"total", "2 MiB/s"}};
+    CHECK(!vitalis::NetworkRatesAreBits(totalBytes));
+
+    // Without a total the download decides.
+    PanelData downBits;
+    downBits.numbers = {PanelText{"down", "850 kbit/s"}};
+    CHECK(vitalis::NetworkRatesAreBits(downBits));
+
+    PanelData downBytes;
+    downBytes.numbers = {PanelText{"down", "12 KiB/s"}};
+    CHECK(!vitalis::NetworkRatesAreBits(downBytes));
+
+    // An empty total falls back to the download.
+    PanelData emptyTotal;
+    emptyTotal.numbers = {PanelText{"down", "12 Gbit/s"}, PanelText{"total", ""}};
+    CHECK(vitalis::NetworkRatesAreBits(emptyTotal));
+
+    CHECK(!vitalis::NetworkRatesAreBits(PanelData{}));
 }
 
 TEST(link_row_text_of_other_kinds_is_empty)

@@ -314,11 +314,6 @@ UpdateStatus UpdateStatusOf(bool configured, bool checking, bool hasOutcome, std
     return UpdateStatus::Failed;
 }
 
-bool LicensesFolderActionVisible(bool folderExists)
-{
-    return folderExists;
-}
-
 std::wstring FillPlaceholder(std::wstring_view text, std::wstring_view value)
 {
     std::wstring filled{ text };

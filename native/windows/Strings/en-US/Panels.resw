@@ -73,6 +73,9 @@
   <data name="panel.number.uptime" xml:space="preserve">
     <value>Up time</value>
   </data>
+  <data name="panel.number.temperature" xml:space="preserve">
+    <value>Temperature</value>
+  </data>
   <data name="panel.number.app" xml:space="preserve">
     <value>In use</value>
   </data>

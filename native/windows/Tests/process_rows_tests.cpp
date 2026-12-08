@@ -7,11 +7,13 @@
 
 #include "TestHarness.h"
 
+#include "Platform/CoreJson.h"
 #include "Platform/ProcessRows.h"
 
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -247,4 +249,35 @@ TEST(process_rows_max_rows)
     };
     const std::vector<ProcessRow> rows = BuildProcessRows(processes, true, 2);
     CHECK_EQ(rows.size(), std::size_t{2});
+}
+
+// A process without a rate: the core sends "value": null with the em dash text. It is parsed with a zero value and keeps its
+// text, the ranking puts it after the rated rows, and its bar is empty.
+TEST(process_rows_null_value_from_the_core_keeps_the_dash_and_draws_no_bar)
+{
+    const std::optional<vitalis::PanelData> data = vitalis::ParsePanelDetails(
+        R"json({"module": "cpu", "hero": {"text": "53%"}, "processes": [
+          {"name": "Browser", "value": 17.7, "text": "17,7%"},
+          {"name": "Service", "value": null, "text": ")json" + std::string("\xE2\x80\x94") + R"json("}]})json");
+    CHECK(data.has_value());
+    if (!data) {
+        return;
+    }
+    CHECK_EQ(data->processes.size(), std::size_t{2});
+    if (data->processes.size() != 2) {
+        return;
+    }
+    // The em dash (U+2014) in UTF-8; the JSON null value gives 0.
+    CHECK_EQ(data->processes[1].text, std::string("\xE2\x80\x94"));
+    CHECK(data->processes[1].value == 0.0);
+
+    const std::vector<ProcessRow> rows = BuildProcessRows(data->processes, true);
+    CHECK_EQ(rows.size(), std::size_t{2});
+    if (rows.size() != 2) {
+        return;
+    }
+    CHECK_EQ(rows[0].name, std::string("Browser"));
+    CHECK_EQ(rows[1].name, std::string("Service"));
+    CHECK_EQ(rows[1].text, std::string("\xE2\x80\x94"));
+    CHECK(Near(static_cast<double>(rows[1].fraction), 0.0));
 }

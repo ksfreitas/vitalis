@@ -15,6 +15,14 @@ unsigned EffectiveDpi(unsigned dpi)
     return dpi == 0 ? kBaseDpi : dpi;
 }
 
+// A length in DIP in pixels at dpi, rounded up so that no fraction of a pixel is cut. A dpi of 0 counts as 96.
+int CeilDipsToPixels(float dips, unsigned dpi)
+{
+    // Computed in double and rounded up: a fraction of a pixel takes the whole pixel, so the content is never cut.
+    const double pixels = static_cast<double>(dips) * EffectiveDpi(dpi) / kBaseDpi;
+    return static_cast<int>(std::ceil(pixels));
+}
+
 // value kept inside [low, high]. An empty range (a panel larger than the work area) keeps the low end.
 int ClampAxis(int value, int low, int high)
 {
@@ -35,14 +43,22 @@ int PanelDipsToPixels(int dips, unsigned dpi)
 
 int PanelHeightToPixels(float heightDip, unsigned dpi)
 {
-    // Computed in double and rounded up: a fraction of a pixel takes the whole pixel, so the content is never cut.
-    const double pixels = static_cast<double>(heightDip) * EffectiveDpi(dpi) / kBaseDpi;
-    return static_cast<int>(std::ceil(pixels));
+    return CeilDipsToPixels(heightDip, dpi);
 }
 
-PanelSize PanelSizeForDpi(float heightDip, unsigned dpi)
+PanelSize PanelSizeForDpi(float heightDip, unsigned dpi, float extraWidthDip)
 {
-    return PanelSize{PanelDipsToPixels(kPanelWidthDip, dpi), PanelHeightToPixels(heightDip, dpi)};
+    // The scroll bar width is added in whole pixels, rounded up, so the bar is never narrower than its DIP width.
+    const int widthPx = PanelDipsToPixels(kPanelWidthDip, dpi) + CeilDipsToPixels(extraWidthDip, dpi);
+    return PanelSize{widthPx, PanelHeightToPixels(heightDip, dpi)};
+}
+
+float PanelViewportHeight(float contentHeightDip, float workAreaHeightDip, float marginDip)
+{
+    // The panel keeps marginDip inside the work area at the top and at the bottom. A work area smaller than the two
+    // margins leaves no room, so the viewport is 0 rather than negative.
+    const float room = std::max(0.0f, workAreaHeightDip - 2.0f * marginDip);
+    return std::clamp(contentHeightDip, 0.0f, room);
 }
 
 PanelEdge PanelTaskbarEdge(const PanelRect& monitor, const PanelRect& work)

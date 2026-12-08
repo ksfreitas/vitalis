@@ -34,6 +34,11 @@ int IntervalAt(const std::vector<int>& choices, int index)
     return choices[static_cast<std::size_t>(index)];
 }
 
+bool NeedsRepopulate(const std::vector<int>& currentChoices, int storedSeconds)
+{
+    return IntervalChoices(storedSeconds) != currentChoices;
+}
+
 int GpuModeIndex(bool perGpu)
 {
     return perGpu ? kGpuModePerGpuIndex : kGpuModeBusiestIndex;

@@ -5,6 +5,7 @@
 // (PanelWordIds.h gives the string ids of the state words and range labels).
 
 #include "CoreJson.h"
+#include "Tokens.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -36,10 +37,12 @@ std::wstring LimitUnitText(std::uint8_t unit);
 
 namespace panel {
 
-// One row of a numbers card: the label and the value, both as drawn.
+// One row of a numbers card: the label, the value and the detail, all as drawn. The detail is the raw source name the core
+// sends with an entry (e.g. a sensor name); empty when the entry has none.
 struct NumberRow {
     std::wstring label;
     std::wstring value;
+    std::wstring detail;
 };
 
 // One row of a process list: the name, the value and the bar length (0 to 1), all as drawn.
@@ -49,16 +52,29 @@ struct ProcessRowView {
     float fraction = 0.0f;
 };
 
-// The color of the state dot: the status colors of normal, warning and critical, or the muted ink of the other states.
-enum class StateRole { Ok, Warn, Crit, Muted };
+// The color role of a value. Ok, Warn and Crit color the state dot with the status colors; Muted is the muted ink of the
+// other states. Ink is the role of a hero value in the normal and no-threshold states (HeroValueRole); StateRoleOf never
+// gives it.
+enum class StateRole { Ok, Warn, Crit, Muted, Ink };
 
 // The role of a VtState: 0 gives Ok, 1 Warn and 2 Crit; 3 (unavailable), 4 (no thresholds) and unknown codes give Muted.
 StateRole StateRoleOf(std::uint8_t state);
 
+// The role of the hero value of a VtState: 0 (normal) and 4 (no thresholds) give Ink, 1 gives Warn, 2 gives Crit, and 3
+// (unavailable) and unknown codes give Muted.
+StateRole HeroValueRole(int state);
+
+// A ThemeColors field that holds a color, as a pointer to member, so that a test can compare fields without a theme.
+using ThemeColorField = tokens::Rgba tokens::ThemeColors::*;
+
+// The theme field that colors a hero value of a role: Ink (and Ok) give kInk, Warn kStatusWarn, Crit kStatusCrit and Muted
+// kInkMuted.
+ThemeColorField HeroValueColorField(StateRole role);
+
 }  // namespace panel
 
 // The rows of a numbers card, in the order of numbers. A number whose key the entries do not have is skipped. labelText gives
-// the text of a label string id.
+// the text of a label string id. Each row's detail is the entry's label, converted from UTF-8; empty when the entry has none.
 std::vector<panel::NumberRow> BuildNumberRows(const std::vector<NumberSpec>& numbers, const std::vector<PanelText>& entries,
                                               const std::function<std::wstring(unsigned)>& labelText);
 

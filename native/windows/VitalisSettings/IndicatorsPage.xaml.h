@@ -8,16 +8,19 @@
 #include "IRefreshablePage.h"
 #include "IndicatorsModel.h"
 #include "IndicatorsPreview.h"
+#include "Platform/DisksRowModel.h"
 #include "pch.h"
 #include <winrt/VitalisSettings.h>
 
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace vitalis::settings {
@@ -29,6 +32,8 @@ namespace winrt::VitalisSettings::implementation
     struct IndicatorsPage : IndicatorsPageT<IndicatorsPage>, vitalis::settings::IRefreshablePage
     {
         IndicatorsPage();
+        // A usage read still running finds the page gone and does nothing.
+        ~IndicatorsPage();
 
         // IRefreshablePage: rereads the settings and the capabilities, so the unavailable rows follow the hardware.
         void OnCapabilitiesChanged() override;
@@ -119,6 +124,11 @@ namespace winrt::VitalisSettings::implementation
                     winrt::Windows::Data::Json::JsonArray const& next);
         void ShowPreview(winrt::Windows::Data::Json::JsonArray const& indicators,
                          winrt::Windows::Data::Json::JsonArray const& disks);
+        // Reads the used space of the volumes behind the visible disk indicators, once, on a worker thread. It runs when the
+        // page is shown; nothing repeats on a timer.
+        void RefreshDiskUsage();
+        // Stores the used percent of each disk from the read, then shows the preview and the disk rows again (UI thread).
+        void ApplyDiskUsage(std::vector<std::pair<std::string, vitalis::VolumeUsage>> const& results);
         void ShowError(std::wstring const& message);
         void HideError();
         // The text of a rejected change: it names the field and the indicator. indicators is the array that was sent.
@@ -138,6 +148,13 @@ namespace winrt::VitalisSettings::implementation
         DragGeometry drag_;
         // Above zero while the page sets its own controls: their change events must not write settings.
         int quiet_ = 0;
+        // Set to false by the destructor; the background read and its callbacks check it on the UI thread.
+        std::shared_ptr<bool> alive_;
+        // The indicators and disks of the last Apply. The usage read shows the preview again from them, with no core read.
+        winrt::Windows::Data::Json::JsonArray shownIndicators_;
+        winrt::Windows::Data::Json::JsonArray shownDisks_;
+        // The used percent of each disk slot, from the last usage read. A slot without an entry keeps its sample.
+        std::map<int, int> diskPercent_;
     };
 }
 

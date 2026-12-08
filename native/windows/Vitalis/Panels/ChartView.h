@@ -46,6 +46,9 @@ public:
     // Stores a response (its series are in spec order) and the range it covers, in seconds.
     void SetHistory(const HistoryResult& result, std::uint32_t rangeSeconds);
     bool HasData() const { return hasData_; }
+    // The unit mode of the values: Binary (the default, the spec's unit suffix) or Bits (the values are bytes per second,
+    // written as bit/s in the peak text and the hover readout). The caller gives the history again in the new unit.
+    void SetRateUnit(ChartRateUnit unit);
     // Period peak text, e.g. "69%". Stacked charts: the largest bucket total of the bucket maxima. Other charts:
     // the largest core peak. The em dash when there is none.
     std::wstring PeakText() const;
@@ -76,6 +79,7 @@ private:
     HistoryResult data_;
     bool hasData_ = false;
     std::uint32_t rangeSeconds_ = 3600;  // 1 hour, the default range, until the first history result sets it
+    ChartRateUnit rateUnit_ = ChartRateUnit::Binary;
     float plotX_ = 0.0f;
     float plotTop_ = 0.0f;
     float plotWidth_ = 0.0f;

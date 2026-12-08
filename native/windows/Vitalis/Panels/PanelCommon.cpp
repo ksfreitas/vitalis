@@ -466,8 +466,10 @@ void DrawSectionTitle(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const TextS
 void DrawHero(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const TextStyles& styles, const tokens::ThemeColors& theme,
               const std::wstring& text, std::uint8_t state, const std::wstring& stateLine, float right, float top)
 {
+    // The value takes the color of its state role: ink, or the warning or critical status color.
+    const ThemeColorField valueField = HeroValueColorField(HeroValueRole(state));
     DrawLine(rt, dwrite, styles.hero.Get(), text, D2D1::RectF(right - kHeroWidth, top, right, top + kHeroHeight),
-             theme.kInk, Align::Right);
+             theme.*valueField, Align::Right);
 
     // State line: the dot, a gap, then the state line (the word and its limit), all right aligned to right.
     const float lineWidth = MeasureLine(dwrite, styles.caption.Get(), stateLine);
@@ -508,6 +510,19 @@ void DrawNumbersGrid(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const TextSt
         DrawLine(rt, dwrite, styles.label.Get(), row.label,
                  D2D1::RectF(left, labelTop, right - valueWidth - kGap, labelTop + kReadoutHeight), theme.kInkMuted,
                  Align::Left);
+
+        // The detail follows the label on the same baseline. It is cut with an ellipsis where the value starts, and it is
+        // left out when the label has used up the room, so it never overlaps the label.
+        if (!row.detail.empty()) {
+            const float labelWidth = MeasureLine(dwrite, styles.label.Get(), row.label);
+            const float detailLeft = left + labelWidth + kGap;
+            const float detailRight = right - valueWidth - kGap;
+            if (detailLeft < detailRight) {
+                DrawLine(rt, dwrite, styles.label.Get(), row.detail,
+                         D2D1::RectF(detailLeft, labelTop, detailRight, labelTop + kReadoutHeight), theme.kInkMuted,
+                         Align::Left);
+            }
+        }
     }
 }
 

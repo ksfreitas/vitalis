@@ -433,13 +433,19 @@ namespace winrt::VitalisSettings::implementation
         auto core = OpenCore();
         if (!core) {
             ShowError(ids::IDS_SETTINGS_OPTIONAL_ERROR_CORE);
-            Refresh();
+            // Refresh rebuilds the frame rate card, which destroys the switch whose Toggled event may be the caller. The
+            // rebuild runs after that handler has returned; the strong reference keeps the page alive until then.
+            const auto strong = get_strong();
+            DispatcherQueue().TryEnqueue([strong] { strong->Refresh(); });
             return false;
         }
         if (!core->Update(patchJson).ok) {
             ShowError(ids::IDS_SETTINGS_OPTIONAL_ERROR_NOT_SAVED);
-            // The controls go back to the saved values.
-            Refresh();
+            // The controls go back to the saved values. Refresh rebuilds the frame rate card, which destroys the switch whose
+            // Toggled event may be the caller, so it runs after that handler has returned. The strong reference keeps the page
+            // alive until then.
+            const auto strong = get_strong();
+            DispatcherQueue().TryEnqueue([strong] { strong->Refresh(); });
             return false;
         }
         errorBar_.IsOpen(false);

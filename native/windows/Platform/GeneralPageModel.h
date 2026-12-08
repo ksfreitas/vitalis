@@ -14,12 +14,13 @@ namespace vitalis::general {
 
 // The update interval choices of the General page, in seconds. FR-014 holds: the interval is never faster than once per
 // second, so there is no 0.5 s choice. The core keeps update_interval_s between 1 and 10 (settings.rs).
-inline constexpr int kIntervalChoicesS[] = {1, 2, 5, 10};
+inline constexpr int kIntervalChoicesS[] = {1, 2, 3, 5, 10};
 inline constexpr int kIntervalMinS = 1;
 inline constexpr int kIntervalMaxS = 10;
 
 // The choices shown for a stored interval, in seconds. The stored value is clamped to 1 to 10 first. A stored value that
-// is not in the fixed list is added at its place in the order, so 3 gives {1, 2, 3, 5, 10} and 7 gives {1, 2, 5, 7, 10}.
+// is not in the fixed list is added at its place in the order, so 4 gives {1, 2, 3, 4, 5, 10} and 7 gives
+// {1, 2, 3, 5, 7, 10}.
 std::vector<int> IntervalChoices(int storedSeconds);
 
 // The index of the stored interval (clamped as above) in IntervalChoices(storedSeconds).
@@ -27,6 +28,9 @@ int SelectedIntervalIndex(int storedSeconds);
 
 // The choice at index, or -1 when index is outside choices.
 int IntervalAt(const std::vector<int>& choices, int index);
+// True when the list built for storedSeconds differs from the list now in the control (currentChoices), so the control
+// must be filled again.
+bool NeedsRepopulate(const std::vector<int>& currentChoices, int storedSeconds);
 
 // The GPU tray mode options, in the order of the ComboBox: the busiest GPU in one icon, then one icon per GPU.
 inline constexpr int kGpuModeBusiestIndex = 0;

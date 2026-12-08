@@ -26,10 +26,11 @@ ElevatedResult Result(ElevatedResult::Status status, DWORD exitCode = 0)
 
 }  // namespace
 
-TEST(general_interval_choices_are_1_2_5_and_10_seconds)
+TEST(general_interval_choices_are_1_2_3_5_and_10_seconds)
 {
-    const std::vector<int> expected{1, 2, 5, 10};
+    const std::vector<int> expected{1, 2, 3, 5, 10};
     CHECK(vitalis::general::IntervalChoices(1) == expected);
+    CHECK(vitalis::general::IntervalChoices(3) == expected);
     CHECK(vitalis::general::IntervalChoices(5) == expected);
     CHECK(vitalis::general::IntervalChoices(10) == expected);
 }
@@ -40,32 +41,32 @@ TEST(general_interval_choice_list_has_no_half_second)
     for (const int choice : vitalis::general::kIntervalChoicesS) {
         CHECK(choice >= 1);
     }
-    CHECK(vitalis::general::IntervalChoices(1).size() == 4);
+    CHECK(vitalis::general::IntervalChoices(1).size() == 5);
 }
 
 TEST(general_interval_choice_adds_a_stored_value_outside_the_list_in_order)
 {
-    CHECK(vitalis::general::IntervalChoices(3) == (std::vector<int>{1, 2, 3, 5, 10}));
-    CHECK(vitalis::general::IntervalChoices(7) == (std::vector<int>{1, 2, 5, 7, 10}));
-    CHECK(vitalis::general::IntervalChoices(4) == (std::vector<int>{1, 2, 4, 5, 10}));
+    CHECK(vitalis::general::IntervalChoices(4) == (std::vector<int>{1, 2, 3, 4, 5, 10}));
+    CHECK(vitalis::general::IntervalChoices(7) == (std::vector<int>{1, 2, 3, 5, 7, 10}));
 }
 
 TEST(general_interval_choice_clamps_a_stored_value_to_one_to_ten)
 {
-    CHECK(vitalis::general::IntervalChoices(0) == (std::vector<int>{1, 2, 5, 10}));
-    CHECK(vitalis::general::IntervalChoices(-4) == (std::vector<int>{1, 2, 5, 10}));
-    CHECK(vitalis::general::IntervalChoices(40) == (std::vector<int>{1, 2, 5, 10}));
+    CHECK(vitalis::general::IntervalChoices(0) == (std::vector<int>{1, 2, 3, 5, 10}));
+    CHECK(vitalis::general::IntervalChoices(-4) == (std::vector<int>{1, 2, 3, 5, 10}));
+    CHECK(vitalis::general::IntervalChoices(40) == (std::vector<int>{1, 2, 3, 5, 10}));
 }
 
 TEST(general_selected_interval_index_points_at_the_stored_value)
 {
     CHECK_EQ(vitalis::general::SelectedIntervalIndex(1), 0);
     CHECK_EQ(vitalis::general::SelectedIntervalIndex(2), 1);
-    CHECK_EQ(vitalis::general::SelectedIntervalIndex(5), 2);
-    CHECK_EQ(vitalis::general::SelectedIntervalIndex(10), 3);
-    // An extra value sits in its own place in the list.
     CHECK_EQ(vitalis::general::SelectedIntervalIndex(3), 2);
-    CHECK_EQ(vitalis::general::SelectedIntervalIndex(7), 3);
+    CHECK_EQ(vitalis::general::SelectedIntervalIndex(5), 3);
+    CHECK_EQ(vitalis::general::SelectedIntervalIndex(10), 4);
+    // A stored value outside the fixed list sits in its own place in the list.
+    CHECK_EQ(vitalis::general::SelectedIntervalIndex(4), 3);
+    CHECK_EQ(vitalis::general::SelectedIntervalIndex(7), 4);
 }
 
 TEST(general_interval_at_returns_the_choice_or_minus_one)
@@ -75,6 +76,27 @@ TEST(general_interval_at_returns_the_choice_or_minus_one)
     CHECK_EQ(vitalis::general::IntervalAt(choices, 2), 5);
     CHECK_EQ(vitalis::general::IntervalAt(choices, 4), -1);
     CHECK_EQ(vitalis::general::IntervalAt(choices, -1), -1);
+}
+
+TEST(general_interval_list_needs_no_repopulate_when_it_already_shows_the_stored_value)
+{
+    CHECK(!vitalis::general::NeedsRepopulate(vitalis::general::IntervalChoices(1), 1));
+    CHECK(!vitalis::general::NeedsRepopulate(vitalis::general::IntervalChoices(3), 3));
+    CHECK(!vitalis::general::NeedsRepopulate(vitalis::general::IntervalChoices(5), 5));
+    CHECK(!vitalis::general::NeedsRepopulate(vitalis::general::IntervalChoices(10), 10));
+}
+
+TEST(general_interval_list_needs_repopulate_when_a_stored_value_is_not_listed)
+{
+    // The fixed list has no 4 s, so a stored 4 s needs the list {1, 2, 3, 4, 5, 10} built again.
+    const std::vector<int> fixed{1, 2, 3, 5, 10};
+    CHECK(vitalis::general::NeedsRepopulate(fixed, 4));
+}
+
+TEST(general_interval_list_needs_no_repopulate_when_the_extra_value_is_already_listed)
+{
+    const std::vector<int> withFour{1, 2, 3, 4, 5, 10};
+    CHECK(!vitalis::general::NeedsRepopulate(withFour, 4));
 }
 
 TEST(general_gpu_mode_index_maps_both_ways)

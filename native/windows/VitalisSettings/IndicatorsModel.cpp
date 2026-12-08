@@ -171,14 +171,21 @@ std::wstring BitRateText(double kbit)
     return std::to_wstring(static_cast<long long>(std::lround(value))) + kLetters[letter];
 }
 
-// The spec of one indicator with its sample reading.
+// The spec of one indicator with its sample reading. A disk with an entry in diskPercent shows its real used percent in place
+// of the sample, as the macOS preview does (PreviewReading).
 TrayIconSpec SpecOf(const IndicatorView& view, const IndicatorPolicy& policy, const ModuleState& availability,
-                    const json::JsonArray& disks)
+                    const json::JsonArray& disks, const std::map<int, int>& diskPercent)
 {
-    const Sample sample = SampleOf(view.id);
+    Sample sample = SampleOf(view.id);
     TrayIconSpec spec;
     if (const auto slot = DiskSlotOf(view.id)) {
         spec.label = DiskLabel(disks, *slot);
+        const auto percent = diskPercent.find(*slot);
+        if (percent != diskPercent.end()) {
+            sample.value = static_cast<double>(percent->second);
+            sample.level = sample.value / 100.0;
+            sample.columns[4] = static_cast<float>(sample.level);  // the newest column follows the reading, as in the sample
+        }
     } else {
         spec.label = std::wstring(policy.trayLabel);
     }
@@ -233,6 +240,25 @@ std::optional<int> DiskSlotOf(std::string_view id)
     return std::nullopt;
 }
 
+std::vector<vitalis::MonitoredDisk> MonitoredDisksOf(const json::JsonArray& disks)
+{
+    std::vector<vitalis::MonitoredDisk> result;
+    for (std::uint32_t i = 0; i < disks.Size(); ++i) {
+        const json::JsonObject disk = disks.GetObjectAt(i);
+        const auto number = NumberMember(disk, L"slot");
+        if (!number) {
+            continue;
+        }
+        vitalis::MonitoredDisk entry;
+        entry.slot = static_cast<int>(*number);
+        if (const auto id = StringMember(disk, L"id")) {
+            entry.id = winrt::to_string(*id);
+        }
+        result.push_back(entry);
+    }
+    return result;
+}
+
 IndicatorView ReadIndicator(const json::JsonObject& object)
 {
     IndicatorView view;
@@ -259,7 +285,8 @@ ModuleState AvailabilityOf(const IndicatorPolicy& policy, const std::optional<vi
 }
 
 std::vector<TrayIconSpec> PreviewSpecs(const json::JsonArray& indicators, const json::JsonArray& disks,
-                                       const std::optional<vitalis::Capabilities>& capabilities)
+                                       const std::optional<vitalis::Capabilities>& capabilities,
+                                       const std::map<int, int>& diskPercent)
 {
     std::vector<TrayIconSpec> specs;
     for (std::uint32_t i = 0; i < indicators.Size(); ++i) {
@@ -271,20 +298,21 @@ std::vector<TrayIconSpec> PreviewSpecs(const json::JsonArray& indicators, const 
         if (policy == nullptr) {
             continue;
         }
-        specs.push_back(SpecOf(view, *policy, AvailabilityOf(*policy, capabilities), disks));
+        specs.push_back(SpecOf(view, *policy, AvailabilityOf(*policy, capabilities), disks, diskPercent));
     }
     return specs;
 }
 
 std::optional<TrayIconSpec> IndicatorSpec(const json::JsonObject& entry, const json::JsonArray& disks,
-                                          const std::optional<vitalis::Capabilities>& capabilities)
+                                          const std::optional<vitalis::Capabilities>& capabilities,
+                                          const std::map<int, int>& diskPercent)
 {
     const IndicatorView view = ReadIndicator(entry);
     const IndicatorPolicy* policy = FindIndicatorPolicy(view.id);
     if (policy == nullptr) {
         return std::nullopt;
     }
-    return SpecOf(view, *policy, AvailabilityOf(*policy, capabilities), disks);
+    return SpecOf(view, *policy, AvailabilityOf(*policy, capabilities), disks, diskPercent);
 }
 
 json::JsonArray CopyArray(const json::JsonArray& array)

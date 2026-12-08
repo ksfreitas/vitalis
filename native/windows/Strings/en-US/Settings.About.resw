@@ -70,7 +70,13 @@
   <data name="settings.about.licenses.mit" xml:space="preserve">
     <value>Vitalis is distributed under the MIT license.</value>
   </data>
-  <data name="settings.about.licenses.folder" xml:space="preserve">
-    <value>Show licenses folder</value>
+  <data name="settings.about.licenses.open" xml:space="preserve">
+    <value>Licenses…</value>
+  </data>
+  <data name="settings.about.licenses.close" xml:space="preserve">
+    <value>Close</value>
+  </data>
+  <data name="settings.about.licenses.missing" xml:space="preserve">
+    <value>The notices file is not in this build.</value>
   </data>
 </root>

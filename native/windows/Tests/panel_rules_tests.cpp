@@ -1,15 +1,20 @@
 // Tests for the pure rules of the module panels, now in Platform: the state words and dot roles (PanelWordIds.h,
-// PanelRules.h), the limit unit text, the numbers and process rows, the subtitle and the range labels (PanelRules.h,
+// PanelRules.h), the hero value roles and colors, the contrast of the status colors on the surface, the limit unit text,
+// the numbers with their detail, the process rows, the subtitle and the range labels (PanelRules.h,
 // PanelWordIds.h), and the UTF-8 conversion they use (Utf8Text.h). The label and word rules compare generated string ids.
 // Non-ASCII text is written as \u escapes, so the file is plain ASCII.
 #include "TestHarness.h"
 
 #include "Platform/PanelRules.h"
 #include "Platform/PanelWordIds.h"
+#include "Platform/Tokens.h"
 #include "Platform/Utf8Text.h"
 #include "StringIds.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -29,6 +34,24 @@ vitalis::PanelText Entry(const char* key, const char* text)
 std::wstring LabelFor(unsigned id)
 {
     return L"label " + std::to_wstring(id);
+}
+
+// WCAG 2 relative luminance of an sRGB color: each channel is linearized, then the channels are weighted.
+double RelativeLuminance(const vitalis::tokens::Rgba& color)
+{
+    const auto linear = [](std::uint8_t channel) {
+        const double value = static_cast<double>(channel) / 255.0;
+        return value <= 0.03928 ? value / 12.92 : std::pow((value + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b);
+}
+
+// WCAG 2 contrast ratio of two colors, from 1 (no contrast) to 21 (black on white).
+double ContrastRatio(const vitalis::tokens::Rgba& a, const vitalis::tokens::Rgba& b)
+{
+    const double first = RelativeLuminance(a);
+    const double second = RelativeLuminance(b);
+    return (std::max(first, second) + 0.05) / (std::min(first, second) + 0.05);
 }
 
 }  // namespace
@@ -207,4 +230,67 @@ TEST(panel_rules_utf8_text_converts_and_rejects_invalid_bytes)
     CHECK_EQ(vitalis::Utf8ToUtf16("caf\xC3\xA9"), std::wstring(L"caf\u00e9"));
     CHECK(vitalis::Utf8ToUtf16("").empty());
     CHECK(vitalis::Utf8ToUtf16("\xFF").empty());
+}
+
+// The detail of a number is the label of its entry: the raw sensor name a temperature row carries.
+TEST(panel_rules_number_row_detail_is_the_entry_label)
+{
+    const std::vector<vitalis::NumberSpec> numbers = {vitalis::NumberSpec{"temperature", 104u},
+                                                      vitalis::NumberSpec{"user", 101u}};
+    const std::vector<vitalis::PanelText> entries = {vitalis::PanelText{"temperature", "53", "", std::nullopt, "k10temp Tctl"},
+                                                     Entry("user", "16%")};
+    const std::vector<panel::NumberRow> rows = vitalis::BuildNumberRows(numbers, entries, LabelFor);
+    CHECK_EQ(rows.size(), static_cast<std::size_t>(2));
+    if (rows.size() == 2) {
+        CHECK_EQ(rows[0].value, std::wstring(L"53"));
+        CHECK_EQ(rows[0].detail, std::wstring(L"k10temp Tctl"));
+        CHECK(rows[1].detail.empty());
+    }
+}
+
+// A number whose entry has no label keeps an empty detail.
+TEST(panel_rules_number_row_detail_is_empty_without_a_label)
+{
+    const std::vector<vitalis::NumberSpec> numbers = {vitalis::NumberSpec{"user", 101u}};
+    const std::vector<vitalis::PanelText> entries = {Entry("user", "16%")};
+    const std::vector<panel::NumberRow> rows = vitalis::BuildNumberRows(numbers, entries, LabelFor);
+    CHECK_EQ(rows.size(), static_cast<std::size_t>(1));
+    if (rows.size() == 1) {
+        CHECK(rows[0].detail.empty());
+    }
+}
+
+// VtState 0 (normal) and 4 (no thresholds) take ink, 1 and 2 the warning and critical colors, and 3 (unavailable) and
+// unknown codes the muted ink.
+TEST(panel_rules_hero_value_roles_for_each_state)
+{
+    CHECK(panel::HeroValueRole(0) == panel::StateRole::Ink);
+    CHECK(panel::HeroValueRole(1) == panel::StateRole::Warn);
+    CHECK(panel::HeroValueRole(2) == panel::StateRole::Crit);
+    CHECK(panel::HeroValueRole(3) == panel::StateRole::Muted);
+    CHECK(panel::HeroValueRole(4) == panel::StateRole::Ink);
+    CHECK(panel::HeroValueRole(9) == panel::StateRole::Muted);
+}
+
+// Each hero role names the theme field of its color, so the drawing reads the field the table gives.
+TEST(panel_rules_hero_value_colors_name_the_theme_fields)
+{
+    CHECK(panel::HeroValueColorField(panel::StateRole::Ink) == &vitalis::tokens::ThemeColors::kInk);
+    CHECK(panel::HeroValueColorField(panel::StateRole::Ok) == &vitalis::tokens::ThemeColors::kInk);
+    CHECK(panel::HeroValueColorField(panel::StateRole::Warn) == &vitalis::tokens::ThemeColors::kStatusWarn);
+    CHECK(panel::HeroValueColorField(panel::StateRole::Crit) == &vitalis::tokens::ThemeColors::kStatusCrit);
+    CHECK(panel::HeroValueColorField(panel::StateRole::Muted) == &vitalis::tokens::ThemeColors::kInkMuted);
+}
+
+// The hero value and the state dot draw the warning and critical colors on the panel surface, so each pair must reach the
+// 3:1 contrast of large text (WCAG 2) in both themes. A failure here means a token pair needs a design decision.
+TEST(panel_rules_status_colors_reach_three_to_one_on_the_surface)
+{
+    const panel::ThemeColorField warnField = panel::HeroValueColorField(panel::StateRole::Warn);
+    const panel::ThemeColorField critField = panel::HeroValueColorField(panel::StateRole::Crit);
+    const vitalis::tokens::ThemeColors* const themes[] = {&vitalis::tokens::kLight, &vitalis::tokens::kDark};
+    for (const vitalis::tokens::ThemeColors* theme : themes) {
+        CHECK(ContrastRatio(theme->*warnField, theme->kSurface) >= 3.0);
+        CHECK(ContrastRatio(theme->*critField, theme->kSurface) >= 3.0);
+    }
 }

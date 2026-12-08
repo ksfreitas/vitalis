@@ -393,7 +393,8 @@ bool ReadList(const json::JsonObject& object, const wchar_t* name, std::vector<E
 }
 
 // An entry needs its key and one of text, code or a boolean value. The shell shows the text when there is one, maps
-// the code otherwise, and reads the flag for a boolean value.
+// the code otherwise, and reads the flag for a boolean value. The optional label names the raw source (e.g. a sensor); a
+// label of another type is left empty and does not refuse the entry.
 std::optional<PanelText> ParsePanelText(const json::JsonObject& object)
 {
     const std::optional<std::string> key = StringMember(object, L"key");
@@ -408,6 +409,7 @@ std::optional<PanelText> ParsePanelText(const json::JsonObject& object)
     entry.text = text.value_or(std::string());
     entry.code = code.value_or(std::string());
     entry.flag = flag;
+    entry.label = StringMember(object, L"label").value_or(std::string());
     return entry;
 }
 

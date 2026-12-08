@@ -376,6 +376,15 @@ namespace winrt::VitalisSettings::implementation
     void GeneralPage::PopulateIntervalChoices(int storedSeconds)
     {
         const ScopedFlag populating(populating_, true);
+        // The ComboBox must not be rebuilt inside its own SelectionChanged event: a rejected patch reloads the stored values
+        // there. A list that still matches the stored value is kept, and only the selection moves.
+        const bool sameList = !general::NeedsRepopulate(intervalChoices_, storedSeconds) &&
+                              static_cast<std::size_t>(intervalBox_.Items().Size()) == intervalChoices_.size();
+        if (sameList) {
+            intervalBox_.SelectedIndex(general::SelectedIntervalIndex(storedSeconds));
+            return;
+        }
+
         intervalChoices_ = general::IntervalChoices(storedSeconds);
         intervalBox_.Items().Clear();
         for (const int seconds : intervalChoices_) {
@@ -492,8 +501,13 @@ namespace winrt::VitalisSettings::implementation
         }
         if (SavePatch(general::IntervalPatch(seconds))) {
             stored_.updateIntervalS = seconds;
-            // Once another value is stored, a stored value that was outside the fixed choices is no longer listed.
-            PopulateIntervalChoices(seconds);
+            // Clearing the list inside its own SelectionChanged event can fault the ComboBox, so the list is filled again after
+            // this handler returns. A list that already shows the stored value is left alone. Once another value is stored, a
+            // stored value outside the fixed choices is no longer listed.
+            if (general::NeedsRepopulate(intervalChoices_, seconds)) {
+                const auto strong = get_strong();
+                DispatcherQueue().TryEnqueue([strong, seconds] { strong->PopulateIntervalChoices(seconds); });
+            }
         }
     }
 

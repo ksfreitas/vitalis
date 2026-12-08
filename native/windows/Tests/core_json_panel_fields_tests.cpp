@@ -351,6 +351,57 @@ TEST(core_json_panel_fields_malformed_link_is_left_out_and_the_panel_parses)
     }
 }
 
+// The label of an entry is the raw source name a numbers entry carries (a temperature zone's sensor): it is read as it is.
+TEST(core_json_panel_fields_reads_the_entry_label)
+{
+    const std::optional<vitalis::PanelData> data = vitalis::ParsePanelDetails(
+        R"json({"module": "cpu", "hero": {"text": "53%"}, "numbers": [{"key": "temperature", "text": "53", "label": "k10temp Tctl"}]})json");
+    CHECK(data.has_value());
+    if (!data) {
+        return;
+    }
+    CHECK_EQ(data->numbers.size(), static_cast<std::size_t>(1));
+    if (data->numbers.size() != 1) {
+        return;
+    }
+    CHECK_EQ(data->numbers[0].label, std::string("k10temp Tctl"));
+    CHECK_EQ(data->numbers[0].text, std::string("53"));
+}
+
+// An entry without a label keeps an empty label, and the entry stays in the list.
+TEST(core_json_panel_fields_entry_label_is_empty_when_absent)
+{
+    const std::optional<vitalis::PanelData> data = vitalis::ParsePanelDetails(
+        R"json({"module": "cpu", "hero": {"text": "53%"}, "numbers": [{"key": "temperature", "text": "53"}]})json");
+    CHECK(data.has_value());
+    if (!data) {
+        return;
+    }
+    CHECK_EQ(data->numbers.size(), static_cast<std::size_t>(1));
+    if (data->numbers.size() != 1) {
+        return;
+    }
+    CHECK(data->numbers[0].label.empty());
+    CHECK_EQ(data->numbers[0].text, std::string("53"));
+}
+
+// A label that is not a string is left empty; it neither refuses the entry nor the panel.
+TEST(core_json_panel_fields_entry_label_of_another_type_is_left_empty)
+{
+    const std::optional<vitalis::PanelData> data = vitalis::ParsePanelDetails(
+        R"json({"module": "cpu", "hero": {"text": "53%"}, "numbers": [{"key": "temperature", "text": "53", "label": 5}]})json");
+    CHECK(data.has_value());
+    if (!data) {
+        return;
+    }
+    CHECK_EQ(data->numbers.size(), static_cast<std::size_t>(1));
+    if (data->numbers.size() != 1) {
+        return;
+    }
+    CHECK(data->numbers[0].label.empty());
+    CHECK_EQ(data->numbers[0].text, std::string("53"));
+}
+
 TEST(core_json_panel_fields_only_the_network_panel_reads_the_link)
 {
     const std::optional<vitalis::PanelData> data = vitalis::ParsePanelDetails(

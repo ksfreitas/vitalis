@@ -30,8 +30,6 @@ namespace winrt::VitalisSettings::implementation
         void ShowOutcome(std::optional<vitalis::UpdateOutcome> const& outcome);
         // Builds the update card from the status: its text, and the button, enabled only when a check can run.
         void RenderUpdates();
-        void ShowLicensesFolderState();
-        void OpenLicensesFolder();
 
         // The core handle of this page, created in the constructor and used on the UI thread only.
         std::optional<vitalis::settings::CoreSettings> core_;
@@ -47,7 +45,6 @@ namespace winrt::VitalisSettings::implementation
         // The controls that the card rebuilds around. Created in the constructor, on the UI thread.
         winrt::Microsoft::UI::Xaml::Controls::StackPanel updatesHost_{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::HyperlinkButton releaseLink_{ nullptr };
-        winrt::Microsoft::UI::Xaml::Controls::Button licensesFolder_{ nullptr };
 
         // Shared with the callbacks of a running check. The UI thread sets it false in the destructor, and a callback
         // that finds it false does nothing.

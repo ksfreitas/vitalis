@@ -34,7 +34,8 @@ constexpr int kSentSlot = 1;
 // The height of a process name: the body line height (as the process rows of the other panels).
 constexpr float kNameLineHeight = 18.0f;
 
-// The network chart shows KiB/s and the history carries bytes per second.
+// The network chart shows KiB/s in binary mode: the history of the core carries bytes per second and is scaled to KiB/s
+// (ChartHistory). In bit mode the chart keeps the bytes per second.
 constexpr float kBytesPerKiB = 1024.0f;
 
 // The string id of a connection key of ConnectionKey: the word of the connection type.
@@ -107,11 +108,34 @@ LinkWords LinkWordsOf(const PanelLink& link)
     return words;
 }
 
+// The string id of the label of a numbers key of the network card, or 0 for a key the card does not show.
+unsigned NetworkNumberLabelId(const std::string& key)
+{
+    if (key == "down") {
+        return strings::IDS_MODULE_NET_DOWN_NAME;
+    }
+    if (key == "up") {
+        return strings::IDS_MODULE_NET_UP_NAME;
+    }
+    if (key == "latency") {
+        return strings::IDS_PANEL_NET_NUMBER_LATENCY;
+    }
+    if (key == "link_speed") {
+        return strings::IDS_PANEL_NUMBER_LINK_SPEED;
+    }
+    if (key == "link_wifi") {
+        return strings::IDS_PANEL_NUMBER_LINK_WIFI;
+    }
+    return 0;
+}
+
 // The panel data with the connection and the connected flag turned into words. The core sends the connection as a
-// code and the flag as a boolean; the latency number is dropped when the data has no latency line.
+// code and the flag as a boolean; the latency number is dropped when the data has no latency line. The hero is the total
+// when the core sends it (NetworkHeroText).
 PanelData NetworkView(const PanelData& raw)
 {
     PanelData view = raw;
+    view.hero.text = NetworkHeroText(raw);
     bool hasConnection = false;
     std::string connection;
     std::optional<bool> connected;
@@ -169,13 +193,10 @@ ModulePanelSpec MakeNetworkSpec()
     for (std::size_t i = 0; i < series.size() && i < 2; ++i) {
         spec.chart.series.push_back(panel::ChartSeriesSpec{series[i].key, names[i], series[i].colorSlot, liveKeys[i]});
     }
-    spec.numbers = {
-        {"down", strings::IDS_MODULE_NET_DOWN_NAME},
-        {"up", strings::IDS_MODULE_NET_UP_NAME},
-        {"latency", strings::IDS_PANEL_NET_NUMBER_LATENCY},
-        {"link_speed", strings::IDS_PANEL_NUMBER_LINK_SPEED},
-        {"link_wifi", strings::IDS_PANEL_NUMBER_LINK_WIFI},
-    };
+    // The card's rows are the keys of the Platform list; the total is the hero, so it is not a row.
+    for (const std::string& key : NetworkNumberKeys()) {
+        spec.numbers.push_back(NumberSpec{key, NetworkNumberLabelId(key)});
+    }
     spec.hasProcesses = true;  // the card exists; HasProcessCard decides whether it is shown
     return spec;
 }
@@ -192,6 +213,15 @@ void NetworkPanelContent::Update(const PanelData& data)
     totals_ = DayTotalsOf(data);
     processCard_ = ShowNetProcessCard(data);
     processLines_ = NetProcessLines(data, panel::kProcessRows);
+    // The unit of the chart follows the core's rate texts. On a change the chart takes the stored history again, in the new unit.
+    const bool bits = NetworkRatesAreBits(data);
+    if (bits != bitUnit_) {
+        bitUnit_ = bits;
+        HistoryChart().SetRateUnit(bits ? ChartRateUnit::Bits : ChartRateUnit::Binary);
+        if (history_) {
+            ModulePanelContent::SetHistory(ChartHistory(*history_));
+        }
+    }
     ModulePanelContent::Update(NetworkView(data));
 }
 
@@ -269,9 +299,17 @@ void NetworkPanelContent::AppendAccessibleProcessRows(PanelA11yBuilder& builder,
 
 void NetworkPanelContent::SetHistory(const HistoryResult& result)
 {
-    HistoryResult scaled = result;
-    ScaleHistory(scaled, 1.0f / kBytesPerKiB);
-    ModulePanelContent::SetHistory(scaled);
+    history_ = result;
+    ModulePanelContent::SetHistory(ChartHistory(result));
+}
+
+HistoryResult NetworkPanelContent::ChartHistory(const HistoryResult& raw) const
+{
+    HistoryResult scaled = raw;
+    if (!bitUnit_) {
+        ScaleHistory(scaled, 1.0f / kBytesPerKiB);
+    }
+    return scaled;
 }
 
 float NetworkPanelContent::ExtraCardHeight() const

@@ -108,6 +108,10 @@ protected:
     const panel::TextStyles& Styles() const { return styles_; }
     IDWriteFactory* Factory() const { return dwrite_; }
 
+    // The history chart of the panel. A subclass sets its unit mode here (ChartView::SetRateUnit) and gives the history
+    // through SetHistory, which the subclass may call with values scaled for that unit.
+    panel::ChartView& HistoryChart() { return chart_; }
+
 private:
     // The history is asked again at most this often while the panel is open (GetTickCount64 milliseconds).
     static constexpr std::uint64_t kHistoryPeriodMs = 10000;

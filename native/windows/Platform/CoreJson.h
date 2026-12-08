@@ -16,7 +16,7 @@
 // of the wrong type or out of range, except the optional members that ParsePanelDetails reads
 // leniently: those keep their default. They are the hero's unit, state and reason; busiest_slot;
 // fps_reason; free_total_partial; a process's gpu_slot; the GPU texts; a disk's reason; the members of the link (a link
-// that is not valid is left out); and the text, code or value of a subtitle or numbers entry while one of them is valid.
+// that is not valid is left out); the text, code or value of a subtitle or numbers entry while one of them is valid; and the label of such an entry.
 // Unknown members are
 // ignored, so a newer core can add fields without breaking this shell (additive changes keep the
 // contract version).
@@ -103,6 +103,7 @@ struct PanelText {
     std::string text;
     std::string code;
     std::optional<bool> flag;  // absent when the entry has no boolean value
+    std::string label;         // the raw source name some entries carry (e.g. a sensor name); empty when absent or not a string
 };
 
 // One monitored disk of the "disks" list of a disk panel. The system disk has the empty id.

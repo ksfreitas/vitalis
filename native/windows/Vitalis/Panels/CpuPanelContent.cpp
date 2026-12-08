@@ -11,8 +11,8 @@
 namespace vitalis {
 namespace {
 
-// The layout of the CPU panel: the chart stacks the user and system use, the numbers are user, system and up time (the
-// uptime row is left out when the core sends no uptime). The core groups are on the cores card, not in the numbers.
+// The layout of the CPU panel: the chart stacks the user and system use, the numbers are user, system, up time and temperature (the
+// uptime and temperature rows are left out when the core sends none). The core groups are on the cores card, not in the numbers.
 ModulePanelSpec MakeCpuSpec()
 {
     ModulePanelSpec spec;
@@ -31,6 +31,7 @@ ModulePanelSpec MakeCpuSpec()
         {"user", strings::IDS_PANEL_NUMBER_USER},
         {"system", strings::IDS_PANEL_NUMBER_SYSTEM},
         {"uptime", strings::IDS_PANEL_NUMBER_UPTIME},
+        {"temperature", strings::IDS_PANEL_NUMBER_TEMPERATURE},
     };
     spec.percentProcessBars = true;
     return spec;
@@ -137,10 +138,9 @@ void CpuPanelContent::AppendAccessibleLeadCard(PanelA11yBuilder& builder, const 
 
 std::wstring CpuPanelContent::SubtitleFor(const PanelData& data, float maxWidth, const TextWidth& measure) const
 {
-    // The header line: the model, then the clock, then the temperature when the core sends one (see ComposeCpuSubtitle).
+    // The header line: the model, then the clock. The temperature is a row of the numbers card, so the line has no tail.
     const std::wstring model = model_ ? panel::Utf16(*model_) : std::wstring();
-    return ComposeCpuSubtitle(model, SubtitleEntry(data, "frequency"), SubtitleEntry(data, "temperature"), maxWidth,
-                              measure);
+    return ComposeCpuSubtitle(model, SubtitleEntry(data, "frequency"), std::wstring(), maxWidth, measure);
 }
 
 }  // namespace vitalis

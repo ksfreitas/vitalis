@@ -73,6 +73,37 @@ StateRole StateRoleOf(std::uint8_t state)
     }
 }
 
+StateRole HeroValueRole(int state)
+{
+    switch (state) {
+    case 0:
+    case 4:
+        return StateRole::Ink;
+    case 1:
+        return StateRole::Warn;
+    case 2:
+        return StateRole::Crit;
+    default:
+        return StateRole::Muted;
+    }
+}
+
+ThemeColorField HeroValueColorField(StateRole role)
+{
+    switch (role) {
+    case StateRole::Warn:
+        return &tokens::ThemeColors::kStatusWarn;
+    case StateRole::Crit:
+        return &tokens::ThemeColors::kStatusCrit;
+    case StateRole::Muted:
+        return &tokens::ThemeColors::kInkMuted;
+    case StateRole::Ok:
+    case StateRole::Ink:
+    default:
+        return &tokens::ThemeColors::kInk;
+    }
+}
+
 }  // namespace panel
 
 std::vector<panel::NumberRow> BuildNumberRows(const std::vector<NumberSpec>& numbers, const std::vector<PanelText>& entries,
@@ -82,7 +113,7 @@ std::vector<panel::NumberRow> BuildNumberRows(const std::vector<NumberSpec>& num
     for (const NumberSpec& number : numbers) {
         const PanelText* entry = FindText(entries, number.key);
         if (entry != nullptr) {
-            rows.push_back(panel::NumberRow{labelText(number.labelId), Utf8ToUtf16(entry->text)});
+            rows.push_back(panel::NumberRow{labelText(number.labelId), Utf8ToUtf16(entry->text), Utf8ToUtf16(entry->label)});
         }
     }
     return rows;
