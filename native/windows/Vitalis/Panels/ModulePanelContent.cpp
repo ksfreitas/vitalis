@@ -136,8 +136,7 @@ void ModulePanelContent::Draw(ID2D1RenderTarget* rt, const D2D1_RECT_F&, const t
     panel::DrawLine(rt, dwrite_, styles_.title.Get(), panel::Text(spec_.titleId),
                     D2D1::RectF(kCardLeft, kTitleTop, heroLeft - panel::kGap, kTitleBottom), theme.kInk);
     if (data_) {
-        const std::wstring stateLine = StateLineFor(*data_, panel::kStateLineRoom, StateMeasure());
-        panel::DrawHero(rt, dwrite_, styles_, theme, heroText, data_->hero.state, stateLine, kHeroRight, kHeroTop);
+        panel::DrawHero(rt, dwrite_, styles_, theme, heroText, data_->hero.state, kHeroRight, kHeroTop);
         const std::wstring subtitle = SubtitleFor(*data_, heroLeft - panel::kGap - kCardLeft, SubtitleMeasure());
         if (!subtitle.empty()) {
             panel::DrawSubtitle(rt, dwrite_, styles_, theme, subtitle, kCardLeft, kSubtitleTop,
@@ -532,11 +531,6 @@ float ModulePanelContent::SubtitleRoom() const
 std::wstring ModulePanelContent::SubtitleFor(const PanelData& data, float, const TextWidth&) const
 {
     return SubtitleText(data);
-}
-
-TextWidth ModulePanelContent::StateMeasure() const
-{
-    return [this](const std::wstring& text) { return panel::MeasureLine(dwrite_, styles_.caption.Get(), text); };
 }
 
 std::wstring ModulePanelContent::StateLineFor(const PanelData& data, float maxWidth, const TextWidth& measure) const

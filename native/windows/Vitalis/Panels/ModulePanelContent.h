@@ -141,8 +141,6 @@ private:
     TextWidth SubtitleMeasure() const;
     // The room left of the hero for the subtitle: from the card's left edge to the hero's left edge, less a gap.
     float SubtitleRoom() const;
-    // The width of a text in the state line's style (the caption), for the cut of its limit.
-    TextWidth StateMeasure() const;
     // The state line of the data: the state word and its limit, cut to maxWidth (see ComposeStateLine).
     std::wstring StateLineFor(const PanelData& data, float maxWidth, const TextWidth& measure) const;
 

@@ -75,10 +75,12 @@ Bring the macOS panel and Settings improvements to the Windows shell. Most of th
 **What**: `thermal.rs` reads the PDH instance name with each value (`PdhGetFormattedCounterArray` item names) and fills `zone_names` parallel to the accepted zones, with the same mask as `accept_zones`. The core already writes `label`. The shell: `PanelText` gets `label`, `ParsePanelText` reads it, `NumberRow` gets `detail`, `BuildNumberRows` fills it, `DrawNumbersGrid` draws it after the label in `kInkMuted`, cut to fit. The zone labels "Zone 1" to "Zone 8" stay.
 **Why**: Spec FR-015, raw name only, no table.
 
-### Decision 11: Hero value colour by state, state line unchanged
+### Decision 11: Hero value colour by state, state line unchanged (amended)
 
 **What**: A pure `HeroValueRole(state)` in `Platform/PanelRules`: 0 and 4 give ink, 1 warning, 2 critical, 3 muted. `DrawHero` uses it for the value only; the dot, the word and the state line stay. A native test checks the contrast of `kStatusWarn` and `kStatusCrit` against the panel surface in both themes at the large-text threshold (3:1), and the design README is amended so the value may take the state colour.
 **Why**: Owner decision A. Mapping `4` (no thresholds) to ink matches macOS and keeps the Network hero in ink.
+
+**Amendment (2026-12-08)**: the state line is no longer drawn. `DrawHero` keeps only the value, coloured by `HeroValueRole`; the dot, the state word and the limit are not drawn in the popup header, as on macOS. The accessible name of the header keeps the state line, and the tray tooltip keeps the state word. The "state line stays" part of this decision is reversed; the colour part stands.
 
 ### Decision 12: Network hero is the total
 

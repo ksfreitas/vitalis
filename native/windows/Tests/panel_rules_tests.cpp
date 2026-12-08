@@ -72,7 +72,7 @@ TEST(panel_rules_state_word_of_unknown_state_is_unavailable)
     CHECK_EQ(panel::StateWordId(255), static_cast<unsigned>(str::IDS_STATE_UNAVAILABLE));
 }
 
-TEST(panel_rules_state_roles_color_the_state_dot)
+TEST(panel_rules_state_roles_color_the_hero_value)
 {
     // Normal, warning and critical have their own status colors; unavailable, no thresholds and unknown codes use ink-muted.
     CHECK(panel::StateRoleOf(0) == panel::StateRole::Ok);
@@ -307,7 +307,7 @@ TEST(panel_rules_hero_value_colors_name_the_theme_fields)
     CHECK(panel::HeroValueColorField(panel::StateRole::Muted) == &vitalis::tokens::ThemeColors::kInkMuted);
 }
 
-// The hero value and the state dot draw the warning and critical colors on the panel surface, so each pair must reach the
+// The hero value draws the warning and critical colors on the panel surface, so each pair must reach the
 // 3:1 contrast of large text (WCAG 2) in both themes. A failure here means a token pair needs a design decision.
 TEST(panel_rules_status_colors_reach_three_to_one_on_the_surface)
 {

@@ -22,6 +22,7 @@ All notable changes to this project are documented in this file. The format foll
 
 - Windows: the Temperature panel lists the zones from the hottest, instead of in sensor order.
 - Windows: the hero value of a panel takes the warning or critical color when its state is one of them. Not run on Windows yet.
+- Windows panels no longer draw the state line under the value, as on macOS. The value takes the state color, and the state is still read by screen readers and shown in the tray tooltip. Not run on Windows yet.
 - Windows: a second start of Settings brings the open window to the front, also when it is minimized. Not run on Windows yet.
 - Windows: the disk preview in **Settings > Indicators** shows the real used share of each monitored volume, read when the page opens, instead of a fixed sample. Not run on Windows yet.
 - Windows: the CPU panel draws compact core rings above 32 logical processors, in about four rows. Not run on Windows yet.

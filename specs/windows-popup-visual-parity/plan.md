@@ -31,6 +31,7 @@ Story map: US-001 process rows, US-002 panel scroll and CPU rings, US-003 Disk l
 - [x] T045 [NET] Network chart axis and tooltip labels of the Windows panel: find where `ChartView`/`NetworkPanelContent` format the rate axis (search `KiB/s`, `MiB/s` in `native/windows/Vitalis/Panels` and `native/windows/Platform`) and make them follow the same unit (decimal steps, `kbit/s`, `Mbit/s`, `Gbit/s`, `Tbit/s`); native tests in `chart_readout_tests.cpp` or the nearest chart test file; strings only if a unit word is missing (both languages).
 - [x] T046 [NET] Record the change: amendment `## Amendment` in `adr/0015-network-rates-in-bits.md` (the panels follow the unit), `docs/user-guide.md`, `api.md` (`vt_panel_details` network text), design package README line 61 and `components/ModuleDetails/README.md` (bit/s decimal in the panel), `CHANGELOG.md`.
 - [x] T047 [ABOUT] Third-party licenses on Windows (owner request of 2026-12-08): the About page shows the license text in a window, as the macOS Settings does, instead of opening the licenses folder. Scope is set after the reader's map of the macOS About page and the Windows `AboutPage` (text source, window type, strings, packaging of `licenses/`); tests for the pure part (reading and shaping the text) in `native/windows/Tests`; strings in both languages; `docs/user-guide.md` and `CHANGELOG.md`.
+- [x] T048 [US5] Remove the state line from the popup header on Windows (owner decision 2026-12-08); DrawHero keeps only the coloured value, the accessible name keeps the state line.
 **Checkpoint**: ✋ `cargo test` and the native tests green; the interval list shows five choices.
 
 ## Phase 3: US-004 Zones, CPU temperature row, sensor names, unrated rows (P1) ⏳ 🎯 MVP (~5h)
@@ -57,7 +58,7 @@ Story map: US-001 process rows, US-002 panel scroll and CPU rings, US-003 Disk l
 ## Phase 5: US-005 Hero colour and Network hero (P2) ⏳ (~3h)
 
 - [x] T019 [US5] Test first in `panel_rules_tests.cpp`: `HeroValueRole(state)` gives ink for 0 and 4, warn for 1, crit for 2, muted for 3; contrast of `kStatusWarn` and `kStatusCrit` against the panel surface in light and dark is at least 3:1 (read the colours from `Platform/Tokens.h`; if a pair fails, report it, do not edit `Tokens.h`). Implement in `Platform/PanelRules.h/.cpp`.
-- [x] T020 [US5] `Vitalis/Panels/PanelCommon.cpp` `DrawHero` colours the value with `HeroValueRole`; the dot, the word and the state line stay. Add a case in `state_line_tests.cpp` or `panel_wording_tests.cpp` that the line still renders.
+- [x] T020 [US5] `Vitalis/Panels/PanelCommon.cpp` `DrawHero` colours the value with `HeroValueRole`; the dot, the word and the state line stay. Add a case in `state_line_tests.cpp` or `panel_wording_tests.cpp` that the line still renders. Superseded by T048 (owner decision 2026-12-08): the state line is no longer drawn in the popup header.
 - [x] T021 [US5] Test first in `panel_disk_network_tests.cpp`: hero text equals `numbers.total` when present and the download text otherwise. Implement in `Vitalis/Panels/NetworkPanelContent.cpp` (`Update` rewrites `hero.text`; the `total` row is not added).
 **Checkpoint**: ✋ Native build green.
 

@@ -139,7 +139,7 @@ function chart(el,ri){var g=GPUS.slice(0,N),n=60,o='<path d="M0 48H300" stroke="
  el._D={D:D,g:g,span:h,n:n};el.querySelector('.rd').textContent='Passe o mouse no gráfico'}
 function popup(){var g=GPUS.slice(0,N),mx=g.reduce(function(a,b){return b.u>a.u?b:a});
  var cols='92px repeat('+N+',1fr)';
- var h='<div class="pn"><div class="hd"><svg width="20" height="20" viewBox="0 0 16 16" style="color:var(--ink)"><use href="#i-gpu"/></svg><div><div class="t">Placa gráfica</div><div class="cap">'+N+' GPU'+(N>1?'s':'')+(N>1?' · maior uso: '+mx.n:'')+'</div></div><div class="hero">'+mx.u+'%<span class="st" style="color:'+wcol(mx.u)+'">'+word(mx.u)+'</span></div></div>'+
+ var h='<div class="pn"><div class="hd"><svg width="20" height="20" viewBox="0 0 16 16" style="color:var(--ink)"><use href="#i-gpu"/></svg><div><div class="t">Placa gráfica</div><div class="cap">'+N+' GPU'+(N>1?'s':'')+(N>1?' · maior uso: '+mx.n:'')+'</div></div><div class="hero" style="color:'+(mx.u>=90?'var(--status-crit)':(mx.u>=70?'var(--status-warn)':'var(--ink)'))+'">'+mx.u+'%</div></div>'+
  '<div class="card"><div class="rng"><span class="t">Histórico de uso</span><select aria-label="Intervalo do histórico das GPUs">'+RANGES.map(function(r,i){return '<option value="'+i+'"'+(i===2?' selected':'')+'>'+r[0]+'</option>'}).join('')+'</select></div>'+
  '<div class="leg">'+g.map(function(x){return '<span><i style="background:var('+x.c+')"></i>'+x.n+' · '+x.k+'</span>'}).join('')+'</div>'+
  '<svg class="ch" viewBox="0 0 300 96" preserveAspectRatio="none" role="img" aria-label="Histórico de uso das GPUs"></svg><div class="ax"></div><div class="rd"></div></div>'+

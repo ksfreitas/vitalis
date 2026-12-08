@@ -20,7 +20,7 @@ State of the code at HEAD (all gaps below are still open; the parity spec's line
 - The Disk card grows with every disk, up to eight (`DiskPanelContent.cpp:224-243`).
 - Temperature zones keep sensor order on Windows (`panel.rs:1239`).
 - The CPU temperature is a subtitle entry (`panel.rs:339-346`, `CpuPanelContent.cpp:138-143`).
-- The hero value is always the ink colour and the state line is still drawn (`PanelCommon.cpp:466-480`, `ModulePanelContent.cpp:531-539`).
+- The hero value is always the ink colour and the state line is still drawn (`PanelCommon.cpp:466-480`, `ModulePanelContent.cpp:531-539`). Note of 2026-12-08: the owner later decided that the value takes the state colour and that the state line is no longer drawn, as on macOS (FR-009, FR-010, Clarification 1).
 - The Network hero is the download rate only (`panel.rs:983-989`).
 - A second start of Settings calls a bare `SetForegroundWindow` (`native/windows/VitalisSettings/main.cpp:123-127`).
 - The Indicators preview of the disk uses a fixed 88 % (`native/windows/VitalisSettings/IndicatorsModel.cpp:44-47`, `:261-277`).
@@ -63,7 +63,7 @@ Defaults do not change for a user who touches nothing: four process rows, the 1 
 - **FR-007** (WP-005): The Temperature panel MUST list zones from the hottest to the coolest, and the zone hero MUST be the hottest.
 - **FR-008** (WP-016): The CPU panel MUST show the processor temperature as a "Temperature" row (pt-BR "Temperatura") in the numbers card, after the existing rows, and MUST NOT show it in the subtitle. The subtitle keeps model and clock.
 - **FR-009** (WP-017, C2): The header value MUST take the colour of its state (normal ink, warning, critical; the unavailable value dimmed) in both themes, with contrast checked against the tokens. The accessible name does not change.
-- **FR-010** (WP-018): The visible state word MUST stay in the panel (FR-013 of the system monitor spec is kept). Only the thresholds are not required in the line. The README of the design package is amended so the colour of the value is allowed (conflict C2).
+- **FR-010** (WP-018, owner decision 2026-12-08, reverses the earlier wording): The popup header MUST NOT draw the state line (the state dot, the state word and the limit) under the hero value, as on macOS. The state stays in the accessible name of the header and in the tray tooltip. The README of the design package is amended so the colour of the value is allowed (conflict C2).
 - **FR-011** (WP-020): The Network panel hero MUST be the sum of download and upload, with the download rate as the fallback when the sum is not available.
 - **FR-012** (WP-025): A second start of Settings MUST restore a minimized window and bring it to the foreground through the same helper the panels use (`ForceForeground`).
 - **FR-013** (new): The Indicators preview of a disk MUST use the real used share of the monitored volume, and keep the sample only when no volume is monitored.
@@ -95,7 +95,7 @@ Defaults do not change for a user who touches nothing: four process rows, the 1 
 
 None open. Decisions of the owner (2026-12-08):
 
-1. **State line and hero colour**: colour the value, keep the state word, amend the design README (option A).
+1. **State line and hero colour**: colour the value, keep the state word, amend the design README (option A). Amended 2026-12-08: the state line is no longer drawn in the popup header (FR-010); the state word stays in the accessible name and in the tray tooltip.
 2. **Rows without a rate**: list them last as `—` (option A).
 3. **SSD health on Windows**: feasibility spike and ADR 0014 first, then the row only if it passes (option A).
 4. **Scroll bar**: the native system scroll bar (option B). Design stage must check it is workable in the panel and report back if it is not.

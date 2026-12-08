@@ -102,13 +102,13 @@ Byte units are binary (KiB, MiB, GiB). Bit units are decimal, in steps of 1000 (
 
 - A value at or above the warning threshold takes the warning color. A value at or above the critical threshold takes the critical color.
 - Only the number changes color. The label does not.
-- The state is also written in words, in the tooltip and in the panel:
+- The state is also written in words, in the tooltip and for screen readers:
   - **Normal**: below the warning threshold.
   - **Warning**: at or above the warning threshold.
   - **Critical**: at or above the critical threshold.
   - **Unavailable**: the reading cannot be taken. The panel gives the reason.
   - **No alert**: the rates (network) have no thresholds.
-- **Color the value on alert** in **Settings > Indicators** turns the color off for one indicator. The state words stay.
+- **Color the value on alert** in **Settings > Indicators** turns the color off for one indicator. The state words stay in the tooltip and for screen readers.
 
 ## Panels
 
@@ -116,7 +116,7 @@ Click an indicator to open its panel, or press Enter or Space on a focused indic
 
 Every panel has:
 
-- the current value and its state line: the state word and, when the indicator has thresholds, the limit that sets it (for example **Normal · alert from 70%** or **Critical · since 90%**);
+- the current value, in the color of its state: the warning or critical color, or the normal text color when it is normal; an unavailable value is dimmed. The panel draws no state line under the value. Screen readers read the state word, and the tray tooltip shows it;
 - secondary numbers;
 - a history chart with the range buttons **1 hour** (the default), **6 hours**, **12 hours**, **24 hours** and **7 days**. Each start of Vitalis selects 1 hour; a range you choose stays selected while Vitalis runs. Hovering over the chart shows the time and the value of each series at that point;
 - **Period peak**, the highest value in the selected range.

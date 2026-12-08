@@ -52,7 +52,7 @@ Summary: 56 rows, Pass 20, Fail 0, Not run 36 (all 36 are hands-on).
 | PR-01 | Automated: zones 40, 70 and 55 list as 70, 55, 40 with the hottest hero (SC-005); CPU temperature is a row and absent from the subtitle (SC-006); rows without a rate sit last as `—` (FR-014); Network hero is download plus upload (SC-007); hero colour role and contrast (FR-009; plan T008, T009, T010, T019, T021) | Automated | Pass | Covered by B-03 (core tests) and B-05 (native tests). |
 | PR-02 | The hero value takes the warning or critical colour, normal stays ink, and an unavailable value is dimmed (FR-009) | Hands-on | Not run | - |
 | PR-03 | Hero colour contrast in the light and the dark theme, warning and critical against the panel surface (FR-009) | Hands-on | Not run | - |
-| PR-04 | The state word stays in the panel under the hero value (FR-010) | Hands-on | Not run | - |
+| PR-04 | No state line under the hero value; the hero value takes the warning and critical colours (screen reader still reads the state) (FR-010) | Hands-on | Not run | - |
 | PR-05 | The Temperature panel lists the hottest zone first, and its hero is the hottest zone (FR-007) | Hands-on | Not run | - |
 | PR-06 | The CPU panel shows the temperature as a "Temperature" row after the existing rows, and not in the subtitle (FR-008) | Hands-on | Not run | - |
 | PR-07 | The Temperature panel shows the raw sensor instance name as secondary text where Windows provides one (FR-015) | Hands-on | Not run | - |

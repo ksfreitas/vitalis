@@ -31,16 +31,9 @@ constexpr int kLabelFontWeight = 400;
 constexpr float kMeasureWidth = 1.0e6f;
 // Hero value: right aligned in a box of this width.
 constexpr float kHeroWidth = 200.0f;
-// The state line starts this far below the top of the hero: hero row (32) and gap (2).
-constexpr float kStateLineOffset = 34.0f;
-// State dot: 8 px diameter, then a 4 px gap to the state word.
-constexpr float kDotRadius = 4.0f;
-constexpr float kDotGap = 4.0f;
 // Focus ring: 2 DIP stroke, drawn 1 DIP inside its rectangle.
 constexpr float kFocusWidth = 2.0f;
 constexpr float kFocusInset = 1.0f;
-// Extra width of the state word box, so that the measured word is never clipped.
-constexpr float kWordSlack = 1.0f;
 // Vertical offsets inside one process row: the name and the value share a baseline (see DrawProcessList), and the bar sits
 // below them.
 constexpr float kProcessNameHeight = 18.0f;  // body line height
@@ -330,15 +323,6 @@ void DrawOutsideFocusRing(ID2D1RenderTarget* rt, const D2D1_RECT_F& control, con
                kFocusRingWidth);
 }
 
-void FillDot(ID2D1RenderTarget* rt, float cx, float cy, float radius, const tokens::Rgba& color)
-{
-    const ComPtr<ID2D1SolidColorBrush> brush = MakeBrush(rt, color);
-    if (!brush) {
-        return;
-    }
-    rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), radius, radius), brush.Get());
-}
-
 void DrawRing(ID2D1RenderTarget* rt, const D2D1_RECT_F& box, float stroke, double percent, const tokens::Rgba& track,
               const tokens::Rgba& arc)
 {
@@ -464,22 +448,12 @@ void DrawSectionTitle(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const TextS
 }
 
 void DrawHero(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const TextStyles& styles, const tokens::ThemeColors& theme,
-              const std::wstring& text, std::uint8_t state, const std::wstring& stateLine, float right, float top)
+              const std::wstring& text, std::uint8_t state, float right, float top)
 {
     // The value takes the color of its state role: ink, or the warning or critical status color.
     const ThemeColorField valueField = HeroValueColorField(HeroValueRole(state));
     DrawLine(rt, dwrite, styles.hero.Get(), text, D2D1::RectF(right - kHeroWidth, top, right, top + kHeroHeight),
              theme.*valueField, Align::Right);
-
-    // State line: the dot, a gap, then the state line (the word and its limit), all right aligned to right.
-    const float lineWidth = MeasureLine(dwrite, styles.caption.Get(), stateLine);
-    const float lineTop = top + kStateLineOffset;
-    const float lineLeft = right - lineWidth - kWordSlack;
-    DrawLine(rt, dwrite, styles.caption.Get(), stateLine,
-             D2D1::RectF(lineLeft, lineTop, right, lineTop + kCaptionHeight), theme.kInkMuted, Align::Right);
-    const float dotCenterX = right - lineWidth - kDotGap - kDotRadius;
-    const float dotCenterY = lineTop + kCaptionHeight / 2.0f;
-    FillDot(rt, dotCenterX, dotCenterY, kDotRadius, StateColor(theme, state));
 }
 
 void DrawSubtitle(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const TextStyles& styles,
