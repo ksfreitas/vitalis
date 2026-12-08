@@ -15,6 +15,8 @@ All notable changes to this project are documented in this file. The format foll
 - The Network panel (hero, rates, total, per-process rates, chart peak and readout) follows the network unit, with bit/s by default on new installations. The day totals stay in bytes.
 - The About page of Settings shows the third-party license text in a window, instead of opening the licenses folder.
 - The update interval list offers 3 s on Windows.
+- Disk panel on Windows shows three disks at a time and scrolls the rest; the card keeps one height for up to eight disks.
+- Disk panel on Windows: the health that remains of an NVMe SSD, as `Health 97%`, and the temperature of the system disk, read through the storage interface without administrator rights (ADR 0017); the word Failing in the critical color for a failing disk with no percentage; no row when the disk reports nothing. Verified only on the development machine's NVMe disk; a RAID virtual disk reports nothing.
 
 ### Changed
 

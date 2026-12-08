@@ -4,13 +4,17 @@
 //! The source is `IOCTL_STORAGE_QUERY_PROPERTY` on `\\.\PhysicalDriveN`, opened with desired access 0, so no elevation,
 //! no driver, no COM and no WMI is needed. The health comes from the NVMe health information log
 //! (`StorageDeviceProtocolSpecificProperty`), which gives the verdict and the percentage used. The temperature comes
-//! from `StorageDeviceTemperatureProperty` of the disk that hosts the system volume. Both readings are kept for ten
-//! minutes and read only while the Disk panel asks for them. Each query opens and closes its handle, and the first
-//! tick that does not ask drops the kept reading (disabled means free).
+//! from `StorageDeviceTemperatureProperty` of the disk that hosts the system volume. The health is kept for ten minutes.
+//! The temperature is read on every sample while the Disk panel asks for it, so the value is current. Only the number
+//! of the system disk is kept between the samples, and the volume table is enumerated again when that number is not
+//! kept. Both are read only while the Disk panel asks for them. Each query opens and closes its handle, and the first tick
+//! that does not ask drops the kept health and the kept system disk (disabled means free).
 //!
 //! A disk whose health query fails is unsupported: it is not asked again until the volume table changes, because the
 //! failing first call on a RAID virtual disk took about 1.5 s on the spike machine. The temperature of an unsupported
-//! system disk is not asked either. A disk that reports nothing gets no row.
+//! system disk is not asked either. A disk whose temperature query fails is remembered in a separate set, and its
+//! temperature is not asked again until the volume table changes; that set never affects the health. A disk that
+//! reports nothing gets no row.
 //!
 //! The byte layouts are the ones that the spike checked (`specs/windows-popup-visual-parity/validation/disk-health-spike.md`).
 //! The parsers, the request builders and the cache are plain code over byte buffers and the [`DiskQueries`] trait, so
@@ -29,7 +33,7 @@ use windows_sys::Win32::System::IO::DeviceIoControl;
 use super::disk::DiskSampler;
 use crate::{DiskHealth, DiskHealthStatus, Reason, Sampled, VolumeInfo};
 
-/// The health and the temperature are read again after this many milliseconds, at the earliest (ADR 0017).
+/// The health is read again after this many milliseconds, at the earliest (ADR 0017). The temperature value is not kept.
 const INTERVAL_MS: u64 = 600_000;
 
 /// Desired access 0 with full sharing, as `disk.rs` opens its handles: no elevation is needed.
@@ -122,15 +126,22 @@ impl DiskQueries for LiveDisks<'_> {
     }
 }
 
-/// The cached health and temperature of the solid-state disks, each with the time it was read, and the disks whose
-/// health query failed.
+/// The cached health of the solid-state disks with the time it was read, the disks whose health query failed, and the
+/// disks whose temperature query failed. The temperature itself is not kept.
 #[derive(Default)]
 pub(super) struct DiskHealthSampler {
     health: Option<(u64, Vec<DiskHealth>)>,
-    temperature: Option<(u64, Sampled<f32>)>,
     /// The disks that did not answer their health query. They are not asked again until the volume table changes,
     /// and releasing the health keeps them.
     unsupported: BTreeSet<u32>,
+    /// The disks that did not answer their temperature query. Their temperature is not asked again until the volume
+    /// table changes, and releasing the temperature keeps them. This set is separate from `unsupported`, so it never
+    /// hides a health row.
+    temperature_unsupported: BTreeSet<u32>,
+    /// The physical disk of the system volume, kept between the samples of the temperature. The outer None means that
+    /// it is not looked up since the last release or table change. Some(None) means that the table has no connected
+    /// system volume on a disk.
+    system: Option<Option<u32>>,
     /// The volume table of the last read: the id, the physical disk and the connection of each volume.
     table: Option<Vec<(String, Option<u32>, bool)>>,
 }
@@ -173,27 +184,32 @@ impl DiskHealthSampler {
     }
 
     /// The temperature of the disk that hosts the system volume, in degrees Celsius, or `NoSensor` when there is no
-    /// such disk, it does not answer, or it is unsupported. It is read like the health, at most every ten minutes.
-    pub(super) fn sample_temperature(
-        &mut self,
-        now_mono_ms: u64,
-        disks: &mut impl DiskQueries,
-    ) -> Sampled<f32> {
-        if read_is_due(self.temperature.as_ref().map(|(at, _)| *at), now_mono_ms) {
-            let volumes = disks.volumes();
-            self.note_table(&volumes);
-            let reading = match system_disk(&volumes) {
-                Some(disk) if !self.unsupported.contains(&disk) => {
-                    disks.temperature(disk).ok_or(Reason::NoSensor)
-                }
-                _ => Err(Reason::NoSensor),
-            };
-            self.temperature = Some((now_mono_ms, reading));
+    /// such disk, it does not answer, or it is unsupported. The temperature is read on every call, so the value is
+    /// current at each sample. The volume table is looked up only when no system disk is kept: at the first call and
+    /// after a release or a table change. A disk whose temperature query does not answer is remembered in
+    /// `temperature_unsupported` until the volume table changes. A disk that is unsupported for its health is not asked.
+    pub(super) fn sample_temperature(&mut self, disks: &mut impl DiskQueries) -> Sampled<f32> {
+        let system = match self.system {
+            Some(resolved) => resolved,
+            None => {
+                let volumes = disks.volumes();
+                self.note_table(&volumes);
+                let resolved = system_disk(&volumes);
+                self.system = Some(resolved);
+                resolved
+            }
+        };
+        let Some(disk) = system else {
+            return Err(Reason::NoSensor);
+        };
+        if self.unsupported.contains(&disk) || self.temperature_unsupported.contains(&disk) {
+            return Err(Reason::NoSensor);
         }
-        match &self.temperature {
-            Some((_, reading)) => *reading,
-            None => Err(Reason::NoSensor),
+        let reading = disks.temperature(disk);
+        if reading.is_none() {
+            self.temperature_unsupported.insert(disk);
         }
+        reading.ok_or(Reason::NoSensor)
     }
 
     /// Drops the cached health, so that the next request reads again. The unsupported disks are kept.
@@ -201,13 +217,15 @@ impl DiskHealthSampler {
         self.health = None;
     }
 
-    /// Drops the cached temperature, so that the next request reads again. The unsupported disks are kept.
+    /// Called when the temperature is not wanted. It drops the kept system disk, so that the next wanted sample looks the
+    /// volume table up again. The temperature-unsupported disks are kept, as the health-unsupported disks are.
     pub(super) fn release_temperature(&mut self) {
-        self.temperature = None;
+        self.system = None;
     }
 
-    /// Forgets the unsupported disks when the volume table differs from the table of the last read. The id, the disk
-    /// and the connection of each volume are compared, not the free space, which changes on every read.
+    /// Forgets the unsupported disks, for the health and for the temperature, and the kept system disk, when the volume
+    /// table differs from the table of the last read. The id, the disk and the connection of each volume are compared,
+    /// not the free space, which changes on every read.
     fn note_table(&mut self, volumes: &[VolumeInfo]) {
         let table: Vec<(String, Option<u32>, bool)> = volumes
             .iter()
@@ -215,15 +233,17 @@ impl DiskHealthSampler {
             .collect();
         if self.table.as_ref() != Some(&table) {
             self.unsupported.clear();
+            self.temperature_unsupported.clear();
+            self.system = None;
             self.table = Some(table);
         }
     }
 
-    /// True when no reading is cached, so the next request reads again. The tests use it to see that a tick without
-    /// the flags kept nothing.
+    /// True when no health reading and no system disk is kept, so the next request reads again. The tests use it to see
+    /// that a tick without the flags kept nothing.
     #[cfg(test)]
     pub(super) fn holds_nothing(&self) -> bool {
-        self.health.is_none() && self.temperature.is_none()
+        self.health.is_none() && self.system.is_none()
     }
 }
 
@@ -487,10 +507,12 @@ mod tests {
         temperature: BTreeMap<u32, f32>,
         health_asks: Vec<u32>,
         temperature_asks: Vec<u32>,
+        volume_lookups: usize,
     }
 
     impl DiskQueries for FakeDisks {
         fn volumes(&mut self) -> Vec<VolumeInfo> {
+            self.volume_lookups += 1;
             self.volumes.clone()
         }
 
@@ -820,7 +842,7 @@ mod tests {
             temperature: BTreeMap::from([(0, 60.0), (1, 30.0)]),
             ..Default::default()
         };
-        assert_eq!(sampler.sample_temperature(0, &mut disks), Ok(60.0));
+        assert_eq!(sampler.sample_temperature(&mut disks), Ok(60.0));
         assert_eq!(disks.temperature_asks, [0]);
     }
 
@@ -829,7 +851,7 @@ mod tests {
         let mut sampler = DiskHealthSampler::new();
         let mut disks = machine(true, None);
         assert_eq!(
-            sampler.sample_temperature(0, &mut disks),
+            sampler.sample_temperature(&mut disks),
             Err(Reason::NoSensor)
         );
         assert_eq!(disks.temperature_asks, [0]);
@@ -841,7 +863,7 @@ mod tests {
         let mut disks = machine(false, Some(60.0));
         assert!(sampler.sample_health(0, &mut disks).is_empty());
         assert_eq!(
-            sampler.sample_temperature(0, &mut disks),
+            sampler.sample_temperature(&mut disks),
             Err(Reason::NoSensor)
         );
         assert!(disks.temperature_asks.is_empty());
@@ -860,32 +882,113 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            sampler.sample_temperature(0, &mut disks),
+            sampler.sample_temperature(&mut disks),
             Err(Reason::NoSensor)
         );
         assert!(disks.temperature_asks.is_empty());
     }
 
     #[test]
-    fn the_temperature_is_cached_for_ten_minutes_and_releasing_the_health_keeps_it() {
+    fn the_temperature_is_read_on_every_sample_and_is_never_stale() {
+        let mut sampler = DiskHealthSampler::new();
+        let mut disks = machine(true, Some(41.0));
+        assert_eq!(sampler.sample_temperature(&mut disks), Ok(41.0));
+        assert_eq!(sampler.sample_temperature(&mut disks), Ok(41.0));
+        assert_eq!(disks.temperature_asks, [0, 0], "one read per sample");
+
+        disks.temperature.insert(0, 47.0);
+        assert_eq!(sampler.sample_temperature(&mut disks), Ok(47.0));
+        assert_eq!(disks.temperature_asks, [0, 0, 0]);
+    }
+
+    #[test]
+    fn two_samples_look_the_volume_up_once_and_read_the_temperature_twice() {
+        let mut sampler = DiskHealthSampler::new();
+        let mut disks = machine(true, Some(41.0));
+        assert_eq!(sampler.sample_temperature(&mut disks), Ok(41.0));
+        assert_eq!(sampler.sample_temperature(&mut disks), Ok(41.0));
+        assert_eq!(disks.volume_lookups, 1);
+        assert_eq!(disks.temperature_asks, [0, 0]);
+    }
+
+    #[test]
+    fn a_release_looks_the_volume_up_again() {
+        let mut sampler = DiskHealthSampler::new();
+        let mut disks = machine(true, Some(41.0));
+        assert_eq!(sampler.sample_temperature(&mut disks), Ok(41.0));
+        sampler.release_temperature();
+        assert_eq!(sampler.sample_temperature(&mut disks), Ok(41.0));
+        assert_eq!(disks.volume_lookups, 2);
+    }
+
+    #[test]
+    fn a_release_of_either_reading_does_not_stop_the_temperature_reads() {
         let mut sampler = DiskHealthSampler::new();
         let mut disks = machine(true, Some(41.0));
         assert_eq!(sampler.sample_health(0, &mut disks), [verified(0)]);
-        assert_eq!(sampler.sample_temperature(0, &mut disks), Ok(41.0));
-        assert_eq!(sampler.sample_temperature(60_000, &mut disks), Ok(41.0));
-        assert_eq!(disks.temperature_asks, [0]);
-
         sampler.release_health();
-        assert_eq!(sampler.sample_temperature(60_000, &mut disks), Ok(41.0));
+        assert_eq!(sampler.sample_temperature(&mut disks), Ok(41.0));
+        sampler.release_temperature();
+        assert_eq!(sampler.sample_temperature(&mut disks), Ok(41.0));
+        assert_eq!(disks.temperature_asks, [0, 0]);
+    }
+
+    #[test]
+    fn a_temperature_that_fails_is_not_asked_again_until_the_volume_table_changes() {
+        let mut sampler = DiskHealthSampler::new();
+        let mut disks = machine(true, None);
+        assert_eq!(
+            sampler.sample_temperature(&mut disks),
+            Err(Reason::NoSensor)
+        );
+        assert_eq!(
+            sampler.sample_temperature(&mut disks),
+            Err(Reason::NoSensor)
+        );
+        sampler.release_temperature();
+        assert_eq!(
+            sampler.sample_temperature(&mut disks),
+            Err(Reason::NoSensor)
+        );
         assert_eq!(
             disks.temperature_asks,
             [0],
-            "the health release leaves the temperature"
+            "asked once, and the memo holds across the samples and the release"
         );
 
-        sampler.release_temperature();
-        assert_eq!(sampler.sample_temperature(60_000, &mut disks), Ok(41.0));
+        // The disk answers from now on, but the memo holds until the volume table changes.
+        disks.temperature.insert(0, 50.0);
+        assert_eq!(
+            sampler.sample_temperature(&mut disks),
+            Err(Reason::NoSensor)
+        );
+        assert_eq!(disks.temperature_asks, [0]);
+
+        // A new volume changes the table. The table is read by the health, so the memo clears there, and the disk is
+        // asked again at the next sample.
+        disks.volumes.push(volume("new", Some(2), false, true));
+        sampler.sample_health(INTERVAL_MS, &mut disks);
+        assert_eq!(sampler.sample_temperature(&mut disks), Ok(50.0));
         assert_eq!(disks.temperature_asks, [0, 0]);
+    }
+
+    #[test]
+    fn a_temperature_failure_does_not_hide_the_health_row() {
+        let mut sampler = DiskHealthSampler::new();
+        let mut disks = machine(true, None);
+        assert_eq!(
+            sampler.sample_temperature(&mut disks),
+            Err(Reason::NoSensor)
+        );
+        assert_eq!(sampler.sample_health(0, &mut disks), [verified(0)]);
+        assert_eq!(disks.health_asks, [0], "the health is still read");
+
+        // The health is read again when it is due, and the row is still there.
+        assert_eq!(
+            sampler.sample_health(INTERVAL_MS, &mut disks),
+            [verified(0)]
+        );
+        assert_eq!(disks.health_asks, [0, 0]);
     }
 
     /// The live reading of this machine. It opens the physical drives, so it is run by hand on the Windows machine
@@ -897,7 +1000,7 @@ mod tests {
         let mut live = LiveDisks::new(&mut volumes);
         let mut sampler = DiskHealthSampler::new();
         let health = sampler.sample_health(0, &mut live);
-        let temperature = sampler.sample_temperature(0, &mut live);
+        let temperature = sampler.sample_temperature(&mut live);
         if health.is_empty() && temperature.is_err() {
             eprintln!("no disk answers the storage queries here, so the live check is skipped");
             return;

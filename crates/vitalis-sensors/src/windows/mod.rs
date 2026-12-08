@@ -55,8 +55,9 @@ pub struct WindowsSampler {
     /// The installed memory modules, read once by the first request of `MEMORY_INFO` (panel only).
     memory_info: MemoryInfoSampler,
     disk: DiskSampler,
-    /// The disk health and the temperature of the system disk (Disk panel only, ADR 0017). Each reading is kept for
-    /// ten minutes, and the first tick that does not ask for it drops it.
+    /// The disk health and the temperature of the system disk (Disk panel only, ADR 0017). The health is kept for ten
+    /// minutes. The temperature is read on every sample, and only the number of the system disk is kept. The first tick
+    /// that does not ask for them drops the kept health and the kept system disk.
     disk_health: DiskHealthSampler,
     network: NetworkSampler,
     gpu: GpuSampler,
@@ -278,8 +279,9 @@ impl Sampler for WindowsSampler {
             sample.disk = Some(self.disk.sample(want_space, want_io, now_mono_ms));
         }
 
-        // The disk health and the temperature of the system disk are read at most every ten minutes, and only while the
-        // Disk panel asks for them (ADR 0017). A tick without the flag drops the kept reading (disabled means free).
+        // The disk health is read at most every ten minutes, and the temperature on every sample, only while the Disk
+        // panel asks for them (ADR 0017). A tick without the flag drops the kept health and the kept system disk
+        // (disabled means free).
         if wanted.contains(SourceSet::DISK_HEALTH) {
             let mut live = LiveDisks::new(&mut self.disk);
             sample.disk_health = Some(Ok(self.disk_health.sample_health(now_mono_ms, &mut live)));
@@ -288,7 +290,7 @@ impl Sampler for WindowsSampler {
         }
         if wanted.contains(SourceSet::DISK_TEMP) {
             let mut live = LiveDisks::new(&mut self.disk);
-            sample.disk_temp_c = Some(self.disk_health.sample_temperature(now_mono_ms, &mut live));
+            sample.disk_temp_c = Some(self.disk_health.sample_temperature(&mut live));
         } else {
             self.disk_health.release_temperature();
         }

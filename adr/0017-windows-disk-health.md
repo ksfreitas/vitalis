@@ -52,3 +52,11 @@ Architecture Decision 16 says to take (a) when it works without elevation, becau
 - **Intended:** the Disk panel shows the health of an NVMe disk that reports it, and the temperature of the system disk. It shows nothing for a disk that does not answer.
 - **Implemented:** the parsers, the request builders, the cache, the unsupported set and the wiring, covered by unit tests on byte buffers and fake disks. The core members are covered by tests with the fake sampler. One ignored live test reads the physical drives of the machine that runs it. The unit tests prove the logic, not the hardware behavior.
 - **Verified:** only on the spike machine, unelevated, with Windows 11 build 10.0.26300. The NVMe disk (PhysicalDrive0) passed for the temperature and the health log. The RAID virtual disk (PhysicalDrive1) failed and gets no row. Other machines and disk types: Not run. The Disk panel row on Windows: Not run.
+
+## Amendment
+
+**Date:** 2026-12-08
+
+- **Temperature cadence.** The temperature is no longer kept for ten minutes. It is read on every sample while the Disk panel is open, so the value shown is current. This amends decision 5 for the temperature, and it adopts the per-tick read that the Alternatives section rejected. The temperature age described in Consequences no longer applies. Each sample costs one temperature query for the kept system disk. The volume table is enumerated only when no system disk is kept: at the first sample, after a release, and after a health read that finds the table changed.
+- **Health cadence.** Unchanged: the health is read at most every ten minutes, and the kept health is dropped when the Disk panel closes. Decision 5 stands for the health.
+- **Temperature failures.** A failing temperature query is remembered per disk, in a memo separate from the health one. That disk's temperature is not asked again until the volume table changes, which is seen at the next health read or release, because the table is not enumerated on each sample. The memo never hides a health row, and a failing temperature query alone still does not mark a disk unsupported for its health (decision 6 stands).
