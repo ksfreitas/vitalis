@@ -10,6 +10,7 @@
 #include "RangeSelector.h"
 #include "Platform/CpuSubtitleText.h"
 #include "Platform/PanelRules.h"
+#include "Platform/ProcessRows.h"
 
 #include <cstdint>
 #include <optional>
@@ -42,6 +43,7 @@ public:
     void OnKeyboardFocus(bool focused) override;
     void Update(const PanelData& data) override;
     void SetModule(const std::string& module) override;
+    void SetProcessRows(int rows) override;
     std::optional<PanelHistoryRequest> HistoryDue(std::uint64_t monoMs) override;
     void SetHistory(const HistoryResult& result) override;
     PanelA11yBuilder AccessibleModel(float widthDip, float heightDip) const override;
@@ -102,6 +104,8 @@ protected:
     void SetRowGroup(std::size_t rows, std::size_t selectedRow);
     // The focused row of the list while the keyboard is on it; kNoRow otherwise.
     std::size_t FocusedRow() const;
+    // The rows of the process card: the process_rows setting (kDefaultProcessRows until SetProcessRows gives another).
+    std::size_t ProcessRowCount() const { return processRows_; }
 
     // The text styles and the DirectWrite factory that Measure took for this content. A subclass that draws its own text uses
     // them, so it creates no second set (the styles exist once Measure has run with a factory).
@@ -140,6 +144,7 @@ private:
     std::wstring StateLineFor(const PanelData& data, float maxWidth, const TextWidth& measure) const;
 
     ModulePanelSpec spec_;
+    std::size_t processRows_ = kDefaultProcessRows;  // the process card's rows, from the process_rows setting
     float maxHeight_ = 0.0f;  // the largest height measured by this content
     panel::RangeSelector range_;
     panel::ChartView chart_;

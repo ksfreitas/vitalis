@@ -1,5 +1,5 @@
-// The General page of the settings window: start with Windows, the update interval, the GPU tray mode, the crisp icon and
-// the elevated mode (ADR 0010). The page opens a settings core for each read and each write, so it never keeps a copy of
+// The General page of the settings window: start with Windows, the update interval, the listed processes, the GPU tray mode,
+// the crisp icon and the elevated mode (ADR 0010). The page opens a settings core for each read and each write, so it never keeps a copy of
 // settings.json. Each change is saved as a minimal JSON merge patch through CoreSettings::Update; a rejected patch shows an
 // inline message and reverts the control.
 // The elevated mode is a Task Scheduler task. Its state is read when the page opens, and a change asks for confirmation,
@@ -33,6 +33,7 @@ namespace winrt::VitalisSettings::implementation
             bool startAtLogin = true;
             bool crispIcon = false;
             int updateIntervalS = 1;
+            int processRows = vitalis::general::kProcessRowsDefault;
             bool perGpu = false;
         };
 
@@ -45,6 +46,8 @@ namespace winrt::VitalisSettings::implementation
         void ShowStoredSettings();
         // Fills the interval list for the stored value and selects it. The list keeps a stored value outside the fixed choices.
         void PopulateIntervalChoices(int storedSeconds);
+        // Shows a process count in the Listed processes box. Its change event is not saved.
+        void ShowProcessRows(int rows);
         // Enables or disables the settings controls. The per-GPU option also stays disabled with fewer than two GPUs.
         void SetAvailable(bool available);
         // Reads the GPU count from capabilities.json. The per-GPU option needs two or more GPUs; an unknown count keeps it enabled.
@@ -57,6 +60,7 @@ namespace winrt::VitalisSettings::implementation
         void OnStartAtLoginToggled();
         void OnCrispIconToggled();
         void OnIntervalSelected(int index);
+        void OnProcessRowsChanged(double value);
         void OnGpuModeSelected(int index);
         void OnResetClicked();
 
@@ -88,6 +92,7 @@ namespace winrt::VitalisSettings::implementation
         winrt::Microsoft::UI::Xaml::Controls::InfoBar saveBar_{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch startAtLoginToggle_{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::ComboBox intervalBox_{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::NumberBox processRowsBox_{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::Button resetButton_{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::ComboBox gpuModeBox_{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::ComboBoxItem perGpuItem_{ nullptr };

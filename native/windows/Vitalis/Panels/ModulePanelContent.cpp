@@ -54,11 +54,10 @@ A11yRect ToA11yRect(const D2D1_RECT_F& rect)
 }
 
 // The process rows of the card (Platform BuildProcessViews): the spec's bar scale, the ranked processes, then empty rows up
-// to the rows the card reserves, so the card keeps its height.
-std::vector<panel::ProcessRowView> ProcessViewsOf(const ModulePanelSpec& spec, const PanelData& data)
+// to the rows the card reserves (rows, the process_rows setting), so the card keeps its height.
+std::vector<panel::ProcessRowView> ProcessViewsOf(const ModulePanelSpec& spec, const PanelData& data, std::size_t rows)
 {
-    return BuildProcessViews(data.processes, spec.percentProcessBars, panel::kProcessRows,
-                             panel::ProcessRowsReserved(data.processes.size()));
+    return BuildProcessViews(data.processes, spec.percentProcessBars, rows, panel::ProcessRowsReserved(rows));
 }
 
 // The words of the state line of a state, from the string table: the state word and the three limit templates.
@@ -101,6 +100,17 @@ float ModulePanelContent::Measure(float, ID2D1RenderTarget*, IDWriteFactory* dwr
     // The height never shrinks while this content lives (one panel session), so a card that goes away keeps its room.
     maxHeight_ = std::max(maxHeight_, ComputeGeometry().height);
     return maxHeight_;
+}
+
+void ModulePanelContent::SetProcessRows(int rows)
+{
+    const std::size_t clamped = ClampProcessRows(rows);
+    if (clamped == processRows_) {
+        return;
+    }
+    processRows_ = clamped;
+    // The height is measured again at the new count, so a lower count can shrink the card (Measure keeps the largest).
+    maxHeight_ = 0.0f;
 }
 
 void ModulePanelContent::Draw(ID2D1RenderTarget* rt, const D2D1_RECT_F&, const tokens::ThemeColors& theme)
@@ -206,7 +216,8 @@ void ModulePanelContent::DrawProcessRows(ID2D1RenderTarget* rt, IDWriteFactory* 
         return;
     }
     const float rowsTop = blockTop + ProcessColumnsHeight();
-    panel::DrawProcessList(rt, dwrite, styles, theme, ProcessViewsOf(spec_, *data_), kTextLeft, kTextRight, rowsTop);
+    panel::DrawProcessList(rt, dwrite, styles, theme, ProcessViewsOf(spec_, *data_, processRows_), kTextLeft, kTextRight,
+                           rowsTop);
     // A list without any process shows its line in the first row, so the card is not blank.
     panel::DrawProcessEmptyLine(rt, dwrite, styles, theme,
                                 EmptyProcessLine(ProcessEmptyTextFor(spec_.module, data_->processes.size())), kTextLeft,
@@ -453,7 +464,7 @@ void ModulePanelContent::AppendAccessibleProcessRows(PanelA11yBuilder& builder, 
     // The rows below the card's column titles, if any (ProcessColumnsHeight).
     const float rowsTop = blockTop + ProcessColumnsHeight();
     std::size_t row = 0;
-    for (const panel::ProcessRowView& view : ProcessViewsOf(spec_, *data_)) {
+    for (const panel::ProcessRowView& view : ProcessViewsOf(spec_, *data_, processRows_)) {
         const float top = rowsTop + static_cast<float>(row) * panel::kProcessRowPitch;
         ++row;
         builder.AddText(view.name, view.value, L"", A11yRect{kTextLeft, top, kTextRight, top + panel::kProcessRowPitch});
@@ -576,12 +587,11 @@ ModulePanelContent::Geometry ModulePanelContent::ComputeGeometry() const
         bottom = geometry.extraTop + extraHeight;
     }
 
-    // The process card reserves its rows whatever the data holds, so its height is the same from tick to tick.
+    // The process card reserves the rows of the setting whatever the data holds, so its height is the same from tick to tick.
     // A panel without a process card ends with its last card above.
     if (HasProcessCard()) {
-        const std::size_t processCount = data_ ? data_->processes.size() : 0;
         geometry.processTop = bottom + panel::kGap;
-        geometry.processHeight = panel::ProcessCardHeight(processCount) + ProcessColumnsHeight();
+        geometry.processHeight = panel::ProcessCardHeight(processRows_) + ProcessColumnsHeight();
         bottom = geometry.processTop + geometry.processHeight;
     }
 

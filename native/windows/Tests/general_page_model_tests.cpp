@@ -6,6 +6,7 @@
 #include "Platform/GeneralPageModel.h"
 
 #include <cstddef>
+#include <limits>
 #include <optional>
 #include <string>
 #include <vector>
@@ -143,11 +144,45 @@ TEST(general_bool_patch_text)
     CHECK(vitalis::general::BoolPatch("crisp_icon", false) == "{\"crisp_icon\": false}");
 }
 
-TEST(general_reset_patch_sets_the_four_general_members_to_null)
+TEST(general_reset_patch_sets_the_five_general_members_to_null)
 {
-    // null removes each member, so the core restores its default (settings.rs, apply_patch).
+    // null removes each member, so the core restores its default (settings.rs, apply_patch). The listed processes are one of
+    // the five, so the reset sets process_rows to null too.
     CHECK(vitalis::general::ResetGeneralPatch() ==
-          "{\"update_interval_s\": null, \"start_at_login\": null, \"crisp_icon\": null, \"gpu_tray_mode\": null}");
+          "{\"update_interval_s\": null, \"start_at_login\": null, \"crisp_icon\": null, \"gpu_tray_mode\": null, "
+          "\"process_rows\": null}");
+    CHECK(vitalis::general::ResetGeneralPatch().find("\"process_rows\": null") != std::string::npos);
+}
+
+TEST(general_process_rows_patch_text)
+{
+    CHECK(vitalis::general::ProcessRowsPatch(1) == "{\"process_rows\": 1}");
+    CHECK(vitalis::general::ProcessRowsPatch(4) == "{\"process_rows\": 4}");
+    CHECK(vitalis::general::ProcessRowsPatch(50) == "{\"process_rows\": 50}");
+}
+
+TEST(general_process_rows_range_is_one_to_fifty_and_defaults_to_four)
+{
+    CHECK_EQ(vitalis::general::kProcessRowsMin, 1);
+    CHECK_EQ(vitalis::general::kProcessRowsMax, 50);
+    CHECK_EQ(vitalis::general::kProcessRowsDefault, 4);
+}
+
+TEST(general_process_rows_accepts_whole_numbers_from_one_to_fifty)
+{
+    CHECK(vitalis::general::ProcessRowsInRange(1.0));
+    CHECK(vitalis::general::ProcessRowsInRange(4.0));
+    CHECK(vitalis::general::ProcessRowsInRange(50.0));
+}
+
+TEST(general_process_rows_refuses_zero_fractions_out_of_range_and_non_numbers)
+{
+    CHECK(!vitalis::general::ProcessRowsInRange(0.0));
+    CHECK(!vitalis::general::ProcessRowsInRange(-1.0));
+    CHECK(!vitalis::general::ProcessRowsInRange(51.0));
+    CHECK(!vitalis::general::ProcessRowsInRange(2.5));
+    CHECK(!vitalis::general::ProcessRowsInRange(std::numeric_limits<double>::quiet_NaN()));
+    CHECK(!vitalis::general::ProcessRowsInRange(std::numeric_limits<double>::infinity()));
 }
 
 TEST(general_elevated_ok_enable_turns_the_toggle_on_with_a_success_notice)

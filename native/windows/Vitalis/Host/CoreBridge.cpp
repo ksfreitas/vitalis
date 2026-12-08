@@ -127,9 +127,9 @@ std::optional<json::IJsonValue> MemberOf(const json::JsonObject& object, const w
     return value;
 }
 
-// Reads update_interval_s, start_at_login and crisp_icon. A missing or mistyped member keeps its default, and an
-// interval outside 1 to 10 is clamped (the core clamps it on load too). Nullopt for malformed JSON or a
-// root that is not an object.
+// Reads update_interval_s, start_at_login, crisp_icon and process_rows. A missing or mistyped member keeps its default, and
+// an interval outside 1 to 10 or a count outside 1 to 50 is clamped (the core clamps them on load too). Nullopt for
+// malformed JSON or a root that is not an object.
 std::optional<SettingsSummary> ParseSettingsSummary(std::string_view text)
 {
     if (!EnsureApartment()) {
@@ -159,6 +159,16 @@ std::optional<SettingsSummary> ParseSettingsSummary(std::string_view text)
         if (const std::optional<json::IJsonValue> crisp = MemberOf(object, L"crisp_icon");
             crisp && crisp->ValueType() == json::JsonValueType::Boolean) {
             summary.crispIcon = crisp->GetBoolean();
+        }
+        summary.processRows = kDefaultProcessRows;
+        if (const std::optional<json::IJsonValue> rows = MemberOf(object, L"process_rows");
+            rows && rows->ValueType() == json::JsonValueType::Number) {
+            const double count = rows->GetNumber();
+            if (std::isfinite(count)) {
+                const double clamped = std::clamp(std::round(count), static_cast<double>(kMinProcessRows),
+                                                  static_cast<double>(kMaxProcessRows));
+                summary.processRows = static_cast<std::size_t>(clamped);
+            }
         }
         return summary;
     } catch (...) {

@@ -2,6 +2,7 @@
 #include "GeneralPageModel.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <iterator>
 
@@ -62,9 +63,20 @@ std::string BoolPatch(std::string_view field, bool value)
     return patch;
 }
 
+bool ProcessRowsInRange(double rows)
+{
+    return std::isfinite(rows) && std::floor(rows) == rows && rows >= static_cast<double>(kProcessRowsMin) &&
+           rows <= static_cast<double>(kProcessRowsMax);
+}
+
 std::string IntervalPatch(int seconds)
 {
     return "{\"update_interval_s\": " + std::to_string(seconds) + "}";
+}
+
+std::string ProcessRowsPatch(int rows)
+{
+    return "{\"process_rows\": " + std::to_string(rows) + "}";
 }
 
 std::string GpuModePatch(bool perGpu)
@@ -74,7 +86,8 @@ std::string GpuModePatch(bool perGpu)
 
 std::string ResetGeneralPatch()
 {
-    return "{\"update_interval_s\": null, \"start_at_login\": null, \"crisp_icon\": null, \"gpu_tray_mode\": null}";
+    return "{\"update_interval_s\": null, \"start_at_login\": null, \"crisp_icon\": null, \"gpu_tray_mode\": null, "
+           "\"process_rows\": null}";
 }
 
 ElevatedOutcome ElevatedOutcomeFor(bool enableRequested, const elevated::ElevatedResult& result)

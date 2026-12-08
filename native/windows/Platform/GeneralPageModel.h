@@ -3,6 +3,7 @@
 // interval choices, the GPU tray mode options, the JSON merge patches the page sends, and the result of a request to the
 // elevated mode (ADR 0010) mapped to what the page shows. tests.exe checks them without a display or a UAC prompt.
 #include "ElevatedMode.h"
+#include "ProcessRows.h"
 
 #include <cstddef>
 #include <optional>
@@ -32,6 +33,14 @@ int IntervalAt(const std::vector<int>& choices, int index);
 // must be filled again.
 bool NeedsRepopulate(const std::vector<int>& currentChoices, int storedSeconds);
 
+// The Listed processes row (process_rows): the core keeps the count from 1 to 50 and defaults to 4 (ProcessRows.h).
+inline constexpr int kProcessRowsMin = static_cast<int>(kMinProcessRows);
+inline constexpr int kProcessRowsMax = static_cast<int>(kMaxProcessRows);
+inline constexpr int kProcessRowsDefault = static_cast<int>(kDefaultProcessRows);
+// True for a whole number from kProcessRowsMin to kProcessRowsMax. NaN, infinities, fractions such as 2.5 and values outside
+// the range give false; the page then shows the stored count again and saves nothing.
+bool ProcessRowsInRange(double rows);
+
 // The GPU tray mode options, in the order of the ComboBox: the busiest GPU in one icon, then one icon per GPU.
 inline constexpr int kGpuModeBusiestIndex = 0;
 inline constexpr int kGpuModePerGpuIndex = 1;
@@ -48,8 +57,9 @@ bool PerGpuSupported(std::optional<std::size_t> gpuCount);
 // JSON merge patches the page sends (contracts.md, settings.json). Field names and value tokens are plain ASCII.
 std::string BoolPatch(std::string_view field, bool value);
 std::string IntervalPatch(int seconds);
+std::string ProcessRowsPatch(int rows);
 std::string GpuModePatch(bool perGpu);
-// Resets the four General members. A null member is removed by the merge, so the core gives it its default (settings.rs,
+// Resets the five General members. A null member is removed by the merge, so the core gives it its default (settings.rs,
 // apply_patch). indicators, disks, latency, fps and the elevated mode are not part of it.
 std::string ResetGeneralPatch();
 

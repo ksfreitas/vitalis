@@ -4,7 +4,9 @@
 #include "PanelCommon.h"
 #include "Platform/ForegroundWindow.h"
 #include "Platform/PanelA11yModel.h"
+#include "Platform/PanelScrollInput.h"
 #include "Platform/PanelSizing.h"
+#include "Platform/ScrollModel.h"
 #include "Platform/Tokens.h"
 
 #include <windowsx.h>
@@ -14,6 +16,8 @@
 #include <winreg.h>
 
 #include <dxgiformat.h>
+#include <algorithm>
+#include <cmath>
 #include <utility>
 
 #pragma comment(lib, "d2d1.lib")
@@ -32,6 +36,10 @@ constexpr wchar_t kWindowClassName[] = L"Vitalis.Panel";
 constexpr float kPanelWidthDipF = static_cast<float>(kPanelWidthDip);
 // DIPs are 1/96 inch. Used when the system reports no DPI.
 constexpr UINT kBaseDpi = 96;
+// The height of one line of the body for the keys, the bar and the wheel (ADR 0016), in DIP.
+constexpr float kScrollLineDip = 40.0f;
+// Lines per wheel notch when SPI_GETWHEELSCROLLLINES cannot be read (the system default).
+constexpr UINT kDefaultWheelLines = 3;
 
 // Windows 11 22H2 is build 22621. The corner preference attribute needs it.
 constexpr DWORD kWindows11_22H2Build = 22621;
@@ -132,9 +140,10 @@ PanelWindow::PanelWindow(IPanelWindowDelegate& delegate, std::unique_ptr<IPanelC
     }
     dwrite_.Attach(static_cast<IDWriteFactory*>(dwrite));
 
-    // Hidden at creation, sized and shown below. The panel opens by a click, so it is always activated.
+    // Hidden at creation, sized and shown below. The panel opens by a click, so it is always activated. WS_VSCROLL is the
+    // native bar of the body (ADR 0016): it is shown only while the body is taller than the work area (ShowScrollBar).
     const DWORD exStyle = WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
-    hwnd_ = CreateWindowExW(exStyle, kWindowClassName, L"", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr,
+    hwnd_ = CreateWindowExW(exStyle, kWindowClassName, L"", WS_POPUP | WS_VSCROLL, 0, 0, 1, 1, nullptr, nullptr,
                             GetModuleHandleW(nullptr), this);
     if (hwnd_ == nullptr) {
         ReleaseDeviceResources();
@@ -284,20 +293,126 @@ void PanelWindow::Relayout()
     EnsureTarget();  // the content may measure with the target; no target is accepted
     heightDip_ = content_->Measure(kPanelWidthDipF, target_.Get(), dwrite_.Get());
 
+    // The window is at most as high as the work area allows (ADR 0016). A body taller than that scrolls: the window shows the
+    // viewport of the body, and the native bar is shown and widens the window by its width.
+    const float viewportDip = PanelViewportHeight(heightDip_, PixelsToDips(info.rcWork.bottom - info.rcWork.top),
+                                                  static_cast<float>(kPanelMarginDip));
+    const bool scrolling = heightDip_ > viewportDip;
+    scroll::SetSizes(scroll_, viewportDip, heightDip_);
+    // The bar is shown or hidden before the window is resized, so the client area is measured with the right bar.
+    ShowScrollBar(hwnd_, SB_VERT, scrolling ? TRUE : FALSE);
+    UpdateScrollBar();
+
     // Pixels of the icon's monitor (dpi_). The window, its placement and its render target all use this one size.
-    const PanelSize size = PanelSizeForDpi(heightDip_, dpi_);
+    const float barDip = scrolling ? ScrollBarWidthDip() : 0.0f;
+    const PanelSize size = PanelSizeForDpi(viewportDip, dpi_, barDip);
     const PanelRect placed = PlacePanel(ToPanelRect(icon), size, ToPanelRect(info.rcWork),
                                         PanelTaskbarEdge(ToPanelRect(info.rcMonitor), ToPanelRect(info.rcWork)),
                                         PanelDipsToPixels(kPanelGapDip, dpi_), PanelDipsToPixels(kPanelMarginDip, dpi_));
 
     const RECT rect{placed.left, placed.top, placed.right, placed.bottom};
     if (!EqualRect(&rect, &placed_)) {
-        SetWindowPos(hwnd_, HWND_TOPMOST, placed.left, placed.top, size.width, size.height, SWP_NOACTIVATE);
+        // SWP_FRAMECHANGED makes the client area be measured again, so it follows the bar.
+        SetWindowPos(hwnd_, HWND_TOPMOST, placed.left, placed.top, size.width, size.height,
+                     SWP_NOACTIVATE | SWP_FRAMECHANGED);
         placed_ = rect;
     }
     if (target_) {
-        target_->Resize(D2D1::SizeU(AtLeastOne(size.width), AtLeastOne(size.height)));
+        // The client area is the window less the bar, so the content keeps its 340 DIP width (ADR 0016).
+        RECT client{};
+        GetClientRect(hwnd_, &client);
+        target_->Resize(D2D1::SizeU(AtLeastOne(client.right - client.left), AtLeastOne(client.bottom - client.top)));
     }
+}
+
+void PanelWindow::UpdateScrollBar()
+{
+    if (hwnd_ == nullptr) {
+        return;
+    }
+    // The bar works in pixels. Its last position is nMax - nPage + 1, so nMax is the last pixel of the body.
+    SCROLLINFO info{};
+    info.cbSize = sizeof(info);
+    info.fMask = SIF_RANGE | SIF_PAGE | SIF_POS;
+    info.nMin = 0;
+    info.nMax = std::max(0, PanelHeightToPixels(scroll_.content, dpi_) - 1);
+    info.nPage = static_cast<UINT>(std::max(0, PanelHeightToPixels(scroll_.viewport, dpi_)));
+    info.nPos = DipsToPixelsRounded(scroll_.offset);
+    SetScrollInfo(hwnd_, SB_VERT, &info, TRUE);
+}
+
+void PanelWindow::OnScrollChanged()
+{
+    if (hwnd_ == nullptr) {
+        return;
+    }
+    UpdateScrollBar();
+    InvalidateRect(hwnd_, nullptr, FALSE);
+    NotifyAccessibility();  // the offset is part of the accessible structure, so a client is told (ADR 0016)
+}
+
+bool PanelWindow::RevealFocused()
+{
+    // The rectangles of the focus are in content coordinates, so the model is built without the viewport.
+    const PanelA11yBuilder model = content_->AccessibleModel(kPanelWidthDipF, heightDip_);
+    for (const A11yItem& item : model.Items()) {
+        if (item.focused) {
+            return scroll::ScrollToRevealed(scroll_, item.rect.top, item.rect.bottom);
+        }
+    }
+    return false;
+}
+
+bool PanelWindow::ScrollByBar(int request)
+{
+    switch (request) {
+    case SB_LINEUP:
+        return ApplyScrollKey(scroll_, ScrollKey::LineUp, kScrollLineDip);
+    case SB_LINEDOWN:
+        return ApplyScrollKey(scroll_, ScrollKey::LineDown, kScrollLineDip);
+    case SB_PAGEUP:
+        return ApplyScrollKey(scroll_, ScrollKey::PageUp, kScrollLineDip);
+    case SB_PAGEDOWN:
+        return ApplyScrollKey(scroll_, ScrollKey::PageDown, kScrollLineDip);
+    case SB_TOP:
+        return ApplyScrollKey(scroll_, ScrollKey::Home, kScrollLineDip);
+    case SB_BOTTOM:
+        return ApplyScrollKey(scroll_, ScrollKey::End, kScrollLineDip);
+    case SB_THUMBTRACK:
+    case SB_THUMBPOSITION: {
+        // WPARAM carries only 16 bits of the position: the 32-bit track position comes from GetScrollInfo.
+        SCROLLINFO info{};
+        info.cbSize = sizeof(info);
+        info.fMask = SIF_TRACKPOS;
+        if (!GetScrollInfo(hwnd_, SB_VERT, &info)) {
+            return false;
+        }
+        const float before = scroll_.offset;
+        scroll_.offset = PixelsToDips(info.nTrackPos);
+        scroll::Clamp(scroll_);
+        return scroll_.offset < before || before < scroll_.offset;
+    }
+    default:
+        return false;
+    }
+}
+
+bool PanelWindow::ScrollToPercent(double percent)
+{
+    const float target = static_cast<float>(percent / 100.0) * scroll::MaxOffset(scroll_);
+    return scroll::ScrollBy(scroll_, target - scroll_.offset);
+}
+
+float PanelWindow::ScrollBarWidthDip() const
+{
+    const int pixels = GetSystemMetricsForDpi(SM_CXVSCROLL, dpi_);
+    return static_cast<float>(pixels) * static_cast<float>(kBaseDpi) / static_cast<float>(dpi_);
+}
+
+int PanelWindow::DipsToPixelsRounded(float dips) const
+{
+    return static_cast<int>(
+        std::lround(static_cast<double>(dips) * static_cast<double>(dpi_) / static_cast<double>(kBaseDpi)));
 }
 
 bool PanelWindow::EnsureTarget()
@@ -338,16 +453,32 @@ void PanelWindow::ReleaseDeviceResources()
     d2d_.Reset();
 }
 
-void DrawPanelContent(ID2D1RenderTarget* rt, IPanelContent& content, float heightDip, const tokens::ThemeColors& theme)
+void DrawPanelContent(ID2D1RenderTarget* rt, IPanelContent& content, float heightDip, const tokens::ThemeColors& theme,
+                      float offsetDip, float viewportHeightDip)
 {
     const D2D1_COLOR_F surface = panel::ToColor(theme.kSurface);
     rt->Clear(&surface);
-    content.Draw(rt, D2D1::RectF(0.0f, 0.0f, kPanelWidthDipF, heightDip), theme);
 
-    // The 1 px border is inside the edge, so it is fully visible.
+    // The visible height is the viewport, or the whole content when the viewport is taller (ADR 0016). A scrolled body is
+    // clipped to the visible height and moved up by the offset. The clip is set in surface coordinates, so it is pushed
+    // before the translation.
+    const float visibleDip = std::min(viewportHeightDip, heightDip);
+    const bool scrolled = offsetDip > 0.0f || visibleDip < heightDip;
+    if (scrolled) {
+        rt->PushAxisAlignedClip(D2D1::RectF(0.0f, 0.0f, kPanelWidthDipF, visibleDip), D2D1_ANTIALIAS_MODE_ALIASED);
+        rt->SetTransform(D2D1::Matrix3x2F::Translation(0.0f, -offsetDip));
+    }
+    content.Draw(rt, D2D1::RectF(0.0f, 0.0f, kPanelWidthDipF, heightDip), theme);
+    if (scrolled) {
+        rt->SetTransform(D2D1::Matrix3x2F::Identity());
+        rt->PopAxisAlignedClip();
+    }
+
+    // The 1 px border is inside the edge of the visible panel, so it is fully visible. It is drawn after the clip and the
+    // translation are gone.
     const ComPtr<ID2D1SolidColorBrush> border = panel::MakeBrush(rt, theme.kBorder);
     if (border.Get() != nullptr) {
-        rt->DrawRectangle(D2D1::RectF(0.5f, 0.5f, kPanelWidthDipF - 0.5f, heightDip - 0.5f), border.Get(), 1.0f);
+        rt->DrawRectangle(D2D1::RectF(0.5f, 0.5f, kPanelWidthDipF - 0.5f, visibleDip - 0.5f), border.Get(), 1.0f);
     }
 }
 
@@ -360,7 +491,7 @@ void PanelWindow::Paint()
     const tokens::ThemeColors& theme = light_ ? tokens::kLight : tokens::kDark;
 
     rt->BeginDraw();
-    DrawPanelContent(rt, *content_, heightDip_, theme);
+    DrawPanelContent(rt, *content_, heightDip_, theme, scroll_.offset, scroll_.viewport);
 
     if (rt->EndDraw() == D2DERR_RECREATE_TARGET) {
         // The device was lost: the next paint creates the target again.
@@ -382,9 +513,12 @@ void PanelWindow::ServeAccessibility(PanelA11yRequest& request)
     case PanelA11yRequest::Action::Capture: {
         // The snapshot is built again only when the content changed since the last one (F-F15). The window rectangle and the DPI
         // are read at every request: they are not part of the cache.
+        // The items are the ones on screen: moved by the offset and clipped to the viewport (ADR 0016). Every scroll counts as
+        // a change of the generation, so a cached snapshot is never taken from another offset.
         if (!a11y_ || !a11y_->CopyCached(contentGeneration_, request.capture)) {
-            const PanelA11yBuilder model = content_->AccessibleModel(kPanelWidthDipF, heightDip_);
-            request.capture.items = model.Items();
+            PanelA11yBuilder model = content_->AccessibleModel(kPanelWidthDipF, heightDip_);
+            model.SetViewport(A11yViewport{scroll_.offset, scroll_.viewport});
+            request.capture.items = model.ViewItems();
             request.capture.rootName = model.RootName();
             if (a11y_) {
                 a11y_->StoreCached(contentGeneration_, request.capture);
@@ -392,6 +526,7 @@ void PanelWindow::ServeAccessibility(PanelA11yRequest& request)
         }
         GetWindowRect(hwnd_, &request.capture.windowRect);
         request.capture.dpi = dpi_;
+        request.capture.scrollState = scroll_;
         request.ok = true;
         return;
     }
@@ -430,6 +565,20 @@ void PanelWindow::ServeAccessibility(PanelA11yRequest& request)
         InvalidateRect(hwnd_, nullptr, FALSE);
         request.ok = true;
         NotifyAccessibility();  // the focus event names the list row
+        return;
+    case PanelA11yRequest::Action::Scroll:
+        // The client scrolls the body by a page or a line, as a key or the bar does (ADR 0016, UI Automation).
+        if (ApplyScrollKey(scroll_, static_cast<ScrollKey>(request.index), kScrollLineDip)) {
+            OnScrollChanged();
+        }
+        request.ok = true;
+        return;
+    case PanelA11yRequest::Action::SetScrollPercent:
+        // A negative percent leaves the position as it is (UIA_ScrollPatternNoScroll).
+        if (request.percent >= 0.0 && ScrollToPercent(request.percent)) {
+            OnScrollChanged();
+        }
+        request.ok = true;
         return;
     }
 }
@@ -505,8 +654,9 @@ LRESULT PanelWindow::Dispatch(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPa
             // Paint covers the whole client area.
             return 1;
         case WM_MOUSEMOVE: {
+            // The content is in its own coordinates: the pointer is moved by the offset of the body (ADR 0016).
             const float x = PixelsToDips(GET_X_LPARAM(lParam));
-            const float y = PixelsToDips(GET_Y_LPARAM(lParam));
+            const float y = PixelsToDips(GET_Y_LPARAM(lParam)) + scroll_.offset;
             // Repaint when the picture changed, and on the first move of an enter (the tracking state changes).
             const bool entering = !pointerInside_;
             const bool changed = content_->OnMouseMove(x, y);
@@ -528,18 +678,34 @@ LRESULT PanelWindow::Dispatch(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPa
             }
             return 0;
         }
+        case WM_MOUSEWHEEL: {
+            // The wheel moves the body by the lines of the system setting; WHEEL_PAGESCROLL makes a notch a page (ADR 0016).
+            UINT lines = kDefaultWheelLines;
+            SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
+            if (ApplyWheel(scroll_, GET_WHEEL_DELTA_WPARAM(wParam), lines, kScrollLineDip)) {
+                OnScrollChanged();
+            }
+            return 0;
+        }
+        case WM_VSCROLL:
+            // The native bar: its arrows, its track and its thumb (ADR 0016).
+            if (ScrollByBar(static_cast<int>(LOWORD(wParam)))) {
+                OnScrollChanged();
+            }
+            return 0;
         case WM_MOUSELEAVE:
             pointerInside_ = false;
             content_->OnMouseLeave();
             InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
         case WM_LBUTTONDOWN:
-            content_->OnMouseDown(PixelsToDips(GET_X_LPARAM(lParam)), PixelsToDips(GET_Y_LPARAM(lParam)));
+            content_->OnMouseDown(PixelsToDips(GET_X_LPARAM(lParam)),
+                                  PixelsToDips(GET_Y_LPARAM(lParam)) + scroll_.offset);
             InvalidateRect(hwnd, nullptr, FALSE);
             NotifyAccessibility();  // a press takes the keyboard focus ring away (F-F03)
             return 0;
         case WM_LBUTTONUP:
-            content_->OnClick(PixelsToDips(GET_X_LPARAM(lParam)), PixelsToDips(GET_Y_LPARAM(lParam)));
+            content_->OnClick(PixelsToDips(GET_X_LPARAM(lParam)), PixelsToDips(GET_Y_LPARAM(lParam)) + scroll_.offset);
             InvalidateRect(hwnd, nullptr, FALSE);
             delegate_.OnPanelInteraction();
             NotifyAccessibility();
@@ -550,9 +716,18 @@ LRESULT PanelWindow::Dispatch(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPa
                 return 0;
             }
             if (content_->OnKey(static_cast<unsigned int>(wParam))) {
+                // The focus may have moved to an item outside the viewport: the item is scrolled into view (ADR 0016).
+                if (RevealFocused()) {
+                    UpdateScrollBar();
+                }
                 InvalidateRect(hwnd, nullptr, FALSE);
                 delegate_.OnPanelInteraction();
                 NotifyAccessibility();
+                return 0;
+            }
+            // The content did not use the key: Up, Down, Page Up, Page Down, Home and End scroll the body.
+            if (ApplyScrollKey(scroll_, KeyToScroll(static_cast<unsigned int>(wParam)), kScrollLineDip)) {
+                OnScrollChanged();
             }
             return 0;
         case WM_SETFOCUS:
@@ -567,6 +742,9 @@ LRESULT PanelWindow::Dispatch(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPa
         case WM_ACTIVATE:
             // The panel lost the keyboard to another window: a click outside it, the taskbar or a menu. The owner's rule
             // closes the panel then. The default processing runs first, so the window is still valid for the delegate.
+            // A click on the native bar of the active window is a non-client click, and it is expected not to send
+            // WA_INACTIVE, so the panel stays open (ADR 0016). This is a hands-on check, Not run; if it fails, the fix is
+            // decided then (WM_NCACTIVATE or WM_MOUSEACTIVATE).
             if (LOWORD(wParam) == WA_INACTIVE) {
                 DefWindowProcW(hwnd, message, wParam, lParam);
                 delegate_.OnPanelDeactivated();

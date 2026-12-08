@@ -10,21 +10,28 @@
 #include <cmath>
 #include <cstddef>
 
-// The panel height does not depend on the number of processes in the data: 0, 1, 3 and 6 give one height.
-TEST(panel_process_card_height_is_the_same_for_any_process_count)
+// The card reserves the rows the process_rows setting asks for, whatever the number of processes: for each count the
+// reserved rows are that count.
+TEST(panel_process_card_reserves_the_setting_rows)
 {
-    const float expected = vitalis::panel::ProcessCardHeight(0);
-    for (std::size_t processes : {std::size_t{0}, std::size_t{1}, std::size_t{3}, std::size_t{6}}) {
-        CHECK(vitalis::panel::ProcessCardHeight(processes) == expected);
-        CHECK_EQ(vitalis::panel::ProcessRowsReserved(processes), vitalis::panel::kProcessRows);
+    for (std::size_t rows : {std::size_t{1}, std::size_t{4}, std::size_t{10}, std::size_t{50}}) {
+        CHECK_EQ(vitalis::panel::ProcessRowsReserved(rows), rows);
     }
 }
 
-// The reserved rows are the rows the card draws, and the card height follows them.
-TEST(panel_process_card_reserves_the_process_rows)
+// Each row adds one row pitch (22 DIP) to the card, from one row up to the largest setting.
+TEST(panel_process_card_height_grows_by_one_row_pitch)
 {
-    CHECK_EQ(vitalis::panel::kProcessRows, std::size_t{4});
-    CHECK(vitalis::panel::ProcessCardHeight(0) > vitalis::panel::kProcessRowPitch * 3.0f);
+    for (std::size_t rows = 1; rows < 50; ++rows) {
+        const float grown = vitalis::panel::ProcessCardHeight(rows + 1) - vitalis::panel::ProcessCardHeight(rows);
+        CHECK(std::fabs(grown - vitalis::panel::kProcessRowPitch) < 1e-4f);
+    }
+}
+
+// Four rows give the height of the earlier fixed layout: padding 12, title 18, padding 12, gap 8 and 4 rows of 22 DIP.
+TEST(panel_process_card_four_rows_is_138_dip)
+{
+    CHECK(vitalis::panel::ProcessCardHeight(4) == 138.0f);
 }
 
 // The 2 DIP ring is centered on the centerline, which lies 1 DIP outside the control on every side.

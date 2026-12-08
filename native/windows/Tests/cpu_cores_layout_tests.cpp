@@ -182,6 +182,129 @@ TEST(cpu_cores_placement_centers_each_row_in_the_text_column)
     CHECK(Near(five.right - five.left, 36.0f));
 }
 
+TEST(cpu_cores_grid_stays_classic_up_to_32_rings)
+{
+    // 32 rings: four rows of eight, 29.5 DIP rings with the classic 8 DIP gap, as before the dense grid.
+    const CoreRingGrid g32 = vitalis::CoreRingGridFor(32);
+    CHECK_EQ(g32.rows, static_cast<std::size_t>(4));
+    CHECK_EQ(g32.columns, static_cast<std::size_t>(8));
+    CHECK(Near(g32.diameter, 29.5f));
+    CHECK(Near(g32.gap, vitalis::kCoreRingGap));
+    CHECK(Near(g32.pitch, 37.5f));
+    CHECK(Near(vitalis::CoreRingsHeight(g32), 4 * 29.5f + 3 * 8.0f));
+    // 16 rings: two rows of eight with the classic gap, unchanged.
+    const CoreRingGrid g16 = vitalis::CoreRingGridFor(16);
+    CHECK_EQ(g16.rows, static_cast<std::size_t>(2));
+    CHECK(Near(g16.gap, 8.0f));
+}
+
+TEST(cpu_cores_dense_grid_keeps_at_most_four_rows_for_33_and_64_rings)
+{
+    // 33 rings: the first dense count, nine columns (ceil(33 / 4)), a gap of 8 - 0.75 * (9 - 8) = 7.25 DIP and rings of
+    // (292 - 8 * 7.25) / 9 = 26 DIP, so the pitch is 33.25 DIP.
+    const CoreRingGrid g33 = vitalis::CoreRingGridFor(33);
+    CHECK_EQ(g33.rows, static_cast<std::size_t>(4));
+    CHECK_EQ(g33.columns, static_cast<std::size_t>(9));
+    CHECK(Near(g33.gap, 7.25f));
+    CHECK(Near(g33.diameter, 26.0f));
+    CHECK(Near(g33.pitch, 33.25f));
+    // 64 rings: 16 columns with the minimum gap of 2 DIP and rings of (292 - 15 * 2) / 16 = 16.375 DIP.
+    const CoreRingGrid g64 = vitalis::CoreRingGridFor(64);
+    CHECK_EQ(g64.rows, static_cast<std::size_t>(4));
+    CHECK_EQ(g64.columns, static_cast<std::size_t>(16));
+    CHECK(Near(g64.gap, 2.0f));
+    CHECK(Near(g64.diameter, 16.375f));
+    CHECK(Near(vitalis::CoreRingsHeight(g64), 4 * 16.375f + 3 * 2.0f));
+    // The block of 64 processors is 71.5 DIP tall; the old grid was 292 DIP.
+    CHECK(vitalis::CoreRingsHeight(g64) < 140.0f);
+}
+
+TEST(cpu_cores_dense_grid_128_rings_need_five_rows_of_29_columns)
+{
+    // 128 rings: columns = min(ceil(128 / 4), 29) = 29, and rows = ceil(128 / 29) = 5, since four rows hold 116 rings.
+    const CoreRingGrid g128 = vitalis::CoreRingGridFor(128);
+    CHECK_EQ(g128.columns, static_cast<std::size_t>(29));
+    CHECK_EQ(g128.rows, static_cast<std::size_t>(5));
+    CHECK(Near(g128.gap, 2.0f));
+    CHECK(g128.diameter >= vitalis::kCoreRingMinDiameter);
+    // 128 = 3 * 26 + 2 * 25: the first three rows hold 26 rings, the last two 25.
+    CHECK_EQ(vitalis::CoreRingsInRow(g128, 128, 0), static_cast<std::size_t>(26));
+    CHECK_EQ(vitalis::CoreRingsInRow(g128, 128, 4), static_cast<std::size_t>(25));
+}
+
+TEST(cpu_cores_dense_grid_200_rings_fill_29_columns_at_the_minimum_geometry)
+{
+    // 200 rings: 29 columns, ceil(200 / 29) = 7 rows and rings of (292 - 28 * 2) / 29 = 8.138 DIP.
+    const CoreRingGrid g200 = vitalis::CoreRingGridFor(200);
+    CHECK_EQ(g200.columns, static_cast<std::size_t>(29));
+    CHECK_EQ(g200.rows, static_cast<std::size_t>(7));
+    CHECK(Near(g200.gap, 2.0f));
+    CHECK(Near(g200.diameter, 236.0f / 29.0f));
+    CHECK(g200.diameter >= vitalis::kCoreRingMinDiameter);
+    // 200 = 4 * 29 + 3 * 28: the first four rows hold 29 rings, the last three 28.
+    CHECK_EQ(vitalis::CoreRingsInRow(g200, 200, 0), static_cast<std::size_t>(29));
+    CHECK_EQ(vitalis::CoreRingsInRow(g200, 200, 6), static_cast<std::size_t>(28));
+}
+
+TEST(cpu_cores_dense_grid_block_at_33_is_not_taller_than_at_32)
+{
+    // 32 rings: 4 * 29.5 + 3 * 8 = 142 DIP. 33 rings: 4 * 26 + 3 * 7.25 = 125.75 DIP.
+    const float h32 = vitalis::CoreRingsHeight(vitalis::CoreRingGridFor(32));
+    const float h33 = vitalis::CoreRingsHeight(vitalis::CoreRingGridFor(33));
+    CHECK(Near(h32, 142.0f));
+    CHECK(Near(h33, 125.75f));
+    CHECK(h33 <= h32);
+}
+
+TEST(cpu_cores_grid_diameter_and_gap_never_fall_below_the_minimum)
+{
+    // Counts 1 to 200, classic and dense: the diameter is at least kCoreRingMinDiameter and the gap at least kCoreRingMinGap.
+    bool diameterOk = true;
+    bool gapOk = true;
+    for (std::size_t count = 1; count <= 200; ++count) {
+        const CoreRingGrid grid = vitalis::CoreRingGridFor(count);
+        if (grid.diameter < vitalis::kCoreRingMinDiameter) {
+            diameterOk = false;
+        }
+        if (grid.gap < vitalis::kCoreRingMinGap) {
+            gapOk = false;
+        }
+    }
+    CHECK(diameterOk);
+    CHECK(gapOk);
+}
+
+TEST(cpu_cores_grid_rings_stay_in_the_column_and_do_not_overlap)
+{
+    // Counts 1 to 200, classic and dense: every ring lies inside the 292 DIP column and no two rings overlap.
+    const float eps = 1e-3f;
+    bool inside = true;
+    bool apart = true;
+    for (std::size_t count = 1; count <= 200; ++count) {
+        const CoreRingGrid grid = vitalis::CoreRingGridFor(count);
+        std::vector<A11yRect> rects;
+        for (std::size_t index = 0; index < count; ++index) {
+            rects.push_back(vitalis::CoreRingRect(grid, count, index, 0.0f, vitalis::kCoreCardWidth, 0.0f));
+        }
+        for (std::size_t i = 0; i < rects.size(); ++i) {
+            const A11yRect& a = rects[i];
+            if (a.left < -eps || a.right > vitalis::kCoreCardWidth + eps || a.top < -eps) {
+                inside = false;
+            }
+            for (std::size_t j = i + 1; j < rects.size(); ++j) {
+                const A11yRect& b = rects[j];
+                const bool separated = a.right <= b.left + eps || b.right <= a.left + eps ||
+                                       a.bottom <= b.top + eps || b.bottom <= a.top + eps;
+                if (!separated) {
+                    apart = false;
+                }
+            }
+        }
+    }
+    CHECK(inside);
+    CHECK(apart);
+}
+
 // ---- The display order and the arc ----
 
 TEST(cpu_cores_display_order_puts_efficiency_first_and_keeps_each_class_in_order)

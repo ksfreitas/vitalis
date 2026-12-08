@@ -113,3 +113,17 @@ TEST(net_card_empty_list_has_no_rows)
 {
     CHECK(vitalis::NetProcessLines(NetData(true, std::nullopt, {}), 4).empty());
 }
+
+// The rows are the process_rows setting: one row takes the first process only, ten rows take all three.
+TEST(net_card_row_count_is_the_setting)
+{
+    const vitalis::PanelData data = NetData(true, std::nullopt,
+                                            {Row("A", "1 KiB/s", "0 B/s"), Row("B", "1 KiB/s", "0 B/s"),
+                                             Row("C", "1 KiB/s", "0 B/s")});
+    const std::vector<vitalis::NetProcessLine> one = vitalis::NetProcessLines(data, 1);
+    CHECK_EQ(one.size(), std::size_t{1});
+    if (one.size() == 1) {
+        CHECK_EQ(one[0].name, std::wstring(L"A"));
+    }
+    CHECK_EQ(vitalis::NetProcessLines(data, 10).size(), std::size_t{3});
+}

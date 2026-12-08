@@ -46,6 +46,12 @@
   <data name="settings.general.update_interval.seconds" xml:space="preserve">
     <value>{0} s</value>
   </data>
+  <data name="settings.general.process_rows.name" xml:space="preserve">
+    <value>Processos listados</value>
+  </data>
+  <data name="settings.general.process_rows.help" xml:space="preserve">
+    <value>Quantidade de processos listados nos painéis de detalhes. Mais linhas deixam os painéis mais altos.</value>
+  </data>
   <data name="settings.general.crisp_icon.name" xml:space="preserve">
     <value>Ícone nítido (escala de 100%)</value>
   </data>

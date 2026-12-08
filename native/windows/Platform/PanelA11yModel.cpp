@@ -1,8 +1,10 @@
 #include "PanelA11yModel.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -91,13 +93,17 @@ private:
 
 }  // namespace
 
-A11yFingerprint FingerprintOf(const std::wstring& rootName, const std::vector<A11yItem>& items)
+A11yFingerprint FingerprintOf(const std::wstring& rootName, const std::vector<A11yItem>& items, const A11yViewport& viewport)
 {
     Fnv1a structure;
     structure.Mix(items.size());
     for (const A11yItem& item : items) {
         structure.Mix(static_cast<std::uint64_t>(item.role));
     }
+    // The viewport is part of the structure: a scroll moves the rectangles that the clients read, so it raises the
+    // structure event. The bit patterns of the floats are hashed, so a change of the value is always seen.
+    structure.Mix(static_cast<std::uint64_t>(std::bit_cast<std::uint32_t>(viewport.offsetDip)));
+    structure.Mix(static_cast<std::uint64_t>(std::bit_cast<std::uint32_t>(viewport.heightDip)));
     Fnv1a text;
     text.MixText(rootName);
     for (const A11yItem& item : items) {
@@ -138,6 +144,23 @@ A11yRect PanelA11yBuilder::Clamp(const A11yRect& rect) const
     out.right = std::clamp(Finite(rect.right), out.left, width_);
     out.bottom = std::clamp(Finite(rect.bottom), out.top, height_);
     return out;
+}
+
+std::vector<A11yItem> PanelA11yBuilder::ViewItems() const
+{
+    // The visible height: the viewport height, never taller than the panel.
+    const float visible = std::clamp(Finite(viewport_.heightDip), 0.0f, height_);
+    const float offset = Finite(viewport_.offsetDip);
+    std::vector<A11yItem> view = items_;
+    for (A11yItem& item : view) {
+        const float top = item.rect.top - offset;
+        const float bottom = item.rect.bottom - offset;
+        item.offscreen = bottom <= 0.0f || top >= visible;
+        item.rect.top = std::clamp(top, 0.0f, visible);
+        // item.rect.top is at most visible here, so the bounds of the clamp are in order.
+        item.rect.bottom = std::clamp(bottom, item.rect.top, visible);
+    }
+    return view;
 }
 
 void PanelA11yBuilder::AddHeader(const std::wstring& title, const std::wstring& hero, const std::wstring& state,

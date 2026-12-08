@@ -212,7 +212,7 @@ void NetworkPanelContent::Update(const PanelData& data)
 {
     totals_ = DayTotalsOf(data);
     processCard_ = ShowNetProcessCard(data);
-    processLines_ = NetProcessLines(data, panel::kProcessRows);
+    processLines_ = NetProcessLines(data, ProcessRowCount());
     // The unit of the chart follows the core's rate texts. On a change the chart takes the stored history again, in the new unit.
     const bool bits = NetworkRatesAreBits(data);
     if (bits != bitUnit_) {

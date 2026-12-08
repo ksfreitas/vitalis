@@ -67,6 +67,10 @@ public:
     // The module code the content shows (the module field of the layout slot, e.g. "cpu").
     virtual void SetModule(const std::string& module) = 0;
 
+    // The rows of the process card (the process_rows setting, 1 to 50). Called before Measure when the panel opens and
+    // when the setting changes. The default does nothing: a content without a process card has no rows.
+    virtual void SetProcessRows(int) {}
+
     // UI Automation (T094, FR-036): the accessible items of the panel, built from the current data and layout. It is
     // pulled when a client asks, so nothing is kept per tick. The default has no items and no name.
     virtual PanelA11yBuilder AccessibleModel(float widthDip, float heightDip) const

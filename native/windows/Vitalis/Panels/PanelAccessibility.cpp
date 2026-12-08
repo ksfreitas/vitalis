@@ -1,9 +1,11 @@
 #include "PanelAccessibility.h"
 
+#include "Platform/PanelScrollInput.h"
 #include "Platform/PanelSizing.h"
 
 #include <oleauto.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -52,6 +54,24 @@ long ControlTypeOf(const A11yItem* item)
         break;
     }
     return UIA_TextControlTypeId;
+}
+
+// The step of a UI Automation scroll amount: a page for the large amounts, a line for the small ones (the steps of the keys).
+ScrollKey ScrollKeyOfAmount(ScrollAmount amount)
+{
+    switch (amount) {
+    case ScrollAmount_LargeDecrement:
+        return ScrollKey::PageUp;
+    case ScrollAmount_SmallDecrement:
+        return ScrollKey::LineUp;
+    case ScrollAmount_LargeIncrement:
+        return ScrollKey::PageDown;
+    case ScrollAmount_SmallIncrement:
+        return ScrollKey::LineDown;
+    case ScrollAmount_NoAmount:
+        break;
+    }
+    return ScrollKey::None;
 }
 
 // The range buttons and the list rows are the selectable items: they have the Invoke and SelectionItem patterns.
@@ -108,7 +128,8 @@ class PanelElement final : public IRawElementProviderSimple,
                            public IRawElementProviderFragment,
                            public IRawElementProviderFragmentRoot,
                            public IInvokeProvider,
-                           public ISelectionItemProvider {
+                           public ISelectionItemProvider,
+                           public IScrollProvider {
 public:
     PanelElement(HWND window, int index, int instance) : window_(window), index_(index), instance_(instance) {}
 
@@ -129,6 +150,8 @@ public:
             *ppv = static_cast<IInvokeProvider*>(this);
         } else if (riid == __uuidof(ISelectionItemProvider)) {
             *ppv = static_cast<ISelectionItemProvider*>(this);
+        } else if (riid == __uuidof(IScrollProvider) && index_ == kRootIndex) {
+            *ppv = static_cast<IScrollProvider*>(this);
         } else {
             return E_NOINTERFACE;
         }
@@ -163,6 +186,14 @@ public:
             return E_POINTER;
         }
         *pRetVal = nullptr;
+        if (patternId == UIA_ScrollPatternId) {
+            // The panel scrolls as a whole, so only the root has the scroll pattern.
+            if (index_ == kRootIndex) {
+                *pRetVal = static_cast<IScrollProvider*>(this);
+                AddRef();
+            }
+            return S_OK;
+        }
         if (patternId != UIA_InvokePatternId && patternId != UIA_SelectionItemPatternId) {
             return S_OK;
         }
@@ -217,7 +248,8 @@ public:
             SetBool(pRetVal, item != nullptr && item->focused);
             return S_OK;
         case UIA_IsOffscreenPropertyId:
-            SetBool(pRetVal, false);
+            // The item has no visible part in the scrolled body (the root is never offscreen).
+            SetBool(pRetVal, item != nullptr && item->offscreen);
             return S_OK;
         case UIA_SelectionItemIsSelectedPropertyId:
             SetBool(pRetVal, item != nullptr && item->selected);
@@ -407,6 +439,9 @@ public:
         }
         const RECT& window = capture.windowRect;
         for (std::size_t i = 0; i < capture.items.size(); ++i) {
+            if (capture.items[i].offscreen) {
+                continue;
+            }
             const PanelRect pixels =
                 A11yRectToPixels(capture.items[i].rect, capture.dpi, PanelRect{window.left, window.top, 0, 0});
             if (x >= pixels.left && x < pixels.right && y >= pixels.top && y < pixels.bottom) {
@@ -438,6 +473,98 @@ public:
         if (focused >= 0) {
             *pRetVal = static_cast<IRawElementProviderFragment*>(new PanelElement(window_, focused, instance_));
         }
+        return S_OK;
+    }
+
+    // IScrollProvider. Only the root has it (QueryInterface and GetPatternProvider), as the body of the panel scrolls.
+    HRESULT STDMETHODCALLTYPE Scroll(ScrollAmount, ScrollAmount verticalAmount) override
+    {
+        // The panel scrolls up and down only, so the horizontal amount is not used.
+        return ResultOf(PanelA11yCall(window_, PanelA11yRequest::Action::Scroll,
+                                      static_cast<std::size_t>(ScrollKeyOfAmount(verticalAmount))));
+    }
+
+    HRESULT STDMETHODCALLTYPE SetScrollPercent(double, double verticalPercent) override
+    {
+        // A negative value leaves the position as it is (UIA_ScrollPatternNoScroll); above 100 is not a percent.
+        if (verticalPercent > 100.0) {
+            return E_INVALIDARG;
+        }
+        if (verticalPercent < 0.0) {
+            return S_OK;
+        }
+        return ResultOf(PanelA11yCall(window_, PanelA11yRequest::Action::SetScrollPercent, 0, nullptr, verticalPercent));
+    }
+
+    HRESULT STDMETHODCALLTYPE get_HorizontalScrollPercent(double* pRetVal) override
+    {
+        if (pRetVal == nullptr) {
+            return E_POINTER;
+        }
+        *pRetVal = UIA_ScrollPatternNoScroll;
+        return S_OK;
+    }
+
+    HRESULT STDMETHODCALLTYPE get_VerticalScrollPercent(double* pRetVal) override
+    {
+        if (pRetVal == nullptr) {
+            return E_POINTER;
+        }
+        scroll::ScrollState state;
+        const HRESULT hr = ScrollStateOf(state);
+        if (FAILED(hr)) {
+            return hr;
+        }
+        *pRetVal = scroll::CanScroll(state) ? 100.0 * static_cast<double>(scroll::Fraction(state)) : UIA_ScrollPatternNoScroll;
+        return S_OK;
+    }
+
+    HRESULT STDMETHODCALLTYPE get_HorizontalViewSize(double* pRetVal) override
+    {
+        if (pRetVal == nullptr) {
+            return E_POINTER;
+        }
+        *pRetVal = 100.0;
+        return S_OK;
+    }
+
+    HRESULT STDMETHODCALLTYPE get_VerticalViewSize(double* pRetVal) override
+    {
+        if (pRetVal == nullptr) {
+            return E_POINTER;
+        }
+        scroll::ScrollState state;
+        const HRESULT hr = ScrollStateOf(state);
+        if (FAILED(hr)) {
+            return hr;
+        }
+        // The visible share of the content in percent: the whole content when it fits.
+        *pRetVal = state.content > 0.0f
+                       ? 100.0 * static_cast<double>(std::min(state.viewport, state.content) / state.content)
+                       : 100.0;
+        return S_OK;
+    }
+
+    HRESULT STDMETHODCALLTYPE get_HorizontallyScrollable(BOOL* pRetVal) override
+    {
+        if (pRetVal == nullptr) {
+            return E_POINTER;
+        }
+        *pRetVal = FALSE;
+        return S_OK;
+    }
+
+    HRESULT STDMETHODCALLTYPE get_VerticallyScrollable(BOOL* pRetVal) override
+    {
+        if (pRetVal == nullptr) {
+            return E_POINTER;
+        }
+        scroll::ScrollState state;
+        const HRESULT hr = ScrollStateOf(state);
+        if (FAILED(hr)) {
+            return hr;
+        }
+        *pRetVal = scroll::CanScroll(state) ? TRUE : FALSE;
         return S_OK;
     }
 
@@ -498,6 +625,16 @@ private:
         return S_OK;
     }
 
+    // The scroll state of the body from the window thread, for the scroll pattern of the root.
+    HRESULT ScrollStateOf(scroll::ScrollState& state) const
+    {
+        PanelA11yCapture capture;
+        const A11yItem* item = nullptr;
+        const HRESULT hr = Resolve(capture, item);
+        state = capture.scrollState;
+        return hr;
+    }
+
     // Invoke and Select on a range button or a list row: the same change as a click on it.
     HRESULT SelectThisRange()
     {
@@ -537,7 +674,8 @@ UINT PanelA11yMessage()
     return message;
 }
 
-bool PanelA11yCall(HWND window, PanelA11yRequest::Action action, std::size_t index, PanelA11yCapture* snapshot)
+bool PanelA11yCall(HWND window, PanelA11yRequest::Action action, std::size_t index, PanelA11yCapture* snapshot,
+                   double percent)
 {
     if (window == nullptr) {
         return false;
@@ -549,6 +687,7 @@ bool PanelA11yCall(HWND window, PanelA11yRequest::Action action, std::size_t ind
     }
     request->action = action;
     request->index = index;
+    request->percent = percent;
     request->AddRef();
     DWORD_PTR result = 0;
     const LRESULT sent = SendMessageTimeoutW(window, PanelA11yMessage(), 0, reinterpret_cast<LPARAM>(request),
@@ -615,7 +754,9 @@ void PanelAccessibility::RaiseIfChanged(const PanelA11yCapture& capture)
         return;
     }
     const int focused = FocusedIndexOf(capture.items);
-    const A11yFingerprint current = FingerprintOf(capture.rootName, capture.items);
+    // The viewport is part of the fingerprint: a scroll raises the structure event (ADR 0016).
+    const A11yViewport viewport{capture.scrollState.offset, capture.scrollState.viewport};
+    const A11yFingerprint current = FingerprintOf(capture.rootName, capture.items, viewport);
     if (!baselined_) {
         // The first state seen is the baseline: the client read the text it asked for, so nothing is announced.
         baselined_ = true;

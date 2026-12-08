@@ -225,6 +225,31 @@ TEST(panel_rules_process_views_of_an_empty_list_are_all_empty_rows)
     CHECK(views[0].name.empty() && views[0].value.empty());
 }
 
+// The rows follow the count of the setting: the card holds the reserved rows, the processes fill the first maxRows of them,
+// and the rows past the processes are empty. Three processes, shown at two and at ten rows.
+TEST(panel_rules_process_views_follow_the_row_count)
+{
+    std::vector<vitalis::PanelProcess> processes;
+    for (int i = 0; i < 3; ++i) {
+        vitalis::PanelProcess process;
+        process.name = "app" + std::to_string(i);
+        process.value = 30.0 - 10.0 * i;
+        process.text = std::to_string(30 - 10 * i) + "%";
+        processes.push_back(process);
+    }
+
+    const std::vector<panel::ProcessRowView> two = vitalis::BuildProcessViews(processes, true, 2, 10);
+    CHECK_EQ(two.size(), std::size_t{10});
+    CHECK(!two[1].name.empty());
+    CHECK(two[2].name.empty() && two[2].value.empty());
+    CHECK(two[9].name.empty());
+
+    const std::vector<panel::ProcessRowView> ten = vitalis::BuildProcessViews(processes, true, 10, 10);
+    CHECK_EQ(ten.size(), std::size_t{10});
+    CHECK(!ten[2].name.empty());
+    CHECK(ten[3].name.empty() && ten[3].value.empty());
+}
+
 TEST(panel_rules_utf8_text_converts_and_rejects_invalid_bytes)
 {
     CHECK_EQ(vitalis::Utf8ToUtf16("caf\xC3\xA9"), std::wstring(L"caf\u00e9"));

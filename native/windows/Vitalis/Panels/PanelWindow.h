@@ -1,7 +1,8 @@
 #pragma once
 // Panel window of an indicator (T088; architecture Decision 2; design HoverDetail and PopoverPanel).
 //
-// A topmost WS_POPUP tool window, 340 DIP wide and as high as its content needs. It sits beside the
+// A topmost WS_POPUP tool window, 340 DIP wide and as high as its content needs. A body taller than the work area
+// scrolls with the native bar (ADR 0016). It sits beside the
 // indicator's icon on the side away from the taskbar and stays inside the work area of the icon's monitor
 // with an 8 px margin. It draws with Direct2D into an HWND render target that exists while the window
 // is open. The surface color fills the panel with a 1 px border; on Windows 11 22H2 and later DWM rounds
@@ -21,6 +22,7 @@
 #include <windows.h>
 
 #include "IPanelContent.h"
+#include "Platform/ScrollModel.h"
 
 #include <d2d1.h>
 #include <dwrite.h>
@@ -106,6 +108,21 @@ private:
     void ApplyWindowAttributes();
     void Paint();
     float PixelsToDips(int pixels) const;
+    // The body scrolls with the native bar when it is taller than the work area (ADR 0016). UpdateScrollBar sets the range,
+    // the page and the position of the bar from scroll_. OnScrollChanged follows a change of the offset: the bar, the picture
+    // and the accessible structure.
+    void UpdateScrollBar();
+    void OnScrollChanged();
+    // Scrolls the item with the keyboard focus into view. True when the offset changed.
+    bool RevealFocused();
+    // Applies one request of the bar (the SB_* code of WM_VSCROLL). True when the offset changed.
+    bool ScrollByBar(int request);
+    // Moves to a percent of the scrollable range (UI Automation). True when the offset changed.
+    bool ScrollToPercent(double percent);
+    // The width of the native bar in DIP at dpi_: the width the window adds when the body scrolls.
+    float ScrollBarWidthDip() const;
+    // A DIP length in pixels at dpi_, rounded to the nearest pixel.
+    int DipsToPixelsRounded(float dips) const;
     // UI Automation (T094). ServeAccessibility runs on the window thread for a request from the provider.
     // NotifyAccessibility passes the panel to the provider after a change, and only while a client listens. The provider
     // decides whether an event is raised: a structure change at once, a text change at most every 5 s (PanelAccessibility).
@@ -121,6 +138,9 @@ private:
     RECT placed_{};                // last placement in screen pixels
     UINT dpi_ = 96;
     float heightDip_ = 0.0f;       // content height from the last Relayout
+    // The scroll of the body (ADR 0016): viewport is the visible height, content the whole height and offset how far the body is
+    // scrolled, all in DIP. With no scrolling the viewport equals the content and the offset is 0.
+    scroll::ScrollState scroll_;
     bool light_ = true;            // taskbar theme: light or dark tokens
     bool pointerInside_ = false;
     bool firstPaintDone_ = false;
@@ -137,7 +157,10 @@ private:
 // Paints a panel's content into rt the way the window paints it: the surface color over the whole panel, the content in
 // (0, 0, kPanelWidthDip, heightDip) and the 1 px border inside the edge. PanelWindow::Paint and the offscreen renderer
 // (Host/PanelSnapshot.cpp) both call it, so a render shows what the window shows. The caller runs BeginDraw and EndDraw;
-// rt must be kPanelWidthDip DIP wide and heightDip DIP high.
-void DrawPanelContent(ID2D1RenderTarget* rt, IPanelContent& content, float heightDip, const tokens::ThemeColors& theme);
+// rt must be kPanelWidthDip DIP wide and the visible height high.
+// offsetDip moves the content up and viewportHeightDip is the visible height of the panel (ADR 0016): the content is clipped
+// to it, and the border is drawn around the visible part. The defaults (offset 0, the whole panel) paint the whole content.
+void DrawPanelContent(ID2D1RenderTarget* rt, IPanelContent& content, float heightDip, const tokens::ThemeColors& theme,
+                      float offsetDip = 0.0f, float viewportHeightDip = kUnlimitedViewportDip);
 
 }  // namespace vitalis

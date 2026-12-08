@@ -23,6 +23,7 @@ public:
     float Measure(float widthDip, ID2D1RenderTarget* rt, IDWriteFactory* dwrite) override;
     void Draw(ID2D1RenderTarget* rt, const D2D1_RECT_F& rectDip, const tokens::ThemeColors& theme) override;
     void Update(const PanelData& data) override;
+    void SetProcessRows(int rows) override;
     std::optional<PanelHistoryRequest> HistoryDue(std::uint64_t monoMs) override;
 
 protected:
@@ -45,7 +46,7 @@ private:
     std::optional<PanelData> gpuData_;   // the last details as the core sent them (the GPUs)
     std::vector<unsigned> gpuSlots_;     // GPU slots of the data in the core's order: chart series and table columns
     FpsNote fpsNote_ = FpsNote::None;    // the frame rate note of the last details; None while the frame rate is fine
-    std::vector<std::optional<PanelProcess>> gpuRows_;  // the process rows, always kGpuProcessRows, in a stable order
+    std::vector<std::optional<PanelProcess>> gpuRows_;  // the process rows, always ProcessRowCount() of them, in a stable order
     float processCardTop_ = 0.0f;        // the top of the process card, from the last Measure (see ProcessCardTop)
     float maxHeightDip_ = 0.0f;          // the largest height measured since the panel opened (this content's life)
 };

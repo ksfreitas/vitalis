@@ -5,6 +5,7 @@
 // Vitalis/Panels/GpuPanelContent.cpp.
 
 #include "CoreJson.h"
+#include "ProcessRows.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -48,9 +49,6 @@ enum class FpsNote { None, NeedsPerfLogUsers, UnsupportedOs, Unavailable };
 // The note kind of the reason code the core sends as fps_reason (contracts.md, unavailable reasons). Zero gives None.
 FpsNote FpsNoteOf(std::uint8_t reason);
 
-// Process rows of the GPU panel (design GpuPanel: the top four). The card always reserves all of them.
-inline constexpr std::size_t kGpuProcessRows = 4;
-
 // Spacing of the process card in DIPs, from the shell's layout: padding, title line, gap and row pitch.
 struct GpuProcessCardMetrics {
     float padding = 0.0f;
@@ -59,10 +57,12 @@ struct GpuProcessCardMetrics {
     float rowPitch = 0.0f;
 };
 
-// The process rows: always kGpuProcessRows entries. The first entries are the processes, highest value first. Equal
-// values are ordered by name, then by GPU slot (a row without a slot first), so the rows keep their order between
-// ticks. An entry after the last process is empty and keeps its place in the card. A NaN value ranks as 0.
-std::vector<std::optional<PanelProcess>> GpuProcessRows(const std::vector<PanelProcess>& processes);
+// The process rows: always rows entries (the process_rows setting; kDefaultProcessRows by default). The first entries are the
+// processes, highest value first. Equal values are ordered by name, then by GPU slot (a row without a slot first), so the
+// rows keep their order between ticks. An entry after the last process is empty and keeps its place in the card. A NaN
+// value ranks as 0.
+std::vector<std::optional<PanelProcess>> GpuProcessRows(const std::vector<PanelProcess>& processes,
+                                                        std::size_t rows = kDefaultProcessRows);
 
 // Height of the process card with rowSlots rows: padding, title line, padding and, when there are rows, a gap and the rows.
 float GpuProcessCardHeight(std::size_t rowSlots, const GpuProcessCardMetrics& metrics);

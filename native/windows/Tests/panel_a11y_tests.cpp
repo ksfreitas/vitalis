@@ -550,3 +550,115 @@ TEST(a11y_focus_move_is_not_a_structure_or_text_change)
     after[3].focused = true;
     CHECK(vitalis::FingerprintOf(root, after) == vitalis::FingerprintOf(root, before));
 }
+
+// The viewport (ADR 0016): the rectangles are built in content coordinates, and ViewItems moves and clips them to the
+// visible part of the panel. The defaults (offset 0, the whole panel) keep the items as they are.
+
+TEST(a11y_view_translates_rects_by_the_offset)
+{
+    PanelA11yBuilder b(kWidth, 400.0f);
+    b.AddText(L"User", L"16%", L"", Box(24, 100, 316, 120));
+    b.SetViewport(vitalis::A11yViewport{40.0f, 200.0f});
+    const std::vector<A11yItem> view = b.ViewItems();
+    CHECK(view.size() == 1);
+    CHECK(view[0].rect.left == 24.0f);
+    CHECK(view[0].rect.top == 60.0f);
+    CHECK(view[0].rect.right == 316.0f);
+    CHECK(view[0].rect.bottom == 80.0f);
+    CHECK(!view[0].offscreen);
+    // Items() keeps the content coordinates.
+    CHECK(b.Items()[0].rect.top == 100.0f);
+    CHECK(b.Items()[0].rect.bottom == 120.0f);
+}
+
+TEST(a11y_view_clips_rects_to_the_viewport)
+{
+    PanelA11yBuilder b(kWidth, 400.0f);
+    b.AddText(L"Bottom", L"1", L"", Box(24, 150, 316, 250));
+    b.AddText(L"Top", L"2", L"", Box(24, 20, 316, 60));
+    b.SetViewport(vitalis::A11yViewport{0.0f, 200.0f});
+    const std::vector<A11yItem> bottom = b.ViewItems();
+    CHECK(bottom[0].rect.top == 150.0f);
+    CHECK(bottom[0].rect.bottom == 200.0f);
+    CHECK(!bottom[0].offscreen);
+
+    b.SetViewport(vitalis::A11yViewport{40.0f, 200.0f});
+    const std::vector<A11yItem> clipped = b.ViewItems();
+    // The top item runs from -20 to 20 on screen: the part above the panel is cut off.
+    CHECK(clipped[1].rect.top == 0.0f);
+    CHECK(clipped[1].rect.bottom == 20.0f);
+    CHECK(!clipped[1].offscreen);
+}
+
+TEST(a11y_view_marks_items_without_a_visible_part_offscreen)
+{
+    PanelA11yBuilder b(kWidth, 400.0f);
+    b.AddText(L"Below", L"1", L"", Box(24, 300, 316, 320));
+    b.AddText(L"Above", L"2", L"", Box(24, 0, 316, 30));
+    b.AddText(L"Shown", L"3", L"", Box(24, 100, 316, 120));
+    b.SetViewport(vitalis::A11yViewport{40.0f, 200.0f});
+    const std::vector<A11yItem> view = b.ViewItems();
+    CHECK(view.size() == 3);
+    CHECK(view[0].offscreen);  // on screen at 260 .. 280, below the 200 DIP viewport
+    CHECK(view[1].offscreen);  // on screen at -40 .. -10, above the panel
+    CHECK(!view[2].offscreen);
+    CHECK(view[2].rect.top == 60.0f);
+}
+
+TEST(a11y_view_default_keeps_the_items)
+{
+    // The panel is taller than every row of the sample, so no row is outside it and none is offscreen.
+    PanelA11yBuilder b(kWidth, 600.0f);
+    BuildSamplePanel(b);
+    const std::vector<A11yItem> view = b.ViewItems();
+    CHECK(view.size() == b.Items().size());
+    for (std::size_t i = 0; i < view.size() && i < b.Items().size(); ++i) {
+        const A11yItem& content = b.Items()[i];
+        CHECK(view[i].name == content.name);
+        CHECK(view[i].rect.left == content.rect.left);
+        CHECK(view[i].rect.top == content.rect.top);
+        CHECK(view[i].rect.right == content.rect.right);
+        CHECK(view[i].rect.bottom == content.rect.bottom);
+        CHECK(!view[i].offscreen);
+    }
+    CHECK(vitalis::FingerprintOf(b.RootName(), view) == vitalis::FingerprintOf(b.RootName(), b.Items()));
+}
+
+TEST(a11y_view_height_is_capped_to_the_panel)
+{
+    // A viewport taller than the panel shows the whole panel: nothing is clipped at the bottom.
+    PanelA11yBuilder b(kWidth, 400.0f);
+    b.AddText(L"Last", L"1", L"", Box(24, 380, 316, 400));
+    b.SetViewport(vitalis::A11yViewport{0.0f, 900.0f});
+    const std::vector<A11yItem> view = b.ViewItems();
+    CHECK(view[0].rect.bottom == 400.0f);
+    CHECK(!view[0].offscreen);
+}
+
+TEST(a11y_fingerprint_changes_with_the_offset)
+{
+    // A scroll raises the structure event, and the text is the same.
+    const std::wstring root = L"CPU, Normal";
+    const std::vector<A11yItem> items = SampleItems();
+    const A11yFingerprint at0 = vitalis::FingerprintOf(root, items, vitalis::A11yViewport{0.0f, 200.0f});
+    const A11yFingerprint at40 = vitalis::FingerprintOf(root, items, vitalis::A11yViewport{40.0f, 200.0f});
+    CHECK(at40.structure != at0.structure);
+    CHECK(at40.text == at0.text);
+}
+
+TEST(a11y_fingerprint_changes_with_the_viewport_height)
+{
+    const std::wstring root = L"CPU, Normal";
+    const std::vector<A11yItem> items = SampleItems();
+    const A11yFingerprint tall = vitalis::FingerprintOf(root, items, vitalis::A11yViewport{0.0f, 200.0f});
+    const A11yFingerprint shorter = vitalis::FingerprintOf(root, items, vitalis::A11yViewport{0.0f, 150.0f});
+    CHECK(shorter.structure != tall.structure);
+    CHECK(shorter.text == tall.text);
+}
+
+TEST(a11y_fingerprint_default_viewport_is_the_default_argument)
+{
+    const std::wstring root = L"CPU, Normal";
+    const std::vector<A11yItem> items = SampleItems();
+    CHECK(vitalis::FingerprintOf(root, items) == vitalis::FingerprintOf(root, items, vitalis::A11yViewport{}));
+}
