@@ -1,0 +1,63 @@
+/* Vitalis, strings of the macOS shell (en-US). Keys match pt-BR. */
+
+"app.name" = "Vitalis";
+
+/* Module names */
+"module.cpu.name" = "Processor";
+"module.gpu.name" = "Graphics card";
+"module.mem.name" = "Memory";
+"module.disk.name" = "Disk";
+"module.net.name" = "Network";
+"module.tmp.name" = "Temperature";
+
+/* Indicator names (menu bar items) */
+"indicator.cpu.name" = "Processor";
+"indicator.gpu.name" = "Graphics card";
+"indicator.gtp.name" = "Graphics card temperature";
+"indicator.vram.name" = "Video memory";
+"indicator.mem.name" = "Memory";
+"indicator.disk.name" = "Disk";
+"indicator.net.down.name" = "Download";
+"indicator.net.name" = "Network";
+"indicator.net.up.name" = "Upload";
+"indicator.tmp.name" = "Temperature";
+"indicator.unknown.name" = "Indicator";
+
+/* State words */
+"state.normal" = "Normal";
+"state.warning" = "Warning";
+"state.critical" = "Critical";
+"state.unavailable" = "Unavailable";
+"state.no_thresholds" = "No alert";
+
+/* Unavailable reasons, by core code 1 to 9 */
+"reason.1" = "Hardware not found";
+"reason.2" = "Sensor not available";
+"reason.3" = "Requires the Performance Log Users group";
+"reason.4" = "Operating system not supported";
+"reason.5" = "Disk disconnected";
+"reason.6" = "Offline";
+"reason.7" = "Target not configured";
+"reason.8" = "Driver does not report this value";
+"reason.9" = "Requires administrator privileges";
+"reason.unknown" = "Unknown reason";
+
+/* Item menu */
+"menu.settings" = "Settings…";
+"menu.about" = "About Vitalis";
+"menu.quit" = "Quit Vitalis";
+
+/* Tooltip: name, value, state word. Accessibility label: name, value, state word. */
+"tooltip.format" = "%1$@: %2$@, %3$@";
+"tooltip.unavailable.format" = "%1$@: %2$@, %3$@";
+"a11y.item.format" = "%1$@, %2$@, %3$@";
+"a11y.item.unavailable.format" = "%1$@, %2$@, %3$@";
+
+/* The fused network item (upload and download in one): the tooltip and the accessibility label of each rate, upload first. */
+"tooltip.fused.format" = "%1$@\n%2$@";
+"a11y.item.fused.format" = "%1$@; %2$@";
+
+/* Item that has no reading yet (before the first frame, or without a sampler): name and one text. */
+"item.pending" = "No reading";
+"tooltip.pending.format" = "%1$@: %2$@";
+"a11y.item.pending.format" = "%1$@, %2$@";

@@ -1,0 +1,146 @@
+/* Vitalis, strings of the click popovers of the macOS shell (en-US). Keys match pt-BR. */
+
+/* Sections and history */
+"panel.title.history" = "History";
+"panel.title.processes" = "Processes";
+"panel.range.group" = "History range";
+"panel.range.h1" = "1 hour";
+"panel.range.h6" = "6 hours";
+"panel.range.h12" = "12 hours";
+"panel.range.h24" = "24 hours";
+"panel.range.d7" = "7 days";
+"panel.axis.since.h1" = "1 hour ago";
+"panel.axis.since.h6" = "6 hours ago";
+"panel.axis.since.h12" = "12 hours ago";
+"panel.axis.since.h24" = "24 hours ago";
+"panel.axis.since.d7" = "7 days ago";
+"panel.axis.now" = "now";
+"panel.peak" = "Period peak";
+"panel.history.empty" = "No data yet";
+"panel.summary.window" = "Time window";
+"panel.summary.latest" = "Latest value";
+
+/* Numbers shared by the panels */
+"panel.number.user" = "User";
+"panel.number.system" = "System";
+"panel.number.uptime" = "Up time";
+"panel.number.app" = "In use";
+"panel.number.cached" = "Cached";
+"panel.number.free" = "Free";
+"panel.number.swap" = "Swap";
+"panel.number.pressure" = "Memory pressure";
+"panel.number.power" = "Power";
+"panel.number.temperature" = "Temperature";
+
+/* State line: the limit that follows the state word */
+"panel.state.alert_from" = "alert from %@";
+"panel.state.critical_from" = "critical from %@";
+"panel.state.since" = "since %@";
+
+/* Processor */
+"panel.cpu.cores.group" = "Processor cores";
+"panel.cpu.cores.efficiency" = "Efficiency cores";
+"panel.cpu.cores.performance" = "Performance cores";
+"panel.cpu.cores.single" = "Cores";
+"panel.cpu.cores.ring" = "Core %1$@, %2$@";
+"panel.cpu.processes.empty" = "No active process";
+
+/* Memory */
+"panel.memory.unit.gib" = "GiB";
+"panel.memory.unit.mts" = "MT/s";
+"panel.mem.processes.empty" = "No active process";
+
+/* Disk */
+"panel.disk.title.list" = "Disks";
+"panel.disk.free_available" = "%@ available";
+"panel.disk.free_partial" = "at least %@ available";
+"panel.disk.number.read" = "Read";
+"panel.disk.number.write" = "Write";
+"panel.disk.number.health" = "Health";
+"panel.disk.health.failing" = "Failing";
+"panel.disk.processes.empty" = "No process reading or writing";
+
+/* Network */
+"panel.net.today" = "Today";
+"panel.net.series.received" = "Received";
+"panel.net.series.sent" = "Sent";
+"panel.net.number.down" = "Download";
+"panel.net.number.up" = "Upload";
+"panel.net.number.latency" = "Latency";
+"panel.net.connected" = "Connected";
+"panel.net.disconnected" = "Disconnected";
+"panel.net.connection.wifi" = "Wi-Fi";
+"panel.net.connection.ethernet" = "Ethernet";
+"panel.net.connection.cellular" = "Cellular";
+"panel.net.connection.other" = "Other connection";
+"panel.net.connection.unknown" = "Unknown connection";
+"panel.net.processes.empty" = "No process using the network";
+"panel.number.link_speed" = "Link speed";
+"panel.number.link_wifi" = "Wireless";
+"panel.net.wifi.standard.legacy" = "802.11a/b/g";
+"panel.net.wifi.standard.wifi4" = "Wi-Fi 4";
+"panel.net.wifi.standard.wifi5" = "Wi-Fi 5";
+"panel.net.wifi.standard.wifi6" = "Wi-Fi 6";
+"panel.net.wifi.standard.wifi6e" = "Wi-Fi 6E";
+"panel.net.wifi.standard.wifi7" = "Wi-Fi 7";
+"panel.net.wifi.band.ghz_2_4" = "2.4 GHz";
+"panel.net.wifi.band.ghz_5" = "5 GHz";
+"panel.net.wifi.band.ghz_6" = "6 GHz";
+"panel.net.wifi.channel" = "channel {0}";
+
+/* Temperature */
+"panel.tmp.max" = "Maximum";
+"panel.tmp.zone_1" = "Zone 1";
+"panel.tmp.zone_2" = "Zone 2";
+"panel.tmp.zone_3" = "Zone 3";
+"panel.tmp.zone_4" = "Zone 4";
+"panel.tmp.zone_5" = "Zone 5";
+"panel.tmp.zone_6" = "Zone 6";
+"panel.tmp.zone_7" = "Zone 7";
+"panel.tmp.zone_8" = "Zone 8";
+"panel.tmp.zone.performance" = "Performance core {0}";
+"panel.tmp.zone.efficiency" = "Efficiency core {0}";
+"panel.tmp.zone.gpu" = "GPU {0}";
+"panel.tmp.zone.die" = "Processor, sensor {0}";
+"panel.tmp.zone.device" = "Device {0}";
+"panel.tmp.zone.storage" = "SSD (NAND memory)";
+"panel.tmp.zone.storage_channel" = "SSD (NAND, channel {0})";
+"panel.tmp.zone.calibration" = "Power manager (calibration)";
+"panel.tmp.zone.wifi" = "Network card (Wi-Fi)";
+"panel.tmp.zone.battery" = "Battery";
+"panel.tmp.fans" = "Fans";
+"panel.tmp.fan" = "Fan {0}";
+"panel.tmp.power" = "Power";
+"panel.tmp.power.cpu" = "Processor";
+"panel.tmp.power.gpu" = "GPU";
+"panel.tmp.power.gpu_sram" = "GPU SRAM";
+"panel.tmp.power.ane" = "Neural Engine";
+"panel.tmp.power.memory" = "Memory";
+"panel.tmp.power.display" = "Display";
+"panel.tmp.power.memory_controller" = "Memory controller {0}";
+"panel.tmp.power.image_processor" = "Image processor {0}";
+"panel.tmp.power.video_encoder" = "Video encoder {0}";
+"panel.tmp.power.pcie" = "PCIe {0}";
+"panel.tmp.power.other" = "Other component";
+"panel.tmp.power.total" = "Total";
+"panel.tmp.power.system" = "System";
+
+/* Graphics card */
+"panel.gpu.slot0" = "GPU0";
+"panel.gpu.slot1" = "GPU1";
+"panel.gpu.slot2" = "GPU2";
+"panel.gpu.slot3" = "GPU3";
+"panel.gpu.kind.integrated" = "Integrated";
+"panel.gpu.kind.discrete" = "Discrete";
+"panel.gpu.count.one" = "GPU";
+"panel.gpu.count.many" = "GPUs";
+"panel.gpu.busiest" = "highest use";
+"panel.gpu.row.usage" = "Usage";
+"panel.gpu.row.vram_used" = "Memory used";
+"panel.gpu.row.vram_total" = "Memory total";
+"panel.gpu.row.temperature" = "Temperature";
+"panel.gpu.row.clock" = "Clock";
+"panel.gpu.row.power" = "Power";
+"panel.gpu.fps" = "FPS";
+"panel.gpu.fps.unavailable" = "FPS unavailable";
+"panel.gpu.processes.empty" = "No process using the GPU";

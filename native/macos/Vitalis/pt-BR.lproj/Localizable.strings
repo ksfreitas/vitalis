@@ -1,0 +1,63 @@
+/* Vitalis, strings of the macOS shell (pt-BR, the fallback language). Keys match en-US. */
+
+"app.name" = "Vitalis";
+
+/* Module names */
+"module.cpu.name" = "Processador";
+"module.gpu.name" = "Placa gráfica";
+"module.mem.name" = "Memória";
+"module.disk.name" = "Disco";
+"module.net.name" = "Rede";
+"module.tmp.name" = "Temperatura";
+
+/* Indicator names (menu bar items) */
+"indicator.cpu.name" = "Processador";
+"indicator.gpu.name" = "Placa gráfica";
+"indicator.gtp.name" = "Temperatura da placa gráfica";
+"indicator.vram.name" = "Memória de vídeo";
+"indicator.mem.name" = "Memória";
+"indicator.disk.name" = "Disco";
+"indicator.net.down.name" = "Download";
+"indicator.net.name" = "Rede";
+"indicator.net.up.name" = "Upload";
+"indicator.tmp.name" = "Temperatura";
+"indicator.unknown.name" = "Indicador";
+
+/* State words */
+"state.normal" = "Normal";
+"state.warning" = "Atenção";
+"state.critical" = "Crítico";
+"state.unavailable" = "Indisponível";
+"state.no_thresholds" = "Sem alerta";
+
+/* Unavailable reasons, by core code 1 to 9 */
+"reason.1" = "Hardware não encontrado";
+"reason.2" = "Sensor não disponível";
+"reason.3" = "Requer o grupo Usuários do Log de Desempenho";
+"reason.4" = "Sistema não suportado";
+"reason.5" = "Disco desconectado";
+"reason.6" = "Sem conexão";
+"reason.7" = "Alvo não configurado";
+"reason.8" = "Driver não informa este valor";
+"reason.9" = "Requer privilégios de administrador";
+"reason.unknown" = "Motivo desconhecido";
+
+/* Item menu */
+"menu.settings" = "Configurações…";
+"menu.about" = "Sobre o Vitalis";
+"menu.quit" = "Encerrar o Vitalis";
+
+/* Tooltip: name, value, state word. Accessibility label: name, value, state word. */
+"tooltip.format" = "%1$@: %2$@, %3$@";
+"tooltip.unavailable.format" = "%1$@: %2$@, %3$@";
+"a11y.item.format" = "%1$@, %2$@, %3$@";
+"a11y.item.unavailable.format" = "%1$@, %2$@, %3$@";
+
+/* The fused network item (upload and download in one): the tooltip and the accessibility label of each rate, upload first. */
+"tooltip.fused.format" = "%1$@\n%2$@";
+"a11y.item.fused.format" = "%1$@; %2$@";
+
+/* Item that has no reading yet (before the first frame, or without a sampler): name and one text. */
+"item.pending" = "Sem leitura";
+"tooltip.pending.format" = "%1$@: %2$@";
+"a11y.item.pending.format" = "%1$@, %2$@";

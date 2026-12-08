@@ -1,0 +1,4 @@
+/* Vitalis, labels of the menu bar items that the shell owns (the abbreviations of the network items). Keys match the other language. */
+
+"menubar.net.down" = "DWN";
+"menubar.net.up" = "UPL";
