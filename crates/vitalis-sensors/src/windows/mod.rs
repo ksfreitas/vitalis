@@ -9,6 +9,7 @@ pub mod cpu;
 mod cpu_cores;
 mod cpu_model;
 pub mod disk;
+mod disk_health;
 pub mod fps_etw;
 pub mod gpu;
 pub mod latency;
@@ -24,6 +25,7 @@ mod uptime;
 use self::cpu::CpuSampler;
 use self::cpu_model::CpuModelSampler;
 use self::disk::DiskSampler;
+use self::disk_health::{DiskHealthSampler, LiveDisks};
 use self::fps_etw::{is_performance_log_users_member, FpsSampler};
 use self::gpu::GpuSampler;
 use self::latency::LatencySampler;
@@ -53,6 +55,9 @@ pub struct WindowsSampler {
     /// The installed memory modules, read once by the first request of `MEMORY_INFO` (panel only).
     memory_info: MemoryInfoSampler,
     disk: DiskSampler,
+    /// The disk health and the temperature of the system disk (Disk panel only, ADR 0017). Each reading is kept for
+    /// ten minutes, and the first tick that does not ask for it drops it.
+    disk_health: DiskHealthSampler,
     network: NetworkSampler,
     gpu: GpuSampler,
     thermal: ThermalSampler,
@@ -102,6 +107,7 @@ impl WindowsSampler {
             memory: MemorySampler::new(),
             memory_info: MemoryInfoSampler::default(),
             disk: DiskSampler::new(),
+            disk_health: DiskHealthSampler::new(),
             network: NetworkSampler::new(),
             gpu: GpuSampler::new(),
             thermal: ThermalSampler::new(),
@@ -270,6 +276,21 @@ impl Sampler for WindowsSampler {
         let want_io = wanted.contains(SourceSet::DISK_IO);
         if want_space || want_io {
             sample.disk = Some(self.disk.sample(want_space, want_io, now_mono_ms));
+        }
+
+        // The disk health and the temperature of the system disk are read at most every ten minutes, and only while the
+        // Disk panel asks for them (ADR 0017). A tick without the flag drops the kept reading (disabled means free).
+        if wanted.contains(SourceSet::DISK_HEALTH) {
+            let mut live = LiveDisks::new(&mut self.disk);
+            sample.disk_health = Some(Ok(self.disk_health.sample_health(now_mono_ms, &mut live)));
+        } else {
+            self.disk_health.release_health();
+        }
+        if wanted.contains(SourceSet::DISK_TEMP) {
+            let mut live = LiveDisks::new(&mut self.disk);
+            sample.disk_temp_c = Some(self.disk_health.sample_temperature(now_mono_ms, &mut live));
+        } else {
+            self.disk_health.release_temperature();
         }
 
         if wanted.contains(SourceSet::NETWORK) {
@@ -488,5 +509,16 @@ mod tests {
         sampler.set_process_rows(4);
         assert_eq!(sampler.processes.rows(), 4);
         assert_eq!(sampler.net_processes.candidate_limit(), 8);
+    }
+
+    /// The disk health and the system disk temperature are read only while the Disk panel asks for them (ADR 0017).
+    /// A tick without the flags keeps no reading, and the reads themselves run only in those ticks.
+    #[test]
+    fn disk_health_and_temperature_keep_nothing_without_the_disk_flags() {
+        let mut sampler = WindowsSampler::new();
+        let sample = sampler.sample(SourceSet::CPU, 0);
+        assert_eq!(sample.disk_health, None);
+        assert_eq!(sample.disk_temp_c, None);
+        assert!(sampler.disk_health.holds_nothing());
     }
 }

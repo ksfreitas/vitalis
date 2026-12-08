@@ -23,4 +23,4 @@ Results are recorded here only after a run on a named machine. Until a run, ever
 | Listed processes at 4, 10 and 50 rows | - | Not run | Record the cost only after a run. |
 | Disk preview shows real usage | - | Not run | The usage is read once when the Indicators page opens. |
 | About shows the third-party license text in a window | - | Not run | Open the text from About. |
-| SSD health row (only if built) | - | Not run | Only if the disk health spike passes. |
+| SSD health row (only if built) | - | Not run | Only if the disk health spike passes. Spike: validation/disk-health-spike.md; the Disk panel row itself Not run. |

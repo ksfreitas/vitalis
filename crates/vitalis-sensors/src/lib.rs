@@ -132,14 +132,16 @@ impl SourceSet {
     pub const ENERGY: SourceSet = SourceSet(1 << 23);
     /// The health of the solid-state disks (Disk panel only): the NVMe SMART status and the percentage of the
     /// rated endurance used. On macOS it is the public NVMe SMART plug-in of IOKit (ADR 0013), read once when the
-    /// panel opens and then at most every ten minutes, with nothing kept open between reads. Windows has no
-    /// source for it and never fills `disk_health`.
+    /// panel opens and then at most every ten minutes, with nothing kept open between reads. On Windows it is the
+    /// NVMe health log through the storage IOCTL of the physical disk, opened with access 0 (ADR 0017); a disk that
+    /// does not answer has no entry.
     pub const DISK_HEALTH: SourceSet = SourceSet(1 << 24);
     /// The temperature of the memory (Memory panel only). On macOS it is read from the SMC, whose connection is
     /// open only while this flag is requested. Windows has no source for it and never fills `memory_temp_c`.
     pub const MEM_TEMP: SourceSet = SourceSet(1 << 25);
-    /// The temperature of the internal disk (Disk panel only). On macOS it is the HID sensor `NAND CH<n> temp`.
-    /// Windows has no source for it and never fills `disk_temp_c`.
+    /// The temperature of the internal disk (Disk panel only). On macOS it is the HID sensor `NAND CH<n> temp`. On
+    /// Windows it is the temperature property of the disk that hosts the system volume, read at most every ten
+    /// minutes (ADR 0017).
     pub const DISK_TEMP: SourceSet = SourceSet(1 << 26);
     /// The temperature of the Wi-Fi module (Temperature and Network panels only). On macOS it is the SMC key `TW0P`,
     /// whose connection is open only while this flag is requested. The key's meaning comes from the community SMC key
@@ -527,7 +529,9 @@ pub const MAX_PROCESS_ROWS: usize = 50;
 /// four times that many entries in total, and each resource has its candidates.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProcessReading {
-    /// The processes: up to four times `process_rows`, and at most four times [`MAX_PROCESS_ROWS`].
+    /// The processes. The Windows sampler keeps `process_rows` rows from each of three rankings (eight at least), and at
+    /// most 200 in total, or 16 when `process_rows` is eight or fewer (`ranking_caps` in `windows/processes.rs`). The
+    /// macOS sampler keeps up to four times `process_rows`, and at most four times [`MAX_PROCESS_ROWS`].
     pub top: Vec<ProcessUsage>,
 }
 

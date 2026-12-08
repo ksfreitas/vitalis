@@ -134,7 +134,7 @@ The optional elevated mode (ADR 0010) makes Vitalis run elevated only when the u
 - The strings are one `.resw` file per area and language (for example `Settings.Indicators.resw` and `Panels.Gpu.resw`), plus `Resources.resw`, not one file per language.
 - `Host/` holds `App`, `CoreBridge`, `MessageWindow`, `TrayHost`, `PowerEvents`, `TrayMenuWindow` and `TrayMenuAccessibility`, the context menu of ADR 0008 (a Direct2D window since its amendment of 2026-12-06).
 - `Platform/` also holds units the plan does not list, among them `PanelSizing`, `PanelA11yModel`, `GpuPanelModel`, `ChartGeometry`, `ChartReadout`, `RangeSelection`, `ProcessRows`, `WindowSizing`, `Win32Efficiency` and `UpdateChecker`.
-- `crates/vitalis-core/src/` also has `engine.rs` and `panel.rs`. `panel.rs` ranks the processes of a panel and keeps at most four of them on Windows, and `process_rows` of them on macOS (1 to 50, default 10).
+- `crates/vitalis-core/src/` also has `engine.rs` and `panel.rs`. `panel.rs` ranks the processes of a panel and keeps `process_rows` of them on both systems (1 to 50; default 4 on Windows and 10 on macOS).
 
 ### ADR index
 

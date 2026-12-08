@@ -112,7 +112,7 @@ Byte units are binary (KiB, MiB, GiB). Bit units are decimal, in steps of 1000 (
 
 ## Panels
 
-Click an indicator to open its panel, or press Enter or Space on a focused indicator. Hovering over an indicator shows only its tooltip. The panel closes when you click outside it, press Esc, or click the same indicator again. Moving the pointer away from the panel does not close it.
+Click an indicator to open its panel, or press Enter or Space on a focused indicator. Hovering over an indicator shows only its tooltip. The panel closes when you click outside it, press Esc, or click the same indicator again. Moving the pointer away from the panel does not close it. A panel taller than the work area of the screen scrolls. Use its scroll bar, the mouse wheel or the keys listed under [Keyboard](#keyboard).
 
 Every panel has:
 
@@ -121,20 +121,22 @@ Every panel has:
 - a history chart with the range buttons **1 hour** (the default), **6 hours**, **12 hours**, **24 hours** and **7 days**. Each start of Vitalis selects 1 hour; a range you choose stays selected while Vitalis runs. Hovering over the chart shows the time and the value of each series at that point;
 - **Period peak**, the highest value in the selected range.
 
-The CPU, graphics, memory and disk panels also list the processes that use the resource most: four on Windows. On macOS the number is set by **Listed processes** (see the macOS section). A process list is collected only while its panel is open. When a list has no process to show, its card keeps its height and shows one line that says so, for example **No process using the GPU**.
+The CPU, graphics, memory and disk panels also list the processes that use the resource most. **Listed processes** in **Settings > General** sets how many, from 1 to 50: four by default on Windows, and 10 by default on macOS (see the macOS section). A process whose rate is not known yet is listed last, with a dash. A process list is collected only while its panel is open. When a list has no process to show, its card keeps its height and shows one line that says so, for example **No process using the GPU**.
 
 | Panel | What it shows | Chart |
 |---|---|---|
-| Processor | Total usage, user and system. **Up time**, the time since Windows started, as days:hours:minutes:seconds (for example 1:22:15:20). The row needs no setting, shows while the panel is open, and is left out when the uptime cannot be read. Efficiency and performance core usage on processors that have both kinds. Frequency and temperature when available. The header shows the processor name and the clock, and a ring card shows one ring per logical processor, with efficiency cores in one color and performance cores in another. Process list. | stacked bars |
+| Processor | Total usage, user and system. **Up time**, the time since Windows started, as days:hours:minutes:seconds (for example 1:22:15:20). The row needs no setting, shows while the panel is open, and is left out when the uptime cannot be read. Efficiency and performance core usage on processors that have both kinds. Frequency when available. On Windows, the processor temperature is a row of the card when the sensor reports it. The header shows the processor name and the clock, and a ring card shows one ring per logical processor, with efficiency cores in one color and performance cores in another. Process list. | stacked bars |
 | Graphics | Up to four GPUs in one panel. Each has its name, its kind (Integrated or Discrete), usage, memory used and total, and temperature, clock, power and fan when the driver reports them. The frame rate row appears when that reading is on. Process list. | one line per GPU |
 | Memory | The used percentage, and the numbers **In use**, **Cached**, **Free**, **Committed** and **Page file**. The header shows the installed memory, its type and its configured speed, and the CAS latency is not shown because Windows exposes it only through a driver. Process list. | stacked bars |
 | Disk | Occupied space, free space (**available**), **Read** and **Write** rates. Process list. | mirrored bars: read above the axis, write below |
 | Network | Download and upload rates, the connection type (Wi-Fi, Ethernet, Cellular or Other connection), the connected state, **Today** received and sent totals, and **Latency** when that reading is on. The processes that use the network are listed when the elevated mode is on. While the panel is open, a **Link speed** row shows the link speed of an Ethernet connection, for example `1 Gbps`, and a **Wireless** row shows the Wi-Fi standard, band and channel, for example `Wi-Fi 6E · 6 GHz · channel 37`. A row is left out when Vitalis has nothing to show for it. | mirrored bars: received above, sent below |
-| Temperature | The hottest reading, **Zone 1** to **Zone 8** when they are reported, and the maximum. | stacked bars |
+| Temperature | The hottest reading and the maximum. The zones are listed from the hottest, as **Zone 1** to **Zone 8** when they are reported, and each shows the sensor's name as secondary text when Windows gives one. | stacked bars |
 
 The totals on the network panel start at zero at local midnight. They are kept across restarts, which is **not verified yet**.
 
 The network panel lists the processes that use the network, most first, with the rate each one receives and the rate it sends; that card needs the elevated mode, and without it the panel shows the day totals only.
+
+The hero of the Network panel is the sum of the download and upload rates. The rates in the panel (the hero, the download and upload rows, the per-process rates, and the chart peak and readout) follow the network unit of **DN** in **Settings > Indicators**, or of **UP** when DN is hidden and UP is shown. In bit/s they use decimal steps, for example `850 kbit/s`. The day totals stay in bytes.
 
 The disk header shows the free space of all the listed disks, and it reads **at least** before the total when a disk has no known free space.
 
@@ -150,6 +152,7 @@ Process rates are shown in full, such as 1.023,9 MiB/s, and the labels and value
 - **Space** or **Enter** selects the range button that has focus.
 - **Esc** closes the panel.
 - In the Disk panel, the disk list is a keyboard stop too: Tab enters it at the selected disk, Up and Down move between the disks, Home and End go to the first and the last, and Enter or Space selects the focused disk. This is built and **not verified yet**.
+- When the panel is taller than the work area, **Page Up**, **Page Down**, **Home**, **End** and the arrow keys scroll it, unless the focused item uses the key. The mouse wheel scrolls it too. This is built and **not verified yet**.
 
 ## Settings
 
@@ -159,10 +162,11 @@ Open Settings from the tray menu: right-click the Vitalis icon and choose **Sett
 
 ### General
 
-The page has three sections: **Startup**, **Tray** and **Administrator mode**. **Restore defaults** (next to the Startup section title) resets the update interval, start with Windows, the GPU tray mode and the crisp icon. It does not change administrator mode.
+The page has three sections: **Startup**, **Tray** and **Administrator mode**. **Restore defaults** (next to the Startup section title) resets the update interval, start with Windows, the GPU tray mode, the crisp icon and the listed processes. It does not change administrator mode.
 
 - **Start with Windows**: start at sign-in. See [Install](#install-on-windows).
-- **Update interval**: 1 s, 2 s, 5 s or 10 s, 1 s by default. The app never samples more often than once per second. A higher interval makes the app lighter, and the tray values refresh at this rate. A value stored by hand outside this list (for example 3 s) stays in the list as an extra choice. While the panel is open, the app updates once per second whatever the setting, and it returns to the setting when the panel closes.
+- **Update interval**: 1 s, 2 s, 3 s, 5 s or 10 s, 1 s by default. The app never samples more often than once per second. A higher interval makes the app lighter, and the tray values refresh at this rate. A value stored by hand outside this list (for example 4 s) stays in the list as an extra choice. While the panel is open, the app updates once per second whatever the setting, and it returns to the setting when the panel closes.
+- **Listed processes**: how many processes each detail panel lists, from 1 to 50, 4 by default on Windows. More rows make the panels taller, and a panel taller than the work area scrolls.
 - **GPU tray mode** (in **Tray**): **One icon, the busiest** (the default), or **One icon per GPU**. The second option needs two or more GPUs.
 - **Crisp icon (100% scale)**: draws the icon numbers with a hand-set pixel font at 100% scale, which is sharper at that size. It applies only at 100% scale. Values with three digits use the vector drawing.
 - **Run as administrator** (in **Administrator mode**): turns the optional elevated mode on or off. Windows asks for confirmation once, and the Vitalis icons restart. The switch shows the state of the Task Scheduler task. While the mode is off, the network process list does not appear. See [Elevated mode](#elevated-mode-optional).
@@ -171,7 +175,7 @@ The window is at least 640 by 560 pixels at 100% scale. Below 780 pixels wide th
 
 ### Indicators
 
-- **Preview**: the tray as it looks on a **Light taskbar** and on a **Dark taskbar**, in the order of the list. Side by side when the page is wide enough, one below the other when it is narrow.
+- **Preview**: the tray as it looks on a **Light taskbar** and on a **Dark taskbar**, in the order of the list. Side by side when the page is wide enough, one below the other when it is narrow. A disk indicator shows the used share of its volume, read when the page opens.
 - **Order and appearance**: one row per indicator. Each row shows its tray icon, its name and a summary such as `Number · warning at 70% · critical at 90%`. The switch in the header is **Show in the tray**. Open the row to change its **Style**, its **Thresholds** (**Warning** and **Critical**), **Color the value on alert** and **Keep history while hidden**. A rate (**DN** and **UP**) has a **Unit** instead of thresholds: Automatic, KiB/s, MiB/s or bit/s.
 - **Move an indicator**: drag the handle at the left of its row to a new place, open the row's menu with the right mouse button or the Menu key to choose **Move up**, **Move down**, **Move to the start** or **Move to the end**, or select the row and press Alt+Up or Alt+Down.
 - **Restore defaults** (beside the list heading): after a confirmation, the order, visibility, styles and thresholds of all indicators go back to the defaults, and the unit of **DN** and **UP** goes back to bit/s.
@@ -198,7 +202,7 @@ The optional readings are described in [Optional readings](#optional-readings).
 - The version and the MIT license of Vitalis.
 - **Keep the indicators visible**: Windows 11 can hide new icons. The card has the steps to pin Vitalis and an **Open taskbar settings** button, which opens the taskbar page of Settings. See [Show the icons on Windows 11](#show-the-icons-on-windows-11). Vitalis reports a newer version and offers the release page. It never downloads or installs anything. See [Privacy and network use](#privacy-and-network-use).
 - In a build with no release repository set, About shows **Updates are not configured** and sends no request. The repository is set to `ksfreitas/vitalis`, so a build from this source checks that repository.
-- **Third-party licenses**: the MIT license line of Vitalis. When the folder exists, **Show licenses folder** opens the folder with the licenses of the third-party components.
+- **Third-party licenses**: the MIT license line of Vitalis, and the **Licenses…** button, which opens a window with the text of the third-party licenses and a **Close** button. The text is read from the `licenses` folder next to `VitalisSettings.exe`. If the notices file is not in the build, the window says so.
 
 ## Optional readings
 
@@ -274,7 +278,7 @@ On Windows, to remove your data, quit Vitalis and delete the folder, or run the 
 
 ## Accessibility
 
-- Each panel exposes its content to UI Automation, so a screen reader can read its items. The panel header reads the module name, the value and the state word. The charts state their time window. This is implemented.
+- Each panel exposes its content to UI Automation, so a screen reader can read its items. The panel header reads the module name, the value and the state word. The charts state their time window. This is implemented. A panel that scrolls also has the UI Automation scroll pattern, and a screen reader check of it is **not verified yet**.
 - The tray tooltip gives each indicator its name, its value and its state word.
 - The keyboard use of the panels is described in [Keyboard](#keyboard).
 - The Narrator and Accessibility Insights checks are **not verified yet**. They need a run by the owner.

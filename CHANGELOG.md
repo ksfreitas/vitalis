@@ -4,6 +4,30 @@ All notable changes to this project are documented in this file. The format foll
 
 ## Unreleased
 
+### Added
+
+- Windows setting **Listed processes** in Settings, General: how many processes each detail panel lists, from 1 to 50, 4 by default.
+- Windows panels scroll with the system scroll bar when they are taller than the work area. The mouse wheel, the Page Up, Page Down, Home, End and arrow keys, and the UI Automation scroll pattern move them. Not run on Windows yet.
+- CPU temperature as a row in the CPU panel on Windows.
+- Zone names as secondary text in the Temperature panel on Windows, when the sensor reports a name.
+- Process rows without a rate yet are listed last, with a dash, on Windows.
+- The Network panel hero shows the sum of download and upload on Windows.
+- The Network panel (hero, rates, total, per-process rates, chart peak and readout) follows the network unit, with bit/s by default on new installations. The day totals stay in bytes.
+- The About page of Settings shows the third-party license text in a window, instead of opening the licenses folder.
+- The update interval list offers 3 s on Windows.
+
+### Changed
+
+- Windows: the Temperature panel lists the zones from the hottest, instead of in sensor order.
+- Windows: the hero value of a panel takes the warning or critical color when its state is one of them. Not run on Windows yet.
+- Windows: a second start of Settings brings the open window to the front, also when it is minimized. Not run on Windows yet.
+- Windows: the disk preview in **Settings > Indicators** shows the real used share of each monitored volume, read when the page opens, instead of a fixed sample. Not run on Windows yet.
+- Windows: the CPU panel draws compact core rings above 32 logical processors, in about four rows. Not run on Windows yet.
+
+### Fixed
+
+- Windows: Settings closed when the update interval was changed. The interval list was rebuilt inside its own selection event. It is now rebuilt after the event, and the Disks and Optional pages defer their updates the same way. Not yet verified by hand.
+
 ## 0.1.0 - 2026-12-08
 
 ### Added

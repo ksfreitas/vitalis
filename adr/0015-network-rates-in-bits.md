@@ -47,3 +47,17 @@ The owner decided this on 2026-12-08.
 - **A trailing `b`** (`12mb`, `181Kb`). Not chosen. It makes the tray text longer, and the design already shrinks the number when the text has four characters (`181K`). `Mb` also reads like megabytes, a unit the design forbids.
 - **Migrating existing installations to bit/s.** Not chosen. An absent `unit` has meant automatic since the option was added, and the owner asked that existing installations keep what they have. A migration would need a schema bump and would change users who never chose a unit.
 - **Binary bit/s steps** (1024). Not chosen. The Network panel and ISP plans use decimal bits, so binary steps would disagree with both.
+
+## Amendment
+
+**Date:** 2026-12-08. **Feature:** windows-popup-visual-parity.
+
+Decision 7 (panels out of scope) is superseded. The Network panel now follows the network unit of the visible `net.down` indicator, or of `net.up` when `net.down` is hidden and `net.up` is shown. This covers the hero, the download and upload rows, the total, the per-process rates, and the chart peak and readout. The core writes these texts for both shells.
+
+- With bit/s, the panel uses the same decimal steps and abbreviations as the tray: `kbit/s`, `Mbit/s`, `Gbit/s` and `Tbit/s`, with the rules of decision 4.
+- The byte units keep their binary steps and texts (KiB/s, MiB/s and GiB/s). Automatic still picks the byte unit by the rate.
+- The volumes in bytes stay in bytes. The day totals (`today_down` and `today_up`) are not rates, so they are not converted to bit/s.
+
+The other decisions are unchanged, and the original text above is not rewritten.
+
+**Claims.** Intended: the behavior above. Implemented: the code of this change, proven by unit tests with fake data. Verified: nothing. The hands-on check of the Network panel on a Windows machine is Not run.

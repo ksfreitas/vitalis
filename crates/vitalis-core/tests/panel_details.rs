@@ -3261,6 +3261,161 @@ fn the_disk_health_is_requested_only_while_the_disk_panel_is_open() {
     );
 }
 
+/// The disk panel of a Windows core whose sampler lists `volumes` and reports `health`, with the monitored `disks`.
+fn windows_disk_details_with_health(
+    volumes: Vec<VolumeInfo>,
+    disks: Value,
+    health: Sampled<Vec<DiskHealth>>,
+) -> Value {
+    let dir = TempDir::new("panel-windows-disk-health");
+    let fake = SharedFake::new();
+    fake.with(|f| {
+        f.script_disk(vec![Ok(DiskReading {
+            volumes,
+            io: Vec::new(),
+        })]);
+        f.script_disk_health(vec![health]);
+    });
+    let mut core = core_in(&dir, &fake, ",", ".");
+    patch(&mut core, json!({ "disks": disks }));
+    details_after(&mut core, Module::Disk, 1)
+}
+
+/// The disk panel of a Windows core whose sampler lists `volumes` and reads the disk temperature `temperature`.
+fn windows_disk_details_with_temperature(
+    volumes: Vec<VolumeInfo>,
+    disks: Value,
+    temperature: Sampled<f32>,
+) -> Value {
+    let dir = TempDir::new("panel-windows-disk-temp");
+    let fake = SharedFake::new();
+    fake.with(|f| {
+        f.script_disk(vec![Ok(DiskReading {
+            volumes,
+            io: Vec::new(),
+        })]);
+        f.script_disk_temp(vec![temperature]);
+    });
+    let mut core = core_in(&dir, &fake, ",", ".");
+    patch(&mut core, json!({ "disks": disks }));
+    details_after(&mut core, Module::Disk, 1)
+}
+
+#[test]
+fn windows_disk_panel_sends_the_health_and_the_wear_of_each_disk_that_reports_them() {
+    let two_disks = json!([
+        {"slot": 0, "id": "", "label": "SSD"},
+        {"slot": 1, "id": "vol-d", "label": "HD"}
+    ]);
+    let details = windows_disk_details_with_health(
+        vec![
+            volume_on("vol-sys", true, true, 0),
+            volume_on("vol-d", false, true, 1),
+        ],
+        two_disks,
+        Ok(vec![
+            health_of(0, DiskHealthStatus::Verified, Some(11)),
+            health_of(1, DiskHealthStatus::Failing, None),
+        ]),
+    );
+    let disks = details["disks"].as_array().expect("a list");
+    assert_eq!(disks[0]["health"], json!(1));
+    assert_eq!(disks[0]["health_pct_used"], json!(11));
+    assert_eq!(disks[1]["health"], json!(2));
+    assert!(
+        disks[1].get("health_pct_used").is_none(),
+        "an unknown wear is absent, never zero"
+    );
+}
+
+#[test]
+fn windows_disk_panel_leaves_the_health_out_when_the_disk_reports_none_or_is_disconnected() {
+    let two_disks = json!([
+        {"slot": 0, "id": "", "label": "SSD"},
+        {"slot": 1, "id": "vol-d", "label": "HD"}
+    ]);
+    // Disk 0 has no entry. Disk 1 has one, but its volume is disconnected. Entry 7 names no listed disk.
+    let details = windows_disk_details_with_health(
+        vec![
+            volume_on("vol-sys", true, true, 0),
+            volume_on("vol-d", false, false, 1),
+        ],
+        two_disks.clone(),
+        Ok(vec![
+            health_of(1, DiskHealthStatus::Verified, Some(1)),
+            health_of(7, DiskHealthStatus::Verified, Some(1)),
+        ]),
+    );
+    let disks = details["disks"].as_array().expect("a list");
+    assert!(disks[0].get("health").is_none(), "no entry for disk 0");
+    assert!(
+        disks[1].get("health").is_none(),
+        "a disconnected disk shows no health"
+    );
+
+    // A source that cannot be read, and a machine whose disks report nothing, send no member at all.
+    for health in [Err(Reason::NoSensor), Ok(Vec::new())] {
+        let details = windows_disk_details_with_health(
+            vec![volume_on("vol-sys", true, true, 0)],
+            two_disks.clone(),
+            health,
+        );
+        let disks = details["disks"].as_array().expect("a list");
+        assert!(disks[0].get("health").is_none());
+        assert!(disks[0].get("health_pct_used").is_none());
+    }
+}
+
+#[test]
+fn windows_disk_panel_leaves_the_health_out_of_a_volume_with_no_known_physical_disk() {
+    let details = windows_disk_details_with_health(
+        vec![VolumeInfo {
+            physical_disk: None,
+            ..volume_free("vol-sys", true, true, Some(60 * GIB))
+        }],
+        json!([{"slot": 0, "id": "", "label": "SSD"}]),
+        Ok(vec![health_of(0, DiskHealthStatus::Verified, Some(1))]),
+    );
+    assert!(details["disks"][0].get("health").is_none());
+}
+
+#[test]
+fn windows_disk_panel_shows_the_temperature_of_the_system_volume_only() {
+    let volumes = vec![
+        volume_free("vol-sys", true, true, Some(60 * GIB)),
+        volume_free("vol-usb", false, true, Some(10 * GIB)),
+    ];
+    let disks = json!([
+        {"slot": 0, "id": "", "label": "SSD"},
+        {"slot": 1, "id": "vol-usb", "label": "USB"}
+    ]);
+    let details = windows_disk_details_with_temperature(volumes, disks, Ok(41.4));
+    let entries = details["disks"].as_array().expect("a list");
+    assert_eq!(entries[0]["temp_text"], json!("41°"));
+    assert!(
+        entries[1].get("temp_text").is_none(),
+        "an external volume has no temperature"
+    );
+    assert_eq!(
+        text_of(&details["numbers"], "temperature").as_deref(),
+        Some("41°"),
+        "the hero disk is the internal one"
+    );
+}
+
+#[test]
+fn windows_disk_panel_has_no_temperature_without_a_reading() {
+    for reading in [Err(Reason::NoSensor), Ok(f32::NAN)] {
+        let details = windows_disk_details_with_temperature(
+            vec![volume_free("vol-sys", true, true, Some(60 * GIB))],
+            json!([{"slot": 0, "id": "", "label": "SSD"}]),
+            reading,
+        );
+        assert!(details["disks"][0].get("temp_text").is_none());
+        assert_eq!(text_of(&details["numbers"], "temperature"), None);
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Power, memory temperature and disk temperature (ADR 0007 amendment of 2026-12-07).
 // ---------------------------------------------------------------------------------------------
@@ -4144,9 +4299,10 @@ fn windows_temperature_zones_are_listed_hottest_first_with_their_names_and_the_h
 
 #[test]
 fn a_windows_core_lists_no_power_fan_health_or_component_temperature() {
-    // Windows has no source for the processor and system power, the fans, the disk health, or the memory and disk
-    // temperatures (crates/vitalis-sensors/src/lib.rs), so its sampler never fills them. The fake leaves them
-    // unscripted, which has the same outcome: the panels leave those entries out.
+    // Windows has no source for the processor and system power, the fans or the memory temperature
+    // (crates/vitalis-sensors/src/lib.rs), so its sampler never fills them. The disk health and the disk temperature
+    // are read on Windows (ADR 0017), but this test scripts neither, so the fake leaves them unscripted and the
+    // panels leave those entries out, as they do for a disk that reports nothing.
     for module in [Module::Cpu, Module::Tmp, Module::Mem, Module::Disk] {
         let dir = TempDir::new(&format!("panel-windows-no-mac-{module:?}"));
         let fake = SharedFake::new();
