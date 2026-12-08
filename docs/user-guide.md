@@ -1,12 +1,12 @@
 # Vitalis user guide
 
-This guide describes the Windows app as it is in this repository. The macOS app is implemented, and the last section of this guide lists what differs or is new on macOS. The owner has not yet validated the macOS app on hardware.
+This guide describes the Windows app as it is in this repository. The macOS app is implemented, and the last section of this guide lists what differs or is new on macOS. The owner has not yet validated the macOS app on hardware. The macOS app is released as v0.1.0 for Apple Silicon and macOS 14 or later. Its install, uninstall and file steps are in the macOS section at the end of this guide.
 
 **Status.** The Windows app is implemented. Its checks on hardware are not finished. The validation records in [`specs/archived/vitalis-system-monitor/validation/`](../specs/archived/vitalis-system-monitor/validation/) show which checks have run and what they found. Anything this guide describes that is not in those records is marked **not verified yet**.
 
 ## What Vitalis is
 
-Vitalis is a small system monitor for the Windows notification area, next to the clock. Each enabled indicator is one square icon. It shows one live reading: processor, graphics, memory, disk, network download, network upload or temperature.
+Vitalis is a small system monitor for the Windows notification area, next to the clock, and for the macOS menu bar. Each enabled indicator is one square icon. It shows one live reading: processor, graphics, memory, disk, network download, network upload or temperature.
 
 Clicking an icon opens a panel. Pressing Enter or Space on a focused icon does the same. Hovering over an icon shows its tooltip. The panel shows the current value and a history chart. For the processor, graphics, memory and disk, it also lists the processes that use the resource most.
 
@@ -17,13 +17,14 @@ Vitalis is built to be light. It reads only what a visible indicator or an open 
 ## Requirements
 
 - Windows 10 version 22H2 or Windows 11, 64-bit.
+- macOS: an Apple Silicon Mac (arm64) with macOS 14 or later.
 - No administrator rights by default. The optional elevated mode, which is off by default, runs Vitalis with administrator rights. See [Elevated mode](#elevated-mode-optional). Vitalis does not install a driver or a service.
 
-## Install
+## Install on Windows
 
-Vitalis is distributed as a zip file and a SHA-256 file. No release has been published yet.
+Vitalis for Windows is distributed as a zip file and a SHA-256 file. The Windows zip is not published yet, so build it first (see the README, [Build and test](../README.md#build-and-test)). The macOS app is in the v0.1.0 release, and its steps are in the [macOS section](#macos).
 
-1. Download `Vitalis-<version>-win-x64.zip` and `Vitalis-<version>-win-x64.zip.sha256`.
+1. Get `Vitalis-<version>-win-x64.zip` and `Vitalis-<version>-win-x64.zip.sha256` from the build.
 2. Check the zip. In PowerShell, run `Get-FileHash -Algorithm SHA256 .\Vitalis-<version>-win-x64.zip`. Compare the hash with the first word in the `.sha256` file.
 3. Extract the zip to a folder of your choice.
 4. In the extracted folder, run the installer:
@@ -44,11 +45,11 @@ Running the installer again upgrades the files in place. It keeps the sign-in ch
 
 The zip is not code-signed yet, so Windows may show a warning about an unknown publisher.
 
-### Start at sign-in
+### Start at sign-in on Windows
 
 Vitalis starts at sign-in after a first install. To turn that off, open **Settings**, go to the **General** page and clear **Start with Windows**. The app adds or removes its startup entry the next time it starts or reloads its settings.
 
-### Uninstall
+### Uninstall on Windows
 
 From the install folder (by default `%LOCALAPPDATA%\Programs\Vitalis`), run:
 
@@ -160,7 +161,7 @@ Open Settings from the tray menu: right-click the Vitalis icon and choose **Sett
 
 The page has three sections: **Startup**, **Tray** and **Administrator mode**. **Restore defaults** (next to the Startup section title) resets the update interval, start with Windows, the GPU tray mode and the crisp icon. It does not change administrator mode.
 
-- **Start with Windows**: start at sign-in. See [Install](#install).
+- **Start with Windows**: start at sign-in. See [Install](#install-on-windows).
 - **Update interval**: 1 s, 2 s, 5 s or 10 s, 1 s by default. The app never samples more often than once per second. A higher interval makes the app lighter, and the tray values refresh at this rate. A value stored by hand outside this list (for example 3 s) stays in the list as an extra choice. While the panel is open, the app updates once per second whatever the setting, and it returns to the setting when the panel closes.
 - **GPU tray mode** (in **Tray**): **One icon, the busiest** (the default), or **One icon per GPU**. The second option needs two or more GPUs.
 - **Crisp icon (100% scale)**: draws the icon numbers with a hand-set pixel font at 100% scale, which is sharper at that size. It applies only at 100% scale. Values with three digits use the vector drawing.
@@ -258,7 +259,7 @@ Vitalis has no other network use. A new one would need a new decision record fir
 
 ### Files on your PC
 
-Vitalis keeps its files in `%LOCALAPPDATA%\Vitalis`:
+On Windows, Vitalis keeps its files in `%LOCALAPPDATA%\Vitalis`. On macOS, see [Files on your Mac](#files-on-your-mac):
 
 | File | Contents |
 |---|---|
@@ -269,7 +270,7 @@ Vitalis keeps its files in `%LOCALAPPDATA%\Vitalis`:
 | `vitalis.log` | The diagnostic log. The previous log is kept as `vitalis.log.1`. Each log is up to 1 MiB. |
 | `*.corrupt` | A file that could not be read, moved aside. Vitalis then starts with the defaults, or with a new history. |
 
-To remove your data, quit Vitalis and delete the folder. Or run the uninstaller with `-RemoveUserData`. Without the folder, Vitalis starts with the defaults and an empty history.
+On Windows, to remove your data, quit Vitalis and delete the folder, or run the uninstaller with `-RemoveUserData`. On macOS, see [Uninstall on macOS](#uninstall-on-macos). Without the folder, Vitalis starts with the defaults and an empty history.
 
 ## Accessibility
 
@@ -294,13 +295,43 @@ To remove your data, quit Vitalis and delete the folder. Or run the uninstaller 
 
 **A settings change was not saved.** Settings shows why. The previous value is kept.
 
-**Vitalis does not start at sign-in.** Check **Start with Windows** in **Settings > General**. Then run the installer again from the extracted zip.
+**Vitalis does not start at sign-in.** On Windows, check **Start with Windows** in **Settings > General**, then run the installer again from the extracted zip. On macOS, check **Open at login** in **Settings > General**.
 
-**Collecting the log.** The log is `%LOCALAPPDATA%\Vitalis\vitalis.log`, and the previous one is `vitalis.log.1`. Check what the file contains before you share it. If a settings or history file was damaged, its `.corrupt` copy is in the same folder.
+**Collecting the log.** On Windows, the log is `%LOCALAPPDATA%\Vitalis\vitalis.log`, and the previous one is `vitalis.log.1`. On macOS, the diagnostics go to the unified log, not to a file. See [Logs on macOS](#logs-on-macos). Check what the file contains before you share it. If a settings or history file was damaged, its `.corrupt` copy is in the same folder.
 
 ## macOS
 
-The macOS app is implemented, but the owner has not yet validated it on hardware. It uses the same core and settings as the Windows app. The rest of this guide describes Windows only. The items below are the settings that differ or are new on macOS, and each is **not verified yet**.
+The macOS app is implemented, but the owner has not yet validated it on hardware. It uses the same core and settings as the Windows app. The sections before this one describe Windows only. The subsections below give the install, uninstall, file and log steps for macOS.
+
+### Install on macOS
+
+The macOS app is in the [v0.1.0 release](https://github.com/ksfreitas/vitalis/releases/tag/v0.1.0) as `Vitalis-0.1.0-macos-arm64.zip` with its `Vitalis-0.1.0-macos-arm64.zip.sha256` file. It needs an Apple Silicon Mac with macOS 14 or later. The zip is ad-hoc signed and not notarized.
+
+1. Download both files.
+2. Check the zip. In Terminal, in the folder with both files, run `shasum -a 256 -c Vitalis-0.1.0-macos-arm64.zip.sha256`. It must print `OK`.
+3. Extract the zip and move `Vitalis.app` to `/Applications`.
+4. Open `Vitalis.app`. macOS refuses the first launch. Open System Settings, choose Privacy & Security, click **Open Anyway** next to the message about Vitalis, and confirm with your login password or Touch ID. Do this only for a zip you downloaded from the release page and checked in step 2.
+
+Vitalis then appears in the menu bar. It has no Dock icon unless you turn on **Show in Dock** (**Settings > General > Startup**).
+
+### Uninstall on macOS
+
+1. Open **Settings > General** and turn off **Open at login**, if it is on.
+2. Quit Vitalis from its menu bar item.
+3. Move `Vitalis.app` from `/Applications` to the Trash.
+4. To remove your settings and history too, delete the folder `~/Library/Application Support/Vitalis`.
+
+### Files on your Mac
+
+Vitalis keeps its files in `~/Library/Application Support/Vitalis`: `settings.json`, `state.json`, `history.vtr` and `capabilities.json`. Delete the folder to remove them. Without it, Vitalis starts with the defaults and an empty history.
+
+### Logs on macOS
+
+Vitalis writes its diagnostics to the unified log, under the subsystem `com.vitalis.monitor`, and not to a file. Open Console and search for that subsystem, or run `log show --predicate 'subsystem == "com.vitalis.monitor"' --last 1h` in Terminal.
+
+### What differs on macOS
+
+The items below are the settings that differ or are new on macOS, and each is **not verified yet**.
 
 - **Update interval**: 3 s by default on macOS, where Windows starts at 1 s. A longer interval keeps the menu bar app lighter. A settings file that already has an interval keeps its value. The range is 1 to 10 s. While a popover is open, the app updates once per second whatever the setting, and it returns to the setting when the popover closes.
 - **Show in Dock** (**Settings > General > Startup**): off by default, and the app lives in the menu bar only. When it is on, Vitalis also shows an icon in the Dock; the menu bar item stays either way. The setting applies at once.
@@ -308,6 +339,6 @@ The macOS app is implemented, but the owner has not yet validated it on hardware
 - **Processor rings** (Processor panel): one ring per logical processor, colored by core class. The legend has one line for each class the Mac has: **Efficiency cores**, **Performance cores** and **Super cores**. The class names come from the kernel's performance levels, not from the position of the core.
 - **Wi-Fi temperature** (Network panel, and as a zone in the Temperature panel): it reads the SMC key `TW0P`, which the community's key tables name as the Wi-Fi module, and this reading is **not verified on hardware yet**.
 - **Temperature scale** (**Settings > Indicators**: open the **Temperature** or **Graphics card temperature** row, with the chart or ring style): the lowest and the highest degree of the scale, 0 to 95 °C by default. The two ends need at least 20 °C between them. Windows uses a fixed scale of 20 to 100 °C.
-- **Check for updates automatically** (**Settings > About**): on by default. Vitalis checks for a newer version at most every 6 hours. It only tells you, and it never downloads or installs anything. Each check asks GitHub, which sees your IP address. To stop the checks, turn the switch off. A choice you already made is kept.
+- **Check for updates automatically** (**Settings > About**): on by default. Vitalis checks for a newer version at most every 6 hours. It only tells you, and it never downloads or installs anything. Each check asks GitHub, which sees your IP address. In the v0.1.0 build no release repository is set, so no check is sent, and About shows **Updates are not configured**. To stop the checks, turn the switch off. A choice you already made is kept.
 - **Settings window**: it opens at 880 by 640 points and can be resized from 820 by 520 up to 956 by 1200 points. When an indicator's options sheet is taller than the sheet allows, the sheet scrolls.
 - **Network unit** (the menu bar settings, **Unit** of **Download** or **Upload**): the same units and letters as on Windows, with bit/s as the default for new installations. An existing installation keeps its unit. Not verified yet.

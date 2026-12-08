@@ -9,6 +9,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/ksfreitas/vitalis/actions/workflows/macos.yml"><img alt="macOS checks" src="https://github.com/ksfreitas/vitalis/actions/workflows/macos.yml/badge.svg"></a>
   <a href="https://github.com/ksfreitas/vitalis/actions/workflows/windows.yml"><img alt="Windows checks" src="https://github.com/ksfreitas/vitalis/actions/workflows/windows.yml/badge.svg"></a>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
   <img alt="Platforms: Windows 10/11, macOS implemented" src="https://img.shields.io/badge/platforms-Windows%2010%2F11%20%7C%20macOS%20implemented-lightgrey.svg">
@@ -20,7 +21,7 @@
 
 ## What it does
 
-Vitalis has no main window. Each enabled indicator is one small icon in the Windows notification area, and it shows one live reading.
+Vitalis has no main window. On Windows, each enabled indicator is one small icon in the notification area. On macOS, it is one item in the menu bar. Each shows one live reading.
 
 - **Indicators.** Processor (`CPU`), graphics (`GPU`, or one icon per GPU), memory (`MEM`), the system disk (`SSD`, with up to eight disks in total), network download and upload (`DN` and `UP`) are on by default. Temperature (`TMP`), graphics temperature (`GTP`) and video memory (`VRAM`) are off by default. Each indicator shows its number, a bar, or the last five samples as columns.
 - **Panels.** Click an indicator, or press Enter or Space on it, to open its panel. Hovering shows only the tooltip. A panel shows the current value and its state, the secondary numbers, and a history chart with ranges from 1 hour to 7 days. The processor, graphics, memory and disk panels also list the processes that use each resource most: four on Windows, and `process_rows` (1 to 50, default 10) on macOS.
@@ -43,13 +44,28 @@ The Windows requirements are Windows 10 version 22H2 or Windows 11, 64-bit. The 
 | Hardware checks | Partial. The records are in [`specs/archived/vitalis-system-monitor/validation/`](specs/archived/vitalis-system-monitor/validation/). Many checks are not run yet or need the owner. Anything that is not in a record is not verified yet. |
 | macOS | Implemented, and its automated checks pass on one Mac. The hands-on validation is not run yet: see [`specs/archived/vitalis-system-monitor/validation/macos-checklist.md`](specs/archived/vitalis-system-monitor/validation/macos-checklist.md). |
 | Update check | Not configured. This build has no release repository set, so About shows "Updates are not configured" and sends no request. |
-| Release | None published yet. The Windows zip is not code-signed. |
+| Release | [v0.1.0](https://github.com/ksfreitas/vitalis/releases/tag/v0.1.0), published 2026-12-08, with the macOS zip only (Apple Silicon, macOS 14 or later, ad-hoc signed, not notarized). The Windows zip is not published yet and is not code-signed. |
 
 Resource use is measured in the validation records, not in this README.
 
 ## Install
 
-No release has been published yet, so build the package first (see [Build and test](#build-and-test)). Then:
+The first release, [v0.1.0](https://github.com/ksfreitas/vitalis/releases/tag/v0.1.0), has the macOS app only. The Windows zip is not published yet, so build it first (see [Build and test](#build-and-test)).
+
+### macOS
+
+This needs an Apple Silicon Mac with macOS 14 or later. The zip is ad-hoc signed and not notarized, so macOS blocks its first launch.
+
+1. Download `Vitalis-0.1.0-macos-arm64.zip` and `Vitalis-0.1.0-macos-arm64.zip.sha256` from the [v0.1.0 release](https://github.com/ksfreitas/vitalis/releases/tag/v0.1.0).
+2. In Terminal, in the folder with both files, run `shasum -a 256 -c Vitalis-0.1.0-macos-arm64.zip.sha256`. It must print `OK`.
+3. Extract the zip and move `Vitalis.app` to `/Applications`.
+4. Open `Vitalis.app`. macOS refuses it. Open System Settings, choose Privacy & Security, click **Open Anyway** next to the message about Vitalis, and confirm with your login password or Touch ID.
+
+Vitalis runs in the menu bar and has no Dock icon unless you turn on **Show in Dock**. Its files are in `~/Library/Application Support/Vitalis`. To uninstall, turn off **Open at login** in Settings > General, quit Vitalis from its menu bar item, and move `Vitalis.app` to the Trash. Delete `~/Library/Application Support/Vitalis` too to remove your settings and history. The [user guide](docs/user-guide.md#install-on-macos) has the details.
+
+### Windows
+
+The Windows zip is not published yet. Build it first, then use these steps on `dist\Vitalis-<version>-win-x64.zip`.
 
 1. Check the zip against its `.sha256` file. In PowerShell, run `Get-FileHash -Algorithm SHA256 .\dist\Vitalis-<version>-win-x64.zip` and compare the hash with the first word in the `.sha256` file.
 2. Extract the zip, then run the installer from the extracted folder:
@@ -126,7 +142,7 @@ The native code builds at MSVC warning level 4, and `native\windows\Platform` tr
 ### Continuous integration
 
 - `.github/workflows/windows.yml` (workflow "Windows checks") has two jobs. `rust` runs the format, lint and test gates. `native` builds the solution, runs the native tests, builds the package and zip, and runs the install round trip twice: on a fake package and on the packaged folder. The job uploads the zip and its `.sha256` file. CI runs no hardware checks.
-- `.github/workflows/macos.yml` runs on macOS 14 with two jobs. `rust` runs the Rust gates, and `native` builds the Swift app, runs its tests and runs the smoke test of the release zip. The `native` job has not run on GitHub Actions yet.
+- `.github/workflows/macos.yml` runs on the `macos-15` runner with two jobs. `rust` runs the Rust gates, and `native` builds the Swift app, runs its tests and runs the smoke test of the release zip. GitHub retired the `macos-14` runner image, so the workflow uses `macos-15`.
 
 ## Repository layout
 
@@ -163,7 +179,7 @@ Vitalis makes network requests in two cases only.
 - **Update check.** It runs when About opens, or when you press **Check now**. Vitalis asks the GitHub releases API for the latest release of the configured repository. The request has a generic `User-Agent` with the app version, and no account, token or device identifier. It downloads nothing. In this build no repository is set, so no request is made. On macOS it also runs by itself at most every 6 hours, until you turn it off in About.
 - **Latency**, only while it is turned on (off by default). The echoes go to the default gateway or to the host you type. For a host name, the DNS servers of your PC resolve the name first, and they see it.
 
-Vitalis keeps its files in `%LOCALAPPDATA%\Vitalis`: your settings, the first-run flag, the day's network totals, the result of the last update check, the history (up to seven days), the sensors it found, and the diagnostic log. The [user guide](docs/user-guide.md#files-on-your-pc) lists them.
+Vitalis keeps its files in `%LOCALAPPDATA%\Vitalis` on Windows and in `~/Library/Application Support/Vitalis` on macOS: your settings, its history (up to seven days) and small state files, including the sensors it found and the result of the last update check. On Windows it also keeps a diagnostic log there. On macOS the diagnostics go to the unified log, and nothing is written to a file. The [user guide](docs/user-guide.md#files-on-your-pc) lists them.
 
 ## Contributing
 

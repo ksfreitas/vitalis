@@ -17,7 +17,7 @@ Generated from `cargo metadata --format-version 1 --locked` on 2026-12-05, for t
 - **Source**: `crates.io` for registry crates; their checksums are recorded in `Cargo.lock`. `workspace path` for the workspace members.
 - **Used by**: the workspace members whose dependency graph includes the crate. `itself` for a workspace member.
 - **Ships in app**: `Yes` when the crate is linked into the app (`vitalis-core` as a static library, and `vitalis-sensors`), with the platform(s) where it is linked. `No` for `tools/gen-assets` and `tools/gen-tokens`, which are build-time tools and not shipped; for the crates only those tools use; and for procedural macros (`serde_derive` and the crates only it uses), which run inside the compiler and are not linked into the app.
-- **Notices**: the copyright notices and the full license texts of the crates marked `Ships in app: Yes` are in `THIRD-PARTY-NOTICES.md`. The release zip ships this folder under `licenses\`, so the file ships with the app.
+- **Notices**: the copyright notices and the full license texts of the crates marked `Ships in app: Yes` are in `THIRD-PARTY-NOTICES.md`. The Windows release zip ships this folder under `licenses\`. The macOS app bundle ships `THIRD-PARTY-NOTICES.md` as `Contents/Resources/THIRD-PARTY-NOTICES.md`, and not this folder.
 
 | Crate | Version | License | Source | Used by | Ships in app |
 |---|---|---|---|---|---|

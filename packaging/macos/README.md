@@ -110,10 +110,10 @@ It is a start-up test. It does not check sensor values, the menu bar or the sett
 
 - Notarization is not done. There is no `notarytool` step, no stapling and no Developer ID signing.
 - No Mac App Store build.
-- No release upload. The CI job uploads the zip as a workflow artifact only.
+- No release upload by CI. The CI job uploads the zip as a workflow artifact only. The v0.1.0 zip was attached to its GitHub Release outside CI.
 
 ## Continuous integration
 
-The `native` job in `.github/workflows/macos.yml` runs on `macos-14`. It runs the tests of `tools/tests/`, the
+The `native` job in `.github/workflows/macos.yml` runs on `macos-15`, because GitHub retired `macos-14`. It runs the tests of `tools/tests/`, the
 unit tests of the app, `build-app.sh` and `smoke-test.sh`, and uploads the zip and its SHA-256 file for seven days.
 The job does not sign or notarize.

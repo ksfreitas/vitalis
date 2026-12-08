@@ -68,7 +68,7 @@ ADRs 0001 to 0007 (plan tasks T009 to T013) record decisions 1, 3, 4, 5, 6, 12 a
 
 ## Implementation notes
 
-Status 2026-12-07. Built: the shared core and the C ABI (`crates/`, `include/`), the Windows resident app and the WinUI 3 settings app (`native/windows/`), the Windows packaging and the CI native job. Implemented on a Mac (2026-12-07), with the automated checks passing there: the macOS samplers, the macOS app (`native/macos/`) and its packaging. Their hands-on validation is not run. These notes state what the code does. Hardware and resource results are in `specs/archived/vitalis-system-monitor/validation/`.
+Status 2026-12-08. Released as v0.1.0 on 2026-12-08, with the macOS zip only. The Windows zip is not published. Built: the shared core and the C ABI (`crates/`, `include/`), the Windows resident app and the WinUI 3 settings app (`native/windows/`), the Windows packaging and the CI native job. Implemented on a Mac (2026-12-07), with the automated checks passing there: the macOS samplers, the macOS app (`native/macos/`) and its packaging. Their hands-on validation is not run. These notes state what the code does. Hardware and resource results are in `specs/archived/vitalis-system-monitor/validation/`.
 
 ### Processes and IPC (Windows)
 
@@ -118,7 +118,8 @@ The optional elevated mode (ADR 0010) makes Vitalis run elevated only when the u
 - `scripts/build-windows.ps1` runs MSBuild on `native/windows/Vitalis.sln` (targets `Vitalis`, `VitalisSettings` and `Tests`), then `packaging/windows/build-app.ps1`, then `tests.exe`. The `BuildRustCore` target runs `tools/windows/build-rust.ps1`, so cargo builds the core inside MSBuild.
 - `packaging/windows/build-app.ps1` packages the last build without running MSBuild. It writes `dist/Vitalis`, removes the Windows App SDK files that the settings process never loads (an explicit list), and writes the release zip with its `.sha256` file; `-NoZip` skips both. `scripts/build-windows.ps1` runs it after MSBuild, so one command writes the package and runs the tests. The zip is deterministic: entries are sorted ordinally, the timestamps are fixed, and `Install-Vitalis.ps1` and `Uninstall-Vitalis.ps1` sit at its root.
 - `Install-Vitalis.ps1` and `Uninstall-Vitalis.ps1` install per user. `Test-InstallRoundTrip.ps1` runs the install and the uninstall in scratch folders and a scratch registry key.
-- `.github/workflows/windows.yml` (windows-2022) has two jobs. `rust` runs the format check, clippy with `-D warnings` and the workspace tests. `native` runs `build-windows.ps1` (build, package and tests), two round trips of `Test-InstallRoundTrip.ps1`, and uploads the zip and its `.sha256`. `.github/workflows/macos.yml` runs the Rust job on macos-14.
+- macOS: `packaging/macos/build-app.sh` builds the app with `scripts/build-macos.sh`, signs it ad-hoc and writes `Vitalis-<version>-macos-arm64.zip` with its `.sha256` file. `packaging/macos/smoke-test.sh` starts the unpacked app once. The zip is not notarized. `.github/workflows/macos.yml` uploads the zip as a workflow artifact only. The GitHub Release asset is attached outside CI.
+- `.github/workflows/windows.yml` (windows-2022) has two jobs. `rust` runs the format check, clippy with `-D warnings` and the workspace tests. `native` runs `build-windows.ps1` (build, package and tests), two round trips of `Test-InstallRoundTrip.ps1`, and uploads the zip and its `.sha256`. `.github/workflows/macos.yml` ("macOS checks") runs on the `macos-15` runner with two jobs: `rust` runs the Rust gates, and `native` runs the app tests, builds the release zip and runs its smoke test. GitHub retired the `macos-14` runner image, so the workflow moved to `macos-15`.
 
 ### Generators and tools
 

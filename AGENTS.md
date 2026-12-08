@@ -6,6 +6,8 @@ Vitalis is a lightweight system monitor for the Windows notification area and th
 
 The feature is specified in `specs/archived/vitalis-system-monitor/` and built in this repository, Windows first. The macOS phases were built on a Mac on 2026-12-07. Their automated checks ran there, and their hands-on checklist items are Not run. Nothing is verified on hardware until its validation record says so.
 
+The first release, v0.1.0 (2026-12-08), is on GitHub with the macOS zip only: Apple Silicon, macOS 14 or later, ad-hoc signed and not notarized. The Windows zip is not published yet.
+
 ## Project map
 
 - `crates/vitalis-core/`: settings, catalog, planner, thresholds, formatting, history, the update-check logic and the C ABI.
@@ -25,7 +27,7 @@ The feature is specified in `specs/archived/vitalis-system-monitor/` and built i
 - `scripts/build-macos.sh`: the Xcode build of the macOS app, and its unit tests with `--test`.
 - `tools/`: the generators `gen-tokens` and `gen-assets` (build-time, not shipped), and `tools/windows/` with the build and validation scripts, including `tools/windows/validate/`.
 - `tools/tests/`: the macOS checks, the pt-BR and en-US strings parity test and the menu bar golden test.
-- `.github/workflows/`: `windows.yml` and `macos.yml`. The `native` job of `macos.yml` is written but has not run on GitHub Actions.
+- `.github/workflows/`: `windows.yml` and `macos.yml`. `macos.yml` runs on the `macos-15` runner, because GitHub retired `macos-14`.
 
 ## Development guidance
 
@@ -86,3 +88,11 @@ Write each test before the code it checks and see it fail first, as the plan req
 - Its copies are checked by `crates/vitalis-core/tests/version_consistency.rs`: `native/windows/Vitalis/app.manifest` (written as `X.Y.Z.0`), `native/macos/Vitalis/Info.plist`, `native/windows/Vitalis/Resources/Vitalis.rc`, `native/windows/VitalisSettings/VitalisSettings.rc` and `native/windows/VitalisSettings/app.manifest`. The `.rc` files write the numeric version fields as `X,Y,Z,0` and the text fields as `X.Y.Z.0`. The test skips files that do not exist yet.
 - Cargo updates `Cargo.lock`. Do not edit it by hand.
 - On a release, rename `## Unreleased` in `CHANGELOG.md` to the version heading and open a new empty `## Unreleased` section.
+
+## Release procedure
+
+1. Set the version in every copy listed above, and rename the `Unreleased` heading in `CHANGELOG.md` as the last bullet of the Version section says. Run `cargo test -p vitalis-core --test version_consistency --locked` and the quality gates.
+2. Commit the change as `chore(release): Prepare version X.Y.Z`, then create an annotated tag `vX.Y.Z` on that commit.
+3. On an Apple Silicon Mac, run `packaging/macos/build-app.sh` and `packaging/macos/smoke-test.sh`. Take the SHA-256 from the machine that built the zip.
+4. Publish a GitHub Release for the tag `vX.Y.Z` in `ksfreitas/vitalis`, with `Vitalis-X.Y.Z-macos-arm64.zip` and its `.sha256` file attached. It must be neither a draft nor a pre-release. Attach the Windows zip too once it is published.
+5. The in-app update check is not configured yet, because `UPDATE_REPOSITORY` in `crates/vitalis-core/src/net/update.rs` is empty. Once it is set, the check reads `releases/latest` of that repository, and GitHub's `releases/latest` ignores drafts and pre-releases.
