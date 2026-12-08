@@ -170,8 +170,8 @@
 "settings.about.version" = "Version %@";
 "settings.about.author" = "© 2026 Cássio de Freitas e Silva. MIT License.";
 "settings.about.updates.title" = "Updates";
-"settings.about.auto_update.name" = "Update automatically";
-"settings.about.auto_update.help" = "Checks for a new version at most every 6 hours. Off by default.";
+"settings.about.auto_update.name" = "Check for updates automatically";
+"settings.about.auto_update.help" = "Checks for a new version at most every 6 hours and tells you here. It does not install on its own. On by default.";
 "settings.about.auto_update.last" = "Last check: %@.";
 "settings.about.update.idle" = "Press Check now to look for a new version.";
 "settings.about.update.check" = "Check now";

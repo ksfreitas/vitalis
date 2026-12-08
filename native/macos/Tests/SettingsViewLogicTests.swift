@@ -90,7 +90,7 @@ final class SettingsViewLogicTests: XCTestCase {
         XCTAssertTrue(SettingsRowTitles.titles(for: .indicators, model: model).contains("Processor"))
         XCTAssertTrue(SettingsRowTitles.titles(for: .disks, model: model).contains("Macintosh HD"))
         XCTAssertTrue(SettingsRowTitles.titles(for: .optional, model: model).contains("Measure latency"))
-        XCTAssertTrue(SettingsRowTitles.titles(for: .about, model: model).contains("Update automatically"))
+        XCTAssertTrue(SettingsRowTitles.titles(for: .about, model: model).contains("Check for updates automatically"))
     }
 
     // MARK: History
@@ -234,15 +234,15 @@ final class SettingsViewLogicTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: name) }
         let store = UserDefaultsPreferenceStore(defaults: defaults)
         XCTAssertFalse(store.bool(forKey: ShellPreferenceKey.showInDock))
-        XCTAssertFalse(store.bool(forKey: ShellPreferenceKey.autoUpdateCheck))
+        XCTAssertTrue(store.bool(forKey: ShellPreferenceKey.autoUpdateCheck))
         XCTAssertNil(store.date(forKey: ShellPreferenceKey.lastUpdateAttempt))
         let shell = ShellSettings(store: store, dock: DockPresenter(application: FakeApplication(), icon: { nil }))
         shell.setShowInDock(true)
-        shell.setAutoUpdate(true)
+        shell.setAutoUpdate(false)
         XCTAssertEqual(ShellPreferenceKey.showInDock, "showInDock")
         XCTAssertEqual(ShellPreferenceKey.autoUpdateCheck, "autoUpdateCheck")
         XCTAssertTrue(defaults.bool(forKey: "showInDock"))
-        XCTAssertTrue(defaults.bool(forKey: "autoUpdateCheck"))
+        XCTAssertFalse(defaults.bool(forKey: "autoUpdateCheck"))
         let when = Date(timeIntervalSince1970: 1_800_000_000)
         store.set(when, forKey: ShellPreferenceKey.lastUpdateAttempt)
         XCTAssertEqual(store.date(forKey: ShellPreferenceKey.lastUpdateAttempt), when)
@@ -364,6 +364,24 @@ final class SettingsViewLogicTests: XCTestCase {
         shell.setAutoUpdate(false)
         XCTAssertFalse(checker.isEnabled)
         XCTAssertFalse(store.bool(forKey: "autoUpdateCheck"))
+    }
+
+    func testTheAutomaticUpdateCheckIsOnByDefaultInTheDefaultsStoreAndTheDockIsNot() throws {
+        let name = "vitalis.tests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let store = UserDefaultsPreferenceStore(defaults: defaults)
+        XCTAssertTrue(store.bool(forKey: ShellPreferenceKey.autoUpdateCheck), "never set: the registered default is on")
+        XCTAssertFalse(store.bool(forKey: ShellPreferenceKey.showInDock), "never set: the Dock stays off")
+    }
+
+    func testAStoredAutomaticUpdateChoiceOffWinsOverTheDefault() throws {
+        let name = "vitalis.tests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let store = UserDefaultsPreferenceStore(defaults: defaults)
+        store.set(false, forKey: ShellPreferenceKey.autoUpdateCheck)
+        XCTAssertFalse(store.bool(forKey: ShellPreferenceKey.autoUpdateCheck), "the stored choice wins over the default")
     }
 
     func testTheModelSharesTheUpdateCheckOfTheApp() {

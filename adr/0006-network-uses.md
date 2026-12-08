@@ -114,3 +114,16 @@ For a single-label name, the Windows resolver can send LLMNR or NetBIOS name que
 ## Amendment (2026-12-08): the macOS latency probe resolves its target with getaddrinfo
 
 The macOS latency probe resolves a host name target with `getaddrinfo`, with an IPv4-only hint (`crates/vitalis-sensors/src/macos/latency.rs:19` and `:528-548`). It is the same use as the Windows resolver of the amendment of 2026-12-06 above: only while latency is enabled, only for a host name target, and only for the configured name. The address is kept for 5 minutes, a failed lookup is not kept, and the backoff of the probe is the same. The single-label rule of the amendment of 2026-12-07 applies as well; what a macOS resolver sends on the local link for a one-label name has not been checked on a Mac. This is no new network use: the update check and the ICMP latency probe remain the only ones. The original text above is kept unchanged.
+
+## Amendment (2026-12-08): automatic update check on by default on macOS
+
+By owner decision on 2026-12-08, the macOS app runs the update check by itself, and the check is on by default. Windows is unchanged and keeps the manual check only. On macOS, three statements above no longer hold: "There is no check at launch, no timer and no setting to turn it off" (item 1), and "With default settings the app makes no network request: weather and latency are off, and the update check runs only when About opens" (Scheduling and idle behavior). The original text above is kept unchanged. The macOS rules are these:
+
+- **Default and switch.** The check is on by default. The user turns it off with one switch in About. A choice the user has already stored is kept: the default is registered with `defaults.register`, which applies only while the key is unset (`native/macos/Vitalis/Settings/ShellSettings.swift`).
+- **Schedule.** The app tick drives the check, and the check has no timer of its own. Each tick is one date comparison until a check is due. At most one attempt runs every 6 hours. The attempt time is stored before the request, so a failed attempt, or a build without a repository, also waits 6 hours.
+- **Request.** It is the request of item 1: a GET to `https://api.github.com/repos/<owner>/<repo>/releases/latest`, through the same path as the manual check. While the build constant `UPDATE_REPOSITORY` is empty (`crates/vitalis-core/src/net/update.rs`), the core gives no URL and no request is sent. This amendment does not check the redirect policy of the macOS transport. The amendment of 2026-12-07 covers the redirects of the Windows transport only.
+- **Scope.** The check only informs. It shows the remote version and never downloads or installs anything. With the switch off, nothing is read from the core and nothing is sent.
+- **Data that leaves the machine.** With the switch on, the update check sends at most one request every 6 hours while the app runs. The GitHub peer sees the client IP address, which the app cannot avoid. Latency stays off by default, as before. The weather module was removed by the amendment of 2026-12-06.
+- **Status.** Implemented on macOS, not verified on hardware. The SC-014 network capture of a macOS session is not run.
+
+Windows keeps the update check on About only, on opening it or on "Check now", as item 1 says.

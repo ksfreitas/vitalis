@@ -9,7 +9,7 @@ import SwiftUI
 enum ShellPreferenceKey {
     /// Show Vitalis in the Dock. Off by default: the app lives in the menu bar.
     static let showInDock = "showInDock"
-    /// Check for updates by itself. Off by default.
+    /// Check for updates by itself. On by default (ADR 0006, amendment).
     static let autoUpdateCheck = "autoUpdateCheck"
     /// The time of the last automatic attempt, so the next one is at least six hours later.
     static let lastUpdateAttempt = "lastUpdateAttempt"
@@ -28,6 +28,8 @@ final class UserDefaultsPreferenceStore: PreferenceStore {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        // Registered defaults are never written to disk and apply only while the key is unset, so a stored choice wins.
+        defaults.register(defaults: [ShellPreferenceKey.autoUpdateCheck: true])
     }
 
     func bool(forKey key: String) -> Bool { defaults.bool(forKey: key) }

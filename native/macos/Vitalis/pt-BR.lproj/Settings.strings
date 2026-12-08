@@ -170,8 +170,8 @@
 "settings.about.version" = "Versão %@";
 "settings.about.author" = "© 2026 Cássio de Freitas e Silva. Licença MIT.";
 "settings.about.updates.title" = "Atualizações";
-"settings.about.auto_update.name" = "Atualizar automaticamente";
-"settings.about.auto_update.help" = "Procura uma versão nova no máximo a cada 6 horas. Desligado por padrão.";
+"settings.about.auto_update.name" = "Verificar atualização automaticamente";
+"settings.about.auto_update.help" = "Procura uma versão nova no máximo a cada 6 horas e avisa aqui. Não instala sozinho. Ligado por padrão.";
 "settings.about.auto_update.last" = "Última verificação: %@.";
 "settings.about.update.idle" = "Use Verificar agora para procurar uma versão nova.";
 "settings.about.update.check" = "Verificar agora";

@@ -160,7 +160,7 @@ Vitalis follows the design package in [`design/vitalis-design-system/`](design/v
 
 Vitalis makes network requests in two cases only.
 
-- **Update check.** It runs when About opens, or when you press **Check now**. Vitalis asks the GitHub releases API for the latest release of the configured repository. The request has a generic `User-Agent` with the app version, and no account, token or device identifier. It downloads nothing. In this build no repository is set, so no request is made.
+- **Update check.** It runs when About opens, or when you press **Check now**. Vitalis asks the GitHub releases API for the latest release of the configured repository. The request has a generic `User-Agent` with the app version, and no account, token or device identifier. It downloads nothing. In this build no repository is set, so no request is made. On macOS it also runs by itself at most every 6 hours, until you turn it off in About.
 - **Latency**, only while it is turned on (off by default). The echoes go to the default gateway or to the host you type. For a host name, the DNS servers of your PC resolve the name first, and they see it.
 
 Vitalis keeps its files in `%LOCALAPPDATA%\Vitalis`: your settings, the first-run flag, the day's network totals, the result of the last update check, the history (up to seven days), the sensors it found, and the diagnostic log. The [user guide](docs/user-guide.md#files-on-your-pc) lists them.

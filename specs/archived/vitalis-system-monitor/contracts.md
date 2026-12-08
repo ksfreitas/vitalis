@@ -94,7 +94,7 @@ Reset a section: patch the member with `null`. A merge patch that sets a member 
 | General | `{"update_interval_s": null, "start_at_login": null, "crisp_icon": null, "gpu_tray_mode": null}` | the four general members at their defaults |
 | Disks | `{"disks": null}` | the system volume in slot 0 |
 | Optional | `{"latency": null, "fps": null}` | both readings disabled, latency target `gateway` |
-| About | none | About has no settings |
+| About | none | About has no settings; the macOS automatic check switch is a shell preference and Restore defaults does not touch it |
 
 A reset of `indicators` or `disks` also drops the `disk:<slot>` indicators whose disk is no longer listed (the default list has `disk:0`, which needs slot 0). No other patch drops anything. Unknown top-level members stay, and a `null` on an unknown member removes that member. Entries of the indicators list are replaced whole, so unknown members inside an indicator entry go with the list.
 
@@ -293,9 +293,9 @@ Command line: `VitalisSettings.exe [--page general|indicators|disks|optional|abo
 
 ### GitHub releases (update check)
 
-- Request: `GET https://api.github.com/repos/<owner>/<repo>/releases/latest` with a generic `User-Agent: Vitalis/<version>`, only when About opens or on "Check now". `<owner>/<repo>` is a build constant; until it is set, About shows "not configured" and no request is made.
+- Request: `GET https://api.github.com/repos/<owner>/<repo>/releases/latest` with a generic `User-Agent: Vitalis/<version>`, only when About opens or on "Check now". `<owner>/<repo>` is a build constant; until it is set, About shows "not configured" and no request is made. On macOS it also runs automatically, at most every 6 hours (ADR 0006 amendment, 2026-12-08).
 - Success: `tag_name` `vX.Y.Z` or `vX.Y.Z.W` compared with the running version.
-- Cache (dated note 2026-12-07, owner decision): the update check is user-initiated and the core keeps no cache window; every check the user starts is sent (`crates/vitalis-core/src/net/update.rs`). The outcome is stored as `update_cache` in `state.json` for display only. The earlier rule of a 6 h cache on success and a 30 s cache on failure (telaviva-oled behavior) no longer applies.
+- Cache (dated note 2026-12-07, owner decision): the update check is user-initiated and the core keeps no cache window; every check the user starts is sent (`crates/vitalis-core/src/net/update.rs`). The outcome is stored as `update_cache` in `state.json` for display only. The earlier rule of a 6 h cache on success and a 30 s cache on failure (telaviva-oled behavior) no longer applies. Dated note 2026-12-08, owner decision: on macOS the automatic check is on by default and can be turned off in About; it never installs.
 
 ### ICMP latency
 
