@@ -25,6 +25,12 @@
   <data name="panel.disk.number.write" xml:space="preserve">
     <value>Gravação</value>
   </data>
+  <data name="panel.disk.number.health" xml:space="preserve">
+    <value>Saúde</value>
+  </data>
+  <data name="panel.disk.health.failing" xml:space="preserve">
+    <value>Falhando</value>
+  </data>
   <data name="panel.disk.free_partial" xml:space="preserve">
     <value>ao menos {0} disponíveis</value>
   </data>

@@ -119,6 +119,14 @@ private:
     bool ScrollByBar(int request);
     // Moves to a percent of the scrollable range (UI Automation). True when the offset changed.
     bool ScrollToPercent(double percent);
+    // The list of the content that scrolls inside the body (the disk list, ADR 0016): while the content reports one, a child
+    // scroll bar sits over its viewport. UpdateInnerScrollBar creates, places and sizes that bar, and destroys it when the
+    // content has no such list. Called after every relayout, every move of the body and every change of the list.
+    void UpdateInnerScrollBar();
+    // Applies one request of the list's bar (the SB_* code of WM_VSCROLL from the child bar). True when the offset changed.
+    bool ScrollInnerByBar(int request);
+    // The list changed: its bar, the picture and the accessible structure follow.
+    void OnInnerScrolled();
     // The width of the native bar in DIP at dpi_: the width the window adds when the body scrolls.
     float ScrollBarWidthDip() const;
     // A DIP length in pixels at dpi_, rounded to the nearest pixel.
@@ -146,6 +154,8 @@ private:
     bool firstPaintDone_ = false;
     bool focusDenialReported_ = false;
     HWND hwnd_ = nullptr;
+    // The scroll bar of the content's inner list, a child of hwnd_ without a tab stop; nullptr while the content has no list.
+    HWND innerBar_ = nullptr;
     // The UI Automation root of this panel. Created by the first client (WM_GETOBJECT); absent while no client asks.
     std::unique_ptr<PanelAccessibility> a11y_;
     // Counts the changes the accessible items could show (F-F15). The provider keeps its last snapshot only for the count it was

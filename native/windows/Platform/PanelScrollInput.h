@@ -26,4 +26,14 @@ bool ApplyScrollKey(scroll::ScrollState& state, ScrollKey key, float lineHeightD
 // makes a notch move one page, and a part of a notch a part of a page. Returns true when the offset changed.
 bool ApplyWheel(scroll::ScrollState& state, int wheelDelta, unsigned linesPerNotch, float lineHeightDip);
 
+// Where a wheel notch goes when the panel has a list that scrolls inside it (the disk list, ADR 0016): Inner moves the list,
+// Window moves the panel body.
+enum class WheelTarget { Inner, Window };
+
+// The target of a wheel movement. overInner says the pointer is over the inner list; inner is the list's scroll state and
+// wheelDelta is in units of WHEEL_DELTA, positive for wheel up. The list takes the notch only when the pointer is over it and
+// it can still move that way: a list that fits, a zero delta, a list at its top for wheel up and a list at its end for wheel
+// down go to the window, so the notch chains to the body.
+WheelTarget ChooseWheelTarget(bool overInner, const scroll::ScrollState& inner, int wheelDelta);
+
 }  // namespace vitalis

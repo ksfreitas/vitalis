@@ -106,6 +106,12 @@ UINT AtLeastOne(LONG value)
     return value < 1 ? 1u : static_cast<UINT>(value);
 }
 
+// The scroll state of the content's inner list (ADR 0016): its viewport is the height of its rectangle.
+scroll::ScrollState InnerStateOf(const InnerScrollInfo& info)
+{
+    return scroll::ScrollState{info.rect.bottom - info.rect.top, info.contentHeight, info.offset};
+}
+
 }  // namespace
 
 PanelWindow::PanelWindow(IPanelWindowDelegate& delegate, std::unique_ptr<IPanelContent> content, const RECT& anchorRect)
@@ -142,9 +148,10 @@ PanelWindow::PanelWindow(IPanelWindowDelegate& delegate, std::unique_ptr<IPanelC
 
     // Hidden at creation, sized and shown below. The panel opens by a click, so it is always activated. WS_VSCROLL is the
     // native bar of the body (ADR 0016): it is shown only while the body is taller than the work area (ShowScrollBar).
+    // WS_CLIPCHILDREN keeps the painting of the body off the child scroll bar of the disk list (UpdateInnerScrollBar).
     const DWORD exStyle = WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
-    hwnd_ = CreateWindowExW(exStyle, kWindowClassName, L"", WS_POPUP | WS_VSCROLL, 0, 0, 1, 1, nullptr, nullptr,
-                            GetModuleHandleW(nullptr), this);
+    hwnd_ = CreateWindowExW(exStyle, kWindowClassName, L"", WS_POPUP | WS_VSCROLL | WS_CLIPCHILDREN, 0, 0, 1, 1, nullptr,
+                            nullptr, GetModuleHandleW(nullptr), this);
     if (hwnd_ == nullptr) {
         ReleaseDeviceResources();
         return;
@@ -323,6 +330,8 @@ void PanelWindow::Relayout()
         GetClientRect(hwnd_, &client);
         target_->Resize(D2D1::SizeU(AtLeastOne(client.right - client.left), AtLeastOne(client.bottom - client.top)));
     }
+    // The list of the content follows the new size and the new placement of the body (ADR 0016).
+    UpdateInnerScrollBar();
 }
 
 void PanelWindow::UpdateScrollBar()
@@ -347,8 +356,110 @@ void PanelWindow::OnScrollChanged()
         return;
     }
     UpdateScrollBar();
+    UpdateInnerScrollBar();  // the list's bar is placed in the body, so it moves with the body
     InvalidateRect(hwnd_, nullptr, FALSE);
     NotifyAccessibility();  // the offset is part of the accessible structure, so a client is told (ADR 0016)
+}
+
+void PanelWindow::UpdateInnerScrollBar()
+{
+    if (hwnd_ == nullptr || !content_) {
+        return;
+    }
+    InnerScrollInfo info;
+    if (!content_->InnerScroll(&info)) {
+        if (innerBar_ != nullptr) {
+            DestroyWindow(innerBar_);
+            innerBar_ = nullptr;
+        }
+        return;
+    }
+    if (innerBar_ == nullptr) {
+        // No WS_TABSTOP: the bar takes no keyboard focus, so the focus stays with the panel.
+        innerBar_ = CreateWindowExW(0, L"SCROLLBAR", nullptr, WS_CHILD | WS_VISIBLE | SBS_VERT, 0, 0, 0, 0, hwnd_,
+                                    nullptr, GetModuleHandleW(nullptr), nullptr);
+        if (innerBar_ == nullptr) {
+            return;
+        }
+    }
+    // The bar stands over the right edge of the list, from its top to its bottom. The list is in the content, and the
+    // client area is the content moved up by the offset of the body (ADR 0016).
+    const int barWidth = GetSystemMetricsForDpi(SM_CXVSCROLL, dpi_);
+    const int right = DipsToPixelsRounded(info.rect.right);
+    const int top = DipsToPixelsRounded(info.rect.top - scroll_.offset);
+    const int bottom = DipsToPixelsRounded(info.rect.bottom - scroll_.offset);
+    MoveWindow(innerBar_, right - barWidth, top, barWidth, std::max(0, bottom - top), TRUE);
+
+    // The bar works in pixels, as the bar of the body does: nMax is the last pixel of the list, and nPage its viewport.
+    const scroll::ScrollState inner = InnerStateOf(info);
+    SCROLLINFO bar{};
+    bar.cbSize = sizeof(bar);
+    bar.fMask = SIF_RANGE | SIF_PAGE | SIF_POS;
+    bar.nMin = 0;
+    bar.nMax = std::max(0, PanelHeightToPixels(inner.content, dpi_) - 1);
+    bar.nPage = static_cast<UINT>(std::max(0, PanelHeightToPixels(inner.viewport, dpi_)));
+    bar.nPos = DipsToPixelsRounded(inner.offset);
+    SetScrollInfo(innerBar_, SB_CTL, &bar, TRUE);
+}
+
+bool PanelWindow::ScrollInnerByBar(int request)
+{
+    InnerScrollInfo info;
+    if (!content_ || !content_->InnerScroll(&info)) {
+        return false;
+    }
+    scroll::ScrollState inner = InnerStateOf(info);
+    const float before = inner.offset;
+    switch (request) {
+    case SB_LINEUP:
+        ApplyScrollKey(inner, ScrollKey::LineUp, kScrollLineDip);
+        break;
+    case SB_LINEDOWN:
+        ApplyScrollKey(inner, ScrollKey::LineDown, kScrollLineDip);
+        break;
+    case SB_PAGEUP:
+        ApplyScrollKey(inner, ScrollKey::PageUp, kScrollLineDip);
+        break;
+    case SB_PAGEDOWN:
+        ApplyScrollKey(inner, ScrollKey::PageDown, kScrollLineDip);
+        break;
+    case SB_TOP:
+        ApplyScrollKey(inner, ScrollKey::Home, kScrollLineDip);
+        break;
+    case SB_BOTTOM:
+        ApplyScrollKey(inner, ScrollKey::End, kScrollLineDip);
+        break;
+    case SB_THUMBTRACK:
+    case SB_THUMBPOSITION: {
+        // As for the body's bar: the 32-bit track position comes from GetScrollInfo, not from WPARAM.
+        SCROLLINFO track{};
+        track.cbSize = sizeof(track);
+        track.fMask = SIF_TRACKPOS;
+        if (innerBar_ == nullptr || !GetScrollInfo(innerBar_, SB_CTL, &track)) {
+            return false;
+        }
+        inner.offset = PixelsToDips(track.nTrackPos);
+        scroll::Clamp(inner);
+        break;
+    }
+    default:
+        return false;
+    }
+    if (inner.offset < before || before < inner.offset) {
+        content_->SetInnerOffset(inner.offset);
+        return true;
+    }
+    return false;
+}
+
+void PanelWindow::OnInnerScrolled()
+{
+    if (hwnd_ == nullptr) {
+        return;
+    }
+    UpdateInnerScrollBar();
+    InvalidateRect(hwnd_, nullptr, FALSE);
+    NotifyAccessibility();  // the offset of the list is part of the accessible structure (ADR 0016)
 }
 
 bool PanelWindow::RevealFocused()
@@ -554,6 +665,7 @@ void PanelWindow::ServeAccessibility(PanelA11yRequest& request)
     case PanelA11yRequest::Action::SelectRow:
         // The same change as a click on the list row, so the history is asked again as after a click.
         if (content_->AccessibleSelectRow(request.index)) {
+            UpdateInnerScrollBar();  // the selected row is shown in the list (ADR 0016)
             InvalidateRect(hwnd_, nullptr, FALSE);
             delegate_.OnPanelInteraction();
         }
@@ -562,6 +674,11 @@ void PanelWindow::ServeAccessibility(PanelA11yRequest& request)
         return;
     case PanelA11yRequest::Action::FocusRow:
         content_->AccessibleFocusRow(request.index);
+        // The focused row is shown: the list and then the body scroll to it, as a key on the row does (ADR 0016).
+        if (RevealFocused()) {
+            UpdateScrollBar();
+        }
+        UpdateInnerScrollBar();
         InvalidateRect(hwnd_, nullptr, FALSE);
         request.ok = true;
         NotifyAccessibility();  // the focus event names the list row
@@ -682,12 +799,36 @@ LRESULT PanelWindow::Dispatch(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPa
             // The wheel moves the body by the lines of the system setting; WHEEL_PAGESCROLL makes a notch a page (ADR 0016).
             UINT lines = kDefaultWheelLines;
             SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
-            if (ApplyWheel(scroll_, GET_WHEEL_DELTA_WPARAM(wParam), lines, kScrollLineDip)) {
+            const int delta = GET_WHEEL_DELTA_WPARAM(wParam);
+            // The wheel reports the pointer in screen coordinates. It goes to the list first when the pointer is over the list
+            // and the list can still move that way; otherwise it chains to the body (ADR 0016).
+            POINT pointer{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+            ScreenToClient(hwnd, &pointer);
+            const float x = PixelsToDips(pointer.x);
+            const float y = PixelsToDips(pointer.y) + scroll_.offset;  // content coordinates
+            InnerScrollInfo info;
+            const bool nested = content_->InnerScroll(&info);
+            const bool overInner = nested && x >= info.rect.left && x < info.rect.right && y >= info.rect.top &&
+                                   y < info.rect.bottom;
+            scroll::ScrollState inner = nested ? InnerStateOf(info) : scroll::ScrollState{};
+            if (ChooseWheelTarget(overInner, inner, delta) == WheelTarget::Inner) {
+                if (ApplyWheel(inner, delta, lines, kScrollLineDip)) {
+                    content_->SetInnerOffset(inner.offset);
+                    OnInnerScrolled();
+                }
+            } else if (ApplyWheel(scroll_, delta, lines, kScrollLineDip)) {
                 OnScrollChanged();
             }
             return 0;
         }
         case WM_VSCROLL:
+            // The child bar of the list sends its requests with its own handle as lParam; the body's bar sends 0 (ADR 0016).
+            if (innerBar_ != nullptr && reinterpret_cast<HWND>(lParam) == innerBar_) {
+                if (ScrollInnerByBar(static_cast<int>(LOWORD(wParam)))) {
+                    OnInnerScrolled();
+                }
+                return 0;
+            }
             // The native bar: its arrows, its track and its thumb (ADR 0016).
             if (ScrollByBar(static_cast<int>(LOWORD(wParam)))) {
                 OnScrollChanged();
@@ -720,6 +861,8 @@ LRESULT PanelWindow::Dispatch(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPa
                 if (RevealFocused()) {
                     UpdateScrollBar();
                 }
+                // The list may have scrolled to the focused row, and the body may have moved: the list's bar follows both.
+                UpdateInnerScrollBar();
                 InvalidateRect(hwnd, nullptr, FALSE);
                 delegate_.OnPanelInteraction();
                 NotifyAccessibility();
@@ -779,6 +922,7 @@ LRESULT PanelWindow::Dispatch(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPa
         case WM_NCDESTROY:
             ReleaseDeviceResources();
             hwnd_ = nullptr;
+            innerBar_ = nullptr;  // the child bar is destroyed with the window
             a11y_.reset();
             break;
         default:

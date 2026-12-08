@@ -3,6 +3,7 @@
 #include "Platform/DiskRowsLayout.h"
 #include "Platform/DiskSubtitleText.h"
 #include "Platform/PanelDetailViews.h"
+#include "Platform/PanelRules.h"
 #include "PanelWording.h"
 #include "StringIds.h"
 
@@ -58,7 +59,7 @@ std::wstring DiskNote(const PanelDisk& disk)
 }
 
 // The panel data of the selected disk: its occupied percentage and state as the hero, its note as the subtitle and
-// its rates as the numbers. The processes and the rest of the data are the core's. The core sends the limits of the hero
+// its rates, temperature and health as the numbers. The processes and the rest of the data are the core's. The core sends the limits of the hero
 // for the first disk only (its thresholds), so another disk's hero has none and its state line is the word alone.
 PanelData SelectedDiskView(const PanelData& raw, const PanelDisk& disk, bool isHeroDisk)
 {
@@ -77,13 +78,10 @@ PanelData SelectedDiskView(const PanelData& raw, const PanelDisk& disk, bool isH
         view.subtitle.push_back(PanelText{"note", ToUtf8(note)});
     }
 
-    view.numbers.clear();
-    if (!disk.readText.empty()) {
-        view.numbers.push_back(PanelText{"read", disk.readText});
-    }
-    if (!disk.writeText.empty()) {
-        view.numbers.push_back(PanelText{"write", disk.writeText});
-    }
+    // The rates, the system volume's temperature and the health row of the disk (DiskNumberEntries). The failing word is the
+    // health text of a failing disk without a percentage.
+    const std::string failing = ToUtf8(panel::Text(strings::IDS_PANEL_DISK_HEALTH_FAILING));
+    view.numbers = DiskNumberEntries(disk, CurrentNumberStyle(), failing);
     return view;
 }
 
@@ -169,6 +167,8 @@ ModulePanelSpec MakeDiskSpec()
     spec.numbers = {
         {"read", strings::IDS_PANEL_DISK_NUMBER_READ},
         {"write", strings::IDS_PANEL_DISK_NUMBER_WRITE},
+        {"temperature", strings::IDS_PANEL_NUMBER_TEMPERATURE},
+        {"health", strings::IDS_PANEL_DISK_NUMBER_HEALTH},
     };
     spec.percentProcessBars = false;  // the I/O rates are ranked against the largest shown value
     return spec;
@@ -196,6 +196,8 @@ void DiskPanelContent::SetHistory(const HistoryResult& result)
 
 void DiskPanelContent::Refresh()
 {
+    // The viewport holds three rows and the content every row. The offset is kept in range when the disk count changes.
+    scroll::SetSizes(scroll_, disk_rows::ViewportHeight(raw_.disks.size()), disk_rows::ContentHeight(raw_.disks.size()));
     const std::size_t index = SelectedIndex();
     if (index == kNoDisk) {
         // No disk list: the core's own hero (the first disk) is shown and there is no series to ask for.
@@ -226,8 +228,8 @@ float DiskPanelContent::ExtraCardHeight() const
     if (raw_.disks.empty()) {
         return 0.0f;
     }
-    // Top padding, the section title, the gap to the first pill, the pill's outset above its content, one pitch per
-    // disk (each pill and its gap) and the bottom padding.
+    // Top padding, the section title, the gap to the first pill, the pill's outset above its content, the list viewport
+    // (one pitch per disk shown, three at most: the rest scroll) and the bottom padding.
     return disk_rows::CardHeight(raw_.disks.size(), panel::kPad, panel::kTitleHeight, panel::kGap);
 }
 
@@ -237,15 +239,26 @@ void DiskPanelContent::DrawExtraCard(ID2D1RenderTarget* rt, IDWriteFactory* dwri
     panel::DrawSectionTitle(rt, dwrite, styles, theme, panel::Text(strings::IDS_PANEL_DISK_TITLE_LIST), kTextLeft,
                             card.top + panel::kPad);
     const float rowsTop = RowsTopOf(card.top);
+    const std::size_t count = raw_.disks.size();
     const std::size_t selected = SelectedIndex();
-    for (std::size_t i = 0; i < raw_.disks.size(); ++i) {
-        DrawDiskRow(rt, dwrite, styles, theme, raw_.disks[i], disk_rows::RowTop(rowsTop, i), i == selected);
+    // The rows are moved up by the offset of the list and clipped to its viewport (ADR 0016). The clip is in the window's
+    // coordinates, so it is pushed without a new transform: DrawPanelContent has set the window's offset already.
+    rt->PushAxisAlignedClip(ToD2D(disk_rows::Viewport(rowsTop, count, card.left, card.right)), D2D1_ANTIALIAS_MODE_ALIASED);
+    for (std::size_t i = 0; i < count; ++i) {
+        if (disk_rows::ViewPill(rowsTop, count, i, kTextLeft, kTextRight, scroll_.offset).any) {
+            DrawDiskRow(rt, dwrite, styles, theme, raw_.disks[i], disk_rows::RowTop(rowsTop, i) - scroll_.offset,
+                        i == selected);
+        }
     }
+    rt->PopAxisAlignedClip();
 
-    // The focus ring is drawn outside the pill of the focused row, on the card, like the period buttons.
+    // The focus ring is drawn outside the pill of the focused row, on the card, like the period buttons. It is drawn outside
+    // the clip, so the ring of a row at the edge of the list is not cut; only a row wholly in the list gets a ring.
     const std::size_t focused = FocusedRow();
-    if (focused != kNoRow && focused < raw_.disks.size()) {
-        panel::DrawOutsideFocusRing(rt, ToD2D(PillAt(disk_rows::RowTop(rowsTop, focused))), theme, panel::kSmallRadius);
+    if (focused != kNoRow && focused < count &&
+        disk_rows::ViewPill(rowsTop, count, focused, kTextLeft, kTextRight, scroll_.offset).whole) {
+        panel::DrawOutsideFocusRing(rt, ToD2D(PillAt(disk_rows::RowTop(rowsTop, focused) - scroll_.offset)), theme,
+                                    panel::kSmallRadius);
     }
 }
 
@@ -258,9 +271,16 @@ void DiskPanelContent::AppendAccessibleCards(PanelA11yBuilder& builder, const A1
         return;
     }
     const float rowsTop = RowsTopOf(extraCard.top);
+    const std::size_t count = raw_.disks.size();
     const std::size_t selected = SelectedIndex();
     const std::size_t focused = FocusedRow();  // the row with the keyboard focus, kNoRow when none has it (F-F03)
-    for (std::size_t i = 0; i < raw_.disks.size(); ++i) {
+    for (std::size_t i = 0; i < count; ++i) {
+        // A row scrolled out of the list is not exposed; a row partly in it is exposed with the part that is in view (ADR
+        // 0016). The rectangles are in the content, the window moves them by its own offset.
+        const disk_rows::PillView view = disk_rows::ViewPill(rowsTop, count, i, kTextLeft, kTextRight, scroll_.offset);
+        if (!view.any) {
+            continue;
+        }
         const PanelDisk& disk = raw_.disks[i];
         std::wstring state = panel::StateWord(disk.state);
         const std::wstring note = DiskNote(disk);
@@ -268,7 +288,7 @@ void DiskPanelContent::AppendAccessibleCards(PanelA11yBuilder& builder, const A1
             state += L", " + note;
         }
         // The accessible rectangle of a row is its selection pill, the same rectangle that is drawn and hit tested.
-        const disk_rows::Rect pill = PillAt(disk_rows::RowTop(rowsTop, i));
+        const disk_rows::Rect& pill = view.visible;
         builder.AddRow(DiskName(disk), panel::Utf16(DiskUsedText(disk, CurrentNumberStyle())), state,
                        i == selected, i, A11yRect{pill.left, pill.top, pill.right, pill.bottom}, i == focused);
     }
@@ -276,8 +296,9 @@ void DiskPanelContent::AppendAccessibleCards(PanelA11yBuilder& builder, const A1
 
 bool DiskPanelContent::OnExtraClick(const D2D1_RECT_F& card, float x, float y)
 {
-    // The click selects the row whose pill contains the point; the gap between two pills selects nothing.
-    const std::size_t index = disk_rows::RowAt(RowsTopOf(card.top), raw_.disks.size(), kTextLeft, kTextRight, x, y);
+    // The click selects the row whose pill contains the point in the list viewport; the gap between two pills selects nothing.
+    const std::size_t index =
+        disk_rows::RowAt(RowsTopOf(card.top), raw_.disks.size(), kTextLeft, kTextRight, x, y, scroll_.offset);
     if (index == disk_rows::kNoRow) {
         return false;
     }
@@ -292,7 +313,54 @@ bool DiskPanelContent::SelectRow(std::size_t index)
     }
     const std::size_t before = SelectedIndex();
     Select(index);
+    RevealRow(index);  // the selected row is shown in the list (ADR 0016)
     return SelectedIndex() != before;
+}
+
+void DiskPanelContent::AccessibleFocusRow(std::size_t index)
+{
+    ModulePanelContent::AccessibleFocusRow(index);
+    RevealRow(index);
+}
+
+bool DiskPanelContent::OnKey(unsigned int virtualKey)
+{
+    const bool used = ModulePanelContent::OnKey(virtualKey);
+    // Tab, Up and Down move the keyboard focus between the rows: the focused row is scrolled into the list (ADR 0016).
+    const std::size_t focused = FocusedRow();
+    if (focused != kNoRow) {
+        RevealRow(focused);
+    }
+    return used;
+}
+
+bool DiskPanelContent::InnerScroll(InnerScrollInfo* info) const
+{
+    // Only a list with more rows than it shows scrolls; the rest is a fixed card.
+    if (info == nullptr || raw_.disks.size() <= disk_rows::kVisibleRows) {
+        return false;
+    }
+    const D2D1_RECT_F card = ExtraCardRect();
+    info->rect = ToD2D(disk_rows::Viewport(RowsTopOf(card.top), raw_.disks.size(), card.left, card.right));
+    info->contentHeight = scroll_.content;
+    info->offset = scroll_.offset;
+    return true;
+}
+
+void DiskPanelContent::SetInnerOffset(float offset)
+{
+    scroll_.offset = offset;
+    scroll::Clamp(scroll_);
+}
+
+void DiskPanelContent::RevealRow(std::size_t index)
+{
+    if (index >= raw_.disks.size()) {
+        return;
+    }
+    // The pill of the row, in the list's own coordinates: the smallest move that shows all of it.
+    const float top = disk_rows::ListRowTop(index);
+    scroll::ScrollToRevealed(scroll_, top, top + disk_rows::PillHeight());
 }
 
 std::wstring DiskPanelContent::SubtitleFor(const PanelData& data, float maxWidth, const TextWidth& measure) const

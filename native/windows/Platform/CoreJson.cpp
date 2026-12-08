@@ -432,6 +432,16 @@ std::optional<PanelDisk> ParsePanelDisk(const json::JsonObject& object)
     if (const std::optional<std::int64_t> reason = IntegerMember(object, L"reason", 1, 9)) {
         disk.reason = static_cast<uint8_t>(*reason);
     }
+    // The health is a code of 1 (verified) or 2 (failing), health_pct_used the endurance used in percent, and temp_text the
+    // temperature of the system volume. Each is optional: a missing or mistyped member keeps its default and does not refuse
+    // the disk, so the disk list stays whole.
+    if (const std::optional<std::int64_t> health = IntegerMember(object, L"health", 1, 2)) {
+        disk.health = static_cast<int>(*health);
+    }
+    if (const std::optional<std::int64_t> used = IntegerMember(object, L"health_pct_used", 0, 100)) {
+        disk.healthPctUsed = static_cast<int>(*used);
+    }
+    disk.tempText = StringMember(object, L"temp_text").value_or(std::string());
     disk.id = *id;
     disk.label = *label;
     disk.state = static_cast<uint8_t>(*state);

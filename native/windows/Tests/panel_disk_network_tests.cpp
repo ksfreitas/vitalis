@@ -132,6 +132,69 @@ TEST(panel_details_disk_list_is_optional_and_checked)
                .has_value());
 }
 
+// The health and temperature members of a disk: the code, the endurance used and the temperature text are kept when valid.
+TEST(panel_details_disk_health_and_temperature_are_parsed)
+{
+    const std::optional<PanelData> data = vitalis::ParsePanelDetails(
+        R"json({"module": "disk", "hero": {"text": "40%"},
+ "disks": [{"id": "", "label": "SSD", "used_pct": 40, "state": 0, "health": 2, "health_pct_used": 97, "temp_text": "41 C"}]})json");
+    CHECK(data.has_value());
+    if (!data) {
+        return;
+    }
+    CHECK_EQ(data->disks.size(), std::size_t{1});
+    if (data->disks.size() != 1) {
+        return;
+    }
+    const PanelDisk& disk = data->disks[0];
+    CHECK_EQ(disk.health, 2);
+    CHECK_EQ(disk.healthPctUsed, 97);
+    CHECK(disk.tempText == "41 C");
+}
+
+// Without the members a disk has no health code, no endurance and no temperature, and it is still listed.
+TEST(panel_details_disk_health_and_temperature_default_when_absent)
+{
+    const std::optional<PanelData> data = vitalis::ParsePanelDetails(
+        R"json({"module": "disk", "hero": {"text": "40%"},
+ "disks": [{"id": "", "label": "SSD", "used_pct": 40, "state": 0}]})json");
+    CHECK(data.has_value());
+    if (!data) {
+        return;
+    }
+    CHECK_EQ(data->disks.size(), std::size_t{1});
+    if (data->disks.size() != 1) {
+        return;
+    }
+    const PanelDisk& disk = data->disks[0];
+    CHECK_EQ(disk.health, 0);
+    CHECK_EQ(disk.healthPctUsed, -1);
+    CHECK(disk.tempText.empty());
+}
+
+// A wrong type or an out-of-range value is ignored, and the disk is still listed.
+TEST(panel_details_disk_health_and_temperature_ignore_wrong_types_and_ranges)
+{
+    const std::optional<PanelData> wrongType = vitalis::ParsePanelDetails(
+        R"json({"module": "disk", "hero": {"text": "40%"},
+ "disks": [{"id": "", "label": "SSD", "used_pct": 40, "state": 0, "health": "failing", "health_pct_used": "97", "temp_text": 41}]})json");
+    CHECK(wrongType.has_value());
+    if (wrongType && wrongType->disks.size() == 1) {
+        CHECK_EQ(wrongType->disks[0].health, 0);
+        CHECK_EQ(wrongType->disks[0].healthPctUsed, -1);
+        CHECK(wrongType->disks[0].tempText.empty());
+    }
+
+    const std::optional<PanelData> outOfRange = vitalis::ParsePanelDetails(
+        R"json({"module": "disk", "hero": {"text": "40%"},
+ "disks": [{"id": "", "label": "SSD", "used_pct": 40, "state": 0, "health": 3, "health_pct_used": 101}]})json");
+    CHECK(outOfRange.has_value());
+    if (outOfRange && outOfRange->disks.size() == 1) {
+        CHECK_EQ(outOfRange->disks[0].health, 0);
+        CHECK_EQ(outOfRange->disks[0].healthPctUsed, -1);
+    }
+}
+
 TEST(disk_series_key_uses_the_volume_id)
 {
     CHECK(vitalis::DiskSeriesKey("vol-d", "read") == "disk.vol-d.read");
@@ -452,4 +515,81 @@ TEST(link_row_text_of_other_kinds_is_empty)
     cellular.kind = "cellular";
     cellular.speedText = "1 Gbps";
     CHECK(vitalis::LinkRowText(cellular, WifiWords()).empty());
+}
+
+// The numbers of the selected disk: the rates, then the temperature of the system volume and the health row, in that order.
+// The verified disk shows its endurance left (100 minus the used percent) and no code.
+TEST(disk_numbers_are_the_rates_then_temperature_then_health)
+{
+    PanelDisk disk;
+    disk.readText = "30 MiB/s";
+    disk.writeText = "2 MiB/s";
+    disk.tempText = "41 C";
+    disk.health = 1;
+    disk.healthPctUsed = 3;
+    const std::vector<PanelText> entries = vitalis::DiskNumberEntries(disk, vitalis::PortugueseBrazilStyle(), "Failing");
+    CHECK_EQ(entries.size(), std::size_t{4});
+    if (entries.size() != 4) {
+        return;
+    }
+    CHECK(entries[0].key == "read" && entries[0].text == "30 MiB/s");
+    CHECK(entries[1].key == "write" && entries[1].text == "2 MiB/s");
+    CHECK(entries[2].key == "temperature" && entries[2].text == "41 C");
+    CHECK(entries[3].key == "health" && entries[3].text == "97%");
+    CHECK(entries[3].code.empty());
+}
+
+// A failing disk has a critical health row: the endurance left when it is known, else the word alone.
+TEST(disk_numbers_failing_health_is_critical_with_or_without_percentage)
+{
+    PanelDisk withPct;
+    withPct.health = 2;
+    withPct.healthPctUsed = 97;
+    const std::vector<PanelText> withPctEntries =
+        vitalis::DiskNumberEntries(withPct, vitalis::PortugueseBrazilStyle(), "Failing");
+    CHECK_EQ(withPctEntries.size(), std::size_t{1});
+    if (withPctEntries.size() == 1) {
+        CHECK(withPctEntries[0].key == "health");
+        CHECK(withPctEntries[0].text == "3%");
+        CHECK(withPctEntries[0].code == vitalis::kNumberCodeCritical);
+    }
+
+    PanelDisk wordOnly;
+    wordOnly.health = 2;
+    const std::vector<PanelText> wordEntries =
+        vitalis::DiskNumberEntries(wordOnly, vitalis::PortugueseBrazilStyle(), "Failing");
+    CHECK_EQ(wordEntries.size(), std::size_t{1});
+    if (wordEntries.size() == 1) {
+        CHECK(wordEntries[0].key == "health");
+        CHECK(wordEntries[0].text == "Failing");
+        CHECK(wordEntries[0].code == vitalis::kNumberCodeCritical);
+    }
+}
+
+// No health row for a verified disk without a percentage, nor for a disk without a health code.
+TEST(disk_numbers_have_no_health_row_when_absent)
+{
+    PanelDisk noPercentage;
+    noPercentage.health = 1;
+    CHECK(vitalis::DiskNumberEntries(noPercentage, vitalis::PortugueseBrazilStyle(), "Failing").empty());
+
+    PanelDisk none;
+    CHECK(vitalis::DiskNumberEntries(none, vitalis::PortugueseBrazilStyle(), "Failing").empty());
+}
+
+// The temperature row only when the core sends the text of the system volume.
+TEST(disk_numbers_temperature_row_only_with_text)
+{
+    PanelDisk withText;
+    withText.tempText = "41 C";
+    const std::vector<PanelText> entries =
+        vitalis::DiskNumberEntries(withText, vitalis::PortugueseBrazilStyle(), "Failing");
+    CHECK_EQ(entries.size(), std::size_t{1});
+    if (entries.size() == 1) {
+        CHECK(entries[0].key == "temperature");
+        CHECK(entries[0].text == "41 C");
+    }
+
+    PanelDisk withoutText;
+    CHECK(vitalis::DiskNumberEntries(withoutText, vitalis::PortugueseBrazilStyle(), "Failing").empty());
 }

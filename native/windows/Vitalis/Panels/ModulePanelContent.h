@@ -63,6 +63,9 @@ protected:
     {
     }
     virtual bool OnExtraClick(const D2D1_RECT_F&, float, float) { return false; }
+    // The rectangle of the layout card (ExtraCardHeight) in content coordinates, from the current data; empty when there is
+    // no card. A subclass with a list in the card places its inner region with it.
+    D2D1_RECT_F ExtraCardRect() const;
     // The process card. HasProcessCard says whether it is drawn (the spec's hasProcesses by default). ProcessColumnsHeight is
     // the height of a line of column titles between the card's title and its rows (0 by default). DrawProcessRows draws the
     // rows below the card's title, with blockTop the top of that area, and AppendAccessibleProcessRows adds them to the

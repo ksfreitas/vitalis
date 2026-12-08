@@ -1,8 +1,11 @@
 #include "PanelRules.h"
 
+#include "ChartReadout.h"
+#include "PanelDetailViews.h"
 #include "ProcessRows.h"
 #include "Utf8Text.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -113,10 +116,61 @@ std::vector<panel::NumberRow> BuildNumberRows(const std::vector<NumberSpec>& num
     for (const NumberSpec& number : numbers) {
         const PanelText* entry = FindText(entries, number.key);
         if (entry != nullptr) {
-            rows.push_back(panel::NumberRow{labelText(number.labelId), Utf8ToUtf16(entry->text), Utf8ToUtf16(entry->label)});
+            rows.push_back(panel::NumberRow{labelText(number.labelId), Utf8ToUtf16(entry->text), Utf8ToUtf16(entry->label),
+                                            entry->code == kNumberCodeCritical});
         }
     }
     return rows;
+}
+
+DiskHealthRow DiskHealthRowFor(int health, int pctUsed)
+{
+    constexpr int kHealthVerified = 1;
+    constexpr int kHealthFailing = 2;
+    constexpr int kPercent = 100;
+    // A negative used percentage is unknown, and then the row has no endurance left.
+    const bool known = pctUsed >= 0;
+    const int remaining = known ? std::clamp(kPercent - pctUsed, 0, kPercent) : -1;
+    DiskHealthRow row;
+    if (health == kHealthVerified) {
+        // A verified disk shows its endurance left, and no row without a percentage.
+        row.show = known;
+        row.remainingPercent = remaining;
+    } else if (health == kHealthFailing) {
+        // A failing disk always shows a critical row.
+        row.show = true;
+        row.critical = true;
+        row.remainingPercent = remaining;
+    }
+    return row;
+}
+
+std::string RemainingPercentText(int remainingPercent, const NumberStyle& style)
+{
+    return ToUtf8(FormatChartValue(static_cast<float>(remainingPercent), 0, style, L"%"));
+}
+
+std::vector<PanelText> DiskNumberEntries(const PanelDisk& disk, const NumberStyle& style, const std::string& failingWord)
+{
+    std::vector<PanelText> entries;
+    if (!disk.readText.empty()) {
+        entries.push_back(PanelText{"read", disk.readText});
+    }
+    if (!disk.writeText.empty()) {
+        entries.push_back(PanelText{"write", disk.writeText});
+    }
+    if (!disk.tempText.empty()) {
+        entries.push_back(PanelText{"temperature", disk.tempText});
+    }
+    const DiskHealthRow health = DiskHealthRowFor(disk.health, disk.healthPctUsed);
+    if (health.show) {
+        PanelText entry{"health", health.remainingPercent >= 0 ? RemainingPercentText(health.remainingPercent, style) : failingWord};
+        if (health.critical) {
+            entry.code = kNumberCodeCritical;
+        }
+        entries.push_back(entry);
+    }
+    return entries;
 }
 
 std::vector<panel::ProcessRowView> BuildProcessViews(const std::vector<PanelProcess>& processes, bool percentScale,

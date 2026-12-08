@@ -29,7 +29,7 @@
     <value>Restore defaults</value>
   </data>
   <data name="settings.general.reset.help" xml:space="preserve">
-    <value>Resets the update interval, start with Windows, the graphics cards and the crisp icon to their defaults. Administrator mode does not change.</value>
+    <value>Resets the update interval, start with Windows, the graphics cards, the crisp icon and the listed processes to their defaults. Administrator mode does not change.</value>
   </data>
   <data name="settings.general.start_at_login.name" xml:space="preserve">
     <value>Start with Windows</value>

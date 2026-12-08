@@ -73,4 +73,16 @@ bool ApplyWheel(scroll::ScrollState& state, int wheelDelta, unsigned linesPerNot
     return scroll::ScrollBy(state, scroll::WheelDelta(wheelDelta, linesPerNotch, lineHeightDip));
 }
 
+WheelTarget ChooseWheelTarget(bool overInner, const scroll::ScrollState& inner, int wheelDelta)
+{
+    // A list that fits has no room to move, and a zero delta moves nothing: both go to the window.
+    if (!overInner || wheelDelta == 0 || !scroll::CanScroll(inner)) {
+        return WheelTarget::Window;
+    }
+    // Wheel up (positive) moves the list up, so it is at its end at the top; wheel down is at its end at the bottom.
+    const bool up = wheelDelta > 0;
+    const bool atEnd = up ? inner.offset <= 0.0f : inner.offset >= scroll::MaxOffset(inner);
+    return atEnd ? WheelTarget::Window : WheelTarget::Inner;
+}
+
 }  // namespace vitalis

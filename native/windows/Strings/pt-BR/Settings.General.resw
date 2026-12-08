@@ -29,7 +29,7 @@
     <value>Restaurar padrão</value>
   </data>
   <data name="settings.general.reset.help" xml:space="preserve">
-    <value>Volta o intervalo, a inicialização, as placas gráficas e o ícone nítido ao padrão. O modo administrador não muda.</value>
+    <value>Volta o intervalo, a inicialização, as placas gráficas, o ícone nítido e os processos listados ao padrão. O modo administrador não muda.</value>
   </data>
   <data name="settings.general.start_at_login.name" xml:space="preserve">
     <value>Iniciar com o Windows</value>

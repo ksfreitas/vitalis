@@ -319,3 +319,66 @@ TEST(panel_rules_status_colors_reach_three_to_one_on_the_surface)
         CHECK(ContrastRatio(theme->*critField, theme->kSurface) >= 3.0);
     }
 }
+
+// The Health row of a disk: a verified disk shows the endurance left, and a failing disk always shows a critical row.
+TEST(panel_rules_disk_health_row_of_a_verified_disk_shows_the_endurance_left)
+{
+    const vitalis::DiskHealthRow row = vitalis::DiskHealthRowFor(1, 3);
+    CHECK(row.show);
+    CHECK(!row.critical);
+    CHECK_EQ(row.remainingPercent, 97);
+}
+
+TEST(panel_rules_disk_health_row_of_a_verified_disk_without_percentage_is_absent)
+{
+    const vitalis::DiskHealthRow row = vitalis::DiskHealthRowFor(1, -1);
+    CHECK(!row.show);
+    CHECK(!row.critical);
+}
+
+// The endurance left is 100 minus the used percent, kept within 0 to 100.
+TEST(panel_rules_disk_health_row_clamps_the_endurance_left)
+{
+    CHECK_EQ(vitalis::DiskHealthRowFor(1, 0).remainingPercent, 100);
+    CHECK_EQ(vitalis::DiskHealthRowFor(1, 100).remainingPercent, 0);
+    CHECK_EQ(vitalis::DiskHealthRowFor(1, 140).remainingPercent, 0);
+}
+
+TEST(panel_rules_disk_health_row_of_a_failing_disk_is_critical)
+{
+    const vitalis::DiskHealthRow row = vitalis::DiskHealthRowFor(2, 3);
+    CHECK(row.show);
+    CHECK(row.critical);
+    CHECK_EQ(row.remainingPercent, 97);
+}
+
+TEST(panel_rules_disk_health_row_of_a_failing_disk_without_percentage_is_the_word)
+{
+    const vitalis::DiskHealthRow row = vitalis::DiskHealthRowFor(2, -1);
+    CHECK(row.show);
+    CHECK(row.critical);
+    CHECK_EQ(row.remainingPercent, -1);
+}
+
+TEST(panel_rules_disk_health_row_without_a_known_code_is_absent)
+{
+    CHECK(!vitalis::DiskHealthRowFor(0, 3).show);
+    CHECK(!vitalis::DiskHealthRowFor(0, -1).show);
+    CHECK(!vitalis::DiskHealthRowFor(7, 3).show);
+}
+
+// An entry with the critical code gives a critical row; an entry with no code, or another one, does not.
+TEST(panel_rules_number_row_is_critical_for_the_critical_code)
+{
+    const std::vector<vitalis::NumberSpec> numbers = {vitalis::NumberSpec{"health", 201u}, vitalis::NumberSpec{"read", 202u}};
+    const std::vector<vitalis::PanelText> entries = {vitalis::PanelText{"health", "Failing", vitalis::kNumberCodeCritical},
+                                                     vitalis::PanelText{"read", "3 MiB/s"}};
+    const std::vector<panel::NumberRow> rows = vitalis::BuildNumberRows(numbers, entries, LabelFor);
+    CHECK_EQ(rows.size(), static_cast<std::size_t>(2));
+    if (rows.size() == 2) {
+        CHECK(rows[0].critical);
+        CHECK_EQ(rows[0].value, std::wstring(L"Failing"));
+        CHECK(!rows[1].critical);
+    }
+    CHECK(!panel::NumberRow{}.critical);
+}

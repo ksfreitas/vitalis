@@ -11,6 +11,7 @@ using vitalis::ApplyScrollKey;
 using vitalis::ApplyWheel;
 using vitalis::KeyToScroll;
 using vitalis::ScrollKey;
+using vitalis::WheelTarget;
 using vitalis::kWheelPageScroll;
 using vitalis::scroll::ScrollState;
 
@@ -180,4 +181,45 @@ TEST(scroll_wheel_page_scroll_part_of_a_notch_moves_part_of_a_page)
     ScrollState state = LongBody();
     CHECK(ApplyWheel(state, -60, kWheelPageScroll, kLine));
     CHECK(Near(state.offset, 45.0f));
+}
+
+// The chaining rule of a list inside the panel (ADR 0016): the list takes a notch only when the pointer is over it and it
+// can still move that way. The list is LongBody: 100 DIP shown, 200 DIP to scroll.
+TEST(wheel_over_the_list_in_the_middle_goes_to_the_list_both_ways)
+{
+    CHECK(vitalis::ChooseWheelTarget(true, LongBody(100.0f), -120) == WheelTarget::Inner);
+    CHECK(vitalis::ChooseWheelTarget(true, LongBody(100.0f), 120) == WheelTarget::Inner);
+}
+
+TEST(wheel_outside_the_list_goes_to_the_window)
+{
+    // The pointer is not over the list: the list does not move, whatever its state.
+    CHECK(vitalis::ChooseWheelTarget(false, LongBody(100.0f), -120) == WheelTarget::Window);
+    CHECK(vitalis::ChooseWheelTarget(false, LongBody(100.0f), 120) == WheelTarget::Window);
+}
+
+TEST(wheel_over_a_list_that_fits_goes_to_the_window)
+{
+    const ScrollState fits{100.0f, 80.0f, 0.0f};
+    CHECK(vitalis::ChooseWheelTarget(true, fits, -120) == WheelTarget::Window);
+    CHECK(vitalis::ChooseWheelTarget(true, fits, 120) == WheelTarget::Window);
+}
+
+TEST(wheel_over_a_list_at_its_top_chains_up_and_scrolls_down)
+{
+    // At the top, wheel up has no room in the list: the window takes it. Wheel down still moves the list.
+    CHECK(vitalis::ChooseWheelTarget(true, LongBody(0.0f), 120) == WheelTarget::Window);
+    CHECK(vitalis::ChooseWheelTarget(true, LongBody(0.0f), -120) == WheelTarget::Inner);
+}
+
+TEST(wheel_over_a_list_at_its_end_chains_down_and_scrolls_up)
+{
+    // At the end, wheel down has no room in the list: the window takes it. Wheel up still moves the list.
+    CHECK(vitalis::ChooseWheelTarget(true, LongBody(200.0f), -120) == WheelTarget::Window);
+    CHECK(vitalis::ChooseWheelTarget(true, LongBody(200.0f), 120) == WheelTarget::Inner);
+}
+
+TEST(wheel_with_no_delta_goes_to_the_window)
+{
+    CHECK(vitalis::ChooseWheelTarget(true, LongBody(100.0f), 0) == WheelTarget::Window);
 }

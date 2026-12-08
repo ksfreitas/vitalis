@@ -5,6 +5,7 @@
 // (PanelWordIds.h gives the string ids of the state words and range labels).
 
 #include "CoreJson.h"
+#include "NumberFormat.h"
 #include "Tokens.h"
 
 #include <cstddef>
@@ -20,6 +21,10 @@ struct NumberSpec {
     std::string key;       // core "numbers" key, e.g. "user"
     unsigned labelId = 0;  // label string id, e.g. strings::IDS_PANEL_NUMBER_USER
 };
+
+// The code of a numbers entry whose row is critical. BuildNumberRows sets NumberRow.critical for an entry with this code, and
+// the value is then drawn in the critical status color. The shell sets it itself, on the disk panel's failing health row.
+inline constexpr char kNumberCodeCritical[] = "critical";
 
 // The entry of a list with the given key, or nullptr when there is none. The first entry with the key is returned.
 const PanelText* FindText(const std::vector<PanelText>& entries, const std::string& key);
@@ -43,6 +48,9 @@ struct NumberRow {
     std::wstring label;
     std::wstring value;
     std::wstring detail;
+    // True when the value is critical and is drawn in the critical status color. BuildNumberRows sets it for an entry whose
+    // code is kNumberCodeCritical; the default is false.
+    bool critical = false;
 };
 
 // One row of a process list: the name, the value and the bar length (0 to 1), all as drawn.
@@ -77,6 +85,26 @@ ThemeColorField HeroValueColorField(StateRole role);
 // the text of a label string id. Each row's detail is the entry's label, converted from UTF-8; empty when the entry has none.
 std::vector<panel::NumberRow> BuildNumberRows(const std::vector<NumberSpec>& numbers, const std::vector<PanelText>& entries,
                                               const std::function<std::wstring(unsigned)>& labelText);
+
+// The Health row of a disk from its health code (1 verified, 2 failing; 0 and other codes give no row) and its endurance used
+// in percent (negative when unknown). A verified disk shows the endurance left, 100 minus the used percent clamped to 0 to 100,
+// and no row without a percentage. A failing disk always shows a critical row: the endurance left when it is known, else the
+// word alone.
+struct DiskHealthRow {
+    bool show = false;
+    bool critical = false;
+    int remainingPercent = -1;  // 0 to 100 when known; -1 when the row shows the word alone
+};
+DiskHealthRow DiskHealthRowFor(int health, int pctUsed);
+
+// The endurance left as text, formatted as the used percentage is: no decimals, the percent sign, the number style.
+std::string RemainingPercentText(int remainingPercent, const NumberStyle& style);
+
+// The numbers of the selected disk of the disk panel, in the card's order: read, write, temperature and health. A number
+// without a value has no entry, so it has no row: the temperature only when the core sends its text, the health only when
+// DiskHealthRowFor shows a row. The health text is the endurance left, or failingWord when that is unknown. The health entry
+// carries kNumberCodeCritical when its row is critical.
+std::vector<PanelText> DiskNumberEntries(const PanelDisk& disk, const NumberStyle& style, const std::string& failingWord);
 
 // The rows of a process list: the first maxRows processes in rank order (BuildProcessRows, with percentScale as there), then
 // empty rows up to reservedRows, so the card keeps its height.

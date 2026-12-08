@@ -505,8 +505,10 @@ void DrawNumbersGrid(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const TextSt
 
         // The value is measured first, so that the label can be trimmed before it.
         const float valueWidth = MeasureLine(dwrite, styles.readout.Get(), row.value) + kNumberValueSlack;
+        // A critical row draws its value in the critical status color (NumberRow.critical).
         DrawLine(rt, dwrite, styles.readout.Get(), row.value,
-                 D2D1::RectF(right - valueWidth, valueTop, right, valueTop + kReadoutHeight), theme.kInk, Align::Right);
+                 D2D1::RectF(right - valueWidth, valueTop, right, valueTop + kReadoutHeight),
+                 row.critical ? theme.kStatusCrit : theme.kInk, Align::Right);
         DrawLine(rt, dwrite, styles.label.Get(), row.label,
                  D2D1::RectF(left, labelTop, right - valueWidth - kGap, labelTop + kReadoutHeight), theme.kInkMuted,
                  Align::Left);

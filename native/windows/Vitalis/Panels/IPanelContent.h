@@ -31,6 +31,14 @@ struct PanelHistoryRequest {
     std::uint32_t bars = 0;
 };
 
+// A list inside the content that scrolls on its own (the disk list, ADR 0016). rect is the visible area of the list in
+// content DIP, contentHeight the height of the whole list and offset how far the list is scrolled, in DIP.
+struct InnerScrollInfo {
+    D2D1_RECT_F rect{};
+    float contentHeight = 0.0f;
+    float offset = 0.0f;
+};
+
 class IPanelContent {
 public:
     virtual ~IPanelContent() = default;
@@ -89,6 +97,12 @@ public:
     virtual void AccessibleFocusRow(std::size_t) {}
     // The keyboard focus moved to the history chart through UI Automation (SetFocus on the chart item).
     virtual void AccessibleFocusChart() {}
+
+    // The list of the content that scrolls inside the panel (ADR 0016). Returns true and fills info when the content has
+    // such a list now (the window then shows a scroll bar over info->rect and sends the wheel there first); false otherwise.
+    virtual bool InnerScroll(InnerScrollInfo*) const { return false; }
+    // Moves the inner list to offset, in DIP. The content keeps it in range.
+    virtual void SetInnerOffset(float) {}
 };
 
 }  // namespace vitalis

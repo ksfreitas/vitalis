@@ -599,4 +599,10 @@ ModulePanelContent::Geometry ModulePanelContent::ComputeGeometry() const
     return geometry;
 }
 
+D2D1_RECT_F ModulePanelContent::ExtraCardRect() const
+{
+    const Geometry geometry = ComputeGeometry();
+    return D2D1::RectF(kCardLeft, geometry.extraTop, kCardRight, geometry.extraTop + geometry.extraHeight);
+}
+
 }  // namespace vitalis
