@@ -385,6 +385,8 @@ Evidence: `crates/vitalis-core/src/settings.rs:45` (`if cfg!(target_os = "macos"
 
 Recommendation: keep 1 s on Windows. Decide only after a measured Windows CPU figure, recorded in a validation record. Not run.
 
+**Related behavior (both platforms)**: the update interval paces only the menu bar or tray rendering. While a popover or panel is open the app samples and redraws once per second. The owner decided on 2026-12-08 that Windows follows the same rule; it is implemented in `App.cpp` (`ApplyTickPace`) and Not run on Windows.
+
 ### WP-028 Latency probe runs while enabled, with the Network panel closed
 
 **Applicability**: Needs decision (disabled-means-free check). **Size**: S. **Priority**: P1. **Depends on**: owner decision (Clarification 1).

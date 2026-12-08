@@ -52,6 +52,8 @@ All notable changes to this project are documented in this file. The format foll
 ### Changed
 
 - macOS: the default refresh interval is 3 seconds (Windows keeps 1 second, and an interval already stored is kept).
+- macOS: while a popover is open, the app samples and redraws once per second, whatever the refresh interval. When the last popover closes, it returns to the configured interval, and a fresh sample is taken right after a popover opens. Not run on the Mac yet.
+- Windows: while the panel is open, the app samples and redraws once per second, whatever the update interval. When the panel closes, it returns to the configured interval. Not run on Windows yet.
 - `build-windows.ps1` also writes the app folder and the release zip; `-NoZip` skips the zip.
 - Vitalis and its settings window use the integrated GPU by default (Windows per-app GPU preference); a choice made in Windows Graphics settings is kept.
 - macOS panels: the state line is no longer drawn (the state is still spoken), the subtitle sits under the title, the hero takes its state color, and the Network panel is one item with the sum of download and upload as its hero.
@@ -65,6 +67,7 @@ All notable changes to this project are documented in this file. The format foll
 - macOS panels: the processor and Wi-Fi temperatures are shown as a row in the details card, like memory and disk, instead of in the subtitle.
 - macOS menu bar: each item has the fixed width of its image, an item whose content did not change is not drawn again, chart images are no longer kept in the cache, only a colored item watches the appearance, an image with the same pixels as the one shown is not assigned again, and the tooltip and the label are written only when their text changes.
 - macOS: the latency probe stops while the app is paused (display off, session lock or sleep) and starts again on the first tick after the resume.
+- macOS: the automatic update check is on by default. It only checks and tells you; it does not install. Turn it off in About. Not run on the Mac yet.
 
 ### Fixed
 

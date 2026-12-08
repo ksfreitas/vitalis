@@ -161,7 +161,7 @@ Open Settings from the tray menu: right-click the Vitalis icon and choose **Sett
 The page has three sections: **Startup**, **Tray** and **Administrator mode**. **Restore defaults** (next to the Startup section title) resets the update interval, start with Windows, the GPU tray mode and the crisp icon. It does not change administrator mode.
 
 - **Start with Windows**: start at sign-in. See [Install](#install).
-- **Update interval**: 1 s, 2 s, 5 s or 10 s, 1 s by default. The app never samples more often than once per second. A higher interval makes the app lighter, and the tray values refresh at this rate. A value stored by hand outside this list (for example 3 s) stays in the list as an extra choice.
+- **Update interval**: 1 s, 2 s, 5 s or 10 s, 1 s by default. The app never samples more often than once per second. A higher interval makes the app lighter, and the tray values refresh at this rate. A value stored by hand outside this list (for example 3 s) stays in the list as an extra choice. While the panel is open, the app updates once per second whatever the setting, and it returns to the setting when the panel closes.
 - **GPU tray mode** (in **Tray**): **One icon, the busiest** (the default), or **One icon per GPU**. The second option needs two or more GPUs.
 - **Crisp icon (100% scale)**: draws the icon numbers with a hand-set pixel font at 100% scale, which is sharper at that size. It applies only at 100% scale. Values with three digits use the vector drawing.
 - **Run as administrator** (in **Administrator mode**): turns the optional elevated mode on or off. Windows asks for confirmation once, and the Vitalis icons restart. The switch shows the state of the Task Scheduler task. While the mode is off, the network process list does not appear. See [Elevated mode](#elevated-mode-optional).
@@ -251,7 +251,7 @@ This mode is built and covered by tests with fake Windows services. Its flow on 
 
 Vitalis makes network requests in two cases only.
 
-1. **Update check.** When About opens, and when you choose **Check now**. Vitalis asks GitHub for the latest release of the Vitalis repository. The request has only a generic `User-Agent` with the app version. It carries no account, token or device identifier. As with any request, GitHub sees your IP address. In a build with no repository set, no request is made.
+1. **Update check.** When About opens, and when you choose **Check now**. Vitalis asks GitHub for the latest release of the Vitalis repository. The request has only a generic `User-Agent` with the app version. It carries no account, token or device identifier. As with any request, GitHub sees your IP address. In a build with no repository set, no request is made. On macOS the check also runs by itself, at most every 6 hours, until you turn off **Check for updates automatically** in About.
 2. **Latency**, only while it is on. The echoes go to the default gateway or to the host you typed. For a host name, your DNS servers resolve the name first, and they see it. An echo to a host outside your network leaves your network.
 
 Vitalis has no other network use. A new one would need a new decision record first. [ADR 0006](../adr/0006-network-uses.md) lists the two uses. A network capture of a full session would confirm this, and it has not been run yet (SC-014).
@@ -302,9 +302,10 @@ To remove your data, quit Vitalis and delete the folder. Or run the uninstaller 
 
 The macOS app is implemented, but the owner has not yet validated it on hardware. It uses the same core and settings as the Windows app. The rest of this guide describes Windows only. The items below are the settings that differ or are new on macOS, and each is **not verified yet**.
 
-- **Update interval**: 3 s by default on macOS, where Windows starts at 1 s. A longer interval keeps the menu bar app lighter. A settings file that already has an interval keeps its value. The range is 1 to 10 s.
+- **Update interval**: 3 s by default on macOS, where Windows starts at 1 s. A longer interval keeps the menu bar app lighter. A settings file that already has an interval keeps its value. The range is 1 to 10 s. While a popover is open, the app updates once per second whatever the setting, and it returns to the setting when the popover closes.
 - **Show in Dock** (**Settings > General > Startup**): off by default, and the app lives in the menu bar only. When it is on, Vitalis also shows an icon in the Dock; the menu bar item stays either way. The setting applies at once.
 - **Listed processes** (**Settings > General > Panels**): how many processes each detail panel lists, from 1 to 50, 10 by default. The list has a fixed height and scrolls to show the rest. Its rows are sorted from the largest value down. The Network panel lists the processes that use the network in the same way, without administrator rights.
 - **Wi-Fi temperature** (Network panel, and as a zone in the Temperature panel): it reads the SMC key `TW0P`, which the community's key tables name as the Wi-Fi module, and this reading is **not verified on hardware yet**.
 - **Temperature scale** (**Settings > Indicators**: open the **Temperature** or **Graphics card temperature** row, with the chart or ring style): the lowest and the highest degree of the scale, 0 to 95 °C by default. The two ends need at least 20 °C between them. Windows uses a fixed scale of 20 to 100 °C.
+- **Check for updates automatically** (**Settings > About**): on by default. Vitalis checks for a newer version at most every 6 hours. It only tells you, and it never downloads or installs anything. Each check asks GitHub, which sees your IP address. To stop the checks, turn the switch off. A choice you already made is kept.
 - **Settings window**: it opens at 880 by 640 points and can be resized from 820 by 520 up to 956 by 1200 points. When an indicator's options sheet is taller than the sheet allows, the sheet scrolls.
