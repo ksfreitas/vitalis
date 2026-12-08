@@ -77,8 +77,8 @@ class ITaskStore {
 public:
     virtual ~ITaskStore() = default;
 
-    // The principal user of the task (the account it runs for, as the task service reports it) in userId. True only when
-    // the task exists and its principal was read. Read-only, so no elevation is needed. False on any failure.
+    // The principal user of the task in userId, as the task service reports it: an account name or a SID. True only
+    // when the task exists and its principal was read. Read-only, so no elevation is needed. False on any failure.
     virtual bool TaskOwner(const std::wstring& folder, const std::wstring& name, std::wstring& userId) = 0;
 
     // Creates or replaces the task from its XML (TASK_CREATE_OR_UPDATE). Creates the folder when it is missing.
@@ -109,10 +109,12 @@ public:
 };
 
 // The state of the elevated mode: the token of this process and the task. The test overload takes the facts as inputs:
-// userName is the account of this process ("DOMAIN\user"). The task counts as installed only when its principal is that
-// account (compared without case). The production overload reads the facts. A failing task service gives taskInstalled
-// false.
-ElevationState QueryElevationState(ITaskStore& tasks, bool processElevated, const std::wstring& userName);
+// userName is the account of this process ("DOMAIN\user") and userSid its string SID ("S-1-5-..."). The task counts as
+// installed when the current user owns it: the task service reports the owner as an account name or as a SID, and
+// either one matches (compared without case). An empty userName or userSid matches no owner; with both empty
+// taskInstalled is false. The production overload reads the facts. A failing task service gives taskInstalled false.
+ElevationState QueryElevationState(ITaskStore& tasks, bool processElevated, const std::wstring& userName,
+                                   const std::wstring& userSid);
 ElevationState QueryElevationState();
 
 // True when the token of this process is elevated (TokenElevation).
@@ -120,6 +122,9 @@ bool IsProcessElevated();
 
 // The user name of this process as "DOMAIN\user" (NameSamCompatible). Empty when it cannot be read.
 std::wstring CurrentUserSamName();
+
+// The string SID ("S-1-5-...") of the user of this process, read from its token. Empty when it cannot be read.
+std::wstring CurrentUserSidString();
 
 // Posts the quit message to the running resident and waits up to timeoutMs for its process to exit. True when no
 // resident window exists or the process exited in time; false otherwise.

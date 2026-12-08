@@ -6,6 +6,7 @@
 #include <windows.h>
 #include <objbase.h>
 #include <oleauto.h>
+#include <sddl.h>
 #include <shellapi.h>
 #include <taskschd.h>
 
@@ -197,26 +198,35 @@ std::wstring CurrentModulePath()
     }
 }
 
+// Account names and SIDs are compared ignoring case, as Windows compares them. The caller rules out empty identities.
+bool IsSameIdentity(const std::wstring& owner, const std::wstring& identity)
+{
+    return CompareStringOrdinal(owner.c_str(), static_cast<int>(owner.size()), identity.c_str(),
+                                static_cast<int>(identity.size()), TRUE) == CSTR_EQUAL;
+}
+
 }  // namespace
 
-ElevationState QueryElevationState(ITaskStore& tasks, bool processElevated, const std::wstring& userName)
+ElevationState QueryElevationState(ITaskStore& tasks, bool processElevated, const std::wstring& userName,
+                                   const std::wstring& userSid)
 {
     ElevationState state;
     state.processElevated = processElevated;
     std::wstring owner;
-    if (userName.empty() || !tasks.TaskOwner(kTaskFolder, kTaskName, owner)) {
+    if ((userName.empty() && userSid.empty()) || !tasks.TaskOwner(kTaskFolder, kTaskName, owner)) {
         return state;
     }
-    // CompareStringOrdinal with ignore-case: account names are compared as Windows compares them.
-    state.taskInstalled = CompareStringOrdinal(owner.c_str(), static_cast<int>(owner.size()), userName.c_str(),
-                                               static_cast<int>(userName.size()), TRUE) == CSTR_EQUAL;
+    // The task service reports the owner as an account name or as the SID of the account. Either one that is not empty
+    // identifies this user. An empty identity never matches, so an empty owner matches no empty name or SID.
+    state.taskInstalled = (!userName.empty() && IsSameIdentity(owner, userName)) ||
+                          (!userSid.empty() && IsSameIdentity(owner, userSid));
     return state;
 }
 
 ElevationState QueryElevationState()
 {
     TaskSchedulerStore store;
-    return QueryElevationState(store, IsProcessElevated(), CurrentUserSamName());
+    return QueryElevationState(store, IsProcessElevated(), CurrentUserSamName(), CurrentUserSidString());
 }
 
 bool IsProcessElevated()
@@ -250,6 +260,32 @@ std::wstring CurrentUserSamName()
         name.pop_back();
     }
     return name;
+}
+
+std::wstring CurrentUserSidString()
+{
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+        return {};
+    }
+    std::wstring sid;
+    DWORD size = 0;
+    // Fails by design: the call only returns the size of the TOKEN_USER structure.
+    GetTokenInformation(token, TokenUser, nullptr, 0, &size);
+    if (size != 0) {
+        // operator new aligns the buffer for TOKEN_USER and the pointer to its SID.
+        std::vector<unsigned char> buffer(size);
+        if (GetTokenInformation(token, TokenUser, buffer.data(), size, &size)) {
+            const TOKEN_USER* user = reinterpret_cast<const TOKEN_USER*>(buffer.data());
+            LPWSTR text = nullptr;
+            if (ConvertSidToStringSidW(user->User.Sid, &text)) {
+                sid = text;
+                LocalFree(text);
+            }
+        }
+    }
+    CloseHandle(token);
+    return sid;
 }
 
 std::optional<ElevatedTaskVerb> ParseElevatedTaskVerb(std::wstring_view text)
