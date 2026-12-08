@@ -1,4 +1,4 @@
-<!-- @dsCard group="Detalhes" height=1080 subtitle="Várias GPUs num só popup, com histórico comum e comparação lado a lado" -->
+<!-- @dsCard group="Detalhes" height=1080 width=960 subtitle="Várias GPUs num só popup, com histórico comum e comparação lado a lado" -->
 <!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><style>
 *{box-sizing:border-box}body{margin:0;font-family:var(--font-sans);color:var(--ink);background:var(--surface);font-size:13px;line-height:18px;font-variant-numeric:tabular-nums}
 .cap{font-size:11px;line-height:14px;color:var(--ink-muted)}
@@ -8,13 +8,13 @@
 
 .ctl{display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center;padding:12px 16px;background:var(--surface);color:var(--ink)}
 .ctl label{display:inline-flex;gap:4px;align-items:center}input{accent-color:var(--brand)}
-.strips{display:grid;grid-template-columns:1fr 1fr}
+.strips{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}
 .tb{height:48px;display:flex;align-items:center;justify-content:flex-end;background:var(--taskbar);color:var(--tray-ink);padding-right:8px}
 .wi{width:24px;height:48px;display:flex;align-items:center;justify-content:center}
 .clk{padding:0 8px;font-size:12px;line-height:14px;text-align:right;color:var(--ink)}
-.pops{display:grid;grid-template-columns:1fr 1fr}
+.pops{display:grid;grid-template-columns:repeat(auto-fit,minmax(400px,1fr))}
 .pw{padding:16px;display:flex;justify-content:center;background:var(--surface-sunken)}
-.pn{width:372px;background:var(--surface);color:var(--ink);border-radius:var(--radius-md);padding:12px;display:flex;flex-direction:column;gap:8px;font-variant-numeric:tabular-nums}
+.pn{width:100%;max-width:372px;background:var(--surface);color:var(--ink);border-radius:var(--radius-md);padding:12px;display:flex;flex-direction:column;gap:8px;font-variant-numeric:tabular-nums}
 .hd{display:flex;align-items:center;gap:8px}.hd>div:nth-child(2){flex:1}
 .t{font-size:13px;line-height:18px;font-weight:600}
 .hero{font-size:28px;line-height:32px;font-weight:600;text-align:right}

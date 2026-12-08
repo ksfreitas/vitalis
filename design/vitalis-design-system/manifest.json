@@ -11,6 +11,7 @@
     "components/GpuPanel/README.md",
     "components/HoverDetail/README.md",
     "components/LiveMeters/README.md",
+    "components/MacSettings/README.md",
     "components/MenuBarItems/README.md",
     "components/ModuleDetails/README.md",
     "components/ModuleSettings/README.md",
@@ -43,6 +44,11 @@
       "name": "LiveMeters",
       "group": "Bandeja",
       "summary": "Os ícones dinâmicos da bandeja do Windows: rótulo do componente em cima e valor embaixo, nos estilos número, barra e colunas."
+    },
+    {
+      "name": "MacSettings",
+      "group": "Configurações",
+      "summary": "Janela de ajustes do Vitalis no macOS 27, no estilo dos Ajustes do Sistema: barra lateral de borda a borda com ícones coloridos, campo de busca em vidro, barra…"
     },
     {
       "name": "MenuBarItems",

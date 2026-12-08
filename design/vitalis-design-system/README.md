@@ -43,13 +43,11 @@ Vitalis é um monitor de sistema para Windows e macOS. O mesmo app aparece em du
 
 O tamanho do ícone na bandeja depende da escala da tela. Numa tela 4K a 150% ou 200% ele tem 24 ou 32 pixels reais, não 16. O app **desenha o ícone de novo, no tamanho exato de pixels pedido, a cada mudança de valor, de escala ou de tema**, e nunca estica um bitmap (ver `WindowsRendering`).
 
-| Escala | Pixels reais | Como desenhar |
-| --- | --- | --- |
-| 100% | 16 (`icon-tray-100`) | Vetor com a fonte do sistema e hinting do DirectWrite; o mestre de pixels (fonte 3 × 5, dígitos 4 × 9) fica como opção "ícone nítido" em Configurações |
-| 125% | 20 (`icon-tray-125`) | Vetor com suavização (antialiasing) em tons de cinza |
-| 150% | 24 (`icon-tray-150`) | Vetor com suavização |
-| 200% | 32 (`icon-tray-200`) | Vetor com suavização |
-| 250% ou mais | 40, 48… | Vetor com suavização |
+- **100% · 16 px** (`icon-tray-100`): vetor com a fonte do sistema e hinting do DirectWrite. O mestre de pixels (fonte 3 × 5, dígitos 4 × 9) fica como opção "Ícone nítido" em Configurações.
+- **125% · 20 px** (`icon-tray-125`): vetor com suavização (antialiasing) em tons de cinza.
+- **150% · 24 px** (`icon-tray-150`): vetor com suavização.
+- **200% · 32 px** (`icon-tray-200`): vetor com suavização.
+- **250% ou mais · 40, 48 px…**: vetor com suavização.
 
 - Leia o tamanho real pedido pelo sistema (`GetSystemMetricsForDpi(SM_CXSMICON, dpi)`) e o DPI do monitor da barra de tarefas. Redesenhe em `WM_DPICHANGED` e quando o tema da barra mudar.
 - Desenhe em bitmap ARGB de 32 bits com alfa pré-multiplicado e fundo transparente; o sistema compõe sobre a barra.
@@ -65,16 +63,25 @@ O tamanho do ícone na bandeja depende da escala da tela. Numa tela 4K a 150% ou
 
 ## Plataformas
 
-| | Windows | macOS |
-| --- | --- | --- |
-| Superfície | Ícones de notificação ao lado do relógio | Itens na barra de menus |
-| Janela | Painel nativo (flyout) ancorado no ícone | Popover nativo ancorado no item |
-| Cor do ícone | `tray-ink` pelo tema da barra de tarefas | Imagem template, tingida pelo sistema |
-| Formatos | Rótulo + número, barra ou colunas | Gráfico, colunas, barras, anel, glifo + valor ou só texto, por módulo |
-| Várias GPUs | Um ícone com o maior uso, ou um por GPU; sempre um só popup (`GpuPanel`) | Um item com o maior uso; mesmo popup |
-| Largura | Sempre 16 px lógicos (`WindowsTray`) | Livre (`MenuBarItems`) |
-| Overflow | O Windows 11 pode esconder ícones: oriente a fixar | Itens que não cabem são ocultados pelo sistema |
-| Configurações | Janela WinUI 3 com `NavigationView` e cartões de configuração (`WindowsSettings`) | Depois da v1 |
+**Windows**
+
+- Superfície: ícones de notificação ao lado do relógio, sempre 16 px lógicos por ícone (`WindowsTray`).
+- Janela de detalhe: painel nativo (flyout) ancorado no ícone.
+- Cor do ícone: `tray-ink`, pelo tema da barra de tarefas.
+- Formatos: rótulo + número, barra ou colunas.
+- Várias GPUs: um ícone com o maior uso, ou um por GPU; sempre um só popup (`GpuPanel`).
+- Ícones escondidos: o Windows 11 pode ocultar ícones novos; oriente a fixar.
+- Configurações: janela WinUI 3 com `NavigationView` e cartões (`WindowsSettings`).
+
+**macOS**
+
+- Superfície: itens na barra de menus, com largura livre (`MenuBarItems`).
+- Janela de detalhe: popover nativo ancorado no item.
+- Cor do ícone: imagem template, tingida pelo sistema.
+- Formatos: gráfico, colunas, barras, anel, glifo + valor ou só texto, por módulo.
+- Várias GPUs: um item com o maior uso; mesmo popup.
+- Itens escondidos: os que não cabem na barra são ocultados pelo sistema.
+- Configurações: janela SwiftUI no estilo dos Ajustes do Sistema do macOS 27 (`MacSettings`).
 
 ## Detalhe ao passar o mouse
 

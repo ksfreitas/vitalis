@@ -1,4 +1,4 @@
-<!-- @dsCard group="Configurações" height=470 subtitle="Formato por plataforma, com a bandeja e a barra de menus ao vivo" -->
+<!-- @dsCard group="Configurações" height=470 width=960 subtitle="Formato por plataforma, com a bandeja e a barra de menus ao vivo" -->
 <!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><style>
 *{box-sizing:border-box}body{margin:0;font-family:var(--font-sans);color:var(--ink);background:var(--surface);font-size:13px;line-height:18px;font-variant-numeric:tabular-nums}
 .cap{font-size:11px;line-height:14px;color:var(--ink-muted)}
@@ -12,7 +12,7 @@
 .st small{font-size:8px;letter-spacing:.6px;font-weight:700;color:var(--ink-muted);text-transform:uppercase;margin-bottom:2px}
 .st b{font-size:11px;font-weight:600;font-variant-numeric:tabular-nums}
 
-.wrap{display:grid;grid-template-columns:520px 1fr}
+.wrap{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,520px),1fr))}
 .list{padding:16px;background:var(--surface)}
 .m{display:grid;grid-template-columns:20px 20px 1fr 136px 136px;gap:8px;align-items:center;padding:8px 12px;background:var(--surface-raised);border-radius:var(--radius-sm);margin-bottom:4px}
 .m svg{color:var(--ink)}
@@ -20,7 +20,7 @@ select{font:inherit;color:var(--ink);background:var(--surface-raised);border:1px
 input[type=checkbox]{accent-color:var(--brand);width:16px;height:16px;margin:0}
 .prev{padding:16px;display:flex;flex-direction:column;gap:12px;background:var(--surface-sunken)}
 .prev h4{margin:0 0 4px;font-size:13px;line-height:18px;font-weight:600;color:var(--ink)}
-.win{background:var(--taskbar);border-radius:var(--radius-sm);height:48px;display:flex;align-items:center;justify-content:flex-end;color:var(--tray-ink)}
+.win{overflow:hidden;background:var(--taskbar);border-radius:var(--radius-sm);height:48px;display:flex;align-items:center;justify-content:flex-end;color:var(--tray-ink)}
 .wi{width:24px;height:48px;display:flex;align-items:center;justify-content:center}
 .clk{font-size:12px;line-height:14px;text-align:right;padding:0 12px;color:var(--ink)}
 .mac{background:var(--taskbar);border-radius:var(--radius-sm);height:28px;display:flex;align-items:center;justify-content:flex-end;gap:12px;overflow:hidden;padding:0 12px;color:var(--tray-ink)}

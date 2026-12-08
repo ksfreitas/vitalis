@@ -1,4 +1,4 @@
-<!-- @dsCard group="Painéis" height=620 subtitle="Conteúdo do painel; a moldura é do sistema" -->
+<!-- @dsCard group="Painéis" height=620 width=960 subtitle="Conteúdo do painel; a moldura é do sistema" -->
 <!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><style>
 *{box-sizing:border-box}body{margin:0;font-family:var(--font-sans);color:var(--ink);background:var(--surface);font-size:13px;line-height:18px;font-variant-numeric:tabular-nums}
 .cap{font-size:11px;line-height:14px;color:var(--ink-muted)}
@@ -6,8 +6,8 @@
 .bar{background:var(--taskbar);border-radius:var(--radius-sm);padding:8px 12px;display:flex;gap:8px;align-items:center}
 .tray{color:var(--tray-ink)}
 
-.wrap{display:grid;grid-template-columns:1fr 1fr}
-.win{width:316px;margin:0 auto;border:1px dashed var(--border-strong);border-radius:var(--radius-md);overflow:hidden}
+.wrap{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr))}
+.win{width:100%;max-width:316px;margin:0 auto;border:1px dashed var(--border-strong);border-radius:var(--radius-md);overflow:hidden}
 .chrome{padding:4px 12px;text-align:center;border-bottom:1px dashed var(--border-strong)}
 .inner{padding:12px;display:flex;flex-direction:column;gap:8px;background:var(--surface)}
 .hd{display:flex;align-items:center;gap:8px}.hd>div:nth-child(2){flex:1}
