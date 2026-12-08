@@ -19,6 +19,8 @@ native/windows/**/x64/
 native/windows/**/obj/
 
 # Xcode / macOS
+build/
+.DS_Store
 DerivedData/
 xcuserdata/
 
