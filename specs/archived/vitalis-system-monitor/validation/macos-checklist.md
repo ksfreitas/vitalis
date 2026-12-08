@@ -232,3 +232,18 @@ These checks cover behavior added after the build of 2026-12-07. Each is `Not ru
 - [ ] Not run: the panel header shows the module name as its title, the subtitle under it, the hero colored by the state, and, in the Network panel, the download and upload total as the hero.
 - [ ] Not run: the options sheet of an indicator scrolls when its content is taller than the sheet's maximum height, and its header and footer stay in view.
 - [ ] Not run: the Settings window opens at 880 by 640 points and can be resized from 820 by 520 up to 956 by 1200 points.
+
+### Menu bar layer presentation (ADR 0014)
+
+These checks cover the menu bar items drawn into a layer, in the `tray-ink` color of the menu bar (ADR 0014). Each one is `Not run` until the owner checks it on the Mac.
+
+- [ ] Not run: every menu bar item updates at the chosen interval on both displays.
+- [ ] Not run: the ink of each item is readable on a light menu bar and on a dark menu bar.
+- [ ] Not run: with two displays whose menu bars differ in appearance (one light, one dark wallpaper), each item is readable on both, and the ink that the second display shows is recorded (ADR 0014, consequences).
+- [ ] Not run: the item highlight is shown while its popover is open.
+- [ ] Not run: after the app moves to a display of another scale, each item is crisp at the new scale.
+- [ ] Not run: item alignment and width match the previous build (no clipping, no extra gap).
+- [ ] Not run: VoiceOver still reads each item's label.
+- [ ] Not run: with no panel open, the temperature item follows the hottest zone; compare it with the Temperature panel.
+
+Automated: the Swift tests (441 run, including the layer, scale, appearance KVO and disk bucket tests) pass; the packaged app smoke test was not run because the owner's Vitalis instance was running.

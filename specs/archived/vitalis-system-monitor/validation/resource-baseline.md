@@ -20,9 +20,19 @@ This file records the idle resource measurements that the spec asks for (SC-001 
 | OS | Microsoft Windows 11 Pro, 10.0.26300 (build 26300) |
 | Display scale and monitors | 125 % (system DPI 120, read with GetDpiForSystem on 2026-12-06); primary 3840x2160; dark taskbar. Each run file names its settings. |
 
-### macOS
+### Menu bar update cost, 2026-12-08 (not SC-001)
 
-Not measured yet. Record the model, chip, macOS version and display setup with the first Mac run.
+Machine: Mac17,12, Apple M5 Pro, macOS 27.2.1, two displays.
+
+Method: `tools/tests/measure-menubar-cpu.sh`, with a 10 s warm-up, a 20 s measured window, a temporary folder as `VITALIS_DATA_DIR`, and a seeded configuration of seven indicators (the two network ones share one item), with latency off and no panel open. Units: % of one core.
+
+| Build | Interval | Result | Run file |
+|---|---|---|---|
+| Before: commit d2a44cb plus uncommitted work | 1 s | 2.85% and 3.05% (two runs) | [before](runs/menubar-cpu-macos-2026-12-08-before.md), [before-2](runs/menubar-cpu-macos-2026-12-08-before-2.md) |
+| After: layer presentation (ADR 0014) | 1 s | 0.62% | [after](runs/menubar-cpu-macos-2026-12-08-after.md) |
+| After: layer presentation (ADR 0014) | 3 s | 0.25% | [after-3s](runs/menubar-cpu-macos-2026-12-08-after-3s.md) |
+
+There is no before run at 3 s, so the 3 s result is not compared. These runs are not SC-001, which is a 10-minute idle run (Procedure SC-001). Each file is one run on one Mac. SC-001 to SC-006 for macOS stay Not run, and the macOS cells of the Results table are unchanged.
 
 ## Common setup
 

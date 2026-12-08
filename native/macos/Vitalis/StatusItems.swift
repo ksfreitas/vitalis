@@ -5,7 +5,7 @@ import AppKit
 // `StatusItemController` owns the `NSStatusItem`s, keeps them in layout order and updates only the
 // items whose reading changed. It does not draw. A `StatusItemPresenter` puts the content on the
 // button: the default presenter writes a title, and the menu bar renderer (T129) plugs in by
-// implementing the same protocol and replacing the title with a template image.
+// implementing the same protocol and replacing the title with an image in a layer.
 
 // MARK: - Content
 
@@ -88,6 +88,8 @@ protocol StatusItemPresenter: AnyObject {
     /// Called for the fused network item (upload and download in one). The default shows the upload alone,
     /// so a presenter that knows nothing of the fused item still shows something.
     func present(fused: FusedNetworkItem, content: StatusItemContent, on button: NSStatusBarButton)
+    /// The length the item needs for what it shows, nil when the presenter leaves the item at its variable length.
+    func itemLength(of button: NSStatusBarButton) -> CGFloat?
 }
 
 extension StatusItemPresenter {
@@ -98,6 +100,8 @@ extension StatusItemPresenter {
     func present(fused: FusedNetworkItem, content: StatusItemContent, on button: NSStatusBarButton) {
         present(content: content, slot: fused.upload, reading: fused.uploadReading, on: button)
     }
+
+    func itemLength(of button: NSStatusBarButton) -> CGFloat? { nil }
 }
 
 /// The skeleton presenter: the button shows the title text.
@@ -159,10 +163,8 @@ final class StatusItemController: NSObject {
         var drawnLevels: [Float]?
         /// False until the item shows the content of a frame, so a new or rebuilt item always draws.
         var displayed = false
-        /// The width of the image the item took its length from, and the inset of its button beside the image, measured once.
-        /// Both are nil until the item has an image.
-        var lengthWidth: CGFloat?
-        var chromeInset: CGFloat?
+        /// The length the item was given, nil while it keeps the variable length. It is set only when the presenter's length changes.
+        var shownLength: CGFloat?
         /// The tooltip and the accessibility label the button got last, so they are written only when their text changes.
         var shownTooltip: String?
         var shownLabel: String?
@@ -173,7 +175,7 @@ final class StatusItemController: NSObject {
         func ownsSlot(_ number: Int) -> Bool { slot.slot == number || partner?.slot == number }
 
         /// True for a single disk item that draws the mirrored chart. Its rates are read from the core history at each draw, not
-        /// from the frame, so it draws on every tick.
+        /// from the frame, so it is checked on every tick.
         var drawsDiskChart: Bool { partner == nil && MenuBarStyle.isDiskChart(slot) }
     }
 
@@ -191,6 +193,8 @@ final class StatusItemController: NSObject {
     private(set) var layout: Layout?
     /// The tooltip and accessibility label writes made since the controller was made (for tests).
     private(set) var labelWriteCount = 0
+    /// The item length writes made since the controller was made (for tests).
+    private(set) var lengthWriteCount = 0
 
     init(localization: Localization, presenter: StatusItemPresenter = TitleStatusItemPresenter(), statusBar: NSStatusBar = .system) {
         self.localization = localization
@@ -310,7 +314,7 @@ final class StatusItemController: NSObject {
     // MARK: Frames
 
     /// Applies a frame: only the items whose reading changed (or that have not drawn yet) update, and a disk chart
-    /// draws on every tick. A fused item draws once per frame, however many of its two readings arrived.
+    /// is checked on every tick. A fused item draws once per frame, however many of its two readings arrived.
     func apply(frame: Frame) {
         var dirty: [Int] = []
         for reading in frame.readings {
@@ -328,7 +332,8 @@ final class StatusItemController: NSObject {
             entries[index].displayed = true
             if !dirty.contains(index) { dirty.append(index) }
         }
-        // A disk chart draws on every tick, and a fused item whose chart moved draws again, even when no text changed.
+        // A disk chart is checked on every tick and drawn only when its spec changed, and a fused item whose chart moved draws again,
+        // even when no text changed.
         for index in entries.indices where entries[index].displayed && !dirty.contains(index) {
             if entries[index].drawsDiskChart {
                 dirty.append(index)
@@ -412,31 +417,23 @@ final class StatusItemController: NSObject {
         updateLength(of: index)
     }
 
-    /// Gives the item the length of its image: the width of the image plus the inset of its button, so AppKit does not solve the
-    /// layout of the bar again on every image. The width of the image is the length of the item, so it is set only when the width
-    /// changes. The inset is the padding AppKit gives an image-only button (the fitting size less the image), measured once per
-    /// item after its first image and kept, so it is the padding a variable length item gets. An item without an image (the title
-    /// presenter) keeps the variable length.
+    /// Gives the item the length its presenter needs for what it shows (`StatusItemPresenter.itemLength`), so AppKit does not solve the
+    /// layout of the bar again on every render. The length is set only when it changes, and `lengthWriteCount` counts the writes. An item
+    /// the presenter gives no length (the title presenter) keeps the variable length.
     private func updateLength(of index: Int) {
         let item = entries[index].item
-        guard let button = item.button, let image = button.image else {
-            if entries[index].lengthWidth != nil {
+        guard let button = item.button, let length = presenter.itemLength(of: button) else {
+            if entries[index].shownLength != nil {
                 item.length = NSStatusItem.variableLength
-                entries[index].lengthWidth = nil
+                entries[index].shownLength = nil
+                lengthWriteCount += 1
             }
             return
         }
-        let width = image.size.width
-        guard entries[index].lengthWidth != width else { return }
-        let inset: CGFloat
-        if let known = entries[index].chromeInset {
-            inset = known
-        } else {
-            inset = max(0, button.fittingSize.width - width)
-            entries[index].chromeInset = inset
-        }
-        item.length = width + inset
-        entries[index].lengthWidth = width
+        guard entries[index].shownLength != length else { return }
+        item.length = length
+        entries[index].shownLength = length
+        lengthWriteCount += 1
     }
 
     @objc private func itemClicked(_ sender: NSStatusBarButton) {

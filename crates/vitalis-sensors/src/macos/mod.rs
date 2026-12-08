@@ -165,6 +165,12 @@ impl MacSampler {
     }
 }
 
+/// True when the thermal read covers every die sensor: the Temperature panel (FANS) lists every zone and the CPU panel
+/// (CPU_DETAIL) shows the processor detail. Otherwise only the hottest sensors are read (ADR 0014).
+fn thermal_read_full(wanted: SourceSet) -> bool {
+    wanted.contains(SourceSet::FANS) || wanted.contains(SourceSet::CPU_DETAIL)
+}
+
 impl Sampler for MacSampler {
     fn probe(&mut self) -> ProbeResult {
         let (gpu, gpus) = self.gpu.probe();
@@ -299,7 +305,9 @@ impl Sampler for MacSampler {
 
         // The thermal query stays open only while the source is wanted (architecture Decision 11).
         if wanted.contains(SourceSet::THERMAL) {
-            sample.thermal = Some(self.thermal.sample());
+            // The Temperature panel (FANS) lists every zone and the CPU panel (CPU_DETAIL) shows the processor detail,
+            // so both read every die sensor. Otherwise only the hottest are read (ADR 0014).
+            sample.thermal = Some(self.thermal.sample(thermal_read_full(wanted)));
         } else {
             self.thermal.close();
         }
@@ -762,6 +770,42 @@ mod tests {
         assert!(
             !sampler.disk_temp_open,
             "the first tick without it closes the client"
+        );
+    }
+
+    /// The thermal read covers every die sensor only for the two panels that list them (FANS and CPU_DETAIL).
+    #[test]
+    fn the_thermal_read_is_full_only_for_the_zone_panels() {
+        assert!(thermal_read_full(SourceSet::THERMAL.union(SourceSet::FANS)));
+        assert!(thermal_read_full(
+            SourceSet::THERMAL.union(SourceSet::CPU_DETAIL)
+        ));
+        assert!(!thermal_read_full(SourceSet::THERMAL));
+    }
+
+    /// Without THERMAL no thermal read runs and the thermal sampler stays closed. The first tick without THERMAL after
+    /// a request closes the client the request opened.
+    #[test]
+    fn the_thermal_client_is_closed_on_the_first_tick_without_thermal() {
+        let mut sampler = MacSampler::new();
+        let sample = sampler.sample(SourceSet::CPU, 0);
+        assert_eq!(sample.thermal, None);
+        assert!(
+            !sampler.thermal.is_open(),
+            "no thermal read while THERMAL is not requested"
+        );
+
+        let sample = sampler.sample(SourceSet::THERMAL, 1_000);
+        assert!(sample.thermal.is_some(), "requested gives a reading");
+        assert!(
+            sampler.thermal.is_open(),
+            "the request opens the thermal client"
+        );
+
+        sampler.sample(SourceSet::CPU, 2_000);
+        assert!(
+            !sampler.thermal.is_open(),
+            "the first tick without THERMAL closes the client"
         );
     }
 

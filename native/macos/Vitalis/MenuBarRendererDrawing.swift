@@ -7,8 +7,9 @@ import AppKit
 // (both right of the stack). There are two charts and one width for both (`chartWidth`): the area of the recent
 // history (one series) and the mirrored chart (two series around a central axis: the disk write above and its
 // read below, or the network upload above and download below). The fused network item has no label line: an arrow
-// and a value on each of two lines, then the mirrored chart. Every image is 18 pt tall and has a 1x and
-// a 2x representation, each drawn at its own pixel size, so the 2x is never a stretched 1x.
+// and a value on each of two lines, then the mirrored chart. Every image is 18 pt tall. The menu bar draws one
+// `CGImage` at the scale of its button (`makeCGImage`); `makeImage` keeps a 1x and a 2x representation, each drawn at
+// its own pixel size, so the 2x is never a stretched 1x.
 //
 // Fixed width: the width of an item depends on its indicator, style and label, never on the value, the
 // state or the availability. The value text sits in a column reserved for the widest text its unit
@@ -29,7 +30,8 @@ import AppKit
 enum MenuBarDrawing {
     /// `icon-menubar` of the design tokens.
     static let height = CGFloat(VitalisTokens.iconMenubar)
-    /// The scales that every image carries.
+    /// The scales of the representations that `makeImage` carries (the goldens and the Settings preview). The menu bar draws
+    /// one scale, the one of its button.
     static let scales = [1, 2]
     /// Space between the parts of one item (the 14 pt between items is the system's).
     private static let gap: CGFloat = 5
@@ -40,7 +42,7 @@ enum MenuBarDrawing {
 
     // MARK: Colors
 
-    /// The colors of one drawing. A template image draws in black and lets alpha carry the contrast.
+    /// The colors of one drawing, from the `tray-ink` tokens of an appearance. Alpha carries the contrast of the secondary parts.
     struct Palette {
         var ink: CGColor
         var track: CGColor
@@ -58,18 +60,8 @@ enum MenuBarDrawing {
         /// Alpha of the label of an unavailable item: `dim` (0.5) times `labelShare`, rounded up.
         static let labelDimAlpha: CGFloat = 0.35
 
-        static func template() -> Palette {
-            let black = CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
-            return Palette(
-                ink: black,
-                track: CGColor(srgbRed: 0, green: 0, blue: 0, alpha: CGFloat(VitalisTokens.light.trayTrack.a) / 255),
-                accent: black,
-                dim: CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.5),
-                label: CGColor(srgbRed: 0, green: 0, blue: 0, alpha: labelShare),
-                labelDim: CGColor(srgbRed: 0, green: 0, blue: 0, alpha: labelDimAlpha)
-            )
-        }
-
+        /// The palette of an item in an appearance: the `tray-ink` and `tray-track` tokens of the light or the dark theme, and the
+        /// state color as the accent of a warning or a critical look.
         static func colored(look: MenuBarItemSpec.Look, dark: Bool) -> Palette {
             let theme = dark ? VitalisTokens.dark : VitalisTokens.light
             let ink = color(theme.trayInk)
@@ -93,30 +85,31 @@ enum MenuBarDrawing {
 
     // MARK: Image
 
-    /// Draws the item into an image with a 1x and a 2x representation. The image is a template unless
-    /// the item shows a state color.
+    /// Draws the item into an image with a 1x and a 2x representation, for the goldens and the Settings preview. It always uses the
+    /// `tray-ink` palette of `dark` and is not a template, so the system does not tint it. The menu bar draws `makeCGImage` instead.
     static func makeImage(spec: MenuBarItemSpec, dark: Bool) -> NSImage {
-        let palette = spec.isColored ? Palette.colored(look: spec.look, dark: dark) : Palette.template()
-        let width = max(1, ceil(measure(spec)))
-        let image = NSImage(size: NSSize(width: width, height: height))
+        let image = NSImage(size: NSSize(width: width(of: spec), height: height))
         for scale in scales {
-            if let rep = makeRepresentation(spec: spec, palette: palette, width: width, scale: scale) {
+            if let rep = makeRepresentation(spec: spec, dark: dark, scale: CGFloat(scale)) {
                 image.addRepresentation(rep)
             }
         }
-        image.isTemplate = !spec.isColored
+        image.isTemplate = false
         return image
     }
 
-    private static func makeRepresentation(spec: MenuBarItemSpec, palette: Palette, width: CGFloat, scale: Int) -> NSBitmapImageRep? {
-        let factor = CGFloat(scale)
+    /// The item as one `CGImage` at `scale`, the scale of the button it is shown on. Every item is drawn in the `tray-ink` palette of
+    /// `dark`, and the pixel size is `width(of:)` by `height`, times `scale`. Nil when the context cannot be made.
+    static func makeCGImage(spec: MenuBarItemSpec, dark: Bool, scale: CGFloat) -> CGImage? {
+        let palette = Palette.colored(look: spec.look, dark: dark)
+        let itemWidth = width(of: spec)
         guard let space = CGColorSpace(name: CGColorSpace.sRGB),
               let context = CGContext(
-                data: nil, width: Int(width * factor), height: Int(height * factor), bitsPerComponent: 8, bytesPerRow: 0,
+                data: nil, width: Int(itemWidth * scale), height: Int(height * scale), bitsPerComponent: 8, bytesPerRow: 0,
                 space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
               )
         else { return nil }
-        context.scaleBy(x: factor, y: factor)
+        context.scaleBy(x: scale, y: scale)
         context.setShouldAntialias(true)
         // Gray-scale text smoothing: sub-pixel smoothing would put colored fringes on a transparent image.
         context.setShouldSmoothFonts(false)
@@ -124,12 +117,21 @@ enum MenuBarDrawing {
         let graphics = NSGraphicsContext(cgContext: context, flipped: false)
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = graphics
-        draw(spec: spec, palette: palette, in: context, scale: factor)
+        draw(spec: spec, palette: palette, in: context, scale: scale)
         NSGraphicsContext.restoreGraphicsState()
+        return context.makeImage()
+    }
 
-        guard let cgImage = context.makeImage() else { return nil }
+    /// The width of the image of an item in points: the measured width, rounded up to a whole point and at least one point.
+    static func width(of spec: MenuBarItemSpec) -> CGFloat {
+        max(1, ceil(measure(spec)))
+    }
+
+    /// The representation of `makeImage` at `scale`: the `makeCGImage` of that scale, at the size of the image in points.
+    private static func makeRepresentation(spec: MenuBarItemSpec, dark: Bool, scale: CGFloat) -> NSBitmapImageRep? {
+        guard let cgImage = makeCGImage(spec: spec, dark: dark, scale: scale) else { return nil }
         let rep = NSBitmapImageRep(cgImage: cgImage)
-        rep.size = NSSize(width: width, height: height)
+        rep.size = NSSize(width: width(of: spec), height: height)
         return rep
     }
 
@@ -645,8 +647,8 @@ enum MenuBarDrawing {
     private static let axisThickness: CGFloat = 1
 
     /// The mirrored chart: the track box, a central axis and two areas of the recent history, the first
-    /// series above the axis in ink and the second below it in the dim ink (so they differ in a template
-    /// too). A series without samples, or with all zeros, is flat: the axis alone. An unavailable item
+    /// series above the axis in ink and the second below it in the dim ink (so they differ by their side of the axis
+    /// and by their tone). A series without samples, or with all zeros, is flat: the axis alone. An unavailable item
     /// shows the track only.
     private static func drawMirroredChart(_ spec: MenuBarItemSpec, palette: Palette, x: CGFloat, in context: CGContext, scale: CGFloat) {
         let box = chartBox(x: x)

@@ -77,7 +77,7 @@ O tamanho do ícone na bandeja depende da escala da tela. Numa tela 4K a 150% ou
 
 - Superfície: itens na barra de menus, com largura livre (`MenuBarItems`).
 - Janela de detalhe: popover nativo ancorado no item.
-- Cor do ícone: imagem template, tingida pelo sistema.
+- Cor do ícone: `tray-ink`, pela aparência da barra de menus; o app desenha o item numa camada (ADR 0014).
 - Formatos: gráfico, colunas, barras, anel, glifo + valor ou só texto, por módulo.
 - Várias GPUs: um item com o maior uso; mesmo popup.
 - Itens escondidos: os que não cabem na barra são ocultados pelo sistema.

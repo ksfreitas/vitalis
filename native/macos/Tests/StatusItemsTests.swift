@@ -83,31 +83,62 @@ final class StatusItemsTests: XCTestCase {
     /// An item with an image is as long as the image plus the inset of its button, and follows a new image width. An item without
     /// an image (the title presenter) keeps the variable length.
     func testAnItemWithAnImageIsAsLongAsTheImagePlusTheButtonInset() throws {
-        let controller = StatusItemController(localization: english, presenter: MenuBarRenderer())
+        let renderer = MenuBarRenderer()
+        let controller = StatusItemController(localization: english, presenter: renderer)
         defer { controller.removeAll() }
         let chart = LayoutSlot(slot: 0, indicator: "cpu", label: "CPU", style: "chart", module: "cpu", gpuSlot: nil, alertColor: true)
         controller.apply(layout: Layout(layoutRevision: 1, slots: [chart]))
         controller.apply(frame: Frame(revision: 1, layoutRevision: 1, flags: [], readings: [reading(state: .normal)]))
         let button = try XCTUnwrap(controller.button(forIndicator: "cpu"))
-        let image = try XCTUnwrap(button.image)
-        let inset = button.fittingSize.width - image.size.width
-        XCTAssertGreaterThanOrEqual(inset, 0)
+        let width = try XCTUnwrap(renderer.shownWidth(of: button))
         let length = try XCTUnwrap(controller.length(forIndicator: "cpu"))
         XCTAssertNotEqual(length, NSStatusItem.variableLength)
-        XCTAssertEqual(length, image.size.width + inset, accuracy: 0.01)
+        let itemLength = try XCTUnwrap(renderer.itemLength(of: button))
+        XCTAssertEqual(length, itemLength, accuracy: 0.01, "the length is the length the renderer gives")
+        let inset = length - width
+        XCTAssertGreaterThanOrEqual(inset, 0)
 
         let wide = LayoutSlot(slot: 0, indicator: "cpu", label: "PROCESSOR", style: "chart", module: "cpu", gpuSlot: nil, alertColor: true)
         controller.apply(layout: Layout(layoutRevision: 2, slots: [wide]))
-        let widerImage = try XCTUnwrap(controller.button(forIndicator: "cpu")?.image)
-        XCTAssertGreaterThan(widerImage.size.width, image.size.width, "the longer label widens the image")
+        let widerWidth = try XCTUnwrap(renderer.shownWidth(of: try XCTUnwrap(controller.button(forIndicator: "cpu"))))
+        XCTAssertGreaterThan(widerWidth, width, "the longer label widens the image")
         let widerLength = try XCTUnwrap(controller.length(forIndicator: "cpu"))
-        XCTAssertEqual(widerLength, widerImage.size.width + inset, accuracy: 0.01, "the length follows the new width with the same inset")
+        XCTAssertEqual(widerLength, widerWidth + inset, accuracy: 0.01, "the length follows the new width with the same inset")
 
         let plain = StatusItemController(localization: english)
         defer { plain.removeAll() }
         plain.apply(layout: Layout(layoutRevision: 1, slots: [chart]))
         plain.apply(frame: Frame(revision: 1, layoutRevision: 1, flags: [], readings: [reading(state: .normal)]))
         XCTAssertEqual(plain.length(forIndicator: "cpu"), NSStatusItem.variableLength, "a title item keeps the variable length")
+    }
+
+    /// The presenter that gives every item a fixed length (`nil` keeps the variable length).
+    private final class LengthPresenter: StatusItemPresenter {
+        var length: CGFloat?
+        func present(content: StatusItemContent, slot: LayoutSlot, reading: Reading?, on button: NSStatusBarButton) {}
+        func itemLength(of button: NSStatusBarButton) -> CGFloat? { length }
+    }
+
+    /// The length of an item is the length its presenter gives, and it is set only when that length changes.
+    func testTheItemLengthIsThePresentersLengthAndIsSetOnlyWhenItChanges() throws {
+        let presenter = LengthPresenter()
+        presenter.length = 40
+        let controller = StatusItemController(localization: english, presenter: presenter)
+        defer { controller.removeAll() }
+        let chart = LayoutSlot(slot: 0, indicator: "cpu", label: "CPU", style: "chart", module: "cpu", gpuSlot: nil, alertColor: true)
+        controller.apply(layout: Layout(layoutRevision: 1, slots: [chart]))
+        controller.apply(frame: Frame(revision: 1, layoutRevision: 1, flags: [], readings: [reading(state: .normal)]))
+        XCTAssertEqual(controller.length(forIndicator: "cpu"), 40)
+        let writes = controller.lengthWriteCount
+
+        controller.apply(frame: Frame(revision: 1, layoutRevision: 1, flags: [], readings: [reading(state: .normal)]))
+        XCTAssertEqual(controller.lengthWriteCount, writes, "an unchanged length is not set again")
+        XCTAssertEqual(controller.length(forIndicator: "cpu"), 40)
+
+        presenter.length = 52
+        controller.apply(frame: Frame(revision: 1, layoutRevision: 1, flags: [], readings: [reading(state: .normal)]))
+        XCTAssertEqual(controller.length(forIndicator: "cpu"), 52, "a new length is set")
+        XCTAssertEqual(controller.lengthWriteCount, writes + 1, "once")
     }
 
     // MARK: Text writes

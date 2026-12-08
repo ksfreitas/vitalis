@@ -27,13 +27,23 @@
 //! tick low, the client reads only ONE service per name: the first time a name is wanted, all of its
 //! services are read once, the one with the highest plausible reading (the first one on a tie) becomes
 //! the reader of that name, and the others are released. This is the per-name maximum at that moment,
-//! so a later reading can differ from the old merged maximum by about 1 degree. The name filter keeps 43
-//! of the 78 services of that Mac (14 die names and the storage name) and never reads `tdev*`, `tcal`,
-//! battery or `als-temp*`, and each call reads only the names that the caller's filter wants, so the
-//! storage name is read only for the Disk panel.
+//! so a later reading can differ from the old merged maximum by about 1 degree. The name filter keeps only the
+//! die, GPU and storage services and never reads `tdev*`, `tcal`, battery or `als-temp*`. The service and call
+//! counts measured on one Mac are in `specs/archived/vitalis-system-monitor/validation/macos-sources-spike.md`.
+//! Each call reads only the names that the caller's filter wants, so the storage name is read only for the Disk
+//! panel.
 //!
-//! A chosen reader that fails later is skipped for that call. When more than half of the chosen readers
-//! read in a call fail, the client is dropped and the next call discovers the services again.
+//! A tick that does not need every zone reads only the three chosen names with the highest last reading
+//! (`HOT_NAMES_PER_TICK`), one call per die sensor name read. The 30 seconds of `FULL_PASS_EVERY` count from
+//! the last visit of each name, so a full pass reads every wanted name again within that time and a zone outside the
+//! hottest ones is seen within it. A full pass also runs when a wanted name is not chosen yet, when a rejected name is
+//! due for a retry, or when no chosen name has a last reading to rank, so a pass with no ranked candidate is a full
+//! pass. A caller that needs every zone asks for a full pass on each tick (see `thermal::ThermalSampler::sample`).
+//!
+//! A chosen reader that fails is skipped for that call, and it stays the reader of its name. Its last reading is
+//! kept, so the name still ranks for the next hottest pass. A full pass drops the client when more than half of the
+//! chosen readers it read failed. A hottest pass drops it only when every chosen reader it read failed. The next call
+//! then discovers the services again.
 //!
 //! The client and its services are created lazily by the first read and kept until [`close`], so a
 //! source that is wanted over many ticks does not rebuild them on every tick.
@@ -57,6 +67,10 @@ const EVENT_TYPE_TEMPERATURE: i64 = 15;
 const EVENT_FIELD_TEMPERATURE_LEVEL: i32 = 15 << 16;
 /// How long to wait after a discovery that found nothing usable before trying again.
 const RETRY_AFTER: Duration = Duration::from_secs(30);
+/// Die sensor names read on a tick that does not need every zone: the hottest ones.
+pub(in crate::macos) const HOT_NAMES_PER_TICK: usize = 3;
+/// The longest time between two reads of every wanted name, so a zone outside the hottest ones is seen within this time.
+const FULL_PASS_EVERY: Duration = Duration::from_secs(30);
 
 type ClientCreate = unsafe extern "C" fn(CFTypeRef) -> CFTypeRef;
 type ClientSetMatching = unsafe extern "C" fn(CFTypeRef, CFTypeRef) -> i32;
@@ -112,6 +126,15 @@ fn should_rediscover(chosen_read: usize, chosen_failed: usize) -> bool {
     chosen_read > 0 && chosen_failed * 2 > chosen_read
 }
 
+/// True when the client has to be discovered again after a pass. A full pass uses the majority rule of
+/// [`should_rediscover`]. A hottest pass reads few names, so it rediscovers only when every chosen read it made failed.
+fn rediscover(mode: ReadMode, chosen_read: usize, chosen_failed: usize) -> bool {
+    match mode {
+        ReadMode::Full => should_rediscover(chosen_read, chosen_failed),
+        ReadMode::Hottest(_) => chosen_read > 0 && chosen_failed == chosen_read,
+    }
+}
+
 /// True once a failed discovery is old enough to be tried again.
 fn retry_due(since_failure: Duration) -> bool {
     since_failure >= RETRY_AFTER
@@ -128,10 +151,25 @@ enum Reader {
     Rejected { group: Vec<Cf>, since: Instant },
 }
 
+/// Which wanted names one read covers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::macos) enum ReadMode {
+    /// Every wanted name.
+    Full,
+    /// Only the given number of wanted chosen names with the highest last reading, unless a full pass is due.
+    Hottest(usize),
+}
+
 /// One sensor name and its reader.
 struct Tracked {
     name: String,
     reader: Reader,
+    /// The last plausible reading of the chosen service and when it was read. It only ranks the name for a hottest
+    /// pass and is never returned as a reading. A failed read of a chosen name keeps it. It is `None` before the first
+    /// reading and while the name is rejected.
+    last: Option<(f32, Instant)>,
+    /// When a read last visited the name, in any mode and with any result. `None` before the first visit.
+    checked: Option<Instant>,
 }
 
 /// What one pass over the kept names found.
@@ -170,6 +208,25 @@ fn pick_winner(readings: &[Option<f32>]) -> Option<usize> {
         }
     }
     best.map(|(index, _)| index)
+}
+
+/// True when a full pass is due: a name has not been visited, or its last visit is at least [`FULL_PASS_EVERY`] old.
+fn full_pass_due(lasts: &[Option<Instant>], now: Instant) -> bool {
+    lasts.iter().any(|last| match last {
+        None => true,
+        Some(at) => now.saturating_duration_since(*at) >= FULL_PASS_EVERY,
+    })
+}
+
+/// The indexes of the `count` highest values, highest first. A tie keeps the earlier index.
+fn hottest(lasts: &[(usize, f32)], count: usize) -> Vec<usize> {
+    let mut ranked = lasts.to_vec();
+    ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+    ranked
+        .into_iter()
+        .take(count)
+        .map(|(index, _)| index)
+        .collect()
 }
 
 impl Client {
@@ -212,6 +269,8 @@ impl Client {
                     _ => tracked.push(Tracked {
                         name,
                         reader: Reader::Unchecked(vec![service]),
+                        last: None,
+                        checked: None,
                     }),
                 }
             }
@@ -227,18 +286,33 @@ impl Client {
 
     /// Reads the names that `wanted` accepts. A name read for the first time reads all of its services and keeps
     /// the winner. `read_raw` gives the temperature of one service, and only a plausible one is used. A rejected
-    /// name is read again once its delay has passed.
-    fn read(&mut self, read_raw: &dyn Fn(&Cf) -> Option<f32>, wanted: fn(&str) -> bool) -> Pass {
+    /// name is read again once its delay has passed. In [`ReadMode::Hottest`] only the hottest chosen names are read,
+    /// unless a full pass is due, which reads every wanted name as in [`ReadMode::Full`].
+    fn read(
+        &mut self,
+        read_raw: &dyn Fn(&Cf) -> Option<f32>,
+        wanted: fn(&str) -> bool,
+        mode: ReadMode,
+    ) -> Pass {
+        let now = Instant::now();
         let plausible = |service: &Cf| read_raw(service).filter(|celsius| is_plausible(*celsius));
+        let only = match mode {
+            ReadMode::Full => None,
+            ReadMode::Hottest(count) => self.hottest_chosen(wanted, count, now),
+        };
         let mut pass = Pass {
             readings: Vec::new(),
             chosen_read: 0,
             chosen_failed: 0,
         };
-        for tracked in &mut self.tracked {
+        for (index, tracked) in self.tracked.iter_mut().enumerate() {
             if !wanted(&tracked.name) {
                 continue;
             }
+            if only.as_ref().is_some_and(|names| !names.contains(&index)) {
+                continue;
+            }
+            tracked.checked = Some(now);
             let celsius = match &mut tracked.reader {
                 Reader::Rejected { since, .. } if !retry_due(since.elapsed()) => None,
                 Reader::Chosen(service) => {
@@ -265,11 +339,59 @@ impl Client {
                     }
                 }
             };
+            // A failed read of a chosen name keeps its previous reading, which only ranks the name for a hottest pass.
+            // A name that is rejected has no reader to rank by, so its reading is cleared.
             if let Some(celsius) = celsius {
+                tracked.last = Some((celsius, now));
                 pass.readings.push((tracked.name.clone(), celsius));
+            } else if matches!(tracked.reader, Reader::Rejected { .. }) {
+                tracked.last = None;
             }
         }
         pass
+    }
+
+    /// The indexes of the names that a hottest pass reads, or `None` when a full pass runs instead. A full pass runs
+    /// when a wanted name is not chosen yet, when a rejected name is due for a retry, when a wanted name was not visited
+    /// for [`FULL_PASS_EVERY`] (see [`full_pass_due`]), or when no wanted chosen name has a last reading to rank, so a
+    /// pass with no ranked candidate is a full pass. Otherwise the `count` hottest wanted chosen names with a last
+    /// reading are read. A rejected name whose retry is not due is not a candidate and does not force a full pass by
+    /// itself.
+    fn hottest_chosen(
+        &self,
+        wanted: fn(&str) -> bool,
+        count: usize,
+        now: Instant,
+    ) -> Option<Vec<usize>> {
+        let wanted_tracked: Vec<(usize, &Tracked)> = self
+            .tracked
+            .iter()
+            .enumerate()
+            .filter(|(_, tracked)| wanted(&tracked.name))
+            .collect();
+        let needs_full = wanted_tracked
+            .iter()
+            .any(|(_, tracked)| match &tracked.reader {
+                Reader::Unchecked(_) => true,
+                Reader::Rejected { since, .. } => retry_due(since.elapsed()),
+                Reader::Chosen(_) => false,
+            });
+        let checked: Vec<Option<Instant>> = wanted_tracked
+            .iter()
+            .map(|(_, tracked)| tracked.checked)
+            .collect();
+        if needs_full || full_pass_due(&checked, now) {
+            return None;
+        }
+        let candidates: Vec<(usize, f32)> = wanted_tracked
+            .iter()
+            .filter(|(_, tracked)| matches!(tracked.reader, Reader::Chosen(_)))
+            .filter_map(|(index, tracked)| tracked.last.map(|(celsius, _)| (*index, celsius)))
+            .collect();
+        if candidates.is_empty() {
+            return None;
+        }
+        Some(hottest(&candidates, count))
     }
 
     /// True when every name has been rejected, so nothing is left to read.
@@ -313,6 +435,15 @@ pub fn read_temperatures() -> Option<Vec<(String, f32)>> {
 /// Like [`read_temperatures`], but reads only the services whose name `wanted` accepts, so a caller that
 /// wants one kind of sensor does not pay for the others. `None` when nothing was read.
 pub(in crate::macos) fn read_where(wanted: fn(&str) -> bool) -> Option<Vec<(String, f32)>> {
+    read_where_mode(wanted, ReadMode::Full)
+}
+
+/// Like [`read_where`], with the names that are read chosen by `mode`: every wanted name, or only the hottest chosen
+/// ones (see [`ReadMode::Hottest`]). `None` when nothing was read.
+pub(in crate::macos) fn read_where_mode(
+    wanted: fn(&str) -> bool,
+    mode: ReadMode,
+) -> Option<Vec<(String, f32)>> {
     let api = api()?;
     let mut slot = CLIENT.lock().unwrap_or_else(PoisonError::into_inner);
     if let Slot::Failed(at) = &*slot {
@@ -329,8 +460,8 @@ pub(in crate::macos) fn read_where(wanted: fn(&str) -> bool) -> Option<Vec<(Stri
     };
     // SAFETY (inside the closure): every service of the client is a valid service client it owns.
     let read_raw = |service: &Cf| unsafe { read_service(api, service) };
-    let pass = client.read(&read_raw, wanted);
-    if should_rediscover(pass.chosen_read, pass.chosen_failed) {
+    let pass = client.read(&read_raw, wanted, mode);
+    if rediscover(mode, pass.chosen_read, pass.chosen_failed) {
         *slot = Slot::Closed;
     } else if client.is_exhausted() {
         *slot = Slot::Failed(Instant::now());
@@ -454,26 +585,343 @@ mod tests {
             tracked: vec![Tracked {
                 name: "PMU tdie1".to_owned(),
                 reader: Reader::Unchecked(vec![sys::cf_string("service").expect("a CFString")]),
+                last: None,
+                checked: None,
             }],
             _client: sys::cf_string("client").expect("a CFString"),
         };
 
-        let pass = client.read(&read, accept_all);
+        let pass = client.read(&read, accept_all, ReadMode::Full);
         assert!(pass.readings.is_empty(), "19.5 is below the floor");
         assert!(matches!(client.tracked[0].reader, Reader::Rejected { .. }));
 
-        let pass = client.read(&read, accept_all);
+        let pass = client.read(&read, accept_all, ReadMode::Full);
         assert!(pass.readings.is_empty());
         assert_eq!(script.borrow().len(), 1, "nothing is read before the delay");
 
-        if let Reader::Rejected { since, .. } = &mut client.tracked[0].reader {
-            *since = since
-                .checked_sub(RETRY_AFTER)
-                .expect("the clock is older than the delay");
-        }
-        let pass = client.read(&read, accept_all);
+        let Reader::Rejected { since, .. } = &mut client.tracked[0].reader else {
+            unreachable!("the first pass rejected the name");
+        };
+        let Some(aged) = since.checked_sub(RETRY_AFTER) else {
+            // The monotonic clock is younger than the delay (shortly after boot), so the rejection cannot be aged.
+            eprintln!("skipped: the clock is younger than the retry delay");
+            return;
+        };
+        *since = aged;
+        let pass = client.read(&read, accept_all, ReadMode::Full);
         assert_eq!(pass.readings, vec![("PMU tdie1".to_owned(), 24.0)]);
         assert!(matches!(client.tracked[0].reader, Reader::Chosen(_)));
+    }
+
+    #[test]
+    fn hottest_returns_the_highest_indexes_first_and_keeps_the_earlier_index_on_a_tie() {
+        let lasts = [(0, 40.0), (1, 52.0), (2, 47.5), (3, 52.0), (4, 30.0)];
+        assert_eq!(hottest(&lasts, 3), vec![1, 3, 2]);
+        assert_eq!(
+            hottest(&[(4, 45.0), (7, 45.0)], 1),
+            vec![4],
+            "a tie keeps the earlier index"
+        );
+        assert_eq!(
+            hottest(&[(0, 40.0), (1, 41.0)], 3),
+            vec![1, 0],
+            "fewer values than count"
+        );
+    }
+
+    #[test]
+    fn a_full_pass_is_due_with_a_missing_reading_or_an_old_one() {
+        let now = Instant::now();
+        assert!(full_pass_due(&[Some(now), None], now));
+        assert!(!full_pass_due(&[Some(now), Some(now)], now));
+        let Some(old) = now.checked_sub(Duration::from_secs(31)) else {
+            // The monotonic clock is younger than 31 s (shortly after boot), so no old reading can be made.
+            eprintln!("skipped: the clock is younger than 31 s");
+            return;
+        };
+        assert!(full_pass_due(&[Some(now), Some(old)], now));
+    }
+
+    /// A reader for the tests that counts its calls and gives 45 degrees for every service.
+    fn counting(calls: &std::cell::Cell<usize>) -> impl Fn(&Cf) -> Option<f32> + '_ {
+        |_service: &Cf| {
+            calls.set(calls.get() + 1);
+            Some(45.0_f32)
+        }
+    }
+
+    /// Fourteen chosen names, all visited and read at `now`: `PMU tdie1` is the coolest and `PMU tdie14` the hottest.
+    fn fresh_chosen(now: Instant) -> Vec<Tracked> {
+        (0..14)
+            .map(|index| Tracked {
+                name: format!("PMU tdie{}", index + 1),
+                reader: Reader::Chosen(sys::cf_string("service").expect("a CFString")),
+                last: Some((40.0 + index as f32, now)),
+                checked: Some(now),
+            })
+            .collect()
+    }
+
+    fn client_with(tracked: Vec<Tracked>) -> Client {
+        Client {
+            tracked,
+            _client: sys::cf_string("client").expect("a CFString"),
+        }
+    }
+
+    /// Fourteen fresh chosen names: a hottest pass reads the three with the highest last reading, and a name that was
+    /// never visited makes the next pass a full one.
+    #[test]
+    fn a_hottest_pass_reads_three_chosen_names_and_an_unvisited_name_makes_it_full() {
+        let now = Instant::now();
+        let calls = std::cell::Cell::new(0_usize);
+        let read = counting(&calls);
+        let mut client = client_with(fresh_chosen(now));
+
+        let pass = client.read(&read, accept_all, ReadMode::Hottest(3));
+        assert_eq!(calls.get(), 3, "only the three hottest are read");
+        let names: Vec<&str> = pass
+            .readings
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect();
+        assert_eq!(names, ["PMU tdie12", "PMU tdie13", "PMU tdie14"]);
+
+        client.tracked[0].checked = None;
+        let pass = client.read(&read, accept_all, ReadMode::Hottest(3));
+        assert_eq!(
+            calls.get(),
+            3 + 14,
+            "a name that was never visited makes the pass full"
+        );
+        assert_eq!(pass.readings.len(), 14);
+    }
+
+    /// A rejected name whose retry is not due does not make the hottest pass full, and it is not read.
+    #[test]
+    fn a_rejected_name_that_is_not_due_does_not_make_the_hottest_pass_full() {
+        let now = Instant::now();
+        let calls = std::cell::Cell::new(0_usize);
+        let read = counting(&calls);
+        let mut tracked = fresh_chosen(now);
+        tracked.push(Tracked {
+            name: "PMU tdie15".to_owned(),
+            reader: Reader::Rejected {
+                group: vec![sys::cf_string("service").expect("a CFString")],
+                since: now,
+            },
+            last: None,
+            checked: Some(now),
+        });
+        let mut client = client_with(tracked);
+
+        let pass = client.read(&read, accept_all, ReadMode::Hottest(3));
+        assert_eq!(
+            calls.get(),
+            3,
+            "the rejected name is not read before its retry is due"
+        );
+        assert_eq!(pass.readings.len(), 3);
+    }
+
+    /// A chosen name without a last reading is not a candidate: it is not read, and it does not make the pass full.
+    #[test]
+    fn a_chosen_name_without_a_reading_is_not_a_candidate_and_does_not_make_the_pass_full() {
+        let now = Instant::now();
+        let calls = std::cell::Cell::new(0_usize);
+        let read = counting(&calls);
+        let mut tracked = fresh_chosen(now);
+        // The hottest name by its old reading loses its last reading, so the three candidates are the next ones.
+        tracked[13].last = None;
+        let mut client = client_with(tracked);
+
+        let pass = client.read(&read, accept_all, ReadMode::Hottest(3));
+        assert_eq!(calls.get(), 3, "only three candidates are read");
+        let names: Vec<&str> = pass
+            .readings
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect();
+        assert_eq!(names, ["PMU tdie11", "PMU tdie12", "PMU tdie13"]);
+    }
+
+    /// Fourteen chosen names visited at `at`, with their readings kept as they are.
+    fn visited_at(mut tracked: Vec<Tracked>, at: Instant) -> Vec<Tracked> {
+        for tracked in &mut tracked {
+            tracked.checked = Some(at);
+        }
+        tracked
+    }
+
+    /// A chosen name whose read fails keeps its last reading, so it still ranks for the next hottest pass. Here the
+    /// hottest name (`PMU tdie1`, at 90 degrees) is the first read of the pass and its read fails once: it keeps its
+    /// 90 degrees after the pass, and the next hottest pass reads it again.
+    #[test]
+    fn a_failed_hottest_read_keeps_the_last_reading_and_the_name_is_read_again() {
+        let now = Instant::now();
+        let mut tracked = fresh_chosen(now);
+        tracked[0].last = Some((90.0, now));
+        let calls = std::cell::Cell::new(0_usize);
+        // Only the first read fails. The reads of a pass follow the order of the names, so it is `PMU tdie1`.
+        let read = |_service: &Cf| -> Option<f32> {
+            let call = calls.get();
+            calls.set(call + 1);
+            (call != 0).then_some(45.0_f32)
+        };
+        let mut client = client_with(tracked);
+
+        let pass = client.read(&read, accept_all, ReadMode::Hottest(3));
+        assert_eq!(pass.chosen_read, 3);
+        assert_eq!(pass.chosen_failed, 1);
+        assert_eq!(
+            client.tracked[0].last,
+            Some((90.0, now)),
+            "the failed name keeps its last reading"
+        );
+        assert!(matches!(client.tracked[0].reader, Reader::Chosen(_)));
+
+        let pass = client.read(&read, accept_all, ReadMode::Hottest(3));
+        assert_eq!(
+            pass.chosen_read, 3,
+            "the name is among the three hottest again"
+        );
+        assert!(
+            pass.readings.iter().any(|(name, _)| name == "PMU tdie1"),
+            "the next hottest pass reads the name again"
+        );
+        assert_eq!(
+            client.tracked[0].last.map(|(celsius, _)| celsius),
+            Some(45.0)
+        );
+    }
+
+    /// A full pass rediscovers when more than half of its chosen reads failed. A hottest pass rediscovers only when
+    /// every chosen read it made failed, because it reads few names.
+    #[test]
+    fn rediscovery_after_a_pass_depends_on_its_mode() {
+        assert!(
+            rediscover(ReadMode::Full, 3, 2),
+            "2 of 3 failed in a full pass"
+        );
+        assert!(
+            !rediscover(ReadMode::Hottest(3), 3, 2),
+            "2 of 3 failed in a hottest pass"
+        );
+        assert!(
+            rediscover(ReadMode::Hottest(3), 3, 3),
+            "every chosen read of a hottest pass failed"
+        );
+        assert!(
+            !rediscover(ReadMode::Hottest(3), 0, 0),
+            "nothing was read in a hottest pass"
+        );
+        assert!(
+            !rediscover(ReadMode::Full, 0, 0),
+            "nothing was read in a full pass"
+        );
+    }
+
+    /// Fourteen fresh chosen names and one wanted name that is not chosen yet: the pass is full, so every wanted name
+    /// is read (the 14 chosen names and the one service of the unchecked name), and the name becomes chosen.
+    #[test]
+    fn an_unchecked_wanted_name_makes_a_hottest_pass_full() {
+        let now = Instant::now();
+        let calls = std::cell::Cell::new(0_usize);
+        let read = counting(&calls);
+        let mut tracked = fresh_chosen(now);
+        tracked.push(Tracked {
+            name: "PMU tdie15".to_owned(),
+            reader: Reader::Unchecked(vec![sys::cf_string("service").expect("a CFString")]),
+            last: None,
+            checked: None,
+        });
+        let mut client = client_with(tracked);
+
+        let pass = client.read(&read, accept_all, ReadMode::Hottest(3));
+        assert_eq!(calls.get(), 15, "14 chosen names and one unchecked service");
+        assert_eq!(pass.readings.len(), 15);
+        assert!(matches!(client.tracked[14].reader, Reader::Chosen(_)));
+    }
+
+    /// Fourteen fresh chosen names and one rejected name whose retry is due: the pass is full, every wanted name is
+    /// read, and the rejected name becomes chosen with its plausible reading.
+    #[test]
+    fn a_rejected_name_whose_retry_is_due_makes_a_hottest_pass_full() {
+        let now = Instant::now();
+        let Some(due) = now.checked_sub(RETRY_AFTER) else {
+            // The monotonic clock is younger than the retry delay (shortly after boot), so no retry can be due.
+            eprintln!("skipped: the clock is younger than the retry delay");
+            return;
+        };
+        let calls = std::cell::Cell::new(0_usize);
+        let read = counting(&calls);
+        let mut tracked = fresh_chosen(now);
+        tracked.push(Tracked {
+            name: "PMU tdie15".to_owned(),
+            reader: Reader::Rejected {
+                group: vec![sys::cf_string("service").expect("a CFString")],
+                since: due,
+            },
+            last: None,
+            checked: Some(now),
+        });
+        let mut client = client_with(tracked);
+
+        let pass = client.read(&read, accept_all, ReadMode::Hottest(3));
+        assert_eq!(calls.get(), 15, "the due retry makes the pass full");
+        assert_eq!(pass.readings.len(), 15);
+        assert!(matches!(client.tracked[14].reader, Reader::Chosen(_)));
+    }
+
+    /// The full pass of a hottest read comes at 30 seconds after the last visit of a name, not before: a name visited
+    /// 29.9 seconds ago keeps the pass hottest (3 reads), and one visited 30 seconds ago makes it full (14 reads).
+    #[test]
+    fn a_hottest_pass_turns_full_at_thirty_seconds_after_the_last_visit() {
+        let now = Instant::now();
+        let Some(thirty_seconds_ago) = now.checked_sub(FULL_PASS_EVERY) else {
+            // The monotonic clock is younger than 30 s (shortly after boot), so the boundary cannot be made.
+            eprintln!("skipped: the clock is younger than 30 s");
+            return;
+        };
+        // 0.1 s later than 30 s ago is 29.9 s ago.
+        let just_under = thirty_seconds_ago + Duration::from_millis(100);
+
+        let calls = std::cell::Cell::new(0_usize);
+        let read = counting(&calls);
+        let mut client = client_with(visited_at(fresh_chosen(now), just_under));
+        client.read(&read, accept_all, ReadMode::Hottest(3));
+        assert_eq!(
+            calls.get(),
+            3,
+            "29.9 s since the last visit is not a full pass yet"
+        );
+
+        let calls = std::cell::Cell::new(0_usize);
+        let read = counting(&calls);
+        let mut client = client_with(visited_at(fresh_chosen(now), thirty_seconds_ago));
+        client.read(&read, accept_all, ReadMode::Hottest(3));
+        assert_eq!(
+            calls.get(),
+            14,
+            "30 s since the last visit makes the pass full"
+        );
+    }
+
+    /// Fourteen chosen names without a last reading give no ranked candidate, so a hottest pass is a full pass.
+    #[test]
+    fn a_hottest_pass_without_a_ranked_candidate_is_a_full_pass() {
+        let now = Instant::now();
+        let calls = std::cell::Cell::new(0_usize);
+        let read = counting(&calls);
+        let mut tracked = fresh_chosen(now);
+        for tracked in &mut tracked {
+            tracked.last = None;
+        }
+        let mut client = client_with(tracked);
+
+        let pass = client.read(&read, accept_all, ReadMode::Hottest(3));
+        assert_eq!(calls.get(), 14, "no ranked candidate: every name is read");
+        assert_eq!(pass.readings.len(), 14);
     }
 
     /// Smoke test: tolerates a machine without the sensors (VM, CI). It checks what is found.

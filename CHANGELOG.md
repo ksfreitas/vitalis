@@ -69,6 +69,7 @@ All notable changes to this project are documented in this file. The format foll
 - macOS: the latency probe stops while the app is paused (display off, session lock or sleep) and starts again on the first tick after the resume.
 - macOS: the automatic update check is on by default. It only checks and tells you; it does not install. Turn it off in About. Not run on the Mac yet.
 
+- macOS: the menu bar items are drawn into a layer with the `tray-ink` color of the menu bar, the disk chart asks its history once per bar and the die temperature reads only the hottest sensors while no panel lists them, to lower the CPU cost of each update (ADR 0014). Not run on the Mac yet.
 ### Fixed
 
 - Settings window: the page content follows the window width instead of stopping at 1000 DIP.

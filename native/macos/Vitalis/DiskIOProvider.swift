@@ -3,9 +3,9 @@ import Foundation
 // The disk read and write samples of the mirrored chart of a disk item (T129 glue).
 //
 // The frame carries no disk rates, so they come from the core history (`disk.<volume>.read` and
-// `disk.<volume>.write`). Lightness: nothing is asked while no visible disk indicator draws the chart, and at
-// most one history query runs per tick, for every such indicator at once; its answer is kept until the
-// next tick.
+// `disk.<volume>.write`). Lightness: nothing is asked while no visible disk indicator draws the chart. One answer
+// serves every such indicator, and every tick that falls in the same bar of the chart (`bucketMs`, 2 s) reuses it, so
+// ticks shorter than a bar ask the history less often than once per tick; at the 3 s default each tick asks again.
 
 /// What the provider needs from the core.
 protocol DiskIOSource: AnyObject {
@@ -33,6 +33,10 @@ final class DiskIOProvider {
     static let rangeSeconds: UInt32 = 60
     /// One bar per point of the disk chart.
     static let bars = UInt32(MenuBarItemSpec.chartSamples)
+    /// The width of one bar of the chart, in milliseconds (2 s). The answer is kept while the ticks fall in the same bar, so the saving
+    /// applies when the tick is shorter than a bar (a popover open at 1 s, or a 1 s interval). At the 3 s default every tick falls in
+    /// another bar and asks again.
+    static let bucketMs = UInt64(rangeSeconds) * 1000 / UInt64(bars)
     /// The smallest scale, in bytes per second: an idle disk must not fill the bars. The disk panel uses the
     /// same floor.
     static let floorBytesPerSecond: Float = {
@@ -43,8 +47,10 @@ final class DiskIOProvider {
     private let source: () -> DiskIOSource?
     private var layout: Layout?
     private var volumeIDs: [Int: String]?
-    /// The answer of this tick, by indicator id. Nil until the first request of the tick.
+    /// The answer of the bar of `answeredBucket`, by indicator id. Nil until the next request asks the history again.
     private var answers: [String: MenuBarDiskIO]?
+    /// The bar that `answers` belongs to. Nil when the next tick must ask the history again.
+    private var answeredBucket: UInt64?
     /// Number of history queries run (for tests).
     private(set) var queryCount = 0
 
@@ -57,16 +63,28 @@ final class DiskIOProvider {
         self.layout = layout
         volumeIDs = nil
         answers = nil
+        answeredBucket = nil
     }
 
     /// The settings changed (a disk may now be another volume).
     func settingsChanged() {
         volumeIDs = nil
         answers = nil
+        answeredBucket = nil
     }
 
-    /// Call once per tick, before the items are drawn.
-    func tickBegan() {
+    /// The answer is stale, for example after the Mac wakes: the next request asks the history again, even inside the same bar.
+    func invalidate() {
+        answers = nil
+        answeredBucket = nil
+    }
+
+    /// Call once per tick, before the items are drawn, with the monotonic time of the tick. The answer is kept while the tick is in
+    /// the same bar of the chart (`bucketMs`). A tick in another bar drops it, so the next request asks the history again.
+    func tickBegan(monotonicMs: UInt64) {
+        let bucket = monotonicMs / DiskIOProvider.bucketMs
+        guard bucket != answeredBucket else { return }
+        answeredBucket = bucket
         answers = nil
     }
 

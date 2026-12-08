@@ -310,7 +310,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if frame.layoutRevision != statusItems.layout?.layoutRevision {
                 reloadLayout()
             }
-            diskIO.tickBegan()
+            diskIO.tickBegan(monotonicMs: UInt64(ProcessInfo.processInfo.systemUptime * 1000))
             statusItems.apply(frame: frame)
             popover.refreshIfOpen()
         } catch {
@@ -352,6 +352,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } catch {
             DiagnosticLog.error("resume not set in the core: \(error)")
         }
+        // The disk answer may have been loaded before the pause, and the Mac may have slept since, so it is dropped before the first tick.
+        // This comes before the guard, so the answer is dropped even when no tick runs now.
+        diskIO.invalidate()
         guard canSample else { return }
         // A fresh deadline and one tick; the missed ticks are not replayed.
         tick()

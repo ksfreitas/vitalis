@@ -77,10 +77,114 @@ final class DiskIOProviderTests: XCTestCase {
         XCTAssertNil(provider.io(for: slot(2, indicator: "cpu", style: "chart")))
         XCTAssertEqual(source.requests.count, 1, "a redraw in the same tick reuses the answer")
 
-        provider.tickBegan()
+        provider.tickBegan(monotonicMs: 2000)
         _ = provider.io(for: system)
         XCTAssertEqual(source.requests.count, 2)
         XCTAssertEqual(source.volumeLookups, 1, "the volumes are looked up once")
+    }
+
+    /// The history is asked once per bar of the chart (2 s), so two ticks inside one bar share one answer.
+    func testTicksInOneBarShareOneQuery() throws {
+        let source = FakeDiskSource()
+        source.history = HistoryResult(bars: 2, startWallMs: 0, stepMs: 5000, series: [series([2 * mib, mib]), series([0, mib])])
+        let provider = DiskIOProvider(source: { source })
+        let system = slot(0, indicator: "disk:0", style: "read_write")
+        provider.setLayout(Layout(layoutRevision: 1, slots: [system]))
+
+        provider.tickBegan(monotonicMs: 0)
+        provider.tickBegan(monotonicMs: 1999)
+        _ = try XCTUnwrap(provider.io(for: system))
+        XCTAssertEqual(provider.queryCount, 1, "the ticks at 0 and 1999 ms are in the same bar")
+    }
+
+    /// A tick that starts a new bar asks the history again.
+    func testATickInANewBarQueriesAgain() throws {
+        let source = FakeDiskSource()
+        source.history = HistoryResult(bars: 2, startWallMs: 0, stepMs: 5000, series: [series([2 * mib, mib]), series([0, mib])])
+        let provider = DiskIOProvider(source: { source })
+        let system = slot(0, indicator: "disk:0", style: "read_write")
+        provider.setLayout(Layout(layoutRevision: 1, slots: [system]))
+
+        provider.tickBegan(monotonicMs: 0)
+        _ = try XCTUnwrap(provider.io(for: system))
+        provider.tickBegan(monotonicMs: 2000)
+        _ = try XCTUnwrap(provider.io(for: system))
+        XCTAssertEqual(provider.queryCount, 2, "2000 ms starts the second bar")
+    }
+
+    /// A settings change drops the answer even inside the same bar, so the next tick asks again.
+    func testSettingsChangedQueriesAgainInTheSameBar() throws {
+        let source = FakeDiskSource()
+        source.history = HistoryResult(bars: 2, startWallMs: 0, stepMs: 5000, series: [series([2 * mib, mib]), series([0, mib])])
+        let provider = DiskIOProvider(source: { source })
+        let system = slot(0, indicator: "disk:0", style: "read_write")
+        provider.setLayout(Layout(layoutRevision: 1, slots: [system]))
+
+        provider.tickBegan(monotonicMs: 0)
+        _ = try XCTUnwrap(provider.io(for: system))
+        provider.settingsChanged()
+        provider.tickBegan(monotonicMs: 1000)
+        _ = try XCTUnwrap(provider.io(for: system))
+        XCTAssertEqual(provider.queryCount, 2, "the same bar, but the settings changed")
+    }
+
+    /// At the 3 s default every tick falls in another 2 s bar, so every tick asks the history again.
+    func testTicksThreeSecondsApartQueryOncePerTick() throws {
+        let source = FakeDiskSource()
+        source.history = HistoryResult(bars: 2, startWallMs: 0, stepMs: 5000, series: [series([2 * mib, mib]), series([0, mib])])
+        let provider = DiskIOProvider(source: { source })
+        let system = slot(0, indicator: "disk:0", style: "read_write")
+        provider.setLayout(Layout(layoutRevision: 1, slots: [system]))
+        for tick in 0..<3 {
+            provider.tickBegan(monotonicMs: UInt64(tick) * 3000)
+            _ = try XCTUnwrap(provider.io(for: system))
+        }
+        XCTAssertEqual(provider.queryCount, 3, "the ticks at 0, 3000 and 6000 ms are in three bars")
+    }
+
+    /// A 1 s interval puts two ticks in one 2 s bar, so the history is asked once per two ticks.
+    func testTicksOneSecondApartQueryOncePerTwoTicks() throws {
+        let source = FakeDiskSource()
+        source.history = HistoryResult(bars: 2, startWallMs: 0, stepMs: 5000, series: [series([2 * mib, mib]), series([0, mib])])
+        let provider = DiskIOProvider(source: { source })
+        let system = slot(0, indicator: "disk:0", style: "read_write")
+        provider.setLayout(Layout(layoutRevision: 1, slots: [system]))
+        for tick in 0..<4 {
+            provider.tickBegan(monotonicMs: UInt64(tick) * 1000)
+            _ = try XCTUnwrap(provider.io(for: system))
+        }
+        XCTAssertEqual(provider.queryCount, 2, "the ticks at 0 and 1000 ms share a bar, and so do those at 2000 and 3000 ms")
+    }
+
+    /// After the Mac wakes the answer loaded before the sleep is stale, so the first tick asks again, even inside the same bar.
+    func testInvalidateQueriesAgainInTheSameBar() throws {
+        let source = FakeDiskSource()
+        source.history = HistoryResult(bars: 2, startWallMs: 0, stepMs: 5000, series: [series([2 * mib, mib]), series([0, mib])])
+        let provider = DiskIOProvider(source: { source })
+        let system = slot(0, indicator: "disk:0", style: "read_write")
+        provider.setLayout(Layout(layoutRevision: 1, slots: [system]))
+
+        provider.tickBegan(monotonicMs: 0)
+        _ = try XCTUnwrap(provider.io(for: system))
+        provider.invalidate()
+        provider.tickBegan(monotonicMs: 1000)
+        _ = try XCTUnwrap(provider.io(for: system))
+        XCTAssertEqual(provider.queryCount, 2, "the same bar, but the answer was invalidated")
+    }
+
+    /// A new layout inside one bar drops the answer, so the next request asks the history again.
+    func testALayoutChangeInsideABarQueriesAgain() throws {
+        let source = FakeDiskSource()
+        source.history = HistoryResult(bars: 2, startWallMs: 0, stepMs: 5000, series: [series([2 * mib, mib]), series([0, mib])])
+        let provider = DiskIOProvider(source: { source })
+        let system = slot(0, indicator: "disk:0", style: "read_write")
+        provider.setLayout(Layout(layoutRevision: 1, slots: [system]))
+
+        provider.tickBegan(monotonicMs: 0)
+        _ = try XCTUnwrap(provider.io(for: system))
+        provider.setLayout(Layout(layoutRevision: 2, slots: [system]))
+        _ = try XCTUnwrap(provider.io(for: system))
+        XCTAssertEqual(provider.queryCount, 2, "the same bar, but the layout changed")
     }
 
     func testNothingIsAskedWithoutADiskChart() {
@@ -88,7 +192,7 @@ final class DiskIOProviderTests: XCTestCase {
         let provider = DiskIOProvider(source: { source })
         let text = slot(0, indicator: "disk:0", style: "text")
         provider.setLayout(Layout(layoutRevision: 1, slots: [text, slot(1, indicator: "disk:1", style: "glyph")]))
-        provider.tickBegan()
+        provider.tickBegan(monotonicMs: 0)
         XCTAssertNil(provider.io(for: text))
         XCTAssertTrue(source.requests.isEmpty)
         XCTAssertEqual(source.volumeLookups, 0)
@@ -99,10 +203,10 @@ final class DiskIOProviderTests: XCTestCase {
         let source = FakeDiskSource()
         source.history = HistoryResult(bars: 2, startWallMs: 0, stepMs: 5000, series: [series([2 * mib, mib]), series([0, mib])])
         let provider = DiskIOProvider(source: { source })
-        for style in ["read_write", "bars", "columns", "chart"] {
+        for (tick, style) in ["read_write", "bars", "columns", "chart"].enumerated() {
             let system = slot(0, indicator: "disk:0", style: style)
             provider.setLayout(Layout(layoutRevision: 1, slots: [system]))
-            provider.tickBegan()
+            provider.tickBegan(monotonicMs: UInt64(tick) * 2000)
             XCTAssertNotNil(provider.io(for: system), style)
         }
         XCTAssertEqual(source.requests.count, 4)
@@ -117,14 +221,14 @@ final class DiskIOProviderTests: XCTestCase {
         let system = slot(0, indicator: "disk:0", style: "read_write")
         provider.setLayout(Layout(layoutRevision: 1, slots: [system]))
         XCTAssertNil(provider.io(for: system))
-        provider.tickBegan()
+        provider.tickBegan(monotonicMs: 2000)
         XCTAssertNil(provider.io(for: system))
         XCTAssertEqual(source.volumeLookups, 1, "the volumes are looked up once and kept through the error")
 
         // A disk without a volume, or a series the history lacks, also gives nil.
         source.failHistory = false
         source.volumes = [:]
-        provider.tickBegan()
+        provider.tickBegan(monotonicMs: 4000)
         XCTAssertNil(provider.io(for: system))
         source.volumes = [0: "sys"]
         source.history = HistoryResult(bars: 1, startWallMs: 0, stepMs: 5000, series: [series([.nan]), series([.nan])])
@@ -147,7 +251,7 @@ final class DiskIOProviderTests: XCTestCase {
         XCTAssertEqual(source.requests, [["disk.ext.read", "disk.ext.write"]], "only the series of the other disk is asked")
 
         source.history = HistoryResult(bars: 2, startWallMs: 0, stepMs: 5000, series: [series([mib, 0]), series([0, mib]), series([mib, mib])])
-        provider.tickBegan()
+        provider.tickBegan(monotonicMs: 2000)
         XCTAssertNil(provider.io(for: external), "an answer with one series too many is not indexed")
     }
 

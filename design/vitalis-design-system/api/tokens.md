@@ -204,5 +204,5 @@ Tamanhos lógicos em pixels de cada superfície. A arte é desenhada uma vez em 
 | `--icon-tray-125` | 20px | Windows a 125%: exportar rasterizado do SVG 16, não esticar. |
 | `--icon-tray-150` | 24px | Windows a 150%. |
 | `--icon-tray-200` | 32px | Windows a 200% (e acima, múltiplos de 16). |
-| `--icon-menubar` | 18px | Altura útil de um item na barra de menus do Mac (imagem template 1x; exportar 2x e 3x). |
+| `--icon-menubar` | 18px | Altura útil de um item na barra de menus do Mac (imagem 1x; exportar 2x e 3x). |
 | `--icon-panel` | 20px | Glifo do cabeçalho de módulo dentro do painel. |

@@ -4,8 +4,8 @@ import AppKit
 /// Golden-image tests of the menu bar renderer (T129).
 ///
 /// Each golden is a contact sheet: one row per indicator style, two items per row (a 2-digit and a
-/// 3-digit value), on the menu bar color of the theme. A template image is tinted with the ink of the
-/// theme, as the system does. Rewrite the goldens with `UPDATE_GOLDEN=1` (through
+/// 3-digit value), on the menu bar color of the theme. Every item is drawn in the `tray-ink` of the
+/// theme, as the renderer draws it; no image is a template. Rewrite the goldens with `UPDATE_GOLDEN=1` (through
 /// `tools/tests/test-menubar-renderer.sh`), then look at them before committing.
 final class MenuBarRendererTests: XCTestCase {
     // MARK: Fixtures
@@ -166,21 +166,15 @@ final class MenuBarRendererTests: XCTestCase {
         for (rowIndex, items) in rows.enumerated() {
             for (column, item) in items.enumerated() {
                 let image = renderer.image(for: item, dark: dark)
+                // The items are drawn in the token ink already, so the sheet draws them as they are.
+                XCTAssertFalse(image.isTemplate, "\(item.label): drawn in the ink of the theme, not as a template")
                 let rep = try XCTUnwrap(image.representations.compactMap { $0 as? NSBitmapImageRep }.first { $0.pixelsHigh == Int(MenuBarDrawing.height) * scale })
                 let cgImage = try XCTUnwrap(rep.cgImage)
                 // Row 0 at the top. Items start 8 pt in, vertically centered in the row.
                 let originX = (column * cellWidth + 8) * scale
                 let originY = height - (rowIndex * Self.rowHeight + (Self.rowHeight - Int(MenuBarDrawing.height)) / 2 + Int(MenuBarDrawing.height)) * scale
                 let rect = CGRect(x: originX, y: originY, width: cgImage.width, height: cgImage.height)
-                if image.isTemplate {
-                    context.saveGState()
-                    context.clip(to: rect, mask: cgImage)
-                    context.setFillColor(color(theme.trayInk))
-                    context.fill(rect)
-                    context.restoreGState()
-                } else {
-                    context.draw(cgImage, in: rect)
-                }
+                context.draw(cgImage, in: rect)
             }
         }
         return try XCTUnwrap(context.makeImage())
@@ -284,7 +278,7 @@ final class MenuBarRendererTests: XCTestCase {
         try assertGolden(makeSheet(state: .critical, dark: true, scale: 2), named: "critical-dark@2x", scale: 2)
     }
 
-    func testGoldenCriticalWithAlertColorOffStaysTemplate2x() throws {
+    func testGoldenCriticalWithAlertColorOff2x() throws {
         try assertGolden(makeSheet(state: .critical, alertColor: false, dark: false, scale: 2), named: "critical-alert-off-light@2x", scale: 2)
     }
 
@@ -614,8 +608,8 @@ final class MenuBarRendererTests: XCTestCase {
     }
 
     /// The label is dimmer than the value: the strongest alpha of the label line is clearly below the
-    /// strongest alpha of the value line, and still far from invisible, with the template (black ink
-    /// whose alpha the system tints) and with the state colors, in the unavailable look too.
+    /// strongest alpha of the value line, and still far from invisible, with the `tray-ink` and with the state colors, in the
+    /// unavailable look too.
     func testTheLabelIsDimmerThanTheValue() throws {
         let slot = { (style: String, look: ReadingState) -> MenuBarItemSpec in
             let slot = LayoutSlot(slot: 0, indicator: "cpu", label: "CPU", style: style, module: "cpu", gpuSlot: nil, alertColor: true)
@@ -766,8 +760,8 @@ final class MenuBarRendererTests: XCTestCase {
         let renderer = MenuBarRenderer()
         let normal = fitSpec(indicator: "net.down", module: "net", style: "text", unit: .bytesPerSecond, text: "999M")
         let wide = fitSpec(indicator: "net.down", module: "net", style: "text", unit: .bytesPerSecond, text: "1000M")
-        XCTAssertFalse(renderer.image(for: normal, dark: false) === renderer.image(for: wide, dark: false))
-        XCTAssertTrue(renderer.image(for: wide, dark: false) === renderer.image(for: wide, dark: false))
+        XCTAssertFalse(renderer.cgImage(for: normal, dark: false, scale: 2) === renderer.cgImage(for: wide, dark: false, scale: 2))
+        XCTAssertTrue(renderer.cgImage(for: wide, dark: false, scale: 2) === renderer.cgImage(for: wide, dark: false, scale: 2))
     }
 
     // MARK: Fit sheets
@@ -820,14 +814,16 @@ final class MenuBarRendererTests: XCTestCase {
         }
     }
 
-    func testTheRendererWritesTheInjectedWordOnTheNetworkLabelsOnly() {
+    func testTheRendererWritesTheInjectedWordOnTheNetworkLabelsOnly() throws {
         let renderer = MenuBarRenderer(indicatorName: { "<\($0)>" })
         let button = NSStatusBarButton()
         let content = StatusItemContent(name: "n", title: "t", tooltip: "t", accessibilityLabel: "a")
         let down = Self.rows.first { $0.name == "net-down-chart" }!
         renderer.present(content: content, slot: slot(down), reading: nil, on: button)
-        let injected = renderer.image(for: MenuBarItemSpec(slot: slot(down), reading: nil, networkName: "<net.down>"), dark: false)
-        XCTAssertTrue(button.image === injected, "the renderer asked the closure for the indicator id")
+        let scale = try XCTUnwrap(renderer.contentLayer(of: button)?.contentsScale)
+        let injected = renderer.cgImage(for: MenuBarItemSpec(slot: slot(down), reading: nil, networkName: "<net.down>"),
+                                        dark: MenuBarRenderer.isDark(button.effectiveAppearance), scale: scale)
+        XCTAssertTrue(renderer.shownContents(of: button) === injected, "the renderer asked the closure for the indicator id")
         let cpu = Self.rows[0]
         XCTAssertEqual(MenuBarItemSpec(slot: slot(cpu), reading: nil, networkName: "DWN").label, "CPU", "only network indicators take the word")
     }
@@ -852,15 +848,16 @@ final class MenuBarRendererTests: XCTestCase {
         }
     }
 
-    func testTemplateOnlyWhileTheStateColorIsNotShown() {
+    /// No image is a template in any state: every item is drawn in the token ink of its appearance, so the system does not tint it.
+    func testNoImageIsATemplate() {
         let renderer = MenuBarRenderer()
         let cpu = Self.rows[0]
-        XCTAssertTrue(renderer.image(for: spec(cpu, large: false, state: .normal), dark: false).isTemplate)
+        XCTAssertFalse(renderer.image(for: spec(cpu, large: false, state: .normal), dark: false).isTemplate)
         XCTAssertFalse(renderer.image(for: spec(cpu, large: false, state: .warning), dark: false).isTemplate)
         XCTAssertFalse(renderer.image(for: spec(cpu, large: false, state: .critical), dark: true).isTemplate)
-        XCTAssertTrue(renderer.image(for: spec(cpu, large: false, state: .critical, alertColor: false), dark: false).isTemplate, "alert color off")
-        XCTAssertTrue(renderer.image(for: spec(cpu, large: false, state: .unavailable), dark: false).isTemplate)
-        XCTAssertTrue(renderer.image(for: spec(cpu, large: false, state: .noThresholds), dark: false).isTemplate)
+        XCTAssertFalse(renderer.image(for: spec(cpu, large: false, state: .critical, alertColor: false), dark: false).isTemplate, "alert color off")
+        XCTAssertFalse(renderer.image(for: spec(cpu, large: false, state: .unavailable), dark: false).isTemplate)
+        XCTAssertFalse(renderer.image(for: spec(cpu, large: false, state: .noThresholds), dark: false).isTemplate)
     }
 
     func testRatesHaveNoAlertLook() {
@@ -874,12 +871,49 @@ final class MenuBarRendererTests: XCTestCase {
         XCTAssertEqual(spec(row, large: false, state: .normal).style, .text)
     }
 
-    func testTheStateColorIsNotInTheKeyOfATemplate() {
+    /// Every item draws in the ink of its appearance, so the appearance is in the key of every item, normal or colored.
+    func testTheAppearanceIsInTheKeyOfEveryItem() {
         let renderer = MenuBarRenderer()
         let normal = spec(Self.cpuText, large: false, state: .normal)
-        XCTAssertTrue(renderer.image(for: normal, dark: false) === renderer.image(for: normal, dark: true), "a template is the same in light and dark")
+        XCTAssertFalse(renderer.cgImage(for: normal, dark: false, scale: 2) === renderer.cgImage(for: normal, dark: true, scale: 2), "a normal item follows the appearance")
         let warning = spec(Self.cpuText, large: false, state: .warning)
-        XCTAssertFalse(renderer.image(for: warning, dark: false) === renderer.image(for: warning, dark: true), "a colored image follows the appearance")
+        XCTAssertFalse(renderer.cgImage(for: warning, dark: false, scale: 2) === renderer.cgImage(for: warning, dark: true, scale: 2), "a colored image follows the appearance")
+    }
+
+    /// The image of one scale has the pixel size of the item at that scale.
+    func testTheCGImageHasThePixelSizeOfTheItemAtItsScale() throws {
+        let item = spec(Self.rows[0], large: false, state: .normal)
+        let image = try XCTUnwrap(MenuBarDrawing.makeCGImage(spec: item, dark: false, scale: 2))
+        XCTAssertEqual(image.width, Int(MenuBarDrawing.width(of: item) * 2))
+        XCTAssertEqual(image.height, Int(MenuBarDrawing.height * 2))
+    }
+
+    /// The image at a scale of 1, a non-retina screen, has the pixel size of the item in points.
+    func testTheCGImageHasThePixelSizeOfTheItemAtScaleOne() throws {
+        let item = spec(Self.rows[0], large: false, state: .normal)
+        let image = try XCTUnwrap(MenuBarDrawing.makeCGImage(spec: item, dark: false, scale: 1))
+        XCTAssertEqual(image.width, Int(MenuBarDrawing.width(of: item) * 1))
+        XCTAssertEqual(image.height, Int(MenuBarDrawing.height * 1))
+    }
+
+    /// Every item is drawn in the `tray-ink` of its appearance: a fully covered pixel of a normal text item is the ink of the theme,
+    /// light on a dark bar and dark on a light bar.
+    func testANormalItemIsDrawnInTheTrayInkOfItsAppearance() throws {
+        let item = spec(Self.cpuText, large: false, state: .normal)
+        for dark in [false, true] {
+            let theme = dark ? VitalisTokens.dark : VitalisTokens.light
+            let image = try XCTUnwrap(MenuBarDrawing.makeCGImage(spec: item, dark: dark, scale: 2))
+            let data = try pixels(image)
+            // The color space round trip may move a channel by a level, so the match allows two levels.
+            let covered = stride(from: 0, to: data.count, by: 4).contains { (index: Int) -> Bool in
+                let alpha = Int(data[index + 3])
+                let dr = abs(Int(data[index]) - Int(theme.trayInk.r))
+                let dg = abs(Int(data[index + 1]) - Int(theme.trayInk.g))
+                let db = abs(Int(data[index + 2]) - Int(theme.trayInk.b))
+                return alpha == 255 && dr <= 2 && dg <= 2 && db <= 2
+            }
+            XCTAssertTrue(covered, "dark \(dark): a covered pixel of the text is the tray ink of the theme")
+        }
     }
 
     // MARK: Cache
@@ -890,13 +924,13 @@ final class MenuBarRendererTests: XCTestCase {
     func testTheCacheReturnsTheSameImageAndStaysBounded() {
         let renderer = MenuBarRenderer()
         let first = spec(Self.cpuText, large: false, state: .normal)
-        let image = renderer.image(for: first, dark: false)
-        XCTAssertTrue(renderer.image(for: first, dark: false) === image)
+        let image = renderer.cgImage(for: first, dark: false, scale: 2)
+        XCTAssertTrue(renderer.cgImage(for: first, dark: false, scale: 2) === image)
 
         for value in 0..<(MenuBarRenderer.cacheLimit * 2) {
             var other = first
             other.value = "\(value)%"
-            _ = renderer.image(for: other, dark: false)
+            _ = renderer.cgImage(for: other, dark: false, scale: 2)
             XCTAssertLessThanOrEqual(renderer.cachedImageCount, MenuBarRenderer.cacheLimit)
         }
         XCTAssertEqual(renderer.cachedImageCount, MenuBarRenderer.cacheLimit)
@@ -905,17 +939,17 @@ final class MenuBarRendererTests: XCTestCase {
     func testTheCacheKeepsTheMostRecentlyUsedImages() {
         let renderer = MenuBarRenderer()
         let kept = spec(Self.cpuText, large: false, state: .normal)
-        let image = renderer.image(for: kept, dark: false)
+        let image = renderer.cgImage(for: kept, dark: false, scale: 2)
         for value in 0..<(MenuBarRenderer.cacheLimit - 1) {
             var other = kept
             other.value = "\(value)%"
-            _ = renderer.image(for: other, dark: false)
-            _ = renderer.image(for: kept, dark: false)
+            _ = renderer.cgImage(for: other, dark: false, scale: 2)
+            _ = renderer.cgImage(for: kept, dark: false, scale: 2)
         }
         var extra = kept
         extra.value = "extra"
-        _ = renderer.image(for: extra, dark: false)
-        XCTAssertTrue(renderer.image(for: kept, dark: false) === image, "an image in use is not evicted")
+        _ = renderer.cgImage(for: extra, dark: false, scale: 2)
+        XCTAssertTrue(renderer.cgImage(for: kept, dark: false, scale: 2) === image, "an image in use is not evicted")
     }
 
     /// A chart with history is drawn for each request and is not kept. A flat chart, a text and a ring are kept.
@@ -923,22 +957,32 @@ final class MenuBarRendererTests: XCTestCase {
         let renderer = MenuBarRenderer()
         let chart = spec(Self.rows[0], large: false, state: .normal)
         XCTAssertTrue(chart.hasHistory)
-        _ = renderer.image(for: chart, dark: false)
-        _ = renderer.image(for: chart, dark: false)
+        _ = renderer.cgImage(for: chart, dark: false, scale: 2)
+        _ = renderer.cgImage(for: chart, dark: false, scale: 2)
         XCTAssertEqual(renderer.cachedImageCount, 0, "a chart with history is not kept")
         XCTAssertEqual(renderer.drawCount, 2, "and it is drawn again for each request")
 
         let fused = fusedItem(up: "25", down: "3", upSamples: [0.5, 0.6], downSamples: [0.1])
         XCTAssertTrue(fused.hasHistory)
-        _ = renderer.image(for: fused, dark: false)
+        _ = renderer.cgImage(for: fused, dark: false, scale: 2)
         XCTAssertEqual(renderer.cachedImageCount, 0, "a fused chart with history is not kept")
 
         let flat = MenuBarItemSpec(slot: slot(Self.rows[0]), reading: nil)
         XCTAssertFalse(flat.hasHistory)
-        _ = renderer.image(for: flat, dark: false)
-        _ = renderer.image(for: spec(Self.cpuText, large: false, state: .normal), dark: false)
-        _ = renderer.image(for: spec(Self.rows.first { $0.name == "cpu-ring" }!, large: false, state: .normal), dark: false)
+        _ = renderer.cgImage(for: flat, dark: false, scale: 2)
+        _ = renderer.cgImage(for: spec(Self.cpuText, large: false, state: .normal), dark: false, scale: 2)
+        _ = renderer.cgImage(for: spec(Self.rows.first { $0.name == "cpu-ring" }!, large: false, state: .normal), dark: false, scale: 2)
         XCTAssertEqual(renderer.cachedImageCount, 3, "a flat chart, a text and a ring are kept")
+    }
+
+    /// The Settings preview is drawn for each request and kept nowhere: two requests give two images, and the cache stays empty.
+    func testThePreviewImageIsMadeForEveryRequestAndNotCached() {
+        let renderer = MenuBarRenderer()
+        let item = spec(Self.cpuText, large: false, state: .normal)
+        let first = renderer.image(for: item, dark: false)
+        let second = renderer.image(for: item, dark: false)
+        XCTAssertFalse(first === second, "each request makes its own image")
+        XCTAssertEqual(renderer.cachedImageCount, 0, "the preview is not kept in the cache")
     }
 
     /// The ink of a text is measured once: the next request for the same text, font and kern is a cache hit.
@@ -975,7 +1019,7 @@ final class MenuBarRendererTests: XCTestCase {
         let (renderer, button, content) = presenterFixtures()
         let row = Self.rows[0]
         renderer.present(content: content, slot: slot(row), reading: reading(row, large: false, state: .normal), on: button)
-        let shown = button.image
+        let shown = renderer.shownContents(of: button)
         let drawn = renderer.drawCount
         let assigned = renderer.assignmentCount
         let shifted = Reading(slot: 0, state: .normal, unit: row.unit, changed: true, unitLetter: nil, reasonCode: 0, value: 0, level: 0.9,
@@ -983,11 +1027,11 @@ final class MenuBarRendererTests: XCTestCase {
         renderer.present(content: content, slot: slot(row), reading: shifted, on: button)
         XCTAssertEqual(renderer.drawCount, drawn + 1, "the chart is drawn on every tick")
         XCTAssertEqual(renderer.assignmentCount, assigned, "an image with the pixels shown is not assigned again")
-        XCTAssertTrue(button.image === shown, "and the button keeps the image it shows")
+        XCTAssertTrue(renderer.shownContents(of: button) === shown, "and the layer keeps the image it shows")
 
         renderer.present(content: content, slot: slot(row), reading: reading(row, large: true, state: .normal), on: button)
         XCTAssertEqual(renderer.assignmentCount, assigned + 1, "a changed frame is assigned")
-        XCTAssertFalse(button.image === shown)
+        XCTAssertFalse(renderer.shownContents(of: button) === shown)
     }
 
     // MARK: Presenter
@@ -997,6 +1041,24 @@ final class MenuBarRendererTests: XCTestCase {
         return (MenuBarRenderer(), NSStatusBarButton(), content)
     }
 
+    /// Puts a button in a window of its own, as the menu bar holds it. Skips the test when AppKit has no screen to make the window on.
+    private func windowHolding(_ button: NSStatusBarButton) throws -> NSWindow {
+        guard !NSScreen.screens.isEmpty else { throw XCTSkip("AppKit has no screen here, so no window can hold the button") }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.borderless], backing: .buffered, defer: false)
+        // The test owns the window through ARC. Closing it must not release it a second time, which crashes in the autorelease pool.
+        window.isReleasedWhenClosed = false
+        window.contentView?.addSubview(button)
+        return window
+    }
+
+    /// Skips the test when the effective appearance of the button did not change after its appearance was set. Then no observer can be
+    /// exercised here, and the checklist covers the change by hand.
+    private func skipUnlessTheAppearanceChanged(of button: NSStatusBarButton, wasDark: Bool) throws {
+        guard MenuBarRenderer.isDark(button.effectiveAppearance) != wasDark else {
+            throw XCTSkip("effectiveAppearance KVO does not fire headless; checked by hand in macos-checklist.md")
+        }
+    }
+
     func testPresentPutsAnImageOnTheButtonAndLeavesTheTextToTheController() {
         let (renderer, button, content) = presenterFixtures()
         button.title = "CPU 53"
@@ -1004,27 +1066,27 @@ final class MenuBarRendererTests: XCTestCase {
         button.toolTip = "kept too"
         let row = Self.rows[0]
         renderer.present(content: content, slot: slot(row), reading: reading(row, large: false, state: .normal), on: button)
-        XCTAssertNotNil(button.image)
+        XCTAssertNil(button.image, "the layer carries the image, not the button")
         XCTAssertEqual(button.title, "")
         XCTAssertEqual(button.imagePosition, .imageOnly)
         XCTAssertEqual(button.accessibilityLabel(), "kept", "the renderer never touches the accessibility label")
         XCTAssertEqual(button.toolTip, "kept too")
-        XCTAssertTrue(button.image?.isTemplate ?? false)
+        XCTAssertNotNil(renderer.shownContents(of: button), "the item is drawn in the token ink, not as a template")
     }
 
     func testPresentingTheSameContentKeepsTheSameImage() {
         let (renderer, button, content) = presenterFixtures()
         let row = Self.rows[0]
         renderer.present(content: content, slot: slot(row), reading: reading(row, large: false, state: .normal), on: button)
-        let first = button.image
+        let first = renderer.shownContents(of: button)
         renderer.present(content: content, slot: slot(row), reading: reading(row, large: false, state: .normal), on: button)
-        XCTAssertTrue(button.image === first)
+        XCTAssertTrue(renderer.shownContents(of: button) === first)
     }
 
     func testAPendingItemShowsTheDash() {
         let (renderer, button, content) = presenterFixtures()
         renderer.present(content: content, slot: slot(Self.rows[0]), reading: nil, on: button)
-        XCTAssertNotNil(button.image)
+        XCTAssertNotNil(renderer.shownContents(of: button))
         XCTAssertEqual(MenuBarItemSpec(slot: slot(Self.rows[0]), reading: nil).value, StatusItemTextBuilder.noValueTitle)
     }
 
@@ -1033,37 +1095,197 @@ final class MenuBarRendererTests: XCTestCase {
         button.appearance = NSAppearance(named: .aqua)
         let row = Self.rows[0]
         renderer.present(content: content, slot: slot(row), reading: reading(row, large: false, state: .critical), on: button)
-        let light = button.image
+        let light = renderer.shownContents(of: button)
         XCTAssertNotNil(light)
         button.appearance = NSAppearance(named: .darkAqua)
         renderer.redrawAll()
-        XCTAssertNotNil(button.image)
-        XCTAssertFalse(button.image === light, "a colored item follows the appearance")
+        XCTAssertNotNil(renderer.shownContents(of: button))
+        XCTAssertFalse(renderer.shownContents(of: button) === light, "a colored item follows the appearance")
     }
 
-    /// Only a colored item observes the appearance. A template is the same in every appearance and keeps no observer, and the
-    /// observer goes when the item becomes a template again.
-    func testOnlyAColoredItemObservesTheAppearance() {
+    /// A normal item is drawn again after the appearance changes from aqua to dark aqua: its ink is the ink of the appearance too.
+    func testAppearanceChangeDrawsTheNormalItemAgain() {
+        let (renderer, button, content) = presenterFixtures()
+        button.appearance = NSAppearance(named: .aqua)
+        let row = Self.rows[0]
+        renderer.present(content: content, slot: slot(row), reading: reading(row, large: false, state: .normal), on: button)
+        let light = renderer.shownContents(of: button)
+        XCTAssertNotNil(light)
+        button.appearance = NSAppearance(named: .darkAqua)
+        renderer.redrawAll()
+        XCTAssertNotNil(renderer.shownContents(of: button))
+        XCTAssertFalse(renderer.shownContents(of: button) === light, "a normal item follows the appearance")
+        XCTAssertTrue(renderer.observesAppearance(of: button), "a normal item observes the appearance")
+    }
+
+    /// The appearance change reaches a colored item through its observer, with the button in a window and without `redrawAll()`.
+    func testAppearanceChangeInAWindowDrawsTheColoredItemAgainWithoutRedrawAll() throws {
+        let (renderer, button, content) = presenterFixtures()
+        let window = try windowHolding(button)
+        defer { window.close() }
+        button.appearance = NSAppearance(named: .aqua)
+        let row = Self.rows[0]
+        renderer.present(content: content, slot: slot(row), reading: reading(row, large: false, state: .critical), on: button)
+        let light = renderer.shownContents(of: button)
+        XCTAssertNotNil(light)
+        let wasDark = MenuBarRenderer.isDark(button.effectiveAppearance)
+        button.appearance = NSAppearance(named: .darkAqua)
+        try skipUnlessTheAppearanceChanged(of: button, wasDark: wasDark)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        XCTAssertFalse(renderer.shownContents(of: button) === light, "a colored item follows the appearance through its observer")
+    }
+
+    /// The same for a normal item: its ink is the ink of its appearance too, and the observer draws it again without `redrawAll()`.
+    func testAppearanceChangeInAWindowDrawsTheNormalItemAgainWithoutRedrawAll() throws {
+        let (renderer, button, content) = presenterFixtures()
+        let window = try windowHolding(button)
+        defer { window.close() }
+        button.appearance = NSAppearance(named: .aqua)
+        let row = Self.rows[0]
+        renderer.present(content: content, slot: slot(row), reading: reading(row, large: false, state: .normal), on: button)
+        let light = renderer.shownContents(of: button)
+        XCTAssertNotNil(light)
+        let wasDark = MenuBarRenderer.isDark(button.effectiveAppearance)
+        button.appearance = NSAppearance(named: .darkAqua)
+        try skipUnlessTheAppearanceChanged(of: button, wasDark: wasDark)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        XCTAssertFalse(renderer.shownContents(of: button) === light, "a normal item follows the appearance through its observer")
+        XCTAssertTrue(renderer.observesAppearance(of: button), "a normal item observes the appearance")
+    }
+
+    /// Every item observes the appearance, because every item draws the ink of its appearance: the observer stays for a normal
+    /// item and for a colored one alike.
+    func testEveryItemObservesTheAppearance() {
         let (renderer, button, content) = presenterFixtures()
         let row = Self.rows[0]
         renderer.present(content: content, slot: slot(row), reading: reading(row, large: false, state: .normal), on: button)
-        XCTAssertFalse(renderer.observesAppearance(of: button), "a template keeps no observer")
+        XCTAssertTrue(renderer.observesAppearance(of: button), "a normal item observes the appearance")
         renderer.present(content: content, slot: slot(row), reading: reading(row, large: false, state: .critical), on: button)
         XCTAssertTrue(renderer.observesAppearance(of: button), "a colored item observes the appearance")
         renderer.present(content: content, slot: slot(row), reading: reading(row, large: false, state: .warning), on: button)
         XCTAssertTrue(renderer.observesAppearance(of: button), "and keeps observing while it stays colored")
         renderer.present(content: content, slot: slot(row), reading: reading(row, large: false, state: .normal), on: button)
-        XCTAssertFalse(renderer.observesAppearance(of: button), "the observer is removed when the item is a template again")
+        XCTAssertTrue(renderer.observesAppearance(of: button), "and keeps observing when it is normal again")
     }
 
     func testTheDiskReadAndWriteSamplesComeFromTheProvider() {
         let (renderer, button, content) = presenterFixtures()
         let row = Self.rows.first { $0.name == "disk-chart" }!
         renderer.present(content: content, slot: slot(row), reading: reading(row, large: false, state: .normal), on: button)
-        let withoutData = button.image
+        let withoutData = renderer.shownContents(of: button)
         renderer.diskIO = { _ in Self.io }
         renderer.present(content: content, slot: slot(row), reading: reading(row, large: false, state: .normal), on: button)
-        XCTAssertFalse(button.image === withoutData)
+        XCTAssertFalse(renderer.shownContents(of: button) === withoutData)
+    }
+
+    // MARK: Layer presentation
+
+    /// After a presentation the button shows no image: the item is the content of a sublayer of the button.
+    func testThePresentedItemIsTheContentOfASublayerOfTheButton() {
+        let (renderer, button, content) = presenterFixtures()
+        let row = Self.rows[0]
+        renderer.present(content: content, slot: slot(row), reading: reading(row, large: false, state: .normal), on: button)
+        XCTAssertNil(button.image, "the layer carries the image, not the button")
+        XCTAssertTrue(renderer.contentLayer(of: button)?.superlayer === button.layer, "the item is a sublayer of the button")
+        XCTAssertNotNil(renderer.shownContents(of: button))
+    }
+
+    /// Presenting the same spec again assigns nothing: the layer keeps the image it shows.
+    func testPresentingTheSameSpecAssignsNothing() {
+        let (renderer, button, content) = presenterFixtures()
+        let row = Self.rows[0]
+        renderer.present(content: content, slot: slot(row), reading: reading(row, large: false, state: .normal), on: button)
+        let assigned = renderer.assignmentCount
+        renderer.present(content: content, slot: slot(row), reading: reading(row, large: false, state: .normal), on: button)
+        XCTAssertEqual(renderer.assignmentCount, assigned, "an unchanged spec assigns no content")
+    }
+
+    /// The layer is as wide as the item shows and as tall as the art, centered vertically in the button, also after the button
+    /// is resized (the frame observer lays it out again).
+    func testTheLayerIsAsWideAsTheItemAndCenteredInTheButton() throws {
+        let (renderer, button, content) = presenterFixtures()
+        button.frame = NSRect(x: 0, y: 0, width: 40, height: 22)
+        let row = Self.rows[0]
+        renderer.present(content: content, slot: slot(row), reading: reading(row, large: false, state: .normal), on: button)
+        let layer = try XCTUnwrap(renderer.contentLayer(of: button))
+        let width = try XCTUnwrap(renderer.shownWidth(of: button))
+        XCTAssertEqual(layer.frame.width, width, accuracy: 0.001, "as wide as the item")
+        XCTAssertEqual(layer.frame.height, MenuBarDrawing.height, accuracy: 0.001, "as tall as the art")
+        XCTAssertEqual(layer.frame.midY, button.bounds.midY, accuracy: 0.5, "vertically centered in the button")
+
+        button.setFrameSize(NSSize(width: 40, height: 30))
+        XCTAssertEqual(layer.frame.midY, button.bounds.midY, accuracy: 0.5, "centered again after the button is resized")
+    }
+
+    /// The content layer has no implicit animation: its contents, bounds, position, frame and contents scale change at once.
+    func testTheContentLayerHasNoImplicitAnimation() throws {
+        let (renderer, button, content) = presenterFixtures()
+        let row = Self.rows[0]
+        renderer.present(content: content, slot: slot(row), reading: reading(row, large: false, state: .normal), on: button)
+        let layer = try XCTUnwrap(renderer.contentLayer(of: button))
+        for key in ["contents", "bounds", "position", "frame", "contentsScale"] {
+            XCTAssertTrue(layer.actions?[key] is NSNull, "\(key) has no animation")
+        }
+        // The dictionary is the table the layer reads, so the effect is checked through the lookup a change makes.
+        XCTAssertTrue(layer.action(forKey: "contents") == nil || layer.action(forKey: "contents") is NSNull, "a change of the contents has no action")
+        XCTAssertTrue(layer.action(forKey: "position") == nil || layer.action(forKey: "position") is NSNull, "a change of the position has no action")
+    }
+
+    /// A backing-scale change is delivered by the notification, and the renderer then looks every item up again. A headless test cannot
+    /// change the scale of a window, so the item keeps its scale here: the notification keeps the image and assigns nothing. The scale
+    /// change itself is a hands-on checklist item.
+    func testABackingScaleChangeKeepsAnUnchangedItemWithoutAssigningIt() throws {
+        let (renderer, button, content) = presenterFixtures()
+        let window = try windowHolding(button)
+        defer { window.close() }
+        // A text item: its spec has no history, so a lookup of the same scale is a cache hit and draws nothing.
+        let row = Self.cpuText
+        renderer.present(content: content, slot: slot(row), reading: reading(row, large: false, state: .normal), on: button)
+        let shown = renderer.shownContents(of: button)
+        let drawn = renderer.drawCount
+        let assigned = renderer.assignmentCount
+
+        NotificationCenter.default.post(name: NSWindow.didChangeBackingPropertiesNotification, object: nil)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        renderer.redrawAll()
+
+        XCTAssertEqual(renderer.drawCount, drawn, "the cached image of the same scale is not drawn again")
+        XCTAssertEqual(renderer.assignmentCount, assigned, "and the layer keeps its image")
+        XCTAssertTrue(renderer.shownContents(of: button) === shown)
+    }
+
+    /// An item presented while its button has no window waits for the window: once the button gets one, the observation ends and the
+    /// item takes the scale of that window. The image changes only when the two scales differ, so an assignment is expected only then.
+    func testAnItemPresentedWithoutAWindowTakesTheScaleOfTheWindowWhenTheButtonGetsOne() throws {
+        let (renderer, button, content) = presenterFixtures()
+        let row = Self.cpuText
+        renderer.present(content: content, slot: slot(row), reading: reading(row, large: false, state: .normal), on: button)
+        let layer = try XCTUnwrap(renderer.contentLayer(of: button))
+        let fallbackScale = layer.contentsScale
+        let assigned = renderer.assignmentCount
+        XCTAssertNil(button.window)
+        XCTAssertTrue(renderer.observesWindow(of: button), "without a window the item waits for one")
+
+        let window = try windowHolding(button)
+        defer { window.close() }
+        XCTAssertFalse(renderer.observesWindow(of: button), "the observation ends once the button has a window")
+        XCTAssertEqual(layer.contentsScale, window.backingScaleFactor, accuracy: 0.001, "the layer has the scale of the window")
+        if fallbackScale != window.backingScaleFactor {
+            XCTAssertGreaterThan(renderer.assignmentCount, assigned, "an image at the other scale is assigned")
+        }
+    }
+
+    /// The length of an item is its shown width plus the inset of its button; the layer sits half the inset from the left edge.
+    func testTheItemLengthIsTheShownWidthPlusTheInset() throws {
+        let (renderer, button, content) = presenterFixtures()
+        XCTAssertNil(renderer.itemLength(of: button), "nothing is shown, so there is no length")
+        let row = Self.rows[0]
+        renderer.present(content: content, slot: slot(row), reading: reading(row, large: false, state: .normal), on: button)
+        let width = try XCTUnwrap(renderer.shownWidth(of: button))
+        let length = try XCTUnwrap(renderer.itemLength(of: button))
+        XCTAssertGreaterThanOrEqual(length, width)
+        let layer = try XCTUnwrap(renderer.contentLayer(of: button))
+        XCTAssertEqual(length, width + 2 * layer.frame.minX, accuracy: 0.001, "the inset is split evenly on both sides")
     }
 
     // MARK: Charts (one component, one width)
@@ -1115,7 +1337,7 @@ final class MenuBarRendererTests: XCTestCase {
         XCTAssertLessThan(Int(readBits.maxAlpha(columns: writeRegions.columns, rows: writeRegions.above)), Self.trackAlpha, "nothing above the axis for a read alone")
         XCTAssertGreaterThan(Int(readBits.maxAlpha(columns: writeRegions.columns, rows: writeRegions.below)), Self.trackAlpha, "the read is ink below the axis")
 
-        // Distinct ink: the second series is dimmer than the first, so a template shows them apart.
+        // Distinct ink: the second series is dimmer than the first, so they read apart in one ink.
         let bothBits = try bitmap(of: both)
         let above = Int(bothBits.maxAlpha(columns: writeRegions.columns, rows: writeRegions.above))
         let below = Int(bothBits.maxAlpha(columns: writeRegions.columns, rows: writeRegions.below))
@@ -1372,8 +1594,9 @@ final class MenuBarRendererTests: XCTestCase {
                                     downloadReading: nil)
         let content = StatusItemContent(name: "Rede", title: "t", tooltip: "t", accessibilityLabel: "a")
         renderer.present(fused: item, content: content, on: button)
-        XCTAssertNotNil(button.image)
-        XCTAssertEqual(button.image?.size.width, renderer.image(for: spec, dark: false).size.width)
+        XCTAssertNil(button.image, "the layer carries the image, not the button")
+        XCTAssertNotNil(renderer.shownContents(of: button))
+        XCTAssertEqual(renderer.shownWidth(of: button), MenuBarDrawing.width(of: spec))
         XCTAssertEqual(button.imagePosition, .imageOnly)
         XCTAssertEqual(button.title, "")
     }

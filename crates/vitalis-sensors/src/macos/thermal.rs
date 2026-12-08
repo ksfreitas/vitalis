@@ -20,7 +20,7 @@
 //! Celsius, inclusive), the same rule as the Windows sampler. Services that share a name are merged into
 //! one zone with their highest value.
 
-use super::hid_temps;
+use super::hid_temps::{self, ReadMode};
 use crate::{Reason, Sampled, ThermalReading};
 
 /// Lowest die temperature accepted, in Celsius, inclusive.
@@ -52,10 +52,24 @@ impl ThermalSampler {
         result
     }
 
-    /// Reads the hottest processor die sensor and every zone. The client stays open for the next call.
-    pub fn sample(&mut self) -> Sampled<ThermalReading> {
+    /// Reads the processor die sensors once. With `full` every die sensor is read, so the zones are all of them and
+    /// `hottest_c` is their maximum. With `full` false only the hottest die sensors are read, so the zones of the
+    /// reading are those sensors and `hottest_c` is their maximum (never a stale value). A panel that lists the zones
+    /// asks for a full read. The client stays open for the next call.
+    pub fn sample(&mut self, full: bool) -> Sampled<ThermalReading> {
         self.opened = true;
-        reading_from(hid_temps::read_where(is_cpu_die_sensor))
+        let mode = if full {
+            ReadMode::Full
+        } else {
+            ReadMode::Hottest(hid_temps::HOT_NAMES_PER_TICK)
+        };
+        reading_from(hid_temps::read_where_mode(is_cpu_die_sensor, mode))
+    }
+
+    /// True while a sample has opened the shared client and no close has followed it.
+    #[cfg(test)]
+    pub(super) fn is_open(&self) -> bool {
+        self.opened
     }
 
     /// Frees the HID client. The next sample creates it again. Dropping the sampler also frees it. With
@@ -301,7 +315,7 @@ mod tests {
         let mut sampler = ThermalSampler::new();
         let probe = sampler.probe();
         assert!(matches!(probe, Ok(()) | Err(Reason::NoSensor)), "{probe:?}");
-        match sampler.sample() {
+        match sampler.sample(true) {
             Ok(reading) => {
                 assert!(is_plausible(reading.hottest_c));
                 assert!(!reading.zones.is_empty());
