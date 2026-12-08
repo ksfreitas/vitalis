@@ -185,7 +185,7 @@ App::App(AppPaths paths, AppOptions options)
       options_(std::move(options)),
       log_(paths_.logFile(), LogLevel::Info),
       controller_(efficiency_, GetCurrentThreadId()),
-      routeLauncher_(processLauncher_, explorerLauncher_, elevated::IsProcessElevated()),
+      routeLauncher_(processLauncher_, shellTokenLauncher_, elevated::IsProcessElevated()),
       settingsLauncher_(routeLauncher_, ExecutablePath())
 {
 }

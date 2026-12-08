@@ -181,7 +181,7 @@ inline constexpr BuiltInFixture kBuiltInFixtures[] = {
    "state": 1, "free_text": "94,3 GiB", "read_text": "0 B/s", "write_text": "0 B/s"}]})JSON"},
 
     // net: the rates, the day totals and the latency; the process list is hidden (needs elevation, reason 9). The rates have
-    // no thresholds, so the state line is Sem alerta.
+    // no thresholds, so the state line is Sem alerta. The link is an ethernet link at 2,5 Gbps, the link row of the numbers card.
     {"net", "net", R"JSON({
  "module": "net",
  "hero": {"value": 1887436.8, "unit": 3, "text": "1,8 MiB/s", "state": 4},
@@ -190,18 +190,20 @@ inline constexpr BuiltInFixture kBuiltInFixtures[] = {
   {"key": "down", "text": "1,8 MiB/s"}, {"key": "up", "text": "312 KiB/s"},
   {"key": "today_down", "text": "4,2 GiB"}, {"key": "today_up", "text": "1,1 GiB"},
   {"key": "latency", "text": "14 ms"}],
+ "link": {"kind": "ethernet", "speed_text": "2,5 Gbps"},
  "processes_reason": 9})JSON"},
 
-    // net-elevated: the same numbers with the processes that use the network (the elevated mode). The card has its three rows
-    // and the fourth row empty.
+    // net-elevated: the same numbers over Wi-Fi (the 6 GHz band, channel 37, Wi-Fi 6E) with the processes that use the network
+    // (the elevated mode). The card has its three rows and the fourth row empty.
     {"net-elevated", "net", R"JSON({
  "module": "net",
  "hero": {"value": 1887436.8, "unit": 3, "text": "1,8 MiB/s", "state": 4},
- "subtitle": [{"key": "connection", "code": "ethernet"}, {"key": "connected", "value": true}],
+ "subtitle": [{"key": "connection", "code": "wifi"}, {"key": "connected", "value": true}],
  "numbers": [
   {"key": "down", "text": "1,8 MiB/s"}, {"key": "up", "text": "312 KiB/s"},
   {"key": "today_down", "text": "4,2 GiB"}, {"key": "today_up", "text": "1,1 GiB"},
   {"key": "latency", "text": "14 ms"}],
+ "link": {"kind": "wifi", "standard": "wifi6e", "band": "6", "channel": 37},
  "processes": [
   {"name": "Navegador", "value": 3145728.0, "text": "3 MiB/s", "down_text": "2 MiB/s", "up_text": "1 MiB/s"},
   {"name": "Steam", "value": 1048576.0, "text": "1 MiB/s", "down_text": "1 MiB/s", "up_text": "0 B/s"},

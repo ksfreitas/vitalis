@@ -127,10 +127,10 @@ private:
     Win32Efficiency efficiency_;
     EfficiencyController controller_;
     // The settings process is started through the launcher. The route (ADR 0010, D3) is chosen by the elevation of this
-    // process: an elevated resident starts the settings through explorer.exe. The launchers are declared in the order
-    // they are used in the constructor.
+    // process: an elevated resident starts the settings with the token of the shell. The launchers are declared in the
+    // order they are used in the constructor.
     CreateProcessLauncher processLauncher_;
-    ExplorerProcessLauncher explorerLauncher_;
+    ShellTokenProcessLauncher shellTokenLauncher_;
     RouteByElevationLauncher routeLauncher_;
     SettingsLauncher settingsLauncher_;
     LANGID language_ = 0;

@@ -103,3 +103,11 @@ The original text above is kept unchanged.
 Decision 4 says that when start at login is off, the helper starts `Vitalis.exe` elevated and directly. The code does that. `native/windows/Platform/ElevatedTask.cpp:103-115` reads the setting, quits the running copy (`:105`), and then starts the copy with `StartElevatedDirect` (`:114-115`). `native/windows/Vitalis/Host/ElevatedTaskCli.cpp:130-134` starts the executable without `--background`. The helper exits after the start. The header comment of `native/windows/Platform/ElevatedMode.h:2-6` describes this path.
 
 The rejected option in Alternatives Considered (an elevated child process started on demand) is not reintroduced. That option would keep an administrator child running beside the resident. Here the unelevated copy has quit first, so the elevated copy is the only resident. The helper creates no window and no tray icon (`native/windows/Vitalis/Main.cpp:131-132`), and it exits after the start. The original text above is kept unchanged.
+
+## Amendment (2026-12-07): settings start through the shell token
+
+Decision 5 (unelevated start after disable) and decision 7 (the settings window of an elevated resident) say that the start goes through explorer.exe. That does not work: explorer.exe cannot pass command line arguments to a program. It treats the text as a location and opens a folder window, so the settings window never appeared and the page argument was lost.
+
+The elevated resident now starts `VitalisSettings.exe` with the duplicated primary token of the shell process (explorer.exe): `ShellTokenProcessLauncher` in `native/windows/Platform/SettingsLauncher.cpp` calls `CreateProcessWithTokenW`. The shell token is unelevated, so the settings window runs without the administrator token, and the command line with the page argument reaches the process. The same launcher starts `Vitalis.exe` without elevation after disable (`StartUnelevated`, `native/windows/Vitalis/Host/ElevatedTaskCli.cpp`). The route rule of decision 7 is unchanged: `SettingsRoute::ViaShellToken` (`SettingsRouteFor`) when the resident is elevated, `Direct` otherwise.
+
+The call needs SeImpersonatePrivilege, which an elevated administrator token has. The unelevated resident never takes this route. This change has not been run on hardware. The original text above is kept unchanged.

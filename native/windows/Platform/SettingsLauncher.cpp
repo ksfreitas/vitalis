@@ -1,7 +1,6 @@
 #include "SettingsLauncher.h"
 
 #include <windows.h>
-#include <shellapi.h>
 
 #include <cstddef>
 #include <string>
@@ -15,6 +14,38 @@ constexpr wchar_t kSettingsExecutableName[] = L"VitalisSettings.exe";
 
 // No console and no window for the settings process; a GUI executable ignores the flag anyway.
 constexpr DWORD kStartFlags = CREATE_NO_WINDOW;
+
+// Access of the duplicated primary token of the shell, as CreateProcessWithTokenW needs it.
+constexpr DWORD kPrimaryTokenAccess = TOKEN_QUERY | TOKEN_ASSIGN_PRIMARY | TOKEN_DUPLICATE | TOKEN_ADJUST_DEFAULT |
+                                      TOKEN_ADJUST_SESSIONID;
+
+// Closes a handle when it goes out of scope, so every return path releases it.
+class HandleGuard final {
+public:
+    explicit HandleGuard(HANDLE handle = nullptr) : handle_(handle) {}
+    ~HandleGuard()
+    {
+        if (handle_ != nullptr) {
+            CloseHandle(handle_);
+        }
+    }
+    HandleGuard(const HandleGuard&) = delete;
+    HandleGuard& operator=(const HandleGuard&) = delete;
+
+    HANDLE get() const { return handle_; }
+    // For calls that write a handle into an out parameter. Use it on an empty guard only.
+    HANDLE* receive() { return &handle_; }
+
+private:
+    HANDLE handle_;
+};
+
+// Sets error to "<step> failed, error <code>" and returns false. The code is read right after the failing call.
+bool StepFailed(std::wstring& error, const wchar_t* step, DWORD code)
+{
+    error = std::wstring(step) + L" failed, error " + std::to_wstring(code);
+    return false;
+}
 
 }  // namespace
 
@@ -89,34 +120,63 @@ bool SettingsLauncher::Open(ipc::SettingsPage page, std::wstring& error)
 
 SettingsRoute SettingsRouteFor(bool residentElevated)
 {
-    return residentElevated ? SettingsRoute::ViaExplorer : SettingsRoute::Direct;
+    return residentElevated ? SettingsRoute::ViaShellToken : SettingsRoute::Direct;
 }
 
-bool ExplorerProcessLauncher::Start(const std::wstring&, const std::wstring& commandLine,
-                                    const std::wstring& workingDirectory, std::wstring& error)
+bool ShellTokenProcessLauncher::Start(const std::wstring& applicationPath, const std::wstring& commandLine,
+                                      const std::wstring& workingDirectory, std::wstring& error)
 {
-    // "explorer.exe" with the command line as its parameters. Explorer runs the program with the shell's token.
-    const HINSTANCE result = ShellExecuteW(nullptr, L"open", L"explorer.exe", commandLine.c_str(),
-                                           workingDirectory.c_str(), SW_SHOWNORMAL);
-    // ShellExecute returns a value above 32 on success, and the error code otherwise.
-    if (reinterpret_cast<INT_PTR>(result) > 32) {
-        return true;
+    // The shell runs unelevated, so its primary token is an unelevated token of the same user. The new process gets
+    // that token and never the administrator token of this process.
+    const HWND shellWindow = GetShellWindow();
+    if (shellWindow == nullptr) {
+        error = L"no shell window";
+        return false;
     }
-    error = L"ShellExecuteW failed, code " + std::to_wstring(reinterpret_cast<INT_PTR>(result));
-    return false;
+    DWORD shellProcessId = 0;
+    if (GetWindowThreadProcessId(shellWindow, &shellProcessId) == 0 || shellProcessId == 0) {
+        return StepFailed(error, L"GetWindowThreadProcessId", GetLastError());
+    }
+    const HandleGuard shellProcess(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, shellProcessId));
+    if (shellProcess.get() == nullptr) {
+        return StepFailed(error, L"OpenProcess", GetLastError());
+    }
+    HandleGuard shellToken;
+    if (!OpenProcessToken(shellProcess.get(), TOKEN_DUPLICATE, shellToken.receive())) {
+        return StepFailed(error, L"OpenProcessToken", GetLastError());
+    }
+    HandleGuard primaryToken;
+    if (!DuplicateTokenEx(shellToken.get(), kPrimaryTokenAccess, nullptr, SecurityImpersonation, TokenPrimary,
+                          primaryToken.receive())) {
+        return StepFailed(error, L"DuplicateTokenEx", GetLastError());
+    }
+    // CreateProcessWithTokenW may write into the command line, so it gets a writable copy.
+    std::wstring command = commandLine;
+    STARTUPINFOW startupInfo{};
+    startupInfo.cb = sizeof(startupInfo);
+    // The settings window belongs on the interactive desktop of the user.
+    startupInfo.lpDesktop = const_cast<wchar_t*>(L"winsta0\\default");
+    PROCESS_INFORMATION processInfo{};
+    if (!CreateProcessWithTokenW(primaryToken.get(), 0, applicationPath.c_str(), command.data(), 0, nullptr,
+                                 workingDirectory.c_str(), &startupInfo, &processInfo)) {
+        return StepFailed(error, L"CreateProcessWithTokenW", GetLastError());
+    }
+    CloseHandle(processInfo.hThread);
+    CloseHandle(processInfo.hProcess);
+    return true;
 }
 
-RouteByElevationLauncher::RouteByElevationLauncher(IProcessLauncher& direct, IProcessLauncher& viaExplorer,
+RouteByElevationLauncher::RouteByElevationLauncher(IProcessLauncher& direct, IProcessLauncher& viaShellToken,
                                                    bool residentElevated)
-    : direct_(direct), viaExplorer_(viaExplorer), residentElevated_(residentElevated)
+    : direct_(direct), viaShellToken_(viaShellToken), residentElevated_(residentElevated)
 {
 }
 
 bool RouteByElevationLauncher::Start(const std::wstring& applicationPath, const std::wstring& commandLine,
                                      const std::wstring& workingDirectory, std::wstring& error)
 {
-    if (SettingsRouteFor(residentElevated_) == SettingsRoute::ViaExplorer) {
-        return viaExplorer_.Start(applicationPath, commandLine, workingDirectory, error);
+    if (SettingsRouteFor(residentElevated_) == SettingsRoute::ViaShellToken) {
+        return viaShellToken_.Start(applicationPath, commandLine, workingDirectory, error);
     }
     return direct_.Start(applicationPath, commandLine, workingDirectory, error);
 }

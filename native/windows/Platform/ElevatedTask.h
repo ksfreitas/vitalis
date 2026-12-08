@@ -69,7 +69,7 @@ public:
     virtual bool SetRunValue(bool wanted, std::wstring& error) = 0;
     // Starts exePath without --background, as an elevated child of this helper.
     virtual bool StartElevatedDirect(const std::wstring& exePath, std::wstring& error) = 0;
-    // Starts exePath without --background and without elevation, through explorer.exe.
+    // Starts exePath without --background and without elevation, with the token of the shell.
     virtual bool StartUnelevated(const std::wstring& exePath, std::wstring& error) = 0;
     // Diagnostics for Vitalis.log. Messages never hold a command line or a user name.
     virtual void Record(LogLevel level, const std::string& message) = 0;

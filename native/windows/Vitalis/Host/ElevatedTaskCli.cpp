@@ -135,7 +135,7 @@ public:
 
     bool StartUnelevated(const std::wstring& exePath, std::wstring& error) override
     {
-        ExplorerProcessLauncher launcher;
+        ShellTokenProcessLauncher launcher;
         return launcher.Start(exePath, Quoted(exePath), SettingsFolder(exePath), error);
     }
 

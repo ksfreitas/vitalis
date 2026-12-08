@@ -59,34 +59,36 @@ private:
     std::wstring residentExecutablePath_;
 };
 
-// The start route of the settings process (ADR 0010, D3). Direct is CreateProcess in this process; ViaExplorer hands
-// the start to explorer.exe, so the settings process gets the shell's token and not this process's elevation.
-enum class SettingsRoute { Direct, ViaExplorer };
+// The start route of the settings process (ADR 0010, D3). Direct is CreateProcess in this process; ViaShellToken starts
+// the settings process with the token of the shell, so it runs unelevated and not with this process's elevation.
+enum class SettingsRoute { Direct, ViaShellToken };
 
 // An elevated resident must not start the settings window elevated: that window would run with the administrator
-// token. Only an elevated resident takes the explorer route.
+// token. Only an elevated resident takes the shell-token route.
 SettingsRoute SettingsRouteFor(bool residentElevated);
 
-// Starts a program through explorer.exe with ShellExecuteW (verb open). commandLine is the argument string
-// ('"<path>" --page <name>'); explorer.exe starts the program with the shell's token. The path itself is in commandLine.
-class ExplorerProcessLauncher final : public IProcessLauncher {
+// Starts a program with the duplicated primary token of the shell (explorer.exe) through CreateProcessWithTokenW.
+// commandLine is the argument string ('"<path>" --page <name>') and reaches the program; the path is in commandLine too.
+// explorer.exe is not used for this, because it does not pass arguments to a program: it opens a folder for the text.
+// The call needs SeImpersonatePrivilege, which an elevated administrator token has.
+class ShellTokenProcessLauncher final : public IProcessLauncher {
 public:
     bool Start(const std::wstring& applicationPath, const std::wstring& commandLine,
                const std::wstring& workingDirectory, std::wstring& error) override;
 };
 
-// Picks the route for each start: the direct launcher, or the explorer launcher when the resident is elevated.
+// Picks the route for each start: the direct launcher, or the shell-token launcher when the resident is elevated.
 // Both launchers must outlive this object.
 class RouteByElevationLauncher final : public IProcessLauncher {
 public:
-    RouteByElevationLauncher(IProcessLauncher& direct, IProcessLauncher& viaExplorer, bool residentElevated);
+    RouteByElevationLauncher(IProcessLauncher& direct, IProcessLauncher& viaShellToken, bool residentElevated);
 
     bool Start(const std::wstring& applicationPath, const std::wstring& commandLine,
                const std::wstring& workingDirectory, std::wstring& error) override;
 
 private:
     IProcessLauncher& direct_;
-    IProcessLauncher& viaExplorer_;
+    IProcessLauncher& viaShellToken_;
     bool residentElevated_;
 };
 
