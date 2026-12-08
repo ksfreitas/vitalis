@@ -34,6 +34,7 @@ All notable changes to this project are documented in this file. The format foll
 ### Changed
 
 - `build-windows.ps1` also writes the app folder and the release zip; `-NoZip` skips the zip.
+- Vitalis and its settings window use the integrated GPU by default (Windows per-app GPU preference); a choice made in Windows Graphics settings is kept.
 
 ### Fixed
 

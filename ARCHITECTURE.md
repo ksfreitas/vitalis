@@ -75,6 +75,7 @@ Status 2026-12-06. Built: the shared core and the C ABI (`crates/`, `include/`),
 - `Vitalis.exe` has one message window, of class `Vitalis.Resident`, guarded by the mutex `Local\Vitalis.Resident`. A second start posts `Vitalis.OpenSettings` to that window and exits. Each panel is a `Vitalis.Panel` window, created when the panel opens and destroyed when it closes.
 - `VitalisSettings.exe` has its own single-instance mutex, `Local\Vitalis.Settings`. It is unpackaged and self-contained, pinned to Windows App SDK 2.5.1 and C++/WinRT 3.0.260818.1. The resident project references only the C++/WinRT headers (for `Windows.Data.Json`), so only the settings process loads XAML.
 - The settings messages are registered once per process in `Platform/SettingsIpc`: `Vitalis.SettingsChanged` (to the resident window), `Vitalis.CapabilitiesChanged` (broadcast to top-level windows) and `Vitalis.OpenSettings` (wParam is the settings page index). `Vitalis.PanelA11yRequest` is a fourth registered message, used inside the resident process to carry UI Automation requests to a panel window.
+- Both executables ask Windows for the integrated (power-saving) GPU through the per-app preference in `HKCU\Software\Microsoft\DirectX\UserGpuPreferences`, which the installer also writes and which an existing entry never overwrites (ADR 0001 amendment, 2026-12-07). Not verified on hardware yet.
 
 ### C ABI
 

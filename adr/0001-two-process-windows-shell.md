@@ -58,3 +58,17 @@ The panel does not use the system transient backdrop (`DWMWA_SYSTEMBACKDROP_TYPE
   - Replace the settings shell framework with one that redistributes no Microsoft-licensed runtime.
   - Build the Windows App SDK runtime from its MIT-licensed source.
   - Both are much more work than the exception.
+
+## Amendment (2026-12-07): power-saving GPU preference
+
+- Why: lightness is the first criterion (`AGENTS.md`). The panels, the tray menu and the settings window are small surfaces, drawn with Direct2D on the default render target. Before this amendment they ran on the discrete GPU of the PC, which wakes for a small panel.
+- Decision, made by the owner on 2026-12-07: Vitalis uses the integrated (power-saving) GPU by default. Each executable asks Windows for it through the per-app GPU preference. The value name under `HKCU\Software\Microsoft\DirectX\UserGpuPreferences` is the full path of the exe, and its data is `GpuPreference=1;` (power saving).
+  - The installer writes the value for `Vitalis.exe` and `VitalisSettings.exe`, and each exe writes its own entry when it starts.
+  - An existing entry is never overwritten, so a choice made in Windows Settings > System > Display > Graphics (for example High performance) is kept.
+  - The uninstaller removes the two values. A PC with a single GPU is not affected.
+  - Windows applies the preference when the process starts.
+- Alternatives considered and not chosen:
+  - A software render target for the panels.
+  - A DXGI device created on the minimum-power adapter.
+  - Both are a bigger change than a preference value.
+- Status: not verified on hardware yet.

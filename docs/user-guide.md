@@ -231,6 +231,8 @@ Vitalis follows one rule: a disabled indicator or optional reading costs nothing
 - The app asks Windows to run it in efficiency mode while no panel is open. The check for the closed-panel state passed on the development PC. The check for the open-panel state is not verified yet.
 - While the session is locked, the screens are off or the PC sleeps, Vitalis pauses sampling and drawing, and it resumes without catching up. The pause logic is built and covered by unit tests. The screens-off trigger, and the wakeup count during a lock, are not verified yet.
 
+Vitalis also asks Windows to run it on the integrated (power-saving) GPU, not on a discrete one. Its panels, tray menu and Settings window are small, and a discrete GPU would wake up for them. To use another GPU, open **Settings > System > Display > Graphics**, select `Vitalis.exe` or `VitalisSettings.exe` in the app list, choose **Options** and pick the GPU you want, for example **High performance**. Vitalis keeps that choice and never overwrites it. Windows applies the choice when a Vitalis process starts, so a change takes effect the next time Vitalis starts. A PC with a single GPU is not affected. This is **not verified yet** on hardware.
+
 The numbers are in the validation records, not in this guide.
 
 ## Elevated mode (optional)
