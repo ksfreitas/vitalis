@@ -81,9 +81,9 @@ impl Aggregator {
             }
         }
         let paused_at = self.paused_at_s.take();
-        for tier in 0..TIER_COUNT {
+        for (tier, slot) in self.open.iter_mut().enumerate() {
             let start_s = window_start(wall, tier);
-            let next = match self.open[tier] {
+            let next = match *slot {
                 Some(mut open) if open.start_s == start_s => {
                     open.add(value);
                     open
@@ -97,7 +97,7 @@ impl Aggregator {
                 }
                 None => Open::new(start_s, value),
             };
-            self.open[tier] = Some(next);
+            *slot = Some(next);
         }
     }
 
