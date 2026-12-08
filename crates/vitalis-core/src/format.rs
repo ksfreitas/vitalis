@@ -187,6 +187,21 @@ pub fn format_frequency_hz(hz: f64, locale: &Locale) -> String {
     }
 }
 
+/// Link speed in bits per second, for example `100 Mbps`, `1 Gbps` or `2,5 Gbps`. Below 1 Gbps the value
+/// is shown in whole Mbps; from 1 Gbps it is shown in Gbps with at most one decimal and no trailing zero.
+/// Below 1 Mbps it is shown in whole kbps. The switches are at the rounding limits of the shown unit, as in
+/// [`format_frequency_hz`], so the Mbps figure never reads 1000.
+pub fn format_link_speed(bps: u64, locale: &Locale) -> String {
+    let bps = bps as f64;
+    if bps >= 999.5e6 {
+        format!("{} Gbps", number(bps / 1e9, 1, true, locale))
+    } else if bps >= 999.5e3 {
+        format!("{} Mbps", number(bps / 1e6, 0, false, locale))
+    } else {
+        format!("{} kbps", number(bps / 1e3, 0, false, locale))
+    }
+}
+
 /// Duration in milliseconds, for example `12 ms` or `12,5 ms`.
 pub fn format_millis(ms: f32, locale: &Locale) -> String {
     readout(f64::from(ms), 1, true, " ms", locale)
@@ -479,6 +494,33 @@ mod tests {
         assert_eq!(format_frequency_hz(999.4e6, &pt), "999 MHz");
         assert_eq!(format_frequency_hz(999.6e6, &pt), "1,00 GHz");
         assert_eq!(long_text(Unit::Hertz, 3.82e9, &pt), "3,82 GHz");
+    }
+
+    #[test]
+    fn link_speed_is_mbps_below_a_gigabit_and_gbps_from_it() {
+        let pt = pt();
+        let en = en();
+        assert_eq!(format_link_speed(10_000_000, &pt), "10 Mbps");
+        assert_eq!(format_link_speed(100_000_000, &pt), "100 Mbps");
+        assert_eq!(format_link_speed(1_000_000_000, &pt), "1 Gbps");
+        assert_eq!(format_link_speed(1_500_000_000, &pt), "1,5 Gbps");
+        assert_eq!(format_link_speed(2_500_000_000, &pt), "2,5 Gbps");
+        assert_eq!(format_link_speed(2_500_000_000, &en), "2.5 Gbps");
+        assert_eq!(format_link_speed(5_000_000_000, &pt), "5 Gbps");
+        assert_eq!(format_link_speed(10_000_000_000, &pt), "10 Gbps");
+    }
+
+    #[test]
+    fn link_speed_rolls_over_after_rounding_and_falls_to_kbps_below_a_megabit() {
+        let pt = pt();
+        assert_eq!(format_link_speed(999_400_000, &pt), "999 Mbps");
+        // 999.6 Mbps rounds to 1000 Mbps, so the value moves up to Gbps.
+        assert_eq!(format_link_speed(999_600_000, &pt), "1 Gbps");
+        assert_eq!(format_link_speed(500_000, &pt), "500 kbps");
+        assert_eq!(format_link_speed(999_400, &pt), "999 kbps");
+        // 999.6 kbps rounds to 1000 kbps, so the value moves up to Mbps.
+        assert_eq!(format_link_speed(999_600, &pt), "1 Mbps");
+        assert_eq!(format_link_speed(0, &pt), "0 kbps");
     }
 
     #[test]

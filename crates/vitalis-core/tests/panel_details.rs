@@ -13,8 +13,8 @@ use vitalis_core::{Core, CoreOptions};
 use vitalis_sensors::{
     ConnectionKind, CoreClass, CoreReading, CoreTimes, CpuReading, DiskIoCounters, DiskReading,
     FpsReading, GpuInfo, GpuKind, GpuReading, InterfaceCounters, LatencyReading, MemoryInfo,
-    MemoryKind, MemoryReading, NetProcessRow, NetworkReading, ProcessReading, ProcessUsage, Reason,
-    Sampled, SourceSet, ThermalReading, VolumeInfo,
+    MemoryKind, MemoryReading, NetLink, NetProcessRow, NetworkReading, ProcessReading,
+    ProcessUsage, Reason, Sampled, SourceSet, ThermalReading, VolumeInfo, WifiBand, WifiStandard,
 };
 
 const MIB: u64 = 1 << 20;
@@ -1592,6 +1592,198 @@ fn latency_line_appears_only_when_latency_is_enabled() {
     assert_eq!(
         text_of(&enabled["numbers"], "latency").as_deref(),
         Some("18,5 ms")
+    );
+}
+
+/// Scripts the link of the active interface of `NET_LINK`: one entry that repeats.
+fn script_net_link(fake: &SharedFake, link: Sampled<NetLink>) {
+    fake.with(|f| {
+        f.script_net_link(vec![link]);
+    });
+}
+
+/// The details of the Network panel, open at second 1, when the link reading is `link`. The counters of
+/// one interface are scripted, so the rest of the panel is present.
+fn net_link_details(name: &str, link: Sampled<NetLink>) -> Value {
+    let dir = TempDir::new(name);
+    let fake = SharedFake::new();
+    script_net_link(&fake, link);
+    fake.with(|f| {
+        f.script_network_counters(1, &[(0, 0)]);
+    });
+    let mut core = core_in(&dir, &fake, ",", ".");
+    details_after(&mut core, Module::Net, 1)
+}
+
+#[test]
+fn network_link_ethernet_speed_is_text_in_pt_br() {
+    let gigabit = net_link_details(
+        "panel-net-link-1g",
+        Ok(NetLink::Ethernet {
+            speed_bps: Some(1_000_000_000),
+        }),
+    );
+    assert_eq!(
+        gigabit["link"],
+        json!({"kind": "ethernet", "speed_text": "1 Gbps"})
+    );
+
+    let two_and_a_half = net_link_details(
+        "panel-net-link-2-5g",
+        Ok(NetLink::Ethernet {
+            speed_bps: Some(2_500_000_000),
+        }),
+    );
+    assert_eq!(
+        two_and_a_half["link"],
+        json!({"kind": "ethernet", "speed_text": "2,5 Gbps"})
+    );
+}
+
+#[test]
+fn network_link_ethernet_without_a_known_speed_has_no_speed_text() {
+    for speed_bps in [None, Some(0)] {
+        let details = net_link_details(
+            "panel-net-link-ethernet-speed",
+            Ok(NetLink::Ethernet { speed_bps }),
+        );
+        assert_eq!(
+            details["link"],
+            json!({"kind": "ethernet"}),
+            "speed {speed_bps:?}"
+        );
+    }
+}
+
+#[test]
+fn network_link_wifi_sends_the_standard_band_and_channel_codes() {
+    let details = net_link_details(
+        "panel-net-link-wifi",
+        Ok(NetLink::Wifi {
+            standard: Some(WifiStandard::Wifi6E),
+            band: Some(WifiBand::Ghz6),
+            channel: Some(37),
+        }),
+    );
+    assert_eq!(
+        details["link"],
+        json!({"kind": "wifi", "standard": "wifi6e", "band": "6", "channel": 37})
+    );
+}
+
+#[test]
+fn network_link_wifi_codes_cover_every_standard_and_band() {
+    let standards = [
+        (WifiStandard::Legacy, "legacy"),
+        (WifiStandard::Wifi4, "wifi4"),
+        (WifiStandard::Wifi5, "wifi5"),
+        (WifiStandard::Wifi6, "wifi6"),
+        (WifiStandard::Wifi6E, "wifi6e"),
+        (WifiStandard::Wifi7, "wifi7"),
+    ];
+    for (standard, code) in standards {
+        let details = net_link_details(
+            "panel-net-link-standards",
+            Ok(NetLink::Wifi {
+                standard: Some(standard),
+                band: None,
+                channel: None,
+            }),
+        );
+        assert_eq!(details["link"]["standard"], json!(code));
+    }
+    let bands = [
+        (WifiBand::Ghz2_4, "2.4"),
+        (WifiBand::Ghz5, "5"),
+        (WifiBand::Ghz6, "6"),
+    ];
+    for (band, code) in bands {
+        let details = net_link_details(
+            "panel-net-link-bands",
+            Ok(NetLink::Wifi {
+                standard: None,
+                band: Some(band),
+                channel: None,
+            }),
+        );
+        assert_eq!(details["link"]["band"], json!(code));
+    }
+}
+
+#[test]
+fn network_link_wifi_with_unknown_parts_omits_those_keys() {
+    let band_only = net_link_details(
+        "panel-net-link-wifi-band",
+        Ok(NetLink::Wifi {
+            standard: None,
+            band: Some(WifiBand::Ghz5),
+            channel: None,
+        }),
+    );
+    assert_eq!(band_only["link"], json!({"kind": "wifi", "band": "5"}));
+
+    let nothing_known = net_link_details(
+        "panel-net-link-wifi-unknown",
+        Ok(NetLink::Wifi {
+            standard: None,
+            band: None,
+            channel: None,
+        }),
+    );
+    assert_eq!(nothing_known["link"], json!({"kind": "wifi"}));
+}
+
+#[test]
+fn network_link_is_left_out_when_unknown_or_unreadable() {
+    let unknown = net_link_details("panel-net-link-none", Ok(NetLink::None));
+    assert!(unknown.get("link").is_none(), "an unknown link");
+
+    let unreadable = net_link_details("panel-net-link-error", Err(Reason::NoSensor));
+    assert!(unreadable.get("link").is_none(), "an unreadable link");
+    assert_eq!(
+        unreadable["module"],
+        json!("net"),
+        "the rest of the panel is there"
+    );
+}
+
+#[test]
+fn network_link_is_requested_only_while_the_network_panel_is_open() {
+    let dir = TempDir::new("panel-net-link-open-only");
+    let fake = SharedFake::new();
+    script_net_link(
+        &fake,
+        Ok(NetLink::Ethernet {
+            speed_bps: Some(1_000_000_000),
+        }),
+    );
+    let mut core = core_in(&dir, &fake, ",", ".");
+
+    details_after(&mut core, Module::Mem, 1);
+    assert!(
+        fake.requests()
+            .iter()
+            .all(|sources| !sources.contains(SourceSet::NET_LINK)),
+        "no request while another panel is open"
+    );
+
+    core.set_panel(Some(Module::Net));
+    tick_at(&mut core, 2);
+    assert!(
+        fake.requests()
+            .last()
+            .is_some_and(|sources| sources.contains(SourceSet::NET_LINK)),
+        "the Network panel requests the link"
+    );
+    assert_eq!(details(&core)["link"]["speed_text"], json!("1 Gbps"));
+
+    core.set_panel(None);
+    tick_at(&mut core, 3);
+    assert!(
+        fake.requests()
+            .last()
+            .is_some_and(|sources| !sources.contains(SourceSet::NET_LINK)),
+        "the panel is closed again"
     );
 }
 

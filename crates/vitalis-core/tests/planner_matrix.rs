@@ -96,7 +96,9 @@ fn expected_panel(module: Module) -> SourceSet {
             SourceSet::DISK_IO,
             SourceSet::PROCESSES,
         ]),
-        Module::Net => SourceSet::NETWORK.union(SourceSet::NET_PROCESSES),
+        Module::Net => SourceSet::NETWORK
+            .union(SourceSet::NET_PROCESSES)
+            .union(SourceSet::NET_LINK),
         Module::Tmp => SourceSet::THERMAL,
     }
 }
@@ -186,6 +188,7 @@ fn keep_history_hidden_keeps_value_sources_only() {
             "processor model of {id}"
         );
         assert!(!plan.contains(SourceSet::UPTIME), "uptime of {id}");
+        assert!(!plan.contains(SourceSet::NET_LINK), "link of {id}");
     }
 }
 
@@ -278,8 +281,10 @@ fn sources_for_indicator_adds_panel_sources_only_with_detail() {
     );
     assert_eq!(
         sources_for_indicator("net.up", true),
-        SourceSet::NETWORK.union(SourceSet::NET_PROCESSES),
-        "the network panel lists its processes (ADR 0009)"
+        SourceSet::NETWORK
+            .union(SourceSet::NET_PROCESSES)
+            .union(SourceSet::NET_LINK),
+        "the network panel lists its processes (ADR 0009) and the active link"
     );
     // `weather` and `bat` were removed from the catalog, so they are unknown ids that need no source.
     for unknown in ["", "sensors", "disk:8", "disk:", "CPU", "weather", "bat"] {
@@ -330,6 +335,39 @@ fn net_processes_are_requested_only_while_the_network_panel_is_open() {
     assert!(!planner
         .plan(&visible, None, 3_000)
         .contains(SourceSet::NET_PROCESSES));
+}
+
+#[test]
+fn net_link_is_requested_only_while_the_network_panel_is_open() {
+    // The link of the active interface is panel-only: it is read while the Network panel is open, and not
+    // for another panel, for a visible network indicator or with no panel.
+    let visible = settings_with(&["net.down", "net.up", "cpu"], &[]);
+    let mut planner = Planner::new();
+    assert!(
+        !planner
+            .plan(&visible, None, 0)
+            .contains(SourceSet::NET_LINK),
+        "no panel"
+    );
+    assert!(
+        !planner
+            .plan(&visible, Some(Module::Cpu), 1_000)
+            .contains(SourceSet::NET_LINK),
+        "another panel is open"
+    );
+    assert!(
+        planner
+            .plan(&visible, Some(Module::Net), 2_000)
+            .contains(SourceSet::NET_LINK),
+        "the Network panel is open"
+    );
+    assert!(
+        !planner
+            .plan(&visible, None, 3_000)
+            .contains(SourceSet::NET_LINK),
+        "the panel is closed again"
+    );
+    assert!(!sources_for_indicator("net.down", false).contains(SourceSet::NET_LINK));
 }
 
 #[test]
@@ -484,6 +522,7 @@ fn default_settings_keep_the_history_of_every_indicator_in_the_plan() {
         SourceSet::UPTIME,
         SourceSet::GPU_DETAIL,
         SourceSet::PROCESSES,
+        SourceSet::NET_LINK,
     ] {
         assert!(
             !plan.contains(panel_only),

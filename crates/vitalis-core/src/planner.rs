@@ -138,7 +138,8 @@ fn value_sources(id: &str, module: Module) -> SourceSet {
 /// lists the installed modules (`MEMORY_INFO`). The CPU panel also lists the thermal source for its
 /// temperature subtitle (FR-002), even when Tmp is hidden, the usage of each logical processor for its
 /// ring card (`CPU_CORES`), the processor model (`CPU_MODEL`) and the system uptime for its uptime
-/// number (`UPTIME`).
+/// number (`UPTIME`). The network panel also lists the processes that use the network (`NET_PROCESSES`,
+/// ADR 0009) and the link of the active interface (`NET_LINK`).
 fn panel_sources(module: Module) -> SourceSet {
     match module {
         Module::Cpu => SourceSet::CPU_DETAIL
@@ -158,8 +159,11 @@ fn panel_sources(module: Module) -> SourceSet {
         Module::Disk => SourceSet::DISK_SPACE
             .union(SourceSet::DISK_IO)
             .union(SourceSet::PROCESSES),
-        // The network panel also lists the processes that use the network, while it is open (ADR 0009).
-        Module::Net => SourceSet::NETWORK.union(SourceSet::NET_PROCESSES),
+        // The network panel also lists the processes that use the network, while it is open (ADR 0009),
+        // and the link of the active interface.
+        Module::Net => SourceSet::NETWORK
+            .union(SourceSet::NET_PROCESSES)
+            .union(SourceSet::NET_LINK),
         Module::Tmp => SourceSet::THERMAL,
     }
 }

@@ -10,8 +10,8 @@
 use serde_json::{json, Value};
 use vitalis_sensors::{
     net_process_order, ConnectionKind, CoreClass, CoreReading, CoreReadings, CoreTimes, GpuInfo,
-    GpuKind, MemoryInfo, MemoryKind, NetProcessRow, ProcessUsage, Reason, Sample, Sampled,
-    VolumeInfo,
+    GpuKind, MemoryInfo, MemoryKind, NetLink, NetProcessRow, ProcessUsage, Reason, Sample, Sampled,
+    VolumeInfo, WifiBand, WifiStandard,
 };
 
 use crate::catalog::{
@@ -832,7 +832,8 @@ fn volume_of<'v>(volumes: &'v [VolumeInfo], id: &str) -> Option<&'v VolumeInfo> 
 /// The network panel: the download rate as the hero, the connection kind and the connected flag,
 /// the rates, the day totals and latency when enabled. Its process list (ADR 0009) is the processes that use the
 /// network. Without elevation the source reports `NeedsElevation`: the `processes` key is then left out and
-/// `processes_reason` carries the code, so the shell hides that card.
+/// `processes_reason` carries the code, so the shell hides that card. The `link` key describes the link of
+/// the active interface (see [`network_link_field`]) and is left out while the panel has no usable reading.
 fn network_panel(core: &Core) -> Value {
     let settings = core.current_settings();
     let locale = core.current_locale();
@@ -891,7 +892,72 @@ fn network_panel(core: &Core) -> Value {
         }
         panel["processes_reason"] = json!(reason.code());
     }
+    network_link_field(
+        &mut panel,
+        sample.and_then(|sample| sample.net_link.as_ref()),
+        locale,
+    );
     panel
+}
+
+/// Adds the `link` field of the Network panel: the link of the active interface. An Ethernet link gives its
+/// `kind` and, when the speed is known and above zero, `speed_text`, the speed in `format_link_speed`. A Wi-Fi
+/// link gives its `kind` and each of `standard`, `band` and `channel` that is known: the standard and the band
+/// as codes, the channel as a number. Nothing is added for an unknown link (`NetLink::None`), an unreadable one,
+/// or while no reading exists.
+fn network_link_field(panel: &mut Value, reading: Option<&Sampled<NetLink>>, locale: &Locale) {
+    let Some(Ok(link)) = reading else {
+        return;
+    };
+    let field = match *link {
+        NetLink::Ethernet { speed_bps } => {
+            let mut field = json!({ "kind": "ethernet" });
+            if let Some(bps) = speed_bps.filter(|bps| *bps > 0) {
+                field["speed_text"] = json!(format::format_link_speed(bps, locale));
+            }
+            field
+        }
+        NetLink::Wifi {
+            standard,
+            band,
+            channel,
+        } => {
+            let mut field = json!({ "kind": "wifi" });
+            if let Some(standard) = standard {
+                field["standard"] = json!(wifi_standard_code(standard));
+            }
+            if let Some(band) = band {
+                field["band"] = json!(wifi_band_code(band));
+            }
+            if let Some(channel) = channel {
+                field["channel"] = json!(channel);
+            }
+            field
+        }
+        NetLink::None => return,
+    };
+    panel["link"] = field;
+}
+
+/// The code of a Wi-Fi standard, which the shell maps to a name.
+fn wifi_standard_code(standard: WifiStandard) -> &'static str {
+    match standard {
+        WifiStandard::Legacy => "legacy",
+        WifiStandard::Wifi4 => "wifi4",
+        WifiStandard::Wifi5 => "wifi5",
+        WifiStandard::Wifi6 => "wifi6",
+        WifiStandard::Wifi6E => "wifi6e",
+        WifiStandard::Wifi7 => "wifi7",
+    }
+}
+
+/// The code of a Wi-Fi band in GHz: `2.4`, `5` or `6`.
+fn wifi_band_code(band: WifiBand) -> &'static str {
+    match band {
+        WifiBand::Ghz2_4 => "2.4",
+        WifiBand::Ghz5 => "5",
+        WifiBand::Ghz6 => "6",
+    }
 }
 
 /// The entries of the per-process network list: the rows with traffic, most first, at most [`PROCESS_LIMIT`]. An
