@@ -20,6 +20,10 @@ inline constexpr int kCardMinHeightNoDescriptionDip = 48;
 inline constexpr int kControlGapDip = 16;                // between the icon, the text and the control
 inline constexpr int kWrappedControlGapDip = 12;         // between the text and a control that moved below it
 inline constexpr int kNestedRowMinHeightDip = 52;        // a row inside an expander
+// How much farther from the card edge the control of an expander header ends than the control of a plain card (the
+// chevron of the built-in Expander takes the space). Measured on the offscreen render of the Optional page: 66 px at
+// 120 DPI. A plain card that sits among expanders adds it to its right padding so both controls line up.
+inline constexpr int kExpanderControlInsetDip = 53;
 
 // Icons of the cards.
 inline constexpr int kHeaderIconDip = 20;                // a glyph

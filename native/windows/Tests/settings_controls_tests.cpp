@@ -80,3 +80,10 @@ TEST(settings_nested_rows_are_at_least_52_dip_high)
 {
     CHECK_EQ(vitalis::kNestedRowMinHeightDip, 52);
 }
+
+TEST(settings_expander_control_inset_aligns_a_plain_card_with_expanders)
+{
+    // Measured on the Optional page: an expander header control ends 53 DIP farther from the edge than a plain one.
+    CHECK_EQ(vitalis::kExpanderControlInsetDip, 53);
+    CHECK(vitalis::kExpanderControlInsetDip > vitalis::kCardPaddingXDip);
+}

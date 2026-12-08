@@ -418,6 +418,8 @@ namespace winrt::VitalisSettings::implementation
         card.header = LocalText(ids::IDS_SETTINGS_OPTIONAL_FPS_HEADING);
         card.description = winrt::hstring{ vitalis::settings::ComposeCardText(description, reason) };
         card.control = toggle;
+        // The latency card below this one is an expander: this card's switch lines up with its header switch.
+        card.alignWithExpander = true;
 
         fpsHost_.Children().Clear();
         fpsHost_.Children().Append(ui::MakeSettingsCard(card));

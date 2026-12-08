@@ -29,6 +29,8 @@ struct SettingsCardSpec {
     // A card the user can click: it takes the subtle fill on hover. The caller handles the click on the returned element.
     // The card is not focusable, so keyboard access needs a button inside it.
     bool clickable = false;
+    // The card sits among expanders: its right padding grows by kExpanderControlInsetDip so its control lines up with theirs.
+    bool alignWithExpander = false;
     // Accessible name and help text of the card. Empty means the header and the description.
     winrt::hstring automationName;
     winrt::hstring automationHelp;

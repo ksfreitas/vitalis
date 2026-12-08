@@ -189,7 +189,10 @@ xc::Border MakeSettingsCard(SettingsCardSpec const& spec)
     xc::Border card;
     card.Name(L"SettingsCard");
     ApplyCardFrame(card);
-    card.Padding(Edges(kCardPaddingXDip, kCardPaddingYDip, kCardPaddingXDip, kCardPaddingYDip));
+    // The right padding grows when the card sits among expanders, so its control lines up with their header controls.
+    // The wrap rule reads the width of the card itself, which the padding does not change, so the threshold stays.
+    const int rightPaddingDip = kCardPaddingXDip + (spec.alignWithExpander ? kExpanderControlInsetDip : 0);
+    card.Padding(Edges(kCardPaddingXDip, kCardPaddingYDip, rightPaddingDip, kCardPaddingYDip));
     card.MinHeight(spec.description.empty() ? kCardMinHeightNoDescriptionDip : kCardMinHeightDip);
     card.Child(BuildRow(spec.headerIcon, spec.headerIconDip, spec.header, spec.description, spec.control));
     AttachWrap(card, spec.control);
