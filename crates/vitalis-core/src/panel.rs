@@ -38,8 +38,9 @@ const UNAVAILABLE_TEXT: &str = "\u{2014}";
 pub(crate) struct PanelState {
     /// Cumulative counters of each logical core at the last tick that had them.
     cores: Vec<CoreCounters>,
-    /// Usage of the efficiency and the performance cores at the last tick, in percent. `None` when
-    /// the processor has one kind of core or the last tick had no usable delta.
+    /// Usage of the lowest and the highest class of core at the last tick, in percent: the efficiency and the
+    /// performance cores on Windows. `None` when the processor has one class of core or the last tick had no
+    /// usable delta.
     kinds: Option<(f32, f32)>,
     /// The volumes of the last tick that listed any. Most ticks list none.
     volumes: Vec<VolumeInfo>,
@@ -73,7 +74,8 @@ impl PanelState {
         self.kinds = None;
     }
 
-    /// The efficiency and performance usage of the last tick, when the processor has both kinds.
+    /// The usage of the lowest and the highest class of core at the last tick, when the processor has two or more
+    /// classes.
     pub(crate) fn kinds(&self) -> Option<(f32, f32)> {
         self.kinds
     }
@@ -421,7 +423,11 @@ fn cpu_ring_fields(panel: &mut Value, reading: Option<&Sampled<CoreReadings>>) {
                 })
                 .collect();
             let mut groups = serde_json::Map::new();
-            for class in [CoreClass::Performance, CoreClass::Efficiency] {
+            for class in [
+                CoreClass::Super,
+                CoreClass::Performance,
+                CoreClass::Efficiency,
+            ] {
                 if let Some(mean) = class_mean(cores, class) {
                     groups.insert(class_code(class).to_owned(), json!(round1(mean)));
                 }
@@ -447,6 +453,7 @@ fn class_mean(cores: &[CoreReading], class: CoreClass) -> Option<f64> {
 /// The code of a core class, which the shell maps to a word.
 fn class_code(class: CoreClass) -> &'static str {
     match class {
+        CoreClass::Super => "super",
         CoreClass::Performance => "performance",
         CoreClass::Efficiency => "efficiency",
     }
@@ -1403,6 +1410,7 @@ fn power_entries(energy: &EnergyReading, locale: &Locale) -> Vec<Value> {
 mod tests {
     use super::*;
 
+    const SUPER: CoreClass = CoreClass::Super;
     const PERFORMANCE: CoreClass = CoreClass::Performance;
     const EFFICIENCY: CoreClass = CoreClass::Efficiency;
 
@@ -1455,5 +1463,21 @@ mod tests {
         assert!(rings.iter().all(|ring| ring["usage"].is_number()));
         assert_eq!(panel["core_groups"]["performance"], json!(10.0));
         assert_eq!(panel["core_groups"]["efficiency"], json!(30.0));
+    }
+
+    #[test]
+    fn cpu_rings_name_the_super_class_and_group_all_three_classes() {
+        let reading: Sampled<CoreReadings> = Ok(vec![
+            logical(10.0, EFFICIENCY),
+            logical(20.0, PERFORMANCE),
+            logical(30.0, SUPER),
+        ]);
+        let mut panel = json!({});
+        cpu_ring_fields(&mut panel, Some(&reading));
+        assert_eq!(panel["cores"][2], json!({"usage": 30.0, "class": "super"}));
+        assert_eq!(
+            panel["core_groups"],
+            json!({"super": 30.0, "performance": 20.0, "efficiency": 10.0})
+        );
     }
 }

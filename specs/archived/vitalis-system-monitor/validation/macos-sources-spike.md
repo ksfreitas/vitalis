@@ -113,6 +113,7 @@ The costs of the later sources were measured on the same Mac (Apple M5 Pro, macO
 ## Known limits
 
 - The efficiency-core order is an assumption: the first `hw.perflevel1.logicalcpu` indexes are taken as the efficiency cores. Not checked against Activity Monitor.
+- Note 2026-12-08: this assumption is superseded. The class of each core now comes from the kernel's name of its performance level (`hw.perflevelN.name`: `Super`, `Performance` or `Efficiency`), not from its position. The index order was checked with `ioreg` on an M5 Pro only, which has two levels. The rows above are kept as written on 2026-12-07.
 - VPN connection kind: a VPN default route on `utun` gives kind Unknown.
 - A network interface renamed without its index leaving the table is not noticed until that index leaves.
 - The GPU sampler and the thermal sampler share one global HID client.

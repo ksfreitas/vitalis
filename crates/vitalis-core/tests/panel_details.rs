@@ -456,6 +456,65 @@ fn symmetric_cpu_has_one_group_and_no_efficiency_average() {
 }
 
 #[test]
+fn cpu_rings_name_the_three_classes_of_a_three_level_chip() {
+    // Two efficiency, two performance and two super processors, in processor order from the lowest level up.
+    // The class averages are 20.0, 50.0 and 90.0.
+    let dir = TempDir::new("panel-cpu-rings-three-classes");
+    let fake = SharedFake::new();
+    script_cpu(&fake);
+    script_cpu_cores(
+        &fake,
+        vec![
+            logical(10.0, CoreClass::Efficiency),
+            logical(30.0, CoreClass::Efficiency),
+            logical(40.0, CoreClass::Performance),
+            logical(60.0, CoreClass::Performance),
+            logical(80.0, CoreClass::Super),
+            logical(100.0, CoreClass::Super),
+        ],
+    );
+    let mut core = core_in(&dir, &fake, ",", ".");
+    let details = details_after(&mut core, Module::Cpu, 2);
+
+    let rings = details["cores"].as_array().expect("the rings");
+    assert_eq!(rings[0], json!({"usage": 10.0, "class": "efficiency"}));
+    assert_eq!(rings[2], json!({"usage": 40.0, "class": "performance"}));
+    assert_eq!(rings[4], json!({"usage": 80.0, "class": "super"}));
+    assert_eq!(rings[5], json!({"usage": 100.0, "class": "super"}));
+    assert_eq!(
+        details["core_groups"],
+        json!({"efficiency": 20.0, "performance": 50.0, "super": 90.0})
+    );
+}
+
+#[test]
+fn super_and_performance_only_have_no_efficiency_group() {
+    // An M5 Pro: two performance processors, then two super processors, and no efficiency level.
+    let dir = TempDir::new("panel-cpu-rings-super-performance");
+    let fake = SharedFake::new();
+    script_cpu(&fake);
+    script_cpu_cores(
+        &fake,
+        vec![
+            logical(20.0, CoreClass::Performance),
+            logical(40.0, CoreClass::Performance),
+            logical(60.0, CoreClass::Super),
+            logical(80.0, CoreClass::Super),
+        ],
+    );
+    let mut core = core_in(&dir, &fake, ",", ".");
+    let details = details_after(&mut core, Module::Cpu, 2);
+
+    let groups = details["core_groups"].as_object().expect("the groups");
+    assert_eq!(groups.len(), 2, "the super and performance groups only");
+    assert!(groups.get("efficiency").is_none());
+    assert_eq!(
+        details["core_groups"],
+        json!({"performance": 30.0, "super": 70.0})
+    );
+}
+
+#[test]
 fn unavailable_cpu_rings_send_the_reason_and_no_rings() {
     let dir = TempDir::new("panel-cpu-rings-unavailable");
     let fake = SharedFake::new();

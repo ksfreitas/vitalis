@@ -2,8 +2,8 @@ import CoreGraphics
 import Foundation
 
 /// The grid of rings on the cores card of the CPU panel (native/windows/Platform/CpuCoresLayout.cpp): one ring per
-/// logical processor, in rows of at most eight, balanced so the rows differ by at most one ring (14 rings are
-/// 7 + 7, 16 are 8 + 8, 9 are 5 + 4). A ring is as wide as its row allows, at most 36 pt.
+/// logical processor, in rows of at most nine, balanced so the rows differ by at most one ring (14 rings are
+/// 7 + 7, 16 are 8 + 8, 10 are 5 + 5). A ring is as wide as its row allows, at most 22 pt.
 struct CoreRingGrid: Equatable {
     var rows: Int
     /// The most rings in one row.
@@ -15,10 +15,10 @@ struct CoreRingGrid: Equatable {
 }
 
 enum CoreRingLayout {
-    static let perRow = 8
-    static let gap: CGFloat = 8
-    static let maxDiameter: CGFloat = 36
-    static let stroke: CGFloat = 4
+    static let perRow = 9
+    static let gap: CGFloat = 6
+    static let maxDiameter: CGFloat = 22
+    static let stroke: CGFloat = 3
 
     /// The grid of `count` rings in a text column `width` wide. A count of 0 gives an empty grid.
     static func grid(count: Int, width: CGFloat = PanelLayout.textWidth) -> CoreRingGrid {
@@ -43,12 +43,10 @@ enum CoreRingLayout {
         return count / grid.rows + (row < count % grid.rows ? 1 : 0)
     }
 
-    /// The indices of the processors in reading order: the efficiency cores first, then the performance cores,
-    /// each class in processor order.
+    /// The indices of the processors in reading order: the efficiency cores first, then the performance cores, then
+    /// the super cores, each class in processor order.
     static func displayOrder(_ rings: [CoreRing]) -> [Int] {
-        let efficiency = rings.indices.filter { rings[$0].isEfficiency }
-        let performance = rings.indices.filter { !rings[$0].isEfficiency }
-        return efficiency + performance
+        CoreKind.displayOrder.flatMap { kind in rings.indices.filter { rings[$0].kind == kind } }
     }
 
     /// The reading order split into the rows of the grid.

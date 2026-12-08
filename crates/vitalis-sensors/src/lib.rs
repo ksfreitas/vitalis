@@ -201,17 +201,25 @@ pub struct CoreTimes {
     pub idle_ticks: u64,
     /// Busy time of this core.
     pub busy_ticks: u64,
-    /// Efficiency class from the CPU set information. A higher class is a performance core.
+    /// Efficiency class of this core. A higher value is a more powerful core. On Windows it is the efficiency
+    /// class from the CPU set information. On macOS it is the rank of the core's performance level, counted from
+    /// the lowest level (0), and a symmetric machine has 1.
     pub efficiency_class: u8,
 }
 
-/// The class of a logical processor's core. A machine with one class has only `Performance`.
+/// The class of a logical processor's core. A machine with one class has only `Performance`. The macOS classes
+/// follow the names that the kernel gives the performance levels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CoreClass {
-    /// A core of a lower efficiency class than the highest one of the machine.
+    /// A core of a lower class than the highest one of the machine. On macOS, a core of the level the kernel
+    /// names `Efficiency`.
     Efficiency,
-    /// A core of the highest efficiency class of the machine, or every core of a symmetric machine.
+    /// The highest class of the machine on Windows, and on macOS the level the kernel names `Performance`. Every
+    /// core of a symmetric machine is `Performance`.
     Performance,
+    /// A core of the top level on chips that have a super level, which the kernel names `Super`. Only macOS
+    /// reports it.
+    Super,
 }
 
 /// The usage of one logical processor since the previous reading.

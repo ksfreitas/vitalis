@@ -15,20 +15,51 @@ extension JSONValue {
     }
 }
 
+/// The class of a logical processor. The core sends `efficiency`, `performance` or `super`; any other class is read
+/// as performance, as it was before the super class existed.
+enum CoreKind: Equatable {
+    case efficiency, performance, `super`
+
+    /// The classes in the order of the cores card: efficiency first, then performance, then super.
+    static let displayOrder: [CoreKind] = [.efficiency, .performance, .super]
+
+    init(coreClass: String?) {
+        switch coreClass {
+        case "efficiency": self = .efficiency
+        case "super": self = .super
+        default: self = .performance
+        }
+    }
+}
+
 /// One logical processor of the cores card.
 struct CoreRing: Equatable {
     /// Usage in percent, 0 to 100.
     var usage: Double
-    var isEfficiency: Bool
+    var kind: CoreKind
 }
 
 /// The cores card data of the CPU panel.
 struct CoresInfo: Equatable {
     var rings: [CoreRing]
+    /// The mean usage of each class that has cores (`core_groups`); nil when the machine has no core of that class.
+    var superMean: Double?
     var performanceMean: Double?
     var efficiencyMean: Double?
 
-    var hasEfficiency: Bool { efficiencyMean != nil }
+    /// The mean usage of `kind`, nil when the machine has no core of that class.
+    func mean(of kind: CoreKind) -> Double? {
+        switch kind {
+        case .efficiency: return efficiencyMean
+        case .performance: return performanceMean
+        case .super: return superMean
+        }
+    }
+
+    /// The classes that have cores, in display order: efficiency, performance, then super.
+    var presentKinds: [CoreKind] {
+        CoreKind.displayOrder.filter { mean(of: $0) != nil }
+    }
 }
 
 /// One GPU of the GPU panel.
@@ -149,10 +180,15 @@ extension PanelDetails {
         guard extra["cores_reason"] == nil, let list = extra["cores"]?.arrayValue else { return nil }
         let rings = list.compactMap { item -> CoreRing? in
             guard let usage = item["usage"]?.doubleValue else { return nil }
-            return CoreRing(usage: Swift.min(Swift.max(usage, 0), 100), isEfficiency: item["class"]?.stringValue == "efficiency")
+            return CoreRing(usage: Swift.min(Swift.max(usage, 0), 100), kind: CoreKind(coreClass: item["class"]?.stringValue))
         }
         let groups = extra["core_groups"]
-        return CoresInfo(rings: rings, performanceMean: groups?["performance"]?.doubleValue, efficiencyMean: groups?["efficiency"]?.doubleValue)
+        return CoresInfo(
+            rings: rings,
+            superMean: groups?["super"]?.doubleValue,
+            performanceMean: groups?["performance"]?.doubleValue,
+            efficiencyMean: groups?["efficiency"]?.doubleValue
+        )
     }
 
     /// The processor model, nil when the core left it out.

@@ -27,7 +27,8 @@ struct CpuPanelView: View {
     }
 }
 
-/// The cores card: the rings (efficiency first), colored by class, and a legend with the mean of each class.
+/// The cores card: the rings (efficiency first, then performance, then super), colored by class, and a legend with the
+/// mean of each class.
 struct CoresCard: View {
     @Environment(\.colorScheme) private var scheme
     let cores: CoresInfo
@@ -58,7 +59,7 @@ struct CoresCard: View {
             .accessibilityLabel(texts.strings.string("panel.cpu.cores.group"))
             ForEach(Array(legend.enumerated()), id: \.offset) { _, line in
                 HStack(spacing: PanelLayout.tight) {
-                    RoundedRectangle(cornerRadius: 2).fill(theme.series(line.slot)).frame(width: 8, height: 8)
+                    RoundedRectangle(cornerRadius: 2).fill(theme.series(line.kind.seriesSlot)).frame(width: 8, height: 8)
                     Text(line.label).font(PanelFont.caption).foregroundStyle(theme.inkMuted).lineLimit(1)
                     Spacer(minLength: 0)
                     Text(line.value).font(PanelFont.readout).foregroundStyle(theme.ink).lineLimit(1)
@@ -74,7 +75,7 @@ struct CoresCard: View {
     private func ring(index: Int, diameter: CGFloat, theme: PanelTheme) -> some View {
         let ring = cores.rings[index]
         let radius = (diameter - CoreRingLayout.stroke) / 2
-        let color = theme.series(ring.isEfficiency ? 1 : 0)
+        let color = theme.series(ring.kind.seriesSlot)
         let usage = PanelFormat.chartValue(Float(ring.usage), decimals: 0, suffix: "%", separators: texts.separators)
         return ZStack {
             Circle().stroke(theme.surfaceSunken, lineWidth: CoreRingLayout.stroke)
@@ -89,22 +90,49 @@ struct CoresCard: View {
         .accessibilityLabel(texts.strings.string("panel.cpu.cores.ring", String(index + 1), usage))
     }
 
-    private struct LegendLine {
-        var label: String
-        var value: String
-        var slot: Int
-    }
+    private var legend: [CoreLegendLine] { Self.legendLines(for: cores, texts: texts) }
 
-    private var legend: [LegendLine] {
+    /// The legend lines: one per class that has cores, in display order (efficiency, performance, super). A machine
+    /// with one class has the single "Cores" line, with the mean of that class.
+    static func legendLines(for cores: CoresInfo, texts: PanelTexts) -> [CoreLegendLine] {
         func percent(_ value: Double?) -> String {
             value.map { PanelFormat.chartValue(Float($0), decimals: 0, suffix: "%", separators: texts.separators) } ?? PanelFormat.dash
         }
-        if cores.hasEfficiency {
-            return [
-                LegendLine(label: texts.strings.string("panel.cpu.cores.efficiency"), value: percent(cores.efficiencyMean), slot: 1),
-                LegendLine(label: texts.strings.string("panel.cpu.cores.performance"), value: percent(cores.performanceMean), slot: 0),
-            ]
+        let kinds = cores.presentKinds
+        if kinds.count > 1 {
+            return kinds.map { kind in
+                CoreLegendLine(label: texts.strings.string(kind.labelKey), value: percent(cores.mean(of: kind)), kind: kind)
+            }
         }
-        return [LegendLine(label: texts.strings.string("panel.cpu.cores.single"), value: percent(cores.performanceMean), slot: 0)]
+        let kind = kinds.first ?? .performance
+        return [CoreLegendLine(label: texts.strings.string("panel.cpu.cores.single"), value: percent(cores.mean(of: kind)), kind: kind)]
+    }
+}
+
+/// One line of the legend of the cores card: the label of a class, its mean and the class whose color the swatch shows.
+struct CoreLegendLine: Equatable {
+    var label: String
+    var value: String
+    var kind: CoreKind
+}
+
+private extension CoreKind {
+    /// The series slot of the class: performance keeps slot 0 and efficiency keeps slot 1; super takes slot 3
+    /// (series-d). Slot 2 (series-c) is the warning color, which a class of cores must not borrow.
+    var seriesSlot: Int {
+        switch self {
+        case .performance: return 0
+        case .efficiency: return 1
+        case .super: return 3
+        }
+    }
+
+    /// The key of the legend label of the class.
+    var labelKey: String {
+        switch self {
+        case .efficiency: return "panel.cpu.cores.efficiency"
+        case .performance: return "panel.cpu.cores.performance"
+        case .super: return "panel.cpu.cores.super"
+        }
     }
 }

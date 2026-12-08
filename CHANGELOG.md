@@ -34,6 +34,7 @@ All notable changes to this project are documented in this file. The format foll
 - macOS: the CPU panel shows the processor power, and the Temperature panel has a Power card with the power of each component and of the whole system, from the IOReport Energy Model and the SMC key `PSTR`. A reading that is not available is left out, never shown as zero. Both sources are read only while their panel is open (ADR 0007).
 - macOS: the GPU temperature falls back to the SMC `Tg` keys when the HID services have no GPU sensor. Not verified against another monitor.
 - macOS: the Disk panel shows the temperature of the internal volume (NAND sensors), and the Memory panel shows the memory temperature from the SMC `Tm` keys. Each is read only while its panel is open.
+- macOS: the CPU panel names the core classes by the kernel's level names, Super, Performance and Efficiency, with one legend line per class the Mac has. Not run on the Mac yet.
 - Restore defaults on the General and Indicators pages.
 - Keep history while hidden is on for every indicator by default.
 - macOS samplers behind the sampler trait: processor usage, clusters and frequency, memory, disk, network, graphics usage, memory in use, clock and power, temperatures, processes and latency. The graphics clock and power and the temperatures use private macOS interfaces, and each reading reports an unavailable state when its interface fails. ADR 0007 is still Proposed.

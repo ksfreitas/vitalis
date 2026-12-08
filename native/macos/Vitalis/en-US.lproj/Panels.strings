@@ -41,6 +41,7 @@
 "panel.cpu.cores.group" = "Processor cores";
 "panel.cpu.cores.efficiency" = "Efficiency cores";
 "panel.cpu.cores.performance" = "Performance cores";
+"panel.cpu.cores.super" = "Super cores";
 "panel.cpu.cores.single" = "Cores";
 "panel.cpu.cores.ring" = "Core %1$@, %2$@";
 "panel.cpu.processes.empty" = "No active process";

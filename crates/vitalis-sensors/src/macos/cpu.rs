@@ -1,4 +1,4 @@
-//! CPU totals, per-core usage and efficiency classes on macOS (task T118).
+//! CPU totals, per-core usage and core classes on macOS (task T118).
 //!
 //! The counters come from `host_processor_info(PROCESSOR_CPU_LOAD_INFO)`. One array holds the user, system,
 //! idle and nice ticks of every logical processor, cumulative since boot. Every read makes this one call: it
@@ -9,12 +9,21 @@
 //! between two reads, so the totals keep growing across a wrap. The first read starts each total at the raw
 //! value, which is the count since boot.
 //!
-//! Efficiency classes come from `sysctl`: `hw.nperflevels`, `hw.perflevel0.logicalcpu` (performance) and
-//! `hw.perflevel1.logicalcpu` (efficiency). Assumption, which this code does not check on hardware: on Apple
-//! Silicon the efficiency cores occupy the first `perflevel1` logical processor indexes and the performance
-//! cores the rest. A machine with fewer than two performance levels (Intel, or a virtual machine), or a split
-//! that does not add up to the processor count, is symmetric: every core is class 1. The split is read once
-//! and kept.
+//! Core classes come from `sysctl`. `hw.nperflevels` counts the performance levels, and for each level `i`,
+//! `hw.perflevel{i}.name` names it and `hw.perflevel{i}.logicalcpu` counts its logical processors. Level 0 is
+//! the highest level and the last level is the lowest. The kernel names map to the classes `Super`,
+//! `Performance` and `Efficiency`. A name that is unknown or unreadable takes the class of its position: with
+//! two levels [Performance, Efficiency], with three levels [Super, Performance, Efficiency], and with any other
+//! count, level 0 is Performance and the rest are Efficiency.
+//!
+//! The logical processor indexes run from the lowest level to the highest, so the processors of the last level
+//! come first. On the M5 Pro, checked with ioreg, indexes 0 to 11 are the Performance cluster and 12 to 17 the
+//! Super cluster. The M1 to M4 order is the same: the efficiency cores come first. With three levels the order
+//! is assumed, not verified on hardware.
+//!
+//! A machine with fewer than two performance levels (Intel, or a virtual machine), a failed count or
+//! logical-processor read, or a split that does not add up to the processor count, is symmetric: every core is
+//! class `Performance` with rank 1. The levels are read once and kept.
 //!
 //! Frequencies are not read here, so `frequency_mhz` and `max_frequency_mhz` are always `None`. No privilege
 //! is needed. The sampler keeps the counters, the split and the previous usage reading, and nothing else.
@@ -124,61 +133,133 @@ fn busy_ticks(ticks: Ticks) -> u64 {
         .saturating_add(ticks.kernel.saturating_sub(ticks.idle))
 }
 
-/// The logical processors of the two performance levels. Both are zero on a symmetric machine.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-struct Topology {
-    /// Logical processors of the performance level (`hw.perflevel0.logicalcpu`).
-    performance: usize,
-    /// Logical processors of the efficiency level (`hw.perflevel1.logicalcpu`).
-    efficiency: usize,
+/// One performance level of the machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Level {
+    /// The class of the level: from its name, or from its position when the name is unknown.
+    class: CoreClass,
+    /// Logical processors of the level (`hw.perflevel{i}.logicalcpu`).
+    logical: usize,
 }
 
-/// Reads the performance split. A machine with fewer than two performance levels, or a failed read, is
-/// symmetric, which is the answer for Intel Macs that have no such keys.
-fn read_topology() -> Topology {
-    if !sysctl_i32("hw.nperflevels").is_some_and(|levels| levels >= 2) {
+/// The performance levels in `sysctl` order: index 0 is the highest level and the last one is the lowest. Empty
+/// on a symmetric machine.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+struct Topology {
+    levels: Vec<Level>,
+}
+
+/// The values that `sysctl` gives for one level: the name, `None` when it cannot be read, and the logical
+/// processor count, `None` when that read failed.
+type RawLevel = (Option<String>, Option<usize>);
+
+/// The rank and the class of one logical processor. The rank counts the levels from the lowest one (0).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct CoreLevel {
+    rank: u8,
+    class: CoreClass,
+}
+
+/// The level of a symmetric machine, which every processor has when there is no split.
+const SYMMETRIC: CoreLevel = CoreLevel {
+    rank: 1,
+    class: CoreClass::Performance,
+};
+
+/// The class that the kernel's name of a level stands for. `None` for a name the code does not know.
+fn class_named(name: &str) -> Option<CoreClass> {
+    match name {
+        "Super" => Some(CoreClass::Super),
+        "Performance" => Some(CoreClass::Performance),
+        "Efficiency" => Some(CoreClass::Efficiency),
+        _ => None,
+    }
+}
+
+/// The class of the level at `index` (0 is the highest) of a machine with `count` levels, when its name gives
+/// none: [Performance, Efficiency] with two levels, [Super, Performance, Efficiency] with three. With any other
+/// count, level 0 is Performance and the rest are Efficiency.
+fn positional_class(index: usize, count: usize) -> CoreClass {
+    let order: &[CoreClass] = match count {
+        2 => &[CoreClass::Performance, CoreClass::Efficiency],
+        3 => &[
+            CoreClass::Super,
+            CoreClass::Performance,
+            CoreClass::Efficiency,
+        ],
+        _ => &[CoreClass::Performance],
+    };
+    order.get(index).copied().unwrap_or(CoreClass::Efficiency)
+}
+
+/// Builds the topology from the raw values of each level, in `sysctl` order. Fewer than two levels, or a
+/// failed count, is symmetric. A name that is unknown or unreadable takes the positional class.
+fn topology_from_raw(raw: &[RawLevel]) -> Topology {
+    if raw.len() < 2 {
         return Topology::default();
     }
-    match (
-        sysctl_i32("hw.perflevel0.logicalcpu"),
-        sysctl_i32("hw.perflevel1.logicalcpu"),
-    ) {
-        (Some(performance), Some(efficiency)) => Topology {
-            performance: usize::try_from(performance).unwrap_or(0),
-            efficiency: usize::try_from(efficiency).unwrap_or(0),
-        },
-        _ => Topology::default(),
+    let count = raw.len();
+    let levels: Option<Vec<Level>> = raw
+        .iter()
+        .enumerate()
+        .map(|(index, (name, logical))| {
+            Some(Level {
+                class: name
+                    .as_deref()
+                    .and_then(class_named)
+                    .unwrap_or_else(|| positional_class(index, count)),
+                logical: (*logical)?,
+            })
+        })
+        .collect();
+    match levels {
+        Some(levels) => Topology { levels },
+        None => Topology::default(),
     }
 }
 
-/// The efficiency class of each logical processor, in processor-number order: 0 for an efficiency core and 1
-/// for a performance core. The first `efficiency` indexes are efficiency cores (see the module comment). When
-/// the split does not add up to `total`, or there is no efficiency level, every processor is class 1.
-fn efficiency_classes(topology: Topology, total: usize) -> Vec<u8> {
-    let split = topology.efficiency > 0 && topology.performance + topology.efficiency == total;
-    (0..total)
+/// Reads the performance levels. A failed count, or fewer than two levels, is symmetric, which is the answer for
+/// Intel Macs that have no such keys. A failed logical-processor read makes the whole topology symmetric.
+fn read_topology() -> Topology {
+    let Some(count) = sysctl_i32("hw.nperflevels").and_then(|levels| usize::try_from(levels).ok())
+    else {
+        return Topology::default();
+    };
+    if count < 2 {
+        return Topology::default();
+    }
+    let raw: Vec<RawLevel> = (0..count)
         .map(|index| {
-            if split && index < topology.efficiency {
-                0
-            } else {
-                1
-            }
+            (
+                sysctl_string(&format!("hw.perflevel{index}.name")),
+                sysctl_i32(&format!("hw.perflevel{index}.logicalcpu"))
+                    .and_then(|logical| usize::try_from(logical).ok()),
+            )
         })
-        .collect()
+        .collect();
+    topology_from_raw(&raw)
 }
 
-/// Maps efficiency classes to the classes of the readings: the highest class value is `Performance`, every
-/// lower one is `Efficiency`. A machine with one class has only `Performance`.
-fn core_classes(classes: &[u8]) -> Vec<CoreClass> {
-    let highest = classes.iter().copied().max();
-    classes
+/// The rank and class of each logical processor, in processor-number order. The processors of the lowest level
+/// come first, then each higher level, up to the highest level, which comes last (see the module comment). A
+/// machine with fewer than two levels, or a split that does not add up to `total`, is symmetric: every
+/// processor is `SYMMETRIC`.
+fn core_levels(topology: &Topology, total: usize) -> Vec<CoreLevel> {
+    let split: usize = topology.levels.iter().map(|level| level.logical).sum();
+    if topology.levels.len() < 2 || split != total {
+        return vec![SYMMETRIC; total];
+    }
+    topology
+        .levels
         .iter()
-        .map(|&class| {
-            if Some(class) == highest {
-                CoreClass::Performance
-            } else {
-                CoreClass::Efficiency
-            }
+        .rev()
+        .enumerate()
+        .flat_map(|(rank, level)| {
+            let core = CoreLevel {
+                rank: u8::try_from(rank).unwrap_or(u8::MAX),
+                class: level.class,
+            };
+            (0..level.logical).map(move |_| core)
         })
         .collect()
 }
@@ -257,6 +338,40 @@ fn sysctl_i32(name: &str) -> Option<i32> {
     (status == 0 && size == size_of::<c_int>()).then_some(value)
 }
 
+/// The string value of the `sysctl` key `name`, without its terminating zero. `None` when the key does not
+/// exist or a call fails.
+fn sysctl_string(name: &str) -> Option<String> {
+    let name = CString::new(name).ok()?;
+    let mut size: usize = 0;
+    // SAFETY: `name` is zero-terminated and lives through both calls. The first call passes a null buffer, so it
+    // only writes the size of the value to `size`. No new value is passed, because newp is null.
+    let status = unsafe { libc::sysctlbyname(name.as_ptr(), null_mut(), &mut size, null_mut(), 0) };
+    if status != 0 || size == 0 {
+        return None;
+    }
+    let mut buffer = vec![0u8; size];
+    // SAFETY: `buffer` is `size` bytes long and the call writes at most that many bytes, setting `size` to the
+    // count written. No new value is passed, because newp is null.
+    let status = unsafe {
+        libc::sysctlbyname(
+            name.as_ptr(),
+            buffer.as_mut_ptr().cast(),
+            &mut size,
+            null_mut(),
+            0,
+        )
+    };
+    if status != 0 {
+        return None;
+    }
+    buffer.truncate(size);
+    let end = buffer
+        .iter()
+        .position(|&byte| byte == 0)
+        .unwrap_or(buffer.len());
+    Some(String::from_utf8_lossy(&buffer[..end]).into_owned())
+}
+
 /// Usage of every logical processor since the previous reading (`CPU_CORES`). The previous reading is kept only
 /// while the source is requested: `release` drops it, so the next reading is a gap.
 #[derive(Debug, Default)]
@@ -327,7 +442,7 @@ fn usage_readings(before: &[Ticks], now: &[Ticks], classes: &[CoreClass]) -> Cor
 pub struct CpuSampler {
     /// The cumulative counters of every logical processor.
     counters: Vec<ProcessorCounters>,
-    /// The performance split, read by the first detail or usage read and kept.
+    /// The performance levels, read by the first detail or usage read and kept.
     topology: Option<Topology>,
     /// The usage of every logical processor, kept while `CPU_CORES` is requested.
     cores: CoreUsage,
@@ -344,7 +459,7 @@ impl CpuSampler {
         read_processor_load().map(|_| ()).ok_or(Reason::NoSensor)
     }
 
-    /// Reads the CPU totals and, when `detail` is true, the per-core times and efficiency classes.
+    /// Reads the CPU totals and, when `detail` is true, the per-core times and core classes.
     pub fn sample(&mut self, detail: bool) -> Sampled<CpuReading> {
         self.read(detail, false).0
     }
@@ -367,19 +482,19 @@ impl CpuSampler {
         advance_counters(&mut self.counters, &raw);
         let processors: Vec<Ticks> = self.counters.iter().map(ticks_of).collect();
 
-        let efficiency: Vec<u8> = if detail || usage {
-            efficiency_classes(self.topology(), processors.len())
+        let levels: Vec<CoreLevel> = if detail || usage {
+            core_levels(self.topology(), processors.len())
         } else {
             Vec::new()
         };
         let cores: Vec<CoreTimes> = if detail {
             processors
                 .iter()
-                .zip(&efficiency)
-                .map(|(ticks, &class)| CoreTimes {
+                .zip(&levels)
+                .map(|(ticks, level)| CoreTimes {
                     idle_ticks: ticks.idle,
                     busy_ticks: busy_ticks(*ticks),
-                    efficiency_class: class,
+                    efficiency_class: level.rank,
                 })
                 .collect()
         } else {
@@ -400,9 +515,8 @@ impl CpuSampler {
             max_frequency_mhz: None,
         };
         let usage_reading = if usage {
-            Some(Ok(self
-                .cores
-                .observe(processors, &core_classes(&efficiency))))
+            let classes: Vec<CoreClass> = levels.iter().map(|level| level.class).collect();
+            Some(Ok(self.cores.observe(processors, &classes)))
         } else {
             self.cores.release();
             None
@@ -415,9 +529,9 @@ impl CpuSampler {
         self.cores.release();
     }
 
-    /// The performance split, read by the first call that needs it.
-    fn topology(&mut self) -> Topology {
-        *self.topology.get_or_insert_with(read_topology)
+    /// The performance levels, read by the first call that needs them.
+    fn topology(&mut self) -> &Topology {
+        self.topology.get_or_insert_with(read_topology)
     }
 }
 
@@ -429,6 +543,7 @@ mod tests {
 
     const P: CoreClass = CoreClass::Performance;
     const E: CoreClass = CoreClass::Efficiency;
+    const S: CoreClass = CoreClass::Super;
 
     fn times(idle: u64, kernel: u64, user: u64) -> Ticks {
         Ticks { idle, kernel, user }
@@ -508,42 +623,146 @@ mod tests {
         );
     }
 
+    /// A raw level with a known name and a logical processor count.
+    fn named(name: &str, logical: usize) -> RawLevel {
+        (Some(name.to_owned()), Some(logical))
+    }
+
+    /// The expected levels of consecutive processors, from `(rank, class, count)` runs in processor-number order.
+    fn expected(runs: &[(u8, CoreClass, usize)]) -> Vec<CoreLevel> {
+        runs.iter()
+            .flat_map(|&(rank, class, count)| (0..count).map(move |_| CoreLevel { rank, class }))
+            .collect()
+    }
+
+    /// The rank and class of every logical processor of the machine that `raw` describes.
+    fn levels_of(raw: &[RawLevel], total: usize) -> Vec<CoreLevel> {
+        core_levels(&topology_from_raw(raw), total)
+    }
+
     #[test]
-    fn the_first_efficiency_processors_are_class_zero_on_a_split_machine() {
-        // Four efficiency processors, then six performance processors.
-        let topology = Topology {
-            performance: 6,
-            efficiency: 4,
-        };
+    fn m1_efficiency_processors_come_first() {
+        let raw = [named("Performance", 4), named("Efficiency", 4)];
         assert_eq!(
-            efficiency_classes(topology, 10),
-            vec![0, 0, 0, 0, 1, 1, 1, 1, 1, 1]
+            levels_of(&raw, 8),
+            expected(&[(0, E, 4), (1, P, 4)]),
+            "indexes 0 to 3 are efficiency"
         );
     }
 
     #[test]
-    fn a_symmetric_or_unmatched_machine_has_only_class_one() {
-        assert_eq!(efficiency_classes(Topology::default(), 8), vec![1; 8]);
-        let no_efficiency = Topology {
-            performance: 8,
-            efficiency: 0,
-        };
-        assert_eq!(efficiency_classes(no_efficiency, 8), vec![1; 8]);
-        let unmatched = Topology {
-            performance: 6,
-            efficiency: 4,
-        };
-        assert_eq!(efficiency_classes(unmatched, 12), vec![1; 12]);
+    fn m5_pro_performance_processors_come_before_the_super_ones() {
+        let raw = [named("Super", 6), named("Performance", 12)];
+        assert_eq!(
+            levels_of(&raw, 18),
+            expected(&[(0, P, 12), (1, S, 6)]),
+            "12 performance processors, then 6 super"
+        );
     }
 
     #[test]
-    fn the_highest_class_is_performance_and_the_others_are_efficiency() {
+    fn m5_base_has_super_and_efficiency() {
+        let raw = [named("Super", 4), named("Efficiency", 6)];
+        assert_eq!(levels_of(&raw, 10), expected(&[(0, E, 6), (1, S, 4)]),);
+    }
+
+    #[test]
+    fn m6_has_three_classes_in_level_order() {
+        let raw = [
+            named("Super", 2),
+            named("Performance", 4),
+            named("Efficiency", 6),
+        ];
         assert_eq!(
-            core_classes(&[0, 0, 0, 0, 1, 1, 1, 1, 1, 1]),
-            vec![E, E, E, E, P, P, P, P, P, P]
+            levels_of(&raw, 12),
+            expected(&[(0, E, 6), (1, P, 4), (2, S, 2)]),
+            "efficiency 0 to 5, performance 6 to 9, super 10 and 11"
         );
-        assert_eq!(core_classes(&[1, 1, 1]), vec![P, P, P]);
-        assert!(core_classes(&[]).is_empty());
+    }
+
+    #[test]
+    fn a_binned_m6_keeps_the_level_order() {
+        let raw = [
+            named("Super", 2),
+            named("Performance", 3),
+            named("Efficiency", 5),
+        ];
+        assert_eq!(
+            levels_of(&raw, 10),
+            expected(&[(0, E, 5), (1, P, 3), (2, S, 2)])
+        );
+    }
+
+    #[test]
+    fn a_symmetric_machine_is_performance_at_rank_one() {
+        assert_eq!(topology_from_raw(&[]), Topology::default());
+        assert_eq!(levels_of(&[], 8), expected(&[(1, P, 8)]));
+        assert_eq!(
+            levels_of(&[named("Performance", 8)], 8),
+            expected(&[(1, P, 8)]),
+            "one level is symmetric"
+        );
+    }
+
+    #[test]
+    fn a_split_that_does_not_add_up_is_symmetric() {
+        let raw = [named("Performance", 6), named("Efficiency", 4)];
+        assert_eq!(levels_of(&raw, 12), expected(&[(1, P, 12)]));
+    }
+
+    #[test]
+    fn a_failed_count_read_is_symmetric() {
+        let raw = [
+            named("Performance", 4),
+            (Some("Efficiency".to_owned()), None),
+        ];
+        assert_eq!(topology_from_raw(&raw), Topology::default());
+        assert_eq!(levels_of(&raw, 8), expected(&[(1, P, 8)]));
+    }
+
+    #[test]
+    fn unknown_names_take_the_position_on_two_levels() {
+        let raw = [named("Mystery", 4), named("Other", 4)];
+        assert_eq!(
+            levels_of(&raw, 8),
+            expected(&[(0, E, 4), (1, P, 4)]),
+            "level 0 is performance, the last level is efficiency"
+        );
+    }
+
+    #[test]
+    fn unknown_names_take_the_position_on_three_levels() {
+        let raw = [(None, Some(2)), named("Odd", 3), named("Strange", 5)];
+        assert_eq!(
+            levels_of(&raw, 10),
+            expected(&[(0, E, 5), (1, P, 3), (2, S, 2)])
+        );
+    }
+
+    #[test]
+    fn other_counts_put_only_the_top_level_at_performance() {
+        let raw = [
+            named("Unknown", 2),
+            named("Unknown", 2),
+            named("Unknown", 2),
+            named("Unknown", 2),
+        ];
+        assert_eq!(
+            levels_of(&raw, 8),
+            expected(&[(0, E, 2), (1, E, 2), (2, E, 2), (3, P, 2)])
+        );
+    }
+
+    #[test]
+    fn a_known_name_wins_over_the_position() {
+        // Level 0 is named Super. Level 1 has no readable name, so it takes Efficiency by position.
+        let raw = [named("Super", 4), (None, Some(4))];
+        assert_eq!(levels_of(&raw, 8), expected(&[(0, E, 4), (1, S, 4)]));
+    }
+
+    #[test]
+    fn a_missing_sysctl_key_reads_as_none() {
+        assert_eq!(sysctl_string("vitalis.no.such.key"), None);
     }
 
     #[test]

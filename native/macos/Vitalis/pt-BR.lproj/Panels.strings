@@ -41,6 +41,7 @@
 "panel.cpu.cores.group" = "Núcleos do processador";
 "panel.cpu.cores.efficiency" = "Núcleos de eficiência";
 "panel.cpu.cores.performance" = "Núcleos de desempenho";
+"panel.cpu.cores.super" = "Supernúcleos";
 "panel.cpu.cores.single" = "Núcleos";
 "panel.cpu.cores.ring" = "Núcleo %1$@, %2$@";
 "panel.cpu.processes.empty" = "Nenhum processo em atividade";

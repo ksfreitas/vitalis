@@ -442,11 +442,13 @@ final class CoreRingLayoutTests: XCTestCase {
         XCTAssertEqual(CoreRingLayout.grid(count: 0).rows, 0)
         XCTAssertEqual(CoreRingLayout.grid(count: 8).rows, 1)
         XCTAssertEqual(CoreRingLayout.grid(count: 14).rows, 2)
-        let nine = CoreRingLayout.grid(count: 9)
-        XCTAssertEqual(nine.rows, 2)
-        XCTAssertEqual((0..<2).map { CoreRingLayout.ringsInRow(grid: nine, count: 9, row: $0) }, [5, 4])
+        XCTAssertEqual(CoreRingLayout.grid(count: 9).rows, 1)
+        let ten = CoreRingLayout.grid(count: 10)
+        XCTAssertEqual(ten.rows, 2)
+        XCTAssertEqual((0..<2).map { CoreRingLayout.ringsInRow(grid: ten, count: 10, row: $0) }, [5, 5])
         let twenty4 = CoreRingLayout.grid(count: 24)
         XCTAssertEqual((0..<3).map { CoreRingLayout.ringsInRow(grid: twenty4, count: 24, row: $0) }, [8, 8, 8])
+        XCTAssertEqual(CoreRingLayout.grid(count: 18).rows, 2)
     }
 
     func testDiameterFillsTheRowUpToTheMaximum() {
@@ -459,12 +461,109 @@ final class CoreRingLayoutTests: XCTestCase {
 
     func testEfficiencyCoresComeFirst() {
         let rings = [
-            CoreRing(usage: 1, isEfficiency: false), CoreRing(usage: 2, isEfficiency: true),
-            CoreRing(usage: 3, isEfficiency: false), CoreRing(usage: 4, isEfficiency: true),
+            CoreRing(usage: 1, kind: .performance), CoreRing(usage: 2, kind: .efficiency),
+            CoreRing(usage: 3, kind: .performance), CoreRing(usage: 4, kind: .efficiency),
         ]
         XCTAssertEqual(CoreRingLayout.displayOrder(rings), [1, 3, 0, 2])
         let grid = CoreRingLayout.grid(count: 4)
         XCTAssertEqual(CoreRingLayout.rows(of: [1, 3, 0, 2], grid: grid), [[1, 3, 0, 2]])
+    }
+
+    func testDisplayOrderIsEfficiencyThenPerformanceThenSuper() {
+        let rings = [
+            CoreRing(usage: 1, kind: .super), CoreRing(usage: 2, kind: .performance), CoreRing(usage: 3, kind: .efficiency),
+            CoreRing(usage: 4, kind: .super), CoreRing(usage: 5, kind: .performance), CoreRing(usage: 6, kind: .efficiency),
+        ]
+        // Efficiency 2 and 5, performance 1 and 4, super 0 and 3: each class in processor order.
+        XCTAssertEqual(CoreRingLayout.displayOrder(rings), [2, 5, 1, 4, 0, 3])
+    }
+}
+
+// MARK: - Cores card
+
+final class CoresCardTests: XCTestCase {
+    private let bundle = Bundle(for: CoresCardTests.self)
+
+    private func texts(_ language: AppLanguage = .enUS) -> PanelTexts {
+        PanelTexts(
+            strings: PanelStrings(language: language, bundle: bundle),
+            localization: Localization(language: language, bundle: bundle),
+            separators: language == .ptBR ? NumberSeparators(decimal: ",", group: ".") : NumberSeparators(decimal: ".", group: ",")
+        )
+    }
+
+    /// The CPU sample of a machine with the given classes: each pair is a class and the usage of each of its
+    /// processors, in processor order. `core_groups` gets the mean of each class that has cores, as the core sends it.
+    private func cpuJSON(_ classes: [(String, [Double])]) -> String {
+        let rings = classes.flatMap { cls in cls.1.map { usage in "{\"usage\":\(usage),\"class\":\"\(cls.0)\"}" } }
+        let groups = classes.filter { !$0.1.isEmpty }.map { cls in "\"\(cls.0)\":\(cls.1.reduce(0.0, +) / Double(cls.1.count))" }
+        return """
+        {"module":"cpu","hero":{"value":53.0,"unit":1,"text":"53%","state":0,"warn":70.0,"crit":90.0},"subtitle":[],"numbers":[],"processes":[],
+         "cores":[\(rings.joined(separator: ","))],"core_groups":{\(groups.joined(separator: ","))},"model":"Apple M5 Pro"}
+        """
+    }
+
+    /// The legend lines of the cores card of a machine with the given classes.
+    private func legend(_ classes: [(String, [Double])], language: AppLanguage = .enUS) -> [CoreLegendLine] {
+        guard let cores = PanelSamples.details(cpuJSON(classes)).cores else {
+            XCTFail("the sample has no cores card")
+            return []
+        }
+        return CoresCard.legendLines(for: cores, texts: texts(language))
+    }
+
+    func testTheCoresOfAPanelWithAllThreeClassesKeepTheirClassAndMean() throws {
+        let cores = try XCTUnwrap(PanelSamples.details(cpuJSON([("efficiency", [10, 14]), ("performance", [90, 61, 45, 30]), ("super", [75, 5])])).cores)
+        XCTAssertEqual(cores.rings.map(\.kind), [.efficiency, .efficiency, .performance, .performance, .performance, .performance, .super, .super])
+        XCTAssertEqual(cores.efficiencyMean, 12)
+        XCTAssertEqual(cores.performanceMean, 56.5)
+        XCTAssertEqual(cores.superMean, 40)
+        XCTAssertEqual(cores.presentKinds, [.efficiency, .performance, .super])
+    }
+
+    func testAnUnknownOrMissingClassIsPerformanceAsBefore() {
+        XCTAssertEqual(CoreKind(coreClass: "mystery"), .performance)
+        XCTAssertEqual(CoreKind(coreClass: nil), .performance)
+        XCTAssertEqual(CoreKind(coreClass: "super"), .super)
+        XCTAssertEqual(PanelSamples.details(cpuJSON([("mystery", [20])])).cores?.rings.map(\.kind), [.performance])
+    }
+
+    func testAPerformanceAndSuperMachineHasTwoLinesWithoutEfficiency() {
+        // Like an M5 Pro: super and performance cores only.
+        let lines = legend([("performance", Array(repeating: 20.0, count: 12)), ("super", Array(repeating: 50.0, count: 6))])
+        XCTAssertEqual(lines.map(\.label), ["Performance cores", "Super cores"])
+        XCTAssertEqual(lines.map(\.value), ["20%", "50%"])
+        XCTAssertEqual(lines.map(\.kind), [.performance, .super])
+    }
+
+    func testAnEfficiencyAndSuperMachineHasTwoLinesWithoutPerformance() {
+        // Like an M5 base: super and efficiency cores only.
+        let lines = legend([("efficiency", Array(repeating: 10.0, count: 6)), ("super", Array(repeating: 60.0, count: 4))])
+        XCTAssertEqual(lines.map(\.label), ["Efficiency cores", "Super cores"])
+        XCTAssertEqual(lines.map(\.value), ["10%", "60%"])
+        XCTAssertEqual(lines.map(\.kind), [.efficiency, .super])
+    }
+
+    func testAMachineWithAllThreeClassesHasThreeLinesInDisplayOrder() {
+        // Like an M6: the lines follow efficiency, performance, super whatever order the cores come in.
+        let lines = legend([("super", [70.0]), ("performance", [30.0]), ("efficiency", [10.0])])
+        XCTAssertEqual(lines.map(\.label), ["Efficiency cores", "Performance cores", "Super cores"])
+        XCTAssertEqual(lines.map(\.value), ["10%", "30%", "70%"])
+    }
+
+    func testOneClassKeepsTheSingleCoresLineWithItsMean() {
+        let performance = legend([("performance", [10.0, 20.0, 30.0, 40.0])])
+        XCTAssertEqual(performance.map(\.label), ["Cores"])
+        XCTAssertEqual(performance.map(\.value), ["25%"])
+        XCTAssertEqual(performance.map(\.kind), [.performance])
+        let superOnly = legend([("super", [40.0, 60.0])])
+        XCTAssertEqual(superOnly.map(\.label), ["Cores"])
+        XCTAssertEqual(superOnly.map(\.value), ["50%"])
+        XCTAssertEqual(superOnly.map(\.kind), [.super])
+    }
+
+    func testTheSuperLineIsTranslatedToPortuguese() {
+        XCTAssertEqual(legend([("performance", [20.0]), ("super", [50.0])], language: .ptBR).map(\.label), ["Núcleos de desempenho", "Supernúcleos"])
     }
 }
 
@@ -542,7 +641,7 @@ final class PanelStringsTests: XCTestCase {
         }
         keys.formUnion(["panel.title.history", "panel.title.processes", "panel.range.group", "panel.axis.now", "panel.peak", "panel.history.empty",
                         "panel.summary.window", "panel.summary.latest", "panel.state.alert_from", "panel.state.critical_from", "panel.state.since",
-                        "panel.cpu.cores.group", "panel.cpu.cores.efficiency", "panel.cpu.cores.performance", "panel.cpu.cores.single", "panel.cpu.cores.ring",
+                        "panel.cpu.cores.group", "panel.cpu.cores.efficiency", "panel.cpu.cores.performance", "panel.cpu.cores.super", "panel.cpu.cores.single", "panel.cpu.cores.ring",
                         "panel.disk.title.list", "panel.disk.free_available", "panel.disk.free_partial", "panel.net.today", "panel.net.connected", "panel.net.disconnected",
                         "panel.gpu.busiest", "panel.gpu.count.one", "panel.gpu.count.many", "panel.gpu.fps", "panel.gpu.fps.unavailable", "panel.memory.unit.gib", "panel.memory.unit.mts"])
         for slot in 0..<4 { keys.insert("panel.gpu.slot\(slot)") }
