@@ -197,7 +197,7 @@ The optional readings are described in [Optional readings](#optional-readings).
 
 - The version and the MIT license of Vitalis.
 - **Keep the indicators visible**: Windows 11 can hide new icons. The card has the steps to pin Vitalis and an **Open taskbar settings** button, which opens the taskbar page of Settings. See [Show the icons on Windows 11](#show-the-icons-on-windows-11). Vitalis reports a newer version and offers the release page. It never downloads or installs anything. See [Privacy and network use](#privacy-and-network-use).
-- In a build with no release repository set, About shows **Updates are not configured** and sends no request. This is the state of the repository today.
+- In a build with no release repository set, About shows **Updates are not configured** and sends no request. The repository is set to `ksfreitas/vitalis`, so a build from this source checks that repository.
 - **Third-party licenses**: the MIT license line of Vitalis. When the folder exists, **Show licenses folder** opens the folder with the licenses of the third-party components.
 
 ## Optional readings
@@ -252,7 +252,7 @@ This mode is built and covered by tests with fake Windows services. Its flow on 
 
 Vitalis makes network requests in two cases only.
 
-1. **Update check.** When About opens, and when you choose **Check now**. Vitalis asks GitHub for the latest release of the Vitalis repository. The request has only a generic `User-Agent` with the app version. It carries no account, token or device identifier. As with any request, GitHub sees your IP address. In a build with no repository set, no request is made. On macOS the check also runs by itself, at most every 6 hours, until you turn off **Check for updates automatically** in About.
+1. **Update check.** When About opens, and when you choose **Check now**. Vitalis asks GitHub for the latest release of `ksfreitas/vitalis`. The request has only a generic `User-Agent` with the app version. It carries no account, token or device identifier. As with any request, GitHub sees your IP address. On macOS the check also runs by itself, at most every 6 hours, until you turn off **Check for updates automatically** in About.
 2. **Latency**, only while it is on. The echoes go to the default gateway or to the host you typed. For a host name, your DNS servers resolve the name first, and they see it. An echo to a host outside your network leaves your network.
 
 Vitalis has no other network use. A new one would need a new decision record first. [ADR 0006](../adr/0006-network-uses.md) lists the two uses. A network capture of a full session would confirm this, and it has not been run yet (SC-014).
@@ -339,6 +339,6 @@ The items below are the settings that differ or are new on macOS, and each is **
 - **Processor rings** (Processor panel): one ring per logical processor, colored by core class. The legend has one line for each class the Mac has: **Efficiency cores**, **Performance cores** and **Super cores**. The class names come from the kernel's performance levels, not from the position of the core.
 - **Wi-Fi temperature** (Network panel, and as a zone in the Temperature panel): it reads the SMC key `TW0P`, which the community's key tables name as the Wi-Fi module, and this reading is **not verified on hardware yet**.
 - **Temperature scale** (**Settings > Indicators**: open the **Temperature** or **Graphics card temperature** row, with the chart or ring style): the lowest and the highest degree of the scale, 0 to 95 °C by default. The two ends need at least 20 °C between them. Windows uses a fixed scale of 20 to 100 °C.
-- **Check for updates automatically** (**Settings > About**): on by default. Vitalis checks for a newer version at most every 6 hours. It only tells you, and it never downloads or installs anything. Each check asks GitHub, which sees your IP address. In the v0.1.0 build no release repository is set, so no check is sent, and About shows **Updates are not configured**. To stop the checks, turn the switch off. A choice you already made is kept.
+- **Check for updates automatically** (**Settings > About**): on by default. Vitalis checks for a newer version at most every 6 hours. It only tells you, and it never downloads or installs anything. Each check asks GitHub, which sees your IP address. To stop the checks, turn the switch off. A choice you already made is kept.
 - **Settings window**: it opens at 880 by 640 points and can be resized from 820 by 520 up to 956 by 1200 points. When an indicator's options sheet is taller than the sheet allows, the sheet scrolls.
 - **Network unit** (the menu bar settings, **Unit** of **Download** or **Upload**): the same units and letters as on Windows, with bit/s as the default for new installations. An existing installation keeps its unit. Not verified yet.

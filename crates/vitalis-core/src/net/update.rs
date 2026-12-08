@@ -9,9 +9,9 @@
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 
-/// `owner/repo` of the GitHub repository whose releases are checked. A build constant: while it
-/// is empty, the update check is "not configured" and no request is made.
-pub const UPDATE_REPOSITORY: &str = "";
+/// `owner/repo` of the GitHub repository whose releases are checked. A build constant: when it is
+/// empty, the update check is "not configured" and no request is made.
+pub const UPDATE_REPOSITORY: &str = "ksfreitas/vitalis";
 
 /// Largest response body the core accepts.
 pub const MAX_BODY_BYTES: usize = 1024 * 1024;

@@ -104,21 +104,28 @@ final class SettingsUpdateTests: XCTestCase {
 
     // MARK: Real core
 
-    /// The build has no repository yet, so the real core gives no URL and the window makes no request.
-    func testTheRealCoreWithoutARepositoryMakesNoRequest() async throws {
+    /// The build names the repository ksfreitas/vitalis, so the real core gives its releases URL and the window asks for it.
+    /// The transport is the stub: the canned answer is a release newer than the running version, and no network call is made.
+    func testTheRealCoreChecksTheRepositoryThroughTheStub() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("vitalis-update-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let real = try CoreBridge(options: CoreOptions(dataDirectory: directory, role: .resident))
         defer { real.close() }
-        XCTAssertNil(try real.updateRequestURL())
+        let releases = URL(string: "https://api.github.com/repos/ksfreitas/vitalis/releases/latest")!
+        XCTAssertEqual(try real.updateRequestURL(), releases)
+
+        transport.status = 200
+        transport.body = Data("{\"tag_name\":\"v9.9.9\"}".utf8)
         let model = UpdateCheckModel(core: real, transport: transport, version: CoreBridge.coreVersion)
         await model.check()
-        XCTAssertEqual(model.status, .notConfigured)
-        XCTAssertTrue(transport.requests.isEmpty)
-        // Whatever the shell hands over, the core with no repository answers "not configured".
+        XCTAssertEqual(transport.requests.count, 1, "one check sends exactly one request")
+        XCTAssertEqual(transport.requests.first?.url, releases)
+        XCTAssertEqual(model.status, .available(version: "9.9.9", releaseURL: URL(string: "https://github.com/ksfreitas/vitalis/releases/tag/v9.9.9")))
+
+        // An empty answer with status 200 is not a usable release: the core reads it as a failed check (`error`).
         let outcome = try real.evaluateUpdate(httpStatus: 200, body: Data(), nowMs: 0)
-        XCTAssertEqual(outcome.status, .notConfigured)
+        XCTAssertEqual(outcome.status, .error)
     }
 }
 

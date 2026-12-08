@@ -436,7 +436,7 @@ VtStatus vt_update_request(VtCore* core, VtBuffer* out_url);
 
 Writes the URL of the release check to `out_url`. Free it with `vt_buffer_free`.
 
-The URL is `https://api.github.com/repos/<owner>/<repo>/releases/latest`. The repository is a build constant, `UPDATE_REPOSITORY` in `crates/vitalis-core/src/net/update.rs`. In the repository as it stands, the constant is empty. Then the buffer is empty, the status is `VT_OK`, and the shell makes no request and shows "not configured". See [ADR 0006](adr/0006-network-uses.md) for when the request is made.
+The URL is `https://api.github.com/repos/<owner>/<repo>/releases/latest`. The repository is a build constant, `UPDATE_REPOSITORY` in `crates/vitalis-core/src/net/update.rs`. The constant is `ksfreitas/vitalis`. When it is empty, the buffer is empty, the status is `VT_OK`, and the shell makes no request and shows "not configured". See [ADR 0006](adr/0006-network-uses.md) for when the request is made.
 
 ### `vt_update_evaluate`
 

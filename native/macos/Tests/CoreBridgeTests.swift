@@ -98,10 +98,10 @@ final class CoreBridgeTests: XCTestCase {
         XCTAssertThrowsError(try core.layout()) { XCTAssertEqual($0 as? CoreError, .closed) }
     }
 
-    func testUpdateRequestIsEmptyWithoutRepository() throws {
+    func testUpdateRequestIsTheReleasesURLOfTheRepository() throws {
         let core = try open(role: .settings)
-        // The build has no repository yet, so the check is "not configured" and no request is made.
-        _ = try core.updateRequestURL()
+        // The build names the repository ksfreitas/vitalis, so the core asks for the latest release of that repository.
+        XCTAssertEqual(try core.updateRequestURL(), URL(string: "https://api.github.com/repos/ksfreitas/vitalis/releases/latest"))
     }
 
     /// The hint is due once per install: a new data folder gives it on the first call, and never again on that handle.

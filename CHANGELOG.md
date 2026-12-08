@@ -41,7 +41,7 @@ All notable changes to this project are documented in this file. The format foll
 - Keep history while hidden is on for every indicator by default.
 - macOS samplers behind the sampler trait: processor usage, clusters and frequency, memory, disk, network, graphics usage, memory in use, clock and power, temperatures, processes and latency. The graphics clock and power and the temperatures use private macOS interfaces, and each reading reports an unavailable state when its interface fails. ADR 0007 is still Proposed.
 - macOS menu bar app in Swift and AppKit: one status item per indicator, popovers with the history and the range selector opened by a click, and an item menu with Settings, About and Quit. The hands-on checks of the macOS checklist are not run yet.
-- macOS Settings window with General, Indicators, Disks, Optional and About pages. It starts at login through `SMAppService`, and its update check sends no request while no release repository is set.
+- macOS Settings window with General, Indicators, Disks, Optional and About pages. It starts at login through `SMAppService`, and its update check asks the `ksfreitas/vitalis` releases.
 - macOS Network panel: the list of the processes that use the network, from the private NetworkStatistics framework (ADR 0007), without administrator rights. It exists only while the panel is open, and the card stays hidden when the framework is not available. The hands-on comparison with `nettop` is not run yet.
 - macOS packaging: `scripts/build-macos.sh`, `packaging/macos/build-app.sh` (an ad-hoc signed zip with a SHA-256 file, not notarized) and `packaging/macos/smoke-test.sh`.
 - macOS Disk panel: the health of the solid-state disk when it reports one, as the health that remains in percent (for example `Health 97%`), and the word Failing in the critical color for a failing disk that reports no percentage. It uses the public NVMe SMART plug-in of IOKit (ADR 0013), reads once when the panel opens and then at most every ten minutes, and shows no row when the disk reports nothing. Not verified on hardware other than the development Mac.
@@ -52,6 +52,7 @@ All notable changes to this project are documented in this file. The format foll
 - macOS Network panel: the Wi-Fi module temperature (SMC key `TW0P`, community-documented and not verified on hardware) as the tail of the Wi-Fi line, read only while the panel is open and only on a Wi-Fi link (ADR 0007).
 - macOS detail panels: the `process_rows` setting (Settings, General, Panels; from 1 to 50, default 10) sets how many processes each panel lists, and the list scrolls past the visible rows.
 - macOS Settings: **Show in Dock** (Settings, General, Startup; off by default) adds a Dock icon to the menu bar app, and the menu bar item stays. Not run on the Mac yet.
+- Update check repository: the build constant is `ksfreitas/vitalis`, so About and, on macOS, the automatic check ask the releases of this repository.
 
 ### Changed
 

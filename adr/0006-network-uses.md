@@ -127,3 +127,12 @@ By owner decision on 2026-12-08, the macOS app runs the update check by itself, 
 - **Status.** Implemented on macOS, not verified on hardware. The SC-014 network capture of a macOS session is not run.
 
 Windows keeps the update check on About only, on opening it or on "Check now", as item 1 says.
+
+## Amendment 2026-12-08: update check repository set
+
+The build constant `UPDATE_REPOSITORY` in `crates/vitalis-core/src/net/update.rs` is set to `ksfreitas/vitalis`. The update check of item 1 is therefore active, with the request `https://api.github.com/repos/ksfreitas/vitalis/releases/latest`, in:
+
+- the macOS build released as v0.1.0, and
+- a Windows build made from the same source, which keeps the manual check only.
+
+The request, the cache and the rules of item 1 and of the earlier amendments do not change. While the constant is empty, the core still gives no URL, no request is sent, and About shows "not configured". This amendment does not check the redirect policy of the macOS transport. The amendment of 2026-12-07 covers the redirects of the Windows transport only. The original text above is kept unchanged.

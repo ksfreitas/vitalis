@@ -844,22 +844,22 @@ fn first_run_hint_is_shown_once_per_install() {
 }
 
 #[test]
-fn update_request_is_empty_while_the_repository_is_not_configured() {
+fn update_request_is_the_releases_url_of_the_configured_repository() {
     let _serial = serial();
     let dir = DataDir::new("update-request");
     let core = resident(&dir);
 
     let (status, url) = read_buffer(|out| unsafe { ffi::vt_update_request(core, out) });
-    assert_eq!(status, VT_OK, "an unconfigured check is not an error");
-    assert!(
-        url.is_empty(),
-        "no request URL while the repository is empty"
+    assert_eq!(status, VT_OK, "a configured check is not an error");
+    assert_eq!(
+        String::from_utf8(url).expect("the request URL is UTF-8"),
+        "https://api.github.com/repos/ksfreitas/vitalis/releases/latest"
     );
     unsafe { ffi::vt_destroy(core) };
 }
 
 #[test]
-fn update_evaluate_reports_not_configured_while_the_repository_is_empty() {
+fn update_evaluate_reports_an_available_update_for_a_newer_tag() {
     let _serial = serial();
     let dir = DataDir::new("update");
     let core = resident(&dir);
@@ -869,7 +869,8 @@ fn update_evaluate_reports_not_configured_while_the_repository_is_empty() {
         ffi::vt_update_evaluate(core, 200, body.as_ptr(), body.len(), now_ms(), out)
     });
     assert_eq!(status, VT_OK);
-    assert_eq!(json_of(&outcome)["status"], "not_configured");
+    assert_eq!(json_of(&outcome)["status"], "update_available");
+    assert_eq!(json_of(&outcome)["latest"], "9.9.9");
     unsafe { ffi::vt_destroy(core) };
 }
 

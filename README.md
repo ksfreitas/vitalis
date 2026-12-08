@@ -43,7 +43,7 @@ The Windows requirements are Windows 10 version 22H2 or Windows 11, 64-bit. The 
 | Windows | Implemented. The shared core, the tray indicators, the panels, the settings window, the history, the optional readings and the installer are in the repository. Automated tests pass on the last run. |
 | Hardware checks | Partial. The records are in [`specs/archived/vitalis-system-monitor/validation/`](specs/archived/vitalis-system-monitor/validation/). Many checks are not run yet or need the owner. Anything that is not in a record is not verified yet. |
 | macOS | Implemented, and its automated checks pass on one Mac. The hands-on validation is not run yet: see [`specs/archived/vitalis-system-monitor/validation/macos-checklist.md`](specs/archived/vitalis-system-monitor/validation/macos-checklist.md). |
-| Update check | Not configured. This build has no release repository set, so About shows "Updates are not configured" and sends no request. |
+| Update check | Configured for `ksfreitas/vitalis`. It tells you about a newer release and never downloads or installs anything. |
 | Release | [v0.1.0](https://github.com/ksfreitas/vitalis/releases/tag/v0.1.0), published 2026-12-08, with the macOS zip only (Apple Silicon, macOS 14 or later, ad-hoc signed, not notarized). The Windows zip is not published yet and is not code-signed. |
 
 Resource use is measured in the validation records, not in this README.
@@ -176,7 +176,7 @@ Vitalis follows the design package in [`design/vitalis-design-system/`](design/v
 
 Vitalis makes network requests in two cases only.
 
-- **Update check.** It runs when About opens, or when you press **Check now**. Vitalis asks the GitHub releases API for the latest release of the configured repository. The request has a generic `User-Agent` with the app version, and no account, token or device identifier. It downloads nothing. In this build no repository is set, so no request is made. On macOS it also runs by itself at most every 6 hours, until you turn it off in About.
+- **Update check.** It runs when About opens, or when you press **Check now**. Vitalis asks the GitHub releases API for the latest release of `ksfreitas/vitalis`. The request has a generic `User-Agent` with the app version, and no account, token or device identifier. It downloads nothing. On macOS it also runs by itself at most every 6 hours, until you turn it off in About.
 - **Latency**, only while it is turned on (off by default). The echoes go to the default gateway or to the host you type. For a host name, the DNS servers of your PC resolve the name first, and they see it.
 
 Vitalis keeps its files in `%LOCALAPPDATA%\Vitalis` on Windows and in `~/Library/Application Support/Vitalis` on macOS: your settings, its history (up to seven days) and small state files, including the sensors it found and the result of the last update check. On Windows it also keeps a diagnostic log there. On macOS the diagnostics go to the unified log, and nothing is written to a file. The [user guide](docs/user-guide.md#files-on-your-pc) lists them.

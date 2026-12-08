@@ -95,4 +95,4 @@ Write each test before the code it checks and see it fail first, as the plan req
 2. Commit the change as `chore(release): Prepare version X.Y.Z`, then create an annotated tag `vX.Y.Z` on that commit.
 3. On an Apple Silicon Mac, run `packaging/macos/build-app.sh` and `packaging/macos/smoke-test.sh`. Take the SHA-256 from the machine that built the zip.
 4. Publish a GitHub Release for the tag `vX.Y.Z` in `ksfreitas/vitalis`, with `Vitalis-X.Y.Z-macos-arm64.zip` and its `.sha256` file attached. It must be neither a draft nor a pre-release. Attach the Windows zip too once it is published.
-5. The in-app update check is not configured yet, because `UPDATE_REPOSITORY` in `crates/vitalis-core/src/net/update.rs` is empty. Once it is set, the check reads `releases/latest` of that repository, and GitHub's `releases/latest` ignores drafts and pre-releases.
+5. The in-app update check reads `releases/latest` of `ksfreitas/vitalis` (`UPDATE_REPOSITORY` in `crates/vitalis-core/src/net/update.rs`). GitHub's `releases/latest` ignores drafts and pre-releases, so publish the release as neither.
