@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The names of the indicator rows.
 enum IndicatorNames {
@@ -22,6 +23,8 @@ struct MenuBarPage: View {
     @Environment(\.settingsFilter) private var filter
     @State private var options: IndicatorOptionsTarget?
     @State private var confirmingRestore = false
+    @State private var dropTarget: String?
+    @State private var draggedID: String?
 
     private var strings: SettingsStrings { model.strings }
 
@@ -75,18 +78,18 @@ struct MenuBarPage: View {
         }
     }
 
+    /// The rows drag with `.onDrag` and drop with `.onDrop`, both on the whole row: `.onMove` works only in a `List`, and this page is a grouped `Form`. The drop proposes a move, so the cursor shows no "+".
     private var reorderableRows: some View {
         ForEach(shownRows) { row in
             itemRow(row)
         }
-        .onMove(perform: filter.isActive ? nil : { source, destination in model.moveIndicators(from: source, to: destination) })
     }
 
     // MARK: Row
 
     private func itemRow(_ row: IndicatorRow) -> some View {
         let title = name(row)
-        return SettingsRow(
+        let content = SettingsRow(
             title: title, subtitle: subtitle(of: row),
             leading: AnyView(HStack(spacing: 8) {
                 ReorderHandle(name: title, strings: strings, canMoveUp: model.canMove(row.id, by: -1), canMoveDown: model.canMove(row.id, by: 1),
@@ -136,6 +139,42 @@ struct MenuBarPage: View {
             Button(strings.string("settings.indicators.menu.down")) { model.move(row.id, by: 1) }
                 .disabled(!model.canMove(row.id, by: 1) || filter.isActive)
         }
+        .background(dropTarget == row.id ? Color.accentColor.opacity(0.12) : Color.clear)
+        .onDrop(of: [.plainText], delegate: RowDropDelegate(
+            isEnabled: !filter.isActive && draggedID != nil,
+            onEnter: { dropTarget = row.id },
+            onExit: { if dropTarget == row.id { dropTarget = nil } },
+            onDrop: {
+                dropTarget = nil
+                defer { draggedID = nil }
+                guard let id = draggedID else { return false }
+                return drop([id], onto: row.id)
+            }
+        ))
+        return draggable(row, content)
+    }
+
+    /// The row, dragged by any part of it that is not a control (the controls take the mouse first). While a search is active the shown
+    /// rows are not the list, so the row does not start a drag. The drag picture is the row itself.
+    @ViewBuilder
+    private func draggable<Content: View>(_ row: IndicatorRow, _ content: Content) -> some View {
+        if filter.isActive {
+            content
+        } else {
+            content.onDrag {
+                draggedID = row.id
+                return NSItemProvider(object: row.id as NSString)
+            }
+        }
+    }
+
+    /// Drops the dragged row on `target`: it goes after the target when it came from above, before it when it came from below.
+    private func drop(_ ids: [String], onto target: String) -> Bool {
+        guard !filter.isActive, let id = ids.first else { return false }
+        let order = model.rows.map(\.id)
+        guard let from = order.firstIndex(of: id), let to = order.firstIndex(of: target), from != to else { return false }
+        model.moveIndicators(from: IndexSet(integer: from), to: from < to ? to + 1 : to)
+        return true
     }
 
     private func subtitle(of row: IndicatorRow) -> String {
@@ -144,6 +183,20 @@ struct MenuBarPage: View {
         }
         return row.visible ? strings.string(SettingsCatalog.styleNameKey(row.style)) : strings.string("settings.indicators.hidden")
     }
+}
+
+/// The drop of a row on another row. It proposes a move, so the cursor shows no "+" (a copy), which `.dropDestination` would show.
+struct RowDropDelegate: DropDelegate {
+    let isEnabled: Bool
+    let onEnter: () -> Void
+    let onExit: () -> Void
+    let onDrop: () -> Bool
+
+    func validateDrop(info: DropInfo) -> Bool { isEnabled }
+    func dropEntered(info: DropInfo) { onEnter() }
+    func dropExited(info: DropInfo) { onExit() }
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: isEnabled ? .move : .forbidden) }
+    func performDrop(info: DropInfo) -> Bool { onDrop() }
 }
 
 // MARK: - Handle
