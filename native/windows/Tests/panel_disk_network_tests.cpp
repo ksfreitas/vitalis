@@ -179,6 +179,9 @@ TEST(panel_details_disk_health_and_temperature_ignore_wrong_types_and_ranges)
         R"json({"module": "disk", "hero": {"text": "40%"},
  "disks": [{"id": "", "label": "SSD", "used_pct": 40, "state": 0, "health": "failing", "health_pct_used": "97", "temp_text": 41}]})json");
     CHECK(wrongType.has_value());
+    if (wrongType) {
+        CHECK_EQ(wrongType->disks.size(), std::size_t{1});
+    }
     if (wrongType && wrongType->disks.size() == 1) {
         CHECK_EQ(wrongType->disks[0].health, 0);
         CHECK_EQ(wrongType->disks[0].healthPctUsed, -1);
@@ -189,10 +192,61 @@ TEST(panel_details_disk_health_and_temperature_ignore_wrong_types_and_ranges)
         R"json({"module": "disk", "hero": {"text": "40%"},
  "disks": [{"id": "", "label": "SSD", "used_pct": 40, "state": 0, "health": 3, "health_pct_used": 101}]})json");
     CHECK(outOfRange.has_value());
+    if (outOfRange) {
+        CHECK_EQ(outOfRange->disks.size(), std::size_t{1});
+    }
     if (outOfRange && outOfRange->disks.size() == 1) {
         CHECK_EQ(outOfRange->disks[0].health, 0);
         CHECK_EQ(outOfRange->disks[0].healthPctUsed, -1);
     }
+}
+
+// A verified disk has health 1 and keeps it. The endurance bounds 0 and 100 are accepted. A null optional member is absent:
+// its default stays, and the disk is still listed.
+TEST(panel_details_disk_health_verified_and_bounds)
+{
+    const std::optional<PanelData> verified = vitalis::ParsePanelDetails(
+        R"json({"module": "disk", "hero": {"text": "40%"},
+ "disks": [{"id": "", "label": "SSD", "used_pct": 40, "state": 0, "health": 1, "health_pct_used": 0}]})json");
+    CHECK(verified.has_value());
+    if (!verified) {
+        return;
+    }
+    CHECK_EQ(verified->disks.size(), std::size_t{1});
+    if (verified->disks.size() != 1) {
+        return;
+    }
+    CHECK_EQ(verified->disks[0].health, 1);
+    CHECK_EQ(verified->disks[0].healthPctUsed, 0);
+
+    const std::optional<PanelData> worn = vitalis::ParsePanelDetails(
+        R"json({"module": "disk", "hero": {"text": "40%"},
+ "disks": [{"id": "", "label": "SSD", "used_pct": 40, "state": 0, "health": 2, "health_pct_used": 100}]})json");
+    CHECK(worn.has_value());
+    if (!worn) {
+        return;
+    }
+    CHECK_EQ(worn->disks.size(), std::size_t{1});
+    if (worn->disks.size() != 1) {
+        return;
+    }
+    CHECK_EQ(worn->disks[0].health, 2);
+    CHECK_EQ(worn->disks[0].healthPctUsed, 100);
+
+    const std::optional<PanelData> nulls = vitalis::ParsePanelDetails(
+        R"json({"module": "disk", "hero": {"text": "40%"},
+ "disks": [{"id": "", "label": "SSD", "used_pct": 40, "state": 0, "health": null, "health_pct_used": null, "temp_text": null}]})json");
+    CHECK(nulls.has_value());
+    if (!nulls) {
+        return;
+    }
+    CHECK_EQ(nulls->disks.size(), std::size_t{1});
+    if (nulls->disks.size() != 1) {
+        return;
+    }
+    CHECK_EQ(nulls->disks[0].health, 0);
+    CHECK_EQ(nulls->disks[0].healthPctUsed, -1);
+    CHECK(nulls->disks[0].tempText.empty());
 }
 
 TEST(disk_series_key_uses_the_volume_id)

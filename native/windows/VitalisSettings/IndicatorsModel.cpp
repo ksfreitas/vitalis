@@ -126,6 +126,19 @@ std::wstring DiskLabel(const json::JsonArray& disks, int slot)
     return L"SSD";
 }
 
+// Whether settings.json has a disk entry for the slot, that is, whether the slot monitors a volume. The entry counts even
+// when its volume is not listed or not read.
+bool IsMonitored(const json::JsonArray& disks, int slot)
+{
+    for (std::uint32_t i = 0; i < disks.Size(); ++i) {
+        const auto number = NumberMember(disks.GetObjectAt(i), L"slot");
+        if (number && static_cast<int>(*number) == slot) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // The state word of the icon (VtState): 1 warning, 2 critical, 3 unavailable, 4 no thresholds. Warning and critical
 // are reached at or above the thresholds (contracts.md, "States").
 std::uint8_t StateOf(const IndicatorPolicy& policy, const IndicatorView& view, double value, bool unavailable)
@@ -172,7 +185,8 @@ std::wstring BitRateText(double kbit)
 }
 
 // The spec of one indicator with its sample reading. A disk with an entry in diskPercent shows its real used percent in place
-// of the sample, as the macOS preview does (PreviewReading).
+// of the sample, as the macOS preview does (PreviewReading). A monitored disk without a reading shows 0 percent instead of
+// the sample: the sample stands in only for a disk slot that has no monitored volume.
 TrayIconSpec SpecOf(const IndicatorView& view, const IndicatorPolicy& policy, const ModuleState& availability,
                     const json::JsonArray& disks, const std::map<int, int>& diskPercent)
 {
@@ -180,6 +194,10 @@ TrayIconSpec SpecOf(const IndicatorView& view, const IndicatorPolicy& policy, co
     TrayIconSpec spec;
     if (const auto slot = DiskSlotOf(view.id)) {
         spec.label = DiskLabel(disks, *slot);
+        if (IsMonitored(disks, *slot)) {
+            // Neutral until a reading arrives: 0 percent, with empty columns.
+            sample = Sample{ 0.0, 0.0, 0.0, { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f } };
+        }
         const auto percent = diskPercent.find(*slot);
         if (percent != diskPercent.end()) {
             sample.value = static_cast<double>(percent->second);

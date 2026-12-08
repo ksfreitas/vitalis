@@ -4,6 +4,7 @@
 #include "Utf8Text.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <fstream>
 #include <string>
 #include <string_view>
@@ -72,6 +73,11 @@ std::wstring ReadLicenseText(const std::filesystem::path& file)
 {
     std::error_code error;
     if (!std::filesystem::is_regular_file(file, error)) {
+        return {};
+    }
+    // The size is checked before the file is read, so an oversized file is never loaded on the UI thread.
+    const std::uintmax_t size = std::filesystem::file_size(file, error);
+    if (error || size > kLicenseTextMaxBytes) {
         return {};
     }
     std::string bytes;

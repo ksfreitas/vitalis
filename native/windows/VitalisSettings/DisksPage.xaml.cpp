@@ -921,15 +921,27 @@ namespace winrt::VitalisSettings::implementation
         try {
             std::thread([alive, ui, self, generation, volumes = std::move(volumes)]() {
                 std::vector<std::pair<std::string, vitalis::VolumeUsage>> results;
-                results.reserve(volumes.size());
-                for (const auto& [id, path] : volumes) {
-                    results.emplace_back(id, vitalis::ReadVolumeUsage(path));
-                }
-                ui.TryEnqueue([alive, self, generation, results = std::move(results)]() {
-                    if (*alive) {
-                        self->ApplyUsage(results, generation);
+                try {
+                    results.reserve(volumes.size());
+                    for (const auto& [id, path] : volumes) {
+                        results.emplace_back(id, vitalis::ReadVolumeUsage(path));
                     }
-                });
+                }
+                catch (...) {
+                    // A read that throws ends the worker. The volumes read so far are applied; the others have no entry, as for
+                    // a failed read.
+                }
+                // The apply runs on the UI thread even when the results are partial or empty: ApplyUsage takes them the same way.
+                try {
+                    ui.TryEnqueue([alive, self, generation, results = std::move(results)]() {
+                        if (*alive) {
+                            self->ApplyUsage(results, generation);
+                        }
+                    });
+                }
+                catch (...) {
+                    // The queue refused the apply: the rows keep the usage they had.
+                }
             }).detach();
         }
         catch (const std::system_error&) {

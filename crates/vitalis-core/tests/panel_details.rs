@@ -338,6 +338,41 @@ fn windows_cpu_temperature_is_the_last_number_after_the_uptime() {
 }
 
 #[test]
+fn windows_cpu_panel_has_no_temperature_without_a_thermal_reading() {
+    // A thermal reading that is an error, or whose hottest value is not a number, gives no temperature number on
+    // Windows. The other numbers and the frequency stay.
+    let cases = [
+        ("error", Err(Reason::NoSensor)),
+        (
+            "nan",
+            Ok(ThermalReading {
+                hottest_c: f32::NAN,
+                zones: Vec::new(),
+                zone_names: Vec::new(),
+            }),
+        ),
+    ];
+    for (name, thermal) in cases {
+        let dir = TempDir::new(&format!("panel-cpu-no-temp-{name}"));
+        let fake = SharedFake::new();
+        script_cpu(&fake);
+        // The thermal script replaces the one of `script_cpu`, which gives a valid temperature.
+        fake.with(|f| {
+            f.script_thermal(vec![thermal]);
+        });
+        let mut core = core_in(&dir, &fake, ",", ".");
+        let details = details_after(&mut core, Module::Cpu, 2);
+
+        assert_eq!(
+            keys_of(&details["numbers"]),
+            vec!["user", "system", "efficiency_cores", "performance_cores"],
+            "{name}"
+        );
+        assert_eq!(keys_of(&details["subtitle"]), vec!["frequency"], "{name}");
+    }
+}
+
+#[test]
 fn cpu_panel_keeps_the_temperature_in_the_subtitle_on_macos() {
     // macOS keeps its wire format: the temperature is a subtitle entry and no number.
     let dir = TempDir::new("panel-cpu-temp-macos");
@@ -1811,6 +1846,34 @@ fn network_panel_unit_is_the_visible_net_down_unit_and_falls_back_to_net_up() {
 }
 
 #[test]
+fn network_unit_with_both_net_indicators_hidden_uses_the_net_down_unit() {
+    // With net.down and net.up both hidden, the unit is the stored unit of net.down. Each case stores the other unit
+    // on net.up, so a panel that read net.up would show the wrong unit.
+    let cases = [
+        ("bit", "kib", "16,8 Mbit/s", "4,2 Mbit/s"),
+        ("kib", "bit", "2 MiB/s", "512 KiB/s"),
+    ];
+    for (down, up, hero, up_text) in cases {
+        let name = format!("panel-net-both-hidden-{down}");
+        let dir = TempDir::new(&name);
+        let fake = SharedFake::new();
+        script_wifi_rates(&fake);
+        let mut core = core_in(&dir, &fake, ",", ".");
+        set_net_units(&mut core, Some(down), Some(up));
+        set_visible(&mut core, "net.down", false);
+        set_visible(&mut core, "net.up", false);
+        let details = details_after(&mut core, Module::Net, 3);
+
+        assert_eq!(details["hero"]["text"], json!(hero), "{name}");
+        assert_eq!(
+            text_of(&details["numbers"], "up").as_deref(),
+            Some(up_text),
+            "{name}"
+        );
+    }
+}
+
+#[test]
 fn a_fresh_settings_file_reads_the_network_panel_in_bit_per_second() {
     // The defaults read both network indicators in bit/s, so the panel does too without any unit setting.
     let dir = TempDir::new("panel-net-fresh");
@@ -2379,6 +2442,28 @@ fn temperature_panel_zone_entries_have_no_label_without_names() {
     for entry in details["numbers"].as_array().expect("a list") {
         assert!(entry.get("label").is_none(), "{entry}");
     }
+}
+
+#[test]
+fn temperature_panel_zone_with_an_empty_name_has_no_label() {
+    // Windows names the thermal zones, and a zone with an empty name must not get a `label` key. The zone that
+    // is hottest is zone_0 and has the empty name; zone_1 keeps its name.
+    let dir = TempDir::new("panel-tmp-empty-name");
+    let fake = SharedFake::new();
+    fake.with(|f| {
+        f.script_thermal(vec![Ok(ThermalReading {
+            hottest_c: 61.0,
+            zones: vec![61.0, 52.0],
+            zone_names: vec![String::new(), "TZ01".to_string()],
+        })]);
+    });
+    let mut core = core_in(&dir, &fake, ",", ".");
+    let details = details_after(&mut core, Module::Tmp, 1);
+    let numbers = details["numbers"].as_array().expect("a list");
+
+    assert_eq!(keys_of(&details["numbers"]), vec!["zone_0", "zone_1"]);
+    assert!(numbers[0].get("label").is_none(), "{}", numbers[0]);
+    assert_eq!(numbers[1]["label"], json!("TZ01"));
 }
 
 /// The temperature panel of a core that lists two processor zones and reads the Wi-Fi module temperature `wifi`.

@@ -80,6 +80,8 @@ public:
     void Update(const PanelData& data);
     // Replaces the content (the module changed on a click or keyboard switch). Measures again and repaints.
     void SetContent(std::unique_ptr<IPanelContent> content);
+    // Puts the body back at its top, for a switch to another module; the bars follow. A refresh of the same module keeps it.
+    void ResetScroll();
     // The history query due now (see IPanelContent::HistoryDue), or nullopt.
     std::optional<PanelHistoryRequest> HistoryDue(std::uint64_t monoMs);
     // Hands the decoded response to the content and repaints.
@@ -156,6 +158,13 @@ private:
     HWND hwnd_ = nullptr;
     // The scroll bar of the content's inner list, a child of hwnd_ without a tab stop; nullptr while the content has no list.
     HWND innerBar_ = nullptr;
+    // The values last applied to the native bars. Relayout runs on every tick, so a call that would set the same values is skipped.
+    // nullopt means unknown and the next call applies. The list's values are cleared when its bar is created or destroyed, and
+    // the body's values when its bar changes visibility, and all of them when the window is destroyed.
+    std::optional<bool> bodyBarShown_;         // the body's bar: shown (true) or hidden (false)
+    std::optional<SCROLLINFO> bodyBarInfo_;    // range, page and position of the body's bar
+    std::optional<RECT> innerBarRect_;         // placement of the list's bar in the client area
+    std::optional<SCROLLINFO> innerBarInfo_;   // range, page and position of the list's bar
     // The UI Automation root of this panel. Created by the first client (WM_GETOBJECT); absent while no client asks.
     std::unique_ptr<PanelAccessibility> a11y_;
     // Counts the changes the accessible items could show (F-F15). The provider keeps its last snapshot only for the count it was

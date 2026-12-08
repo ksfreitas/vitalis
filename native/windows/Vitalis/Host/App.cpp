@@ -773,9 +773,14 @@ void App::SwitchPanel(const std::string& module, const RECT& anchor)
         return;
     }
     log_.log(LogLevel::Notice, "panel switch: " + panelModule_ + " -> " + module);
+    // Another module starts at the top of its details; the same module keeps its scroll offset.
+    const bool otherModule = module != panelModule_;
     core_->SetPanel(module);
     panelModule_ = module;
     panelWindow_->SetContent(PanelContentWithRows(module, ProcessRowsOf(*core_)));
+    if (otherModule) {
+        panelWindow_->ResetScroll();
+    }
     panelWindow_->MoveTo(anchor);
     RefreshPanel();
 }

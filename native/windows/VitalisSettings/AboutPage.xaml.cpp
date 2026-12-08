@@ -211,22 +211,27 @@ namespace winrt::VitalisSettings::implementation
         // are not kept after it closes: the text lives only in the dialog's own text box.
         winrt::fire_and_forget ShowLicensesDialog(xaml::XamlRoot root)
         {
-            xc::StackPanel body = LicenseDialogBody(
-                vitalis::settings::ReadLicenseText(vitalis::settings::LicenseFileIn(licensesFolder())));
-
-            xc::ContentDialog dialog;
-            dialog.XamlRoot(root);
-            dialog.Title(winrt::box_value(localized(vitalis::strings::IDS_SETTINGS_ABOUT_LICENSES_TITLE)));
-            dialog.Content(body);
-            dialog.CloseButtonText(localized(vitalis::strings::IDS_SETTINGS_ABOUT_LICENSES_CLOSE));
-            dialog.DefaultButton(xc::ContentDialogButton::Close);
-            // Wide enough for the notices; the default width is narrower than the text area needs.
-            dialog.MaxWidth(640);
+            // The whole body is inside the try. No caller waits for this coroutine, so an exception that escapes would end
+            // the process.
             try {
+                xc::StackPanel body = LicenseDialogBody(
+                    vitalis::settings::ReadLicenseText(vitalis::settings::LicenseFileIn(licensesFolder())));
+
+                xc::ContentDialog dialog;
+                dialog.XamlRoot(root);
+                dialog.Title(winrt::box_value(localized(vitalis::strings::IDS_SETTINGS_ABOUT_LICENSES_TITLE)));
+                dialog.Content(body);
+                dialog.CloseButtonText(localized(vitalis::strings::IDS_SETTINGS_ABOUT_LICENSES_CLOSE));
+                dialog.DefaultButton(xc::ContentDialogButton::Close);
+                // Wide enough for the notices; the default width is narrower than the text area needs.
+                dialog.MaxWidth(640);
                 co_await dialog.ShowAsync();
             }
             catch (const winrt::hresult_error&) {
                 // The dialog could not be shown: nothing else is done.
+            }
+            catch (...) {
+                // The license text or the dialog failed for another reason (a file or memory error): the dialog is not shown.
             }
         }
 

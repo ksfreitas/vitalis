@@ -19,7 +19,7 @@ Legend:
 - Result: `Pass`, `Fail` or `Not run`.
 - Evidence: the run that shows the result, or `-` when the result is `Not run`.
 
-Summary at creation: 53 rows, Pass 20, Fail 0, Not run 33 (all 33 are hands-on).
+Summary: 56 rows, Pass 20, Fail 0, Not run 36 (all 36 are hands-on).
 
 ## Build and automated gates
 
@@ -84,6 +84,9 @@ Summary at creation: 53 rows, Pass 20, Fail 0, Not run 33 (all 33 are hands-on).
 | DK-05 | The "Saúde" (Health) row shows the remaining health in percent on an SSD that reports it (FR-016, US-008) | Hands-on | Not run | - |
 | DK-06 | The Health row shows "Failing" in the critical colour when the disk reports no percentage, and no row when the disk reports nothing (FR-016) | Hands-on | Not run | - |
 | DK-07 | Disk health on other disk types and other machines (SATA, USB, other computers); spike record in `validation/disk-health-spike.md` | Hands-on | Not run | - |
+| DK-08 | Disk panel health row on an NVMe disk (FR-016; ADR 0017) | Hands-on | Not run | - |
+| DK-09 | Disk panel system disk temperature, read on each sample while the panel is open (FR-016; ADR 0017, Amendment) | Hands-on | Not run | - |
+| DK-10 | No health row on a disk that does not answer (RAID or virtual disk), and no stall in the panel (FR-016; ADR 0017) | Hands-on | Not run | - |
 
 ## Process rows setting
 

@@ -128,7 +128,7 @@ namespace winrt::VitalisSettings::implementation
         // page is shown; nothing repeats on a timer.
         void RefreshDiskUsage();
         // Stores the used percent of each disk from the read, then shows the preview and the disk rows again (UI thread).
-        void ApplyDiskUsage(std::vector<std::pair<std::string, vitalis::VolumeUsage>> const& results);
+        void ApplyDiskUsage(std::vector<std::pair<std::string, vitalis::VolumeUsage>> const& results, std::uint64_t generation);
         void ShowError(std::wstring const& message);
         void HideError();
         // The text of a rejected change: it names the field and the indicator. indicators is the array that was sent.
@@ -153,8 +153,10 @@ namespace winrt::VitalisSettings::implementation
         // The indicators and disks of the last Apply. The usage read shows the preview again from them, with no core read.
         winrt::Windows::Data::Json::JsonArray shownIndicators_;
         winrt::Windows::Data::Json::JsonArray shownDisks_;
-        // The used percent of each disk slot, from the last usage read. A slot without an entry keeps its sample.
+        // The used percent of each disk slot, from the last usage read. A monitored slot without an entry shows 0 percent.
         std::map<int, int> diskPercent_;
+        // Every usage read takes the next generation. ApplyDiskUsage drops a result whose generation is no longer the current one.
+        std::uint64_t usageGeneration_ = 0;
     };
 }
 

@@ -702,6 +702,10 @@ bool PanelA11yCall(HWND window, PanelA11yRequest::Action action, std::size_t ind
     } else {
         // Timed out or hung: the window thread may still reach the request later. It is marked cancelled and nothing is read.
         request->cancelled.store(true);
+        if (!IsWindow(window)) {
+            // The window is gone, so no window procedure will run for the message and release its reference: this call does.
+            request->Release();
+        }
     }
     request->Release();
     return served;

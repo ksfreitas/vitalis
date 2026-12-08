@@ -112,6 +112,12 @@ scroll::ScrollState InnerStateOf(const InnerScrollInfo& info)
     return scroll::ScrollState{info.rect.bottom - info.rect.top, info.contentHeight, info.offset};
 }
 
+// True when two bar states set the same range, page and position: the only fields a call of a bar sets.
+bool SameBarState(const SCROLLINFO& a, const SCROLLINFO& b)
+{
+    return a.nMin == b.nMin && a.nMax == b.nMax && a.nPage == b.nPage && a.nPos == b.nPos;
+}
+
 }  // namespace
 
 PanelWindow::PanelWindow(IPanelWindowDelegate& delegate, std::unique_ptr<IPanelContent> content, const RECT& anchorRect)
@@ -200,6 +206,16 @@ void PanelWindow::SetContent(std::unique_ptr<IPanelContent> content)
         Relayout();
         InvalidateRect(hwnd_, nullptr, FALSE);
     }
+}
+
+void PanelWindow::ResetScroll()
+{
+    if (scroll_.offset <= 0.0f) {
+        return;
+    }
+    scroll_.offset = 0.0f;
+    // The bars follow, the window repaints and the accessible structure is told (no-op without a window).
+    OnScrollChanged();
 }
 
 std::optional<PanelHistoryRequest> PanelWindow::HistoryDue(std::uint64_t monoMs)
@@ -307,7 +323,11 @@ void PanelWindow::Relayout()
     const bool scrolling = heightDip_ > viewportDip;
     scroll::SetSizes(scroll_, viewportDip, heightDip_);
     // The bar is shown or hidden before the window is resized, so the client area is measured with the right bar.
-    ShowScrollBar(hwnd_, SB_VERT, scrolling ? TRUE : FALSE);
+    if (bodyBarShown_ != scrolling) {
+        ShowScrollBar(hwnd_, SB_VERT, scrolling ? TRUE : FALSE);
+        bodyBarShown_ = scrolling;
+        bodyBarInfo_.reset();  // a change of visibility applies the values again
+    }
     UpdateScrollBar();
 
     // Pixels of the icon's monitor (dpi_). The window, its placement and its render target all use this one size.
@@ -347,7 +367,11 @@ void PanelWindow::UpdateScrollBar()
     info.nMax = std::max(0, PanelHeightToPixels(scroll_.content, dpi_) - 1);
     info.nPage = static_cast<UINT>(std::max(0, PanelHeightToPixels(scroll_.viewport, dpi_)));
     info.nPos = DipsToPixelsRounded(scroll_.offset);
+    if (bodyBarInfo_ && SameBarState(*bodyBarInfo_, info)) {
+        return;  // the bar already has these values
+    }
     SetScrollInfo(hwnd_, SB_VERT, &info, TRUE);
+    bodyBarInfo_ = info;
 }
 
 void PanelWindow::OnScrollChanged()
@@ -371,6 +395,8 @@ void PanelWindow::UpdateInnerScrollBar()
         if (innerBar_ != nullptr) {
             DestroyWindow(innerBar_);
             innerBar_ = nullptr;
+            innerBarRect_.reset();
+            innerBarInfo_.reset();
         }
         return;
     }
@@ -381,6 +407,8 @@ void PanelWindow::UpdateInnerScrollBar()
         if (innerBar_ == nullptr) {
             return;
         }
+        innerBarRect_.reset();  // a new bar has no values applied yet
+        innerBarInfo_.reset();
     }
     // The bar stands over the right edge of the list, from its top to its bottom. The list is in the content, and the
     // client area is the content moved up by the offset of the body (ADR 0016).
@@ -388,7 +416,13 @@ void PanelWindow::UpdateInnerScrollBar()
     const int right = DipsToPixelsRounded(info.rect.right);
     const int top = DipsToPixelsRounded(info.rect.top - scroll_.offset);
     const int bottom = DipsToPixelsRounded(info.rect.bottom - scroll_.offset);
-    MoveWindow(innerBar_, right - barWidth, top, barWidth, std::max(0, bottom - top), TRUE);
+    const int left = right - barWidth;
+    const int height = std::max(0, bottom - top);
+    const RECT placement{left, top, left + barWidth, top + height};
+    if (!innerBarRect_ || !EqualRect(&*innerBarRect_, &placement)) {
+        MoveWindow(innerBar_, left, top, barWidth, height, TRUE);
+        innerBarRect_ = placement;
+    }
 
     // The bar works in pixels, as the bar of the body does: nMax is the last pixel of the list, and nPage its viewport.
     const scroll::ScrollState inner = InnerStateOf(info);
@@ -399,7 +433,11 @@ void PanelWindow::UpdateInnerScrollBar()
     bar.nMax = std::max(0, PanelHeightToPixels(inner.content, dpi_) - 1);
     bar.nPage = static_cast<UINT>(std::max(0, PanelHeightToPixels(inner.viewport, dpi_)));
     bar.nPos = DipsToPixelsRounded(inner.offset);
+    if (innerBarInfo_ && SameBarState(*innerBarInfo_, bar)) {
+        return;  // the list's bar already has these values
+    }
     SetScrollInfo(innerBar_, SB_CTL, &bar, TRUE);
+    innerBarInfo_ = bar;
 }
 
 bool PanelWindow::ScrollInnerByBar(int request)
@@ -923,6 +961,10 @@ LRESULT PanelWindow::Dispatch(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPa
             ReleaseDeviceResources();
             hwnd_ = nullptr;
             innerBar_ = nullptr;  // the child bar is destroyed with the window
+            bodyBarShown_.reset();  // the values cached for the bars are void once the window is gone
+            bodyBarInfo_.reset();
+            innerBarRect_.reset();
+            innerBarInfo_.reset();
             a11y_.reset();
             break;
         default:

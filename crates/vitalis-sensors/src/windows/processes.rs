@@ -41,7 +41,8 @@ const RANKINGS: usize = 3;
 /// Most processes one reading returns above [`MIN_PER_RANKING`] rows. The largest `process_rows` gives 150, so this
 /// bound is not reached by the setting itself.
 const MAX_TOTAL: usize = 200;
-/// Processes that get a GPU query per call: the first CPU users, then known GPU users, then more CPU users.
+/// Fewest processes that get a GPU query per call. The `process_rows` setting raises the count to the rows listed,
+/// up to [`MAX_TOTAL`], see [`gpu_candidates`].
 const GPU_CANDIDATES: usize = 8;
 /// CPU users taken before the known GPU users. The candidates after the known users are CPU users again.
 const GPU_CPU_CANDIDATES: usize = 4;
@@ -326,7 +327,7 @@ impl ProcessSampler {
             })
             .map(|(pid, _, _)| *pid)
             .collect();
-        let candidates = gpu_candidates(&cpu_order, &known);
+        let candidates = gpu_candidates(&cpu_order, &known, self.rows());
 
         let mut outcomes = HashMap::new();
         let mut kept: HashMap<(u32, i64), NodeTimes> = HashMap::new();
@@ -471,17 +472,18 @@ fn rank_union(rows: &[Row], process_rows: usize) -> Vec<usize> {
 }
 
 /// The processes that get a GPU query in one call: the first [`GPU_CPU_CANDIDATES`] of `cpu_order`
-/// (highest CPU first), then `known` (highest GPU share first), then the rest of `cpu_order`, up to
-/// [`GPU_CANDIDATES`] in total with no duplicates.
-fn gpu_candidates(cpu_order: &[u32], known: &[u32]) -> Vec<u32> {
-    let mut picked: Vec<u32> = Vec::with_capacity(GPU_CANDIDATES);
+/// (highest CPU first), then `known` (highest GPU share first), then the rest of `cpu_order`. The count is `rows`,
+/// kept between [`GPU_CANDIDATES`] and [`MAX_TOTAL`], with no duplicates.
+fn gpu_candidates(cpu_order: &[u32], known: &[u32], rows: usize) -> Vec<u32> {
+    let limit = rows.clamp(GPU_CANDIDATES, MAX_TOTAL);
+    let mut picked: Vec<u32> = Vec::with_capacity(limit);
     let order = cpu_order
         .iter()
         .take(GPU_CPU_CANDIDATES)
         .chain(known.iter())
         .chain(cpu_order.iter().skip(GPU_CPU_CANDIDATES));
     for &pid in order {
-        if picked.len() == GPU_CANDIDATES {
+        if picked.len() == limit {
             break;
         }
         if !picked.contains(&pid) {
@@ -1122,6 +1124,14 @@ mod tests {
         }
         let picked = rank_union(&rows, 50);
         assert_eq!(picked.len(), 150, "fifty per ranking, three rankings");
+        // The CPU group has values 100 down to 41 by pid, so its fifty largest are pids 0 to 49 and pid 50 is the
+        // fifty-first. Memory and I/O are zero for that group, so no other ranking keeps pid 50.
+        let pids = pids_of(&rows, &picked);
+        assert!(
+            (0..50).all(|pid| pids.contains(&pid)),
+            "the fifty largest CPU users are kept"
+        );
+        assert!(!pids.contains(&50), "the fifty-first CPU user is left out");
     }
 
     #[test]
@@ -1136,6 +1146,15 @@ mod tests {
         assert_eq!(sampler.rows(), MAX_PROCESS_ROWS);
     }
 
+    /// The row setting is kept by `release`, which frees only the buffer and the history.
+    #[test]
+    fn set_rows_survives_release() {
+        let mut sampler = ProcessSampler::new();
+        sampler.set_rows(20);
+        sampler.release();
+        assert_eq!(sampler.rows(), 20);
+    }
+
     // ---- GPU candidates and slots -----------------------------------------------------------
 
     #[test]
@@ -1143,15 +1162,27 @@ mod tests {
         let cpu_order: Vec<u32> = (1..=10).collect();
         let known: Vec<u32> = (20..=28).collect();
         assert_eq!(
-            gpu_candidates(&cpu_order, &known),
+            gpu_candidates(&cpu_order, &known, 4),
             vec![1, 2, 3, 4, 20, 21, 22, 23]
         );
         // A known user that is also a top CPU user is not listed twice; the free places go to the
         // next CPU users.
         assert_eq!(
-            gpu_candidates(&cpu_order, &[2, 20]),
+            gpu_candidates(&cpu_order, &[2, 20], 4),
             vec![1, 2, 3, 4, 20, 5, 6, 7]
         );
+    }
+
+    /// The count of GPU candidates follows the listed rows: at least eight, and at most the overall bound.
+    #[test]
+    fn gpu_candidates_follow_the_listed_rows() {
+        let cpu_order: Vec<u32> = (1..=60).collect();
+        let known: Vec<u32> = (100..=130).collect();
+        assert_eq!(gpu_candidates(&cpu_order, &known, 4).len(), 8);
+        assert_eq!(gpu_candidates(&cpu_order, &known, 20).len(), 20);
+        assert_eq!(gpu_candidates(&cpu_order, &known, 50).len(), 50);
+        let many: Vec<u32> = (1..=300).collect();
+        assert_eq!(gpu_candidates(&many, &[], 500).len(), MAX_TOTAL);
     }
 
     #[test]

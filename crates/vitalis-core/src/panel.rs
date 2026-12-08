@@ -1293,7 +1293,12 @@ fn temperature_panel(core: &Core) -> Value {
                 .filter(|(_, zone)| zone.is_finite())
                 .map(|(position, zone)| SensorReading {
                     value: *zone,
-                    label: thermal.zone_names.get(position).cloned(),
+                    // A name that is empty or only whitespace gives no label, so the entry has no `label` key.
+                    label: thermal
+                        .zone_names
+                        .get(position)
+                        .filter(|name| !name.trim().is_empty())
+                        .cloned(),
                 })
                 .collect();
             (hero, zones)

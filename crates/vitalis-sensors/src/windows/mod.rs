@@ -523,4 +523,47 @@ mod tests {
         assert_eq!(sample.disk_temp_c, None);
         assert!(sampler.disk_health.holds_nothing());
     }
+
+    /// The kept disk health is dropped by the first tick that does not ask for it (ADR 0017). The flagged tick keeps
+    /// the health even when no disk answers, so the first assertion does not depend on the hardware.
+    #[test]
+    fn kept_disk_health_is_dropped_by_a_tick_without_the_flag() {
+        let mut sampler = WindowsSampler::new();
+        sampler.sample(SourceSet::DISK_HEALTH, 0);
+        assert!(
+            !sampler.disk_health.holds_nothing(),
+            "the health is kept while DISK_HEALTH is requested"
+        );
+
+        sampler.sample(SourceSet::CPU, 1_000);
+        assert!(
+            sampler.disk_health.holds_nothing(),
+            "the kept health is dropped without DISK_HEALTH"
+        );
+    }
+
+    /// The kept system disk of the temperature is dropped by the first tick that does not ask for it (ADR 0017).
+    /// The flagged tick keeps the system disk even when no disk answers, so the first assertion does not depend on
+    /// the hardware.
+    #[test]
+    fn kept_disk_temperature_is_dropped_by_a_tick_without_the_flag() {
+        let mut sampler = WindowsSampler::new();
+        sampler.sample(SourceSet::DISK_TEMP, 0);
+        assert!(
+            !sampler.disk_health.holds_nothing(),
+            "the system disk is kept while DISK_TEMP is requested"
+        );
+
+        sampler.sample(SourceSet::CPU, 1_000);
+        assert!(
+            sampler.disk_health.holds_nothing(),
+            "the kept system disk is dropped without DISK_TEMP"
+        );
+    }
+
+    /// The process list starts with the Windows default of four rows.
+    #[test]
+    fn default_process_rows_is_four() {
+        assert_eq!(DEFAULT_ROWS, 4);
+    }
 }

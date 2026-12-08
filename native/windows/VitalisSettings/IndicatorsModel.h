@@ -63,7 +63,7 @@ std::vector<vitalis::MonitoredDisk> MonitoredDisksOf(const winrt::Windows::Data:
 // The icons of the visible indicators, in display order, for TrayRenderer. The specs carry no taskbar theme and no size:
 // the preview sets both. Sample values stand in for the readings. An unavailable indicator is drawn in state 3, the
 // dash of the tray. Unknown and hidden indicators are skipped. diskPercent maps a disk slot to its real used percent
-// (DiskUsedPercentFor); a disk slot without an entry keeps its sample.
+// (DiskUsedPercentFor). A monitored disk without an entry shows 0 percent; a disk slot with no monitored volume keeps its sample.
 std::vector<TrayIconSpec> PreviewSpecs(const winrt::Windows::Data::Json::JsonArray& indicators,
                                        const winrt::Windows::Data::Json::JsonArray& disks,
                                        const std::optional<vitalis::Capabilities>& capabilities,

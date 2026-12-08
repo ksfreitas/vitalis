@@ -1288,6 +1288,15 @@ mod tests {
         assert_eq!(sampler.candidate_limit(), MAX_PROCESS_ROWS);
     }
 
+    /// The row setting is kept by `release`, which stops the session and forgets the rates and the names.
+    #[test]
+    fn set_rows_survives_release() {
+        let mut sampler = NetProcessSampler::new();
+        sampler.set_rows(20);
+        sampler.release();
+        assert_eq!(sampler.candidate_limit(), 20);
+    }
+
     #[test]
     fn names_are_system_for_pid_4_the_file_name_of_the_image_or_the_pid_as_text() {
         assert_eq!(display_name(4, None), "System");

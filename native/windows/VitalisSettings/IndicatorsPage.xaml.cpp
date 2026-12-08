@@ -1160,8 +1160,12 @@ namespace winrt::VitalisSettings::implementation
 
     void IndicatorsPage::RefreshDiskUsage()
     {
-        // Without the volumes of capabilities.json, or before the first Apply, there is nothing to read: the samples stay.
+        // Every call takes a new generation, so a read that started earlier is dropped when it finishes (ApplyDiskUsage).
+        // It is taken before the early returns, so a read still running cannot store a reading after them.
+        const std::uint64_t generation = ++usageGeneration_;
+        // Without the volumes of capabilities.json, or before the first Apply, there is nothing to read: no reading is kept.
         if (!capabilities_ || !shownIndicators_ || !shownDisks_) {
+            diskPercent_.clear();
             return;
         }
         const std::vector<vitalis::MonitoredDisk> disks = settings::MonitoredDisksOf(shownDisks_);
@@ -1193,6 +1197,7 @@ namespace winrt::VitalisSettings::implementation
             volumes.emplace(id, std::move(path));
         }
         if (volumes.empty()) {
+            diskPercent_.clear();
             return;
         }
 
@@ -1203,27 +1208,44 @@ namespace winrt::VitalisSettings::implementation
             winrt::Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread();
         IndicatorsPage* self = this;
         try {
-            std::thread([alive, ui, self, volumes = std::move(volumes)]() {
+            std::thread([alive, ui, self, generation, volumes = std::move(volumes)]() {
                 std::vector<std::pair<std::string, vitalis::VolumeUsage>> results;
-                results.reserve(volumes.size());
-                for (const auto& [id, path] : volumes) {
-                    results.emplace_back(id, vitalis::ReadVolumeUsage(path));
-                }
-                ui.TryEnqueue([alive, self, results = std::move(results)]() {
-                    if (*alive) {
-                        self->ApplyDiskUsage(results);
+                try {
+                    results.reserve(volumes.size());
+                    for (const auto& [id, path] : volumes) {
+                        results.emplace_back(id, vitalis::ReadVolumeUsage(path));
                     }
-                });
+                }
+                catch (...) {
+                    // A read that throws ends the worker. The volumes read so far are applied; the others have no entry, as for
+                    // a failed read.
+                }
+                // The apply runs on the UI thread even when the results are partial or empty: ApplyDiskUsage takes them the same way.
+                try {
+                    ui.TryEnqueue([alive, self, generation, results = std::move(results)]() {
+                        if (*alive) {
+                            self->ApplyDiskUsage(results, generation);
+                        }
+                    });
+                }
+                catch (...) {
+                    // The queue refused the apply: the page keeps the readings it has.
+                }
             }).detach();
         }
         catch (const std::system_error&) {
-            // No worker thread: the preview keeps its samples.
+            // No worker thread: the preview keeps the readings it has.
         }
     }
 
-    void IndicatorsPage::ApplyDiskUsage(std::vector<std::pair<std::string, vitalis::VolumeUsage>> const& results)
+    void IndicatorsPage::ApplyDiskUsage(std::vector<std::pair<std::string, vitalis::VolumeUsage>> const& results,
+                                        std::uint64_t generation)
     {
-        // A volume whose read failed, or that is not listed, has no entry: its disk keeps the sample.
+        // A later read has started since this one, and its result is the current one.
+        if (generation != usageGeneration_) {
+            return;
+        }
+        // A volume whose read failed, or that is not listed, has no entry: its disk shows no reading (see SpecOf).
         const std::map<std::string, vitalis::VolumeUsage> usage(results.begin(), results.end());
         const std::vector<vitalis::MonitoredDisk> disks = settings::MonitoredDisksOf(shownDisks_);
         std::map<int, int> percents;

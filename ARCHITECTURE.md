@@ -152,7 +152,9 @@ The optional elevated mode (ADR 0010) makes Vitalis run elevated only when the u
 - 0012: XcodeGen generates the macOS Xcode project from `native/macos/project.yml`, and the generated project is committed (Accepted, 2026-12-07).
 - 0013: Solid-state disk health from the public NVMe SMART plug-in of IOKit, for the macOS Disk panel (Proposed since 2026-12-08; amended 2026-12-08).
 - 0014: Draw the macOS menu bar items into a layer (Accepted, 2026-12-08).
-- 0015: Network rates in bits per second, a fourth unit with lowercase tray letters (Accepted, 2026-12-08).
+- 0015: Network rates in bits per second, a fourth unit with lowercase tray letters (Accepted, 2026-12-08; amended 2026-12-08).
+- 0016: Panel scrolling (Accepted, 2026-12-08).
+- 0017: Read the health and the temperature of the Windows disks through the storage IOCTL (Accepted, 2026-12-08; amended 2026-12-08).
 
 ## CodeAdvisor Conventions
 

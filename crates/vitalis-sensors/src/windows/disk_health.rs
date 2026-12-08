@@ -438,7 +438,7 @@ fn open_physical_drive(disk: u32) -> Option<DriveHandle> {
             null_mut(),
         )
     };
-    (handle != INVALID_HANDLE_VALUE).then_some(DriveHandle(handle))
+    (handle != INVALID_HANDLE_VALUE).then(|| DriveHandle(handle))
 }
 
 /// Sends one storage query with `request` as its input to physical drive `disk`, and returns the reply. None when the

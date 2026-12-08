@@ -140,8 +140,8 @@ impl SourceSet {
     /// open only while this flag is requested. Windows has no source for it and never fills `memory_temp_c`.
     pub const MEM_TEMP: SourceSet = SourceSet(1 << 25);
     /// The temperature of the internal disk (Disk panel only). On macOS it is the HID sensor `NAND CH<n> temp`. On
-    /// Windows it is the temperature property of the disk that hosts the system volume, read at most every ten
-    /// minutes (ADR 0017).
+    /// Windows it is the temperature property of the disk that hosts the system volume, read on every sample while the
+    /// Disk panel is open, for the kept system disk (ADR 0017, amendment).
     pub const DISK_TEMP: SourceSet = SourceSet(1 << 26);
     /// The temperature of the Wi-Fi module (Temperature and Network panels only). On macOS it is the SMC key `TW0P`,
     /// whose connection is open only while this flag is requested. The key's meaning comes from the community SMC key

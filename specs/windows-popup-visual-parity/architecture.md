@@ -86,7 +86,7 @@ Bring the macOS panel and Settings improvements to the Windows shell. Most of th
 
 ### Decision 13: CPU core rings stay compact, no new scroll
 
-**What**: `CoreRingGridFor` gets a dense mode: up to 16 logical processors keep today's 8 per row. Above that, the rings per row grow so the block never exceeds four rows, with the diameter and gap shrinking to a floor (diameter 8 DIP, gap 2 DIP, 29 per row). Above 116 logical processors the window scroll of Decision 1 takes over. Constants in `CpuCoresLayout.h`, tests in `cpu_cores_layout_tests.cpp`.
+**What**: `CoreRingGridFor` gets a dense mode: up to 32 logical processors keep today's 8 per row. Above that, the rings per row grow so the block never exceeds four rows, with the diameter and gap shrinking to a floor (diameter 8 DIP, gap 2 DIP, 29 per row). Above 116 logical processors the window scroll of Decision 1 takes over. Constants in `CpuCoresLayout.h`, tests in `cpu_cores_layout_tests.cpp`.
 **Why**: macOS commit 529bb0b did the same (compact rings so the panel does not scroll). It is cheaper than a second inner scroll. The spec's FR-006 is amended from "scroll its rings" to "compact rings".
 
 ### Decision 14: Second start of Settings uses `ForceForeground`
@@ -99,7 +99,7 @@ Bring the macOS panel and Settings improvements to the Windows shell. Most of th
 
 ### Decision 16: Disk health is a spike first, with the IOCTL as the preferred source
 
-**What**: A task runs the feasibility check on this Windows machine before any code: (a) `IOCTL_STORAGE_QUERY_PROPERTY` with `StorageDeviceTemperatureProperty` and the NVMe health-log protocol query on a handle opened with access 0, as `disk.rs` opens volumes; (b) the WMI class `MSFT_StorageReliabilityCounter`. Rule: take (a) if it works without elevation, since it needs no COM start-up in a resident app; take (b) only if (a) fails and its cost is acceptable; if neither works, the row is not built. The result goes to `specs/windows-popup-visual-parity/validation/disk-health-spike.md` (this machine only, Pass or Fail per disk, other disks Not run) and ADR 0017 records the outcome in either case. If it passes: `DISK_HEALTH` and `DISK_TEMP` filled by a new `windows/disk_health.rs` only while the Disk panel is open, at most every ten minutes, and a "Health" row in `DiskPanelContent` with the macOS rules (ADR 0013).
+**What**: A task runs the feasibility check on this Windows machine before any code: (a) `IOCTL_STORAGE_QUERY_PROPERTY` with `StorageDeviceTemperatureProperty` and the NVMe health-log protocol query on a handle opened with access 0, as `disk.rs` opens volumes; (b) the WMI class `MSFT_StorageReliabilityCounter`. Rule: take (a) if it works without elevation, since it needs no COM start-up in a resident app; take (b) only if (a) fails and its cost is acceptable; if neither works, the row is not built. The result goes to `specs/windows-popup-visual-parity/validation/disk-health-spike.md` (this machine only, Pass or Fail per disk, other disks Not run) and ADR 0017 records the outcome in either case. If it passes: `DISK_HEALTH` and `DISK_TEMP` filled by a new `windows/disk_health.rs` only while the Disk panel is open, at most every ten minutes, and a "Health" row in `DiskPanelContent` with the macOS rules (ADR 0013). Note: only the health keeps the ten-minute cadence; the temperature is read on every sample while the Disk panel is open (see the Amendment of ADR 0017).
 
 ### Decision 17: Design package first, generated files untouched
 

@@ -29,6 +29,10 @@ All notable changes to this project are documented in this file. The format foll
 ### Fixed
 
 - Windows: Settings closed when the update interval was changed. The interval list was rebuilt inside its own selection event. It is now rebuilt after the event, and the Disks and Optional pages defer their updates the same way. Not yet verified by hand.
+- Windows: the GPU panel process list follows the **Listed processes** setting.
+- Windows: a panel starts at the top when you switch to another panel while one is open, instead of keeping the scroll position of the previous panel.
+- Windows: the license window shows a license file only up to 1 MiB; a larger file shows the missing-file text, so the Settings window cannot freeze on it.
+- Windows: a zone with an empty sensor name no longer gets an empty label in the Temperature panel.
 
 ## 0.1.0 - 2026-12-08
 
