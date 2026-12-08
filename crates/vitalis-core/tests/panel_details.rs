@@ -90,6 +90,29 @@ fn set_visible(core: &mut Core, id: &str, visible: bool) {
     patch(core, json!({ "indicators": settings["indicators"] }));
 }
 
+/// Sets the `unit` member of `net.down` and `net.up`, or removes it for `None`, which is the automatic unit. The
+/// indicators array is replaced whole, as in [`set_visible`].
+fn set_net_units(core: &mut Core, down: Option<&str>, up: Option<&str>) {
+    let mut settings: Value = serde_json::from_str(&core.settings_json()).expect("settings JSON");
+    for item in settings["indicators"]
+        .as_array_mut()
+        .expect("indicators array")
+    {
+        let unit = match item["id"].as_str() {
+            Some("net.down") => down,
+            Some("net.up") => up,
+            _ => continue,
+        };
+        match unit {
+            Some(unit) => item["unit"] = json!(unit),
+            None => {
+                item.as_object_mut().expect("an indicator").remove("unit");
+            }
+        }
+    }
+    patch(core, json!({ "indicators": settings["indicators"] }));
+}
+
 /// The text of the entry with `key` in a list of `{key, text}` entries, if there is one.
 fn text_of(list: &Value, key: &str) -> Option<String> {
     list.as_array()
@@ -217,7 +240,7 @@ fn cpu_panel_has_the_contract_envelope_in_pt_br() {
     let fake = SharedFake::new();
     script_cpu(&fake);
     let mut core = core_in(&dir, &fake, ",", ".");
-    // The temperature subtitle needs the thermal source, which the Temperature indicator requests.
+    // The temperature needs the thermal source, which the Tmp indicator also requests.
     set_visible(&mut core, "tmp", true);
     let details = details_after(&mut core, Module::Cpu, 2);
 
@@ -226,21 +249,25 @@ fn cpu_panel_has_the_contract_envelope_in_pt_br() {
     assert_eq!(details["hero"]["unit"], json!(1));
     assert_eq!(details["hero"]["text"], json!("53%"));
     assert_eq!(details["hero"]["state"], json!(0));
-    assert_eq!(
-        keys_of(&details["subtitle"]),
-        vec!["frequency", "temperature"]
-    );
+    // On Windows the temperature is a number, not a subtitle entry.
+    assert_eq!(keys_of(&details["subtitle"]), vec!["frequency"]);
     assert_eq!(
         text_of(&details["subtitle"], "frequency").as_deref(),
         Some("3,82 GHz")
     );
     assert_eq!(
-        text_of(&details["subtitle"], "temperature").as_deref(),
-        Some("79°")
+        keys_of(&details["numbers"]),
+        vec![
+            "user",
+            "system",
+            "efficiency_cores",
+            "performance_cores",
+            "temperature",
+        ]
     );
     assert_eq!(
-        keys_of(&details["numbers"]),
-        vec!["user", "system", "efficiency_cores", "performance_cores"]
+        text_of(&details["numbers"], "temperature").as_deref(),
+        Some("79°")
     );
     assert_eq!(text_of(&details["numbers"], "user").as_deref(), Some("16%"));
     assert_eq!(
@@ -259,8 +286,8 @@ fn cpu_panel_has_the_contract_envelope_in_pt_br() {
 
 #[test]
 fn cpu_panel_shows_the_temperature_with_the_tmp_indicator_hidden() {
-    // FR-002: the panel requests the thermal source itself, so the temperature subtitle needs no
-    // visible Tmp indicator. The Tmp indicator is hidden here, as it is by default.
+    // FR-002: the panel requests the thermal source itself, so the temperature needs no visible Tmp
+    // indicator. The Tmp indicator is hidden here, as it is by default.
     let dir = TempDir::new("panel-cpu-tmp-hidden");
     let fake = SharedFake::new();
     script_cpu(&fake);
@@ -276,6 +303,49 @@ fn cpu_panel_shows_the_temperature_with_the_tmp_indicator_hidden() {
 
     let details = details_after(&mut core, Module::Cpu, 2);
 
+    // On Windows the temperature is the last number and the subtitle keeps only the frequency.
+    assert_eq!(keys_of(&details["subtitle"]), vec!["frequency"]);
+    assert_eq!(
+        keys_of(&details["numbers"]).last().map(String::as_str),
+        Some("temperature")
+    );
+    assert_eq!(
+        text_of(&details["numbers"], "temperature").as_deref(),
+        Some("79°")
+    );
+}
+
+#[test]
+fn windows_cpu_temperature_is_the_last_number_after_the_uptime() {
+    let dir = TempDir::new("panel-cpu-temp-last");
+    let fake = SharedFake::new();
+    script_cpu(&fake);
+    script_uptime(&fake, Ok(166_520));
+    let mut core = core_in(&dir, &fake, ",", ".");
+    let details = details_after(&mut core, Module::Cpu, 2);
+
+    assert_eq!(
+        keys_of(&details["numbers"]),
+        vec![
+            "user",
+            "system",
+            "efficiency_cores",
+            "performance_cores",
+            "uptime",
+            "temperature",
+        ]
+    );
+}
+
+#[test]
+fn cpu_panel_keeps_the_temperature_in_the_subtitle_on_macos() {
+    // macOS keeps its wire format: the temperature is a subtitle entry and no number.
+    let dir = TempDir::new("panel-cpu-temp-macos");
+    let fake = SharedFake::new();
+    script_cpu(&fake);
+    let mut core = macos_core_in(&dir, &fake);
+    let details = details_after(&mut core, Module::Cpu, 2);
+
     assert_eq!(
         keys_of(&details["subtitle"]),
         vec!["frequency", "temperature"]
@@ -283,6 +353,10 @@ fn cpu_panel_shows_the_temperature_with_the_tmp_indicator_hidden() {
     assert_eq!(
         text_of(&details["subtitle"], "temperature").as_deref(),
         Some("79°")
+    );
+    assert_eq!(
+        keys_of(&details["numbers"]),
+        vec!["user", "system", "efficiency_cores", "performance_cores"]
     );
 }
 
@@ -1463,6 +1537,8 @@ fn network_panel_has_day_totals_and_connection() {
         f.script_net_processes(vec![Ok(Vec::new())]);
     });
     let mut core = core_in(&dir, &fake, ",", ".");
+    // The automatic unit, so that the rate texts are the byte texts (a fresh file reads bit/s).
+    set_net_units(&mut core, None, None);
     let details = details_after(&mut core, Module::Net, 3);
 
     // Day totals are the sums of the deltas: 1 MiB + 2 MiB received, 512 KiB + 512 KiB sent.
@@ -1504,11 +1580,9 @@ fn network_panel_has_day_totals_and_connection() {
     );
 }
 
-/// The Network panel of a Wi-Fi link after three ticks: the download is 2 MiB/s and the upload 512 KiB/s at the third
-/// tick. `decimal` and `group` are the separators of the locale.
-fn network_rates(name: &str, decimal: &str, group: &str) -> Value {
-    let dir = TempDir::new(name);
-    let fake = SharedFake::new();
+/// Scripts a Wi-Fi link for three ticks: the download is 2 MiB/s and the upload 512 KiB/s at the third tick, and no
+/// process uses the network.
+fn script_wifi_rates(fake: &SharedFake) {
     let network = |rx_bytes: u64, tx_bytes: u64| {
         Ok(NetworkReading {
             interfaces: vec![InterfaceCounters {
@@ -1529,13 +1603,22 @@ fn network_rates(name: &str, decimal: &str, group: &str) -> Value {
         ]);
         f.script_net_processes(vec![Ok(Vec::new())]);
     });
+}
+
+/// The Network panel of [`script_wifi_rates`] after three ticks. `decimal` and `group` are the separators of the locale,
+/// and `unit` is the network unit of `net.down` and `net.up` (`None` removes the member, the automatic unit).
+fn network_rates(name: &str, decimal: &str, group: &str, unit: Option<&str>) -> Value {
+    let dir = TempDir::new(name);
+    let fake = SharedFake::new();
+    script_wifi_rates(&fake);
     let mut core = core_in(&dir, &fake, decimal, group);
+    set_net_units(&mut core, unit, unit);
     details_after(&mut core, Module::Net, 3)
 }
 
 #[test]
 fn network_panel_total_is_the_sum_of_the_download_and_the_upload() {
-    let pt = network_rates("panel-net-total-pt", ",", ".");
+    let pt = network_rates("panel-net-total-pt", ",", ".", None);
     assert_eq!(text_of(&pt["numbers"], "down").as_deref(), Some("2 MiB/s"));
     assert_eq!(text_of(&pt["numbers"], "up").as_deref(), Some("512 KiB/s"));
     assert_eq!(
@@ -1557,7 +1640,7 @@ fn network_panel_total_is_the_sum_of_the_download_and_the_upload() {
         "the total follows the two rates"
     );
 
-    let en = network_rates("panel-net-total-en", ".", ",");
+    let en = network_rates("panel-net-total-en", ".", ",", None);
     assert_eq!(
         text_of(&en["numbers"], "total").as_deref(),
         Some("2.5 MiB/s"),
@@ -1595,6 +1678,146 @@ fn network_total_is_absent_when_neither_rate_is_known() {
     assert_eq!(network_total(Some(f64::INFINITY), Some(f64::NAN)), None);
 }
 
+#[test]
+fn network_panel_reads_in_bit_per_second_when_the_unit_is_bit() {
+    // 2 MiB/s is 16,8 Mbit/s, 512 KiB/s is 4,2 Mbit/s and their sum, 2,5 MiB/s, is 21 Mbit/s. The hero keeps the
+    // download in bytes per second, and the day volumes stay in bytes.
+    let pt = network_rates("panel-net-bit-pt", ",", ".", Some("bit"));
+    assert_eq!(pt["hero"]["value"].as_f64(), Some((2 * MIB) as f64));
+    assert_eq!(pt["hero"]["text"], json!("16,8 Mbit/s"));
+    assert_eq!(
+        text_of(&pt["numbers"], "down").as_deref(),
+        Some("16,8 Mbit/s")
+    );
+    assert_eq!(text_of(&pt["numbers"], "up").as_deref(), Some("4,2 Mbit/s"));
+    assert_eq!(
+        text_of(&pt["numbers"], "total").as_deref(),
+        Some("21 Mbit/s")
+    );
+    assert_eq!(
+        text_of(&pt["numbers"], "today_down").as_deref(),
+        Some("3 MiB")
+    );
+    assert_eq!(
+        text_of(&pt["numbers"], "today_up").as_deref(),
+        Some("1 MiB")
+    );
+
+    let en = network_rates("panel-net-bit-en", ".", ",", Some("bit"));
+    assert_eq!(en["hero"]["text"], json!("16.8 Mbit/s"));
+    assert_eq!(
+        text_of(&en["numbers"], "total").as_deref(),
+        Some("21 Mbit/s")
+    );
+}
+
+#[test]
+fn network_process_rates_read_in_kbit_and_mbit_per_second_when_the_unit_is_bit() {
+    // Navegador moves 2 MiB/s down and 1 MiB/s up; Cache moves 106 250 bytes per second down, which is 850 kbit/s.
+    let rows = vec![
+        net_row(10, "Navegador", 2 * MIB, MIB),
+        net_row(3, "Cache", 106_250, 0),
+    ];
+    let details = net_details_in("panel-net-bit-rows", Ok(rows), Some("bit"));
+    let processes = &details["processes"];
+    assert_eq!(names_of(processes), vec!["Navegador", "Cache"]);
+    assert_eq!(processes[0]["text"], json!("25,2 Mbit/s"));
+    assert_eq!(processes[0]["down_text"], json!("16,8 Mbit/s"));
+    assert_eq!(processes[0]["up_text"], json!("8,4 Mbit/s"));
+    assert_eq!(processes[1]["text"], json!("850 kbit/s"));
+    assert_eq!(processes[1]["down_text"], json!("850 kbit/s"));
+    assert_eq!(processes[1]["up_text"], json!("0 bit/s"));
+    assert_eq!(
+        processes[1]["value"].as_f64(),
+        Some(106_250.0),
+        "the value that ranks a row stays in bytes per second"
+    );
+}
+
+#[test]
+fn network_texts_keep_the_byte_rates_for_the_automatic_kib_and_mib_units() {
+    for unit in [None, Some("kib"), Some("mib")] {
+        let name = format!("panel-net-units-{}", unit.unwrap_or("auto"));
+        let details = network_rates(&name, ",", ".", unit);
+        assert_eq!(details["hero"]["text"], json!("2 MiB/s"), "{name}");
+        assert_eq!(
+            text_of(&details["numbers"], "down").as_deref(),
+            Some("2 MiB/s"),
+            "{name}"
+        );
+        assert_eq!(
+            text_of(&details["numbers"], "up").as_deref(),
+            Some("512 KiB/s"),
+            "{name}"
+        );
+        assert_eq!(
+            text_of(&details["numbers"], "total").as_deref(),
+            Some("2,5 MiB/s"),
+            "{name}"
+        );
+        assert_eq!(
+            text_of(&details["numbers"], "today_down").as_deref(),
+            Some("3 MiB"),
+            "{name}"
+        );
+    }
+    for unit in [None, Some("kib"), Some("mib")] {
+        let name = format!("panel-net-rows-{}", unit.unwrap_or("auto"));
+        let rows = vec![net_row(10, "Navegador", 2 * MIB, MIB)];
+        let details = net_details_in(&name, Ok(rows), unit);
+        let entry = &details["processes"][0];
+        assert_eq!(entry["text"], json!("3 MiB/s"), "{name}");
+        assert_eq!(entry["down_text"], json!("2 MiB/s"), "{name}");
+        assert_eq!(entry["up_text"], json!("1 MiB/s"), "{name}");
+    }
+}
+
+#[test]
+fn network_panel_unit_is_the_visible_net_down_unit_and_falls_back_to_net_up() {
+    // The unit comes from the visible net.down. When net.down is hidden, the visible net.up decides. The one unit
+    // reads the hero and the rates alike.
+    let cases = [
+        (true, "16,8 Mbit/s", "4,2 Mbit/s"),
+        (false, "2 MiB/s", "512 KiB/s"),
+    ];
+    for (hide_down, hero, up) in cases {
+        let name = format!("panel-net-fallback-{hide_down}");
+        let dir = TempDir::new(&name);
+        let fake = SharedFake::new();
+        script_wifi_rates(&fake);
+        let mut core = core_in(&dir, &fake, ",", ".");
+        // net.down is in KiB/s and net.up in bit/s.
+        set_net_units(&mut core, Some("kib"), Some("bit"));
+        if hide_down {
+            set_visible(&mut core, "net.down", false);
+        }
+        let details = details_after(&mut core, Module::Net, 3);
+
+        assert_eq!(details["hero"]["text"], json!(hero), "{name}");
+        assert_eq!(
+            text_of(&details["numbers"], "up").as_deref(),
+            Some(up),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_fresh_settings_file_reads_the_network_panel_in_bit_per_second() {
+    // The defaults read both network indicators in bit/s, so the panel does too without any unit setting.
+    let dir = TempDir::new("panel-net-fresh");
+    let fake = SharedFake::new();
+    script_wifi_rates(&fake);
+    let mut core = core_in(&dir, &fake, ",", ".");
+    let details = details_after(&mut core, Module::Net, 3);
+
+    assert_eq!(details["hero"]["text"], json!("16,8 Mbit/s"));
+    assert_eq!(
+        text_of(&details["numbers"], "down").as_deref(),
+        Some("16,8 Mbit/s")
+    );
+}
+
 /// A per-process network row with the given down and up rates, in bytes per second.
 fn net_row(pid: u32, name: &str, down: u64, up: u64) -> NetProcessRow {
     NetProcessRow {
@@ -1614,9 +1837,10 @@ fn names_of(list: &Value) -> Vec<String> {
         .collect()
 }
 
-/// The details of the Network panel, open at second 1, when the per-process reading gives `rows`. The
-/// network counters are scripted with one interface, so the rest of the panel is present.
-fn net_details(name: &str, rows: Sampled<Vec<NetProcessRow>>) -> Value {
+/// The details of the Network panel, open at second 1, when the per-process reading gives `rows`, with the network
+/// unit `unit` (`None` is the automatic unit). The network counters are scripted with one interface, so the rest of
+/// the panel is present.
+fn net_details_in(name: &str, rows: Sampled<Vec<NetProcessRow>>, unit: Option<&str>) -> Value {
     let dir = TempDir::new(name);
     let fake = SharedFake::new();
     fake.with(|f| {
@@ -1633,7 +1857,13 @@ fn net_details(name: &str, rows: Sampled<Vec<NetProcessRow>>) -> Value {
         f.script_net_processes(vec![rows]);
     });
     let mut core = core_in(&dir, &fake, ",", ".");
+    set_net_units(&mut core, unit, unit);
     details_after(&mut core, Module::Net, 1)
+}
+
+/// [`net_details_in`] in the automatic unit, the unit of the byte texts.
+fn net_details(name: &str, rows: Sampled<Vec<NetProcessRow>>) -> Value {
+    net_details_in(name, rows, None)
 }
 
 #[test]
@@ -3629,23 +3859,31 @@ fn windows_process_lists_stay_at_four_rows_whatever_process_rows_says() {
 }
 
 #[test]
-fn windows_process_lists_leave_out_a_row_without_a_rate_as_before() {
+fn windows_process_lists_list_a_row_without_a_rate_last_with_a_null_value() {
+    // Six rows: pid 0, 2 and 4 have a rate of 1, 15 and 29 per cent, and pid 1, 3 and 5 have no rate yet. The rated
+    // rows come first, largest first, and the first row without a rate takes the fourth place of the four-row limit.
     let dir = TempDir::new("win-lists-nan");
     let fake = SharedFake::new();
     let mut processes = scrambled_processes();
     processes.truncate(6);
-    processes[1].cpu_pct = f32::NAN;
+    for pid in [1, 3, 5] {
+        processes[pid].cpu_pct = f32::NAN;
+    }
     fake.with(|f| {
         f.script_processes(vec![Ok(ProcessReading { top: processes })]);
     });
     let mut core = core_in(&dir, &fake, ",", ".");
     let details = details_after(&mut core, Module::Cpu, 1);
+
     let list = details["processes"].as_array().expect("a process list");
-    assert_eq!(list.len(), 4, "five rows have a rate, and four are shown");
-    assert!(
-        list.iter().all(|entry| !entry["value"].is_null()),
-        "{list:?}"
+    assert_eq!(list.len(), 4, "the limit of four rows holds");
+    assert_eq!(names_of(&details["processes"]), ["p4", "p2", "p0", "p1"]);
+    assert_eq!(
+        values_of(&details["processes"]),
+        [Some(29.0), Some(15.0), Some(1.0), None]
     );
+    assert_eq!(list[3]["value"], json!(null));
+    assert_eq!(list[3]["text"], json!("\u{2014}"));
 }
 
 #[test]
@@ -3757,11 +3995,12 @@ fn macos_temperature_panel_sorts_the_wifi_zone_among_the_processor_zones() {
 }
 
 #[test]
-fn windows_temperature_panel_keeps_the_sensor_order_and_the_sensor_indices() {
+fn windows_temperature_zones_are_listed_hottest_first_with_their_names_and_the_hottest_hero() {
+    // The zone B gave no number, so it is left out. Zones 48 (A), 70 (C) and 55 (D) list as 70, 55 and 48 degrees,
+    // and each label follows its zone. The fans list fastest first, and the fan without a reading is left out.
     let dir = TempDir::new("panel-tmp-windows-order");
     let fake = SharedFake::new();
     fake.with(|f| {
-        // The second zone and the second fan gave no number, so the numbering keeps the gap they leave.
         f.script_thermal(vec![Ok(ThermalReading {
             hottest_c: 70.0,
             zones: vec![48.0, f32::NAN, 70.0, 55.0],
@@ -3785,23 +4024,23 @@ fn windows_temperature_panel_keeps_the_sensor_order_and_the_sensor_indices() {
     let mut core = core_in(&dir, &fake, ",", ".");
     let details = details_after(&mut core, Module::Tmp, 1);
 
-    // The processor zones keep their sensor indices, and the fans follow the zones. The Wi-Fi module temperature is
-    // not in this list: Windows has no source for it (the macOS test below covers it).
+    assert_eq!(details["hero"]["value"].as_f64(), Some(70.0));
+    assert_eq!(details["hero"]["text"], json!("70°"));
     assert_eq!(
         keys_of(&details["numbers"]),
-        vec!["zone_0", "zone_2", "zone_3", "fan_0", "fan_2"]
+        vec!["zone_0", "zone_1", "zone_2", "fan_0", "fan_1"]
     );
     let numbers = details["numbers"].as_array().expect("a list");
-    assert_eq!(numbers[0]["text"], json!("48°"));
-    assert_eq!(numbers[0]["label"], json!("A"));
-    assert_eq!(numbers[1]["text"], json!("70°"));
-    assert_eq!(numbers[1]["label"], json!("C"));
-    assert_eq!(numbers[2]["text"], json!("55°"));
-    assert_eq!(numbers[2]["label"], json!("D"));
-    assert_eq!(numbers[3]["text"], json!("1.500 rpm"));
-    assert_eq!(numbers[3]["label"], json!("Left"));
-    assert_eq!(numbers[4]["text"], json!("2.600 rpm"));
-    assert_eq!(numbers[4]["label"], json!("Right"));
+    assert_eq!(numbers[0]["text"], json!("70°"));
+    assert_eq!(numbers[0]["label"], json!("C"));
+    assert_eq!(numbers[1]["text"], json!("55°"));
+    assert_eq!(numbers[1]["label"], json!("D"));
+    assert_eq!(numbers[2]["text"], json!("48°"));
+    assert_eq!(numbers[2]["label"], json!("A"));
+    assert_eq!(numbers[3]["text"], json!("2.600 rpm"));
+    assert_eq!(numbers[3]["label"], json!("Right"));
+    assert_eq!(numbers[4]["text"], json!("1.500 rpm"));
+    assert_eq!(numbers[4]["label"], json!("Left"));
 }
 
 #[test]
@@ -3831,11 +4070,13 @@ fn a_windows_core_lists_no_power_fan_health_or_component_temperature() {
                 );
             }
         } else {
+            // The CPU panel lists its own processor temperature on Windows (see the CPU tests), so only the memory
+            // panel is checked for a `temperature` number.
             assert!(
                 keys_of(&details["numbers"]).iter().all(|key| {
                     !key.starts_with("power")
                         && !key.starts_with("fan_")
-                        && key.as_str() != "temperature"
+                        && (module == Module::Cpu || key.as_str() != "temperature")
                 }),
                 "{module:?}: {details}"
             );

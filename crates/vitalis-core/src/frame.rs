@@ -1153,7 +1153,7 @@ pub(crate) fn thresholds_of(
 
 /// The fixed unit of the tray number of `indicator`: the `unit` member of the user's settings for a
 /// network indicator, `Auto` for every other indicator and for an indicator without a setting.
-fn net_unit_of(settings: &Settings, indicator: &str) -> NetUnit {
+pub(crate) fn net_unit_of(settings: &Settings, indicator: &str) -> NetUnit {
     settings
         .indicators
         .iter()

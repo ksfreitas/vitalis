@@ -51,8 +51,8 @@ impl ThermalSampler {
     pub fn probe(&mut self) -> Sampled<()> {
         // A local query: it is closed when it goes out of scope at the end of this function.
         let query = ZoneQuery::open().map_err(|_| Reason::NoSensor)?;
-        let kelvin = query.read().map_err(|_| Reason::NoSensor)?;
-        reading_from_zones(&accept_zones(&kelvin)).map(|_| ())
+        let named_kelvin = query.read().map_err(|_| Reason::NoSensor)?;
+        reading_from_zones(&named_kelvin).map(|_| ())
     }
 
     /// Reads the hottest accepted zone. The query stays open for the next call. A failed collection
@@ -107,12 +107,12 @@ fn sample_from<Q: ZoneReader>(
             Err(_) => ZoneState::Unavailable,
         };
     }
-    let kelvin = match state {
+    let named_kelvin = match state {
         ZoneState::Open(query) => query.read(),
         ZoneState::Closed | ZoneState::Unavailable => return Err(Reason::NoSensor),
     };
-    match kelvin {
-        Ok(kelvin) => reading_from_zones(&accept_zones(&kelvin)),
+    match named_kelvin {
+        Ok(named_kelvin) => reading_from_zones(&named_kelvin),
         Err(_) => {
             *state = ZoneState::Closed;
             Err(Reason::NoSensor)
@@ -120,24 +120,33 @@ fn sample_from<Q: ZoneReader>(
     }
 }
 
-/// The zones that are plausible for a processor or system sensor, in Celsius.
+/// The zones that are plausible for a processor or system sensor, in Celsius, each with its name.
 ///
 /// Each Kelvin value is converted to Celsius, then kept only when it lies between 20.0 and 125.0
-/// inclusive. A NaN value fails the range test and is dropped.
-pub fn accept_zones(kelvin: &[f64]) -> Vec<f64> {
-    kelvin
-        .iter()
-        .map(|&value| value - KELVIN_OFFSET)
-        .filter(|&celsius| {
-            (MIN_PLAUSIBLE_C - LIMIT_TOLERANCE_C..=MAX_PLAUSIBLE_C + LIMIT_TOLERANCE_C)
-                .contains(&celsius)
-        })
-        .collect()
+/// inclusive. A NaN value fails the range test and is dropped. The names of the kept zones keep the
+/// order of the zones, so the two vectors stay parallel. When every kept name is empty, the names
+/// come back empty, which tells the core that the platform gives no names.
+pub fn accept_zones(named_kelvin: &[(String, f64)]) -> (Vec<f64>, Vec<String>) {
+    let plausible = MIN_PLAUSIBLE_C - LIMIT_TOLERANCE_C..=MAX_PLAUSIBLE_C + LIMIT_TOLERANCE_C;
+    let mut zones = Vec::new();
+    let mut names = Vec::new();
+    for (name, kelvin) in named_kelvin {
+        let celsius = *kelvin - KELVIN_OFFSET;
+        if plausible.contains(&celsius) {
+            zones.push(celsius);
+            names.push(name.clone());
+        }
+    }
+    if names.iter().all(String::is_empty) {
+        names.clear();
+    }
+    (zones, names)
 }
 
-/// The reading from zones already accepted, in Celsius: the hottest and every zone. No zone means
-/// `NoSensor`.
-fn reading_from_zones(accepted_c: &[f64]) -> Sampled<ThermalReading> {
+/// The reading from the named zones, in Kelvin: the hottest plausible zone and every plausible zone,
+/// each with its name. No plausible zone means `NoSensor`.
+fn reading_from_zones(named_kelvin: &[(String, f64)]) -> Sampled<ThermalReading> {
+    let (accepted_c, zone_names) = accept_zones(named_kelvin);
     let zones: Vec<f32> = accepted_c.iter().map(|&celsius| celsius as f32).collect();
     let hottest_c = zones
         .iter()
@@ -147,7 +156,7 @@ fn reading_from_zones(accepted_c: &[f64]) -> Sampled<ThermalReading> {
     Ok(ThermalReading {
         hottest_c,
         zones,
-        zone_names: Vec::new(),
+        zone_names,
     })
 }
 
@@ -175,15 +184,15 @@ impl ZoneQuery {
     }
 }
 
-/// A query that yields the Kelvin value of each zone. The sampler's state machine is written against
-/// this trait, so that its tests need no PDH.
+/// A query that yields the name and Kelvin value of each zone. The sampler's state machine is
+/// written against this trait, so that its tests need no PDH.
 trait ZoneReader {
-    /// Collects once and returns the Kelvin value of every zone that holds valid data.
-    fn read(&self) -> Result<Vec<f64>, u32>;
+    /// Collects once and returns the name and the Kelvin value of every zone that holds valid data.
+    fn read(&self) -> Result<Vec<(String, f64)>, u32>;
 }
 
 impl ZoneReader for ZoneQuery {
-    fn read(&self) -> Result<Vec<f64>, u32> {
+    fn read(&self) -> Result<Vec<(String, f64)>, u32> {
         collect_query(self.query)?;
         read_kelvin(self.counter)
     }
@@ -237,8 +246,9 @@ fn close_query(query: PDH_HQUERY) {
     unsafe { PdhCloseQuery(query) };
 }
 
-/// The Kelvin value of every instance of a counter that holds valid data, after the last collection.
-fn read_kelvin(counter: PDH_HCOUNTER) -> Result<Vec<f64>, u32> {
+/// The name and Kelvin value of every instance of a counter that holds valid data, after the last
+/// collection. The names come from the same buffer as the values, so no PDH call is added.
+fn read_kelvin(counter: PDH_HCOUNTER) -> Result<Vec<(String, f64)>, u32> {
     let mut size = 0u32;
     let mut count = 0u32;
     // SAFETY: a null buffer asks PDH for the size it needs, which it reports in `size`.
@@ -269,17 +279,42 @@ fn read_kelvin(counter: PDH_HCOUNTER) -> Result<Vec<f64>, u32> {
     let item_size = size_of::<PDH_FMT_COUNTERVALUE_ITEM_W>();
     let items = (count as usize).min((buffer.len() * size_of::<u64>()) / item_size);
     let base = buffer.as_ptr().cast::<PDH_FMT_COUNTERVALUE_ITEM_W>();
-    let mut kelvin = Vec::with_capacity(items);
+    let mut zones = Vec::with_capacity(items);
     for index in 0..items {
         // SAFETY: `index` is below `items`, so the item lies inside the buffer that PDH filled.
         let item = unsafe { base.add(index).read_unaligned() };
         let state = item.FmtValue.CStatus;
         if state == PDH_CSTATUS_VALID_DATA || state == PDH_CSTATUS_NEW_DATA {
             // SAFETY: the format is PDH_FMT_DOUBLE, so the double member is the one PDH set.
-            kelvin.push(unsafe { item.FmtValue.Anonymous.doubleValue });
+            let kelvin = unsafe { item.FmtValue.Anonymous.doubleValue };
+            zones.push((item_name(item.szName, &buffer), kelvin));
         }
     }
-    Ok(kelvin)
+    Ok(zones)
+}
+
+/// The text of the zero-terminated UTF-16 name that PDH wrote into `buffer` at `name`. The scan
+/// stops at the terminator or at the end of the buffer, whichever comes first. A null pointer, or
+/// one that does not point into the buffer, gives an empty name.
+fn item_name(name: *const u16, buffer: &[u64]) -> String {
+    let start = buffer.as_ptr() as usize;
+    let end = start + std::mem::size_of_val(buffer);
+    let address = name as usize;
+    if name.is_null() || !(start..end).contains(&address) {
+        return String::new();
+    }
+    let max_units = (end - address) / size_of::<u16>();
+    let mut units: Vec<u16> = Vec::new();
+    while units.len() < max_units {
+        // SAFETY: `name` lies inside `buffer` and `units.len()` is below `max_units`, so this unit
+        // is inside the buffer that PDH filled.
+        let unit = unsafe { name.add(units.len()).read_unaligned() };
+        if unit == 0 {
+            break;
+        }
+        units.push(unit);
+    }
+    String::from_utf16_lossy(&units)
 }
 
 #[cfg(test)]
@@ -290,13 +325,31 @@ mod tests {
 
     /// A query that returns a fixed read result, so that the state machine runs without PDH.
     struct FakeZones {
-        read: Result<Vec<f64>, u32>,
+        read: Result<Vec<(String, f64)>, u32>,
     }
 
     impl ZoneReader for FakeZones {
-        fn read(&self) -> Result<Vec<f64>, u32> {
+        fn read(&self) -> Result<Vec<(String, f64)>, u32> {
             self.read.clone()
         }
+    }
+
+    /// Zones without names, for the tests that look only at the Kelvin values.
+    fn unnamed(kelvin: &[f64]) -> Vec<(String, f64)> {
+        kelvin.iter().map(|&value| (String::new(), value)).collect()
+    }
+
+    /// Zones with the given names and Kelvin values, for the tests of the pairing.
+    fn named(pairs: &[(&str, f64)]) -> Vec<(String, f64)> {
+        pairs
+            .iter()
+            .map(|&(name, kelvin)| (name.to_string(), kelvin))
+            .collect()
+    }
+
+    /// The Celsius values of the plausible zones, for the tests of the range.
+    fn plausible(kelvin: &[f64]) -> Vec<f64> {
+        accept_zones(&unnamed(kelvin)).0
     }
 
     #[test]
@@ -340,7 +393,7 @@ mod tests {
     #[test]
     fn an_open_query_reads_the_hottest_accepted_zone() {
         let mut state = ZoneState::Open(FakeZones {
-            read: Ok(vec![318.15, 290.0]),
+            read: Ok(unnamed(&[318.15, 290.0])),
         });
         let reading = sample_from(&mut state, || Err(0)).map(|reading| reading.hottest_c.round());
         assert_eq!(reading, Ok(45.0), "the 16.9 C zone is not a reading");
@@ -348,7 +401,7 @@ mod tests {
 
     #[test]
     fn kelvin_zones_convert_to_celsius() {
-        let accepted = accept_zones(&[318.15, 303.15]);
+        let accepted = plausible(&[318.15, 303.15]);
         assert_eq!(accepted.len(), 2);
         assert!((accepted[0] - 45.0).abs() < 1e-9, "got {}", accepted[0]);
         assert!((accepted[1] - 30.0).abs() < 1e-9, "got {}", accepted[1]);
@@ -357,41 +410,41 @@ mod tests {
     #[test]
     fn zone_at_16_9_celsius_is_rejected() {
         // The only zone on the spike machine: 290.00 K, which is about 16.9 C. Not a CPU reading.
-        assert!(accept_zones(&[290.0]).is_empty());
+        assert!(plausible(&[290.0]).is_empty());
     }
 
     #[test]
     fn plausible_zone_of_45_celsius_is_accepted() {
-        assert_eq!(accept_zones(&[318.15]).len(), 1);
+        assert_eq!(plausible(&[318.15]).len(), 1);
     }
 
     #[test]
     fn limits_of_20_and_125_celsius_are_inclusive() {
-        assert_eq!(accept_zones(&[293.15]).len(), 1, "20.0 C must pass");
-        assert_eq!(accept_zones(&[398.15]).len(), 1, "125.0 C must pass");
+        assert_eq!(plausible(&[293.15]).len(), 1, "20.0 C must pass");
+        assert_eq!(plausible(&[398.15]).len(), 1, "125.0 C must pass");
     }
 
     #[test]
     fn values_just_outside_the_limits_are_rejected() {
-        assert!(accept_zones(&[398.25]).is_empty(), "125.1 C must fail");
-        assert!(accept_zones(&[293.05]).is_empty(), "19.9 C must fail");
+        assert!(plausible(&[398.25]).is_empty(), "125.1 C must fail");
+        assert!(plausible(&[293.05]).is_empty(), "19.9 C must fail");
     }
 
     #[test]
     fn nan_zone_is_rejected() {
-        assert!(accept_zones(&[f64::NAN]).is_empty());
+        assert!(plausible(&[f64::NAN]).is_empty());
     }
 
     #[test]
     fn only_plausible_zones_are_kept_from_a_mixed_list() {
-        let accepted = accept_zones(&[290.0, 318.15, f64::NAN, 398.25]);
+        let accepted = plausible(&[290.0, 318.15, f64::NAN, 398.25]);
         assert_eq!(accepted.len(), 1);
         assert!((accepted[0] - 45.0).abs() < 1e-9);
     }
 
     #[test]
     fn hottest_is_the_maximum_of_the_accepted_zones() {
-        let reading = reading_from_zones(&[30.5, 45.0, 38.0]).unwrap();
+        let reading = reading_from_zones(&unnamed(&[303.65, 318.15, 311.15])).unwrap();
         assert!((reading.hottest_c - 45.0).abs() < 1e-6);
         assert_eq!(reading.zones.len(), 3);
     }
@@ -399,6 +452,87 @@ mod tests {
     #[test]
     fn no_accepted_zone_is_no_sensor() {
         assert_eq!(reading_from_zones(&[]), Err(Reason::NoSensor));
+    }
+
+    #[test]
+    fn filtered_zones_drop_their_names() {
+        let input = named(&[("TZ00", 318.15), ("TZ01", 290.0), ("TZ02", 303.15)]);
+        let (zones, names) = accept_zones(&input);
+        assert_eq!(
+            names,
+            vec!["TZ00", "TZ02"],
+            "the 16.9 C zone takes its name with it"
+        );
+        assert_eq!(zones.len(), names.len());
+        assert!((zones[0] - 45.0).abs() < 1e-9);
+        assert!((zones[1] - 30.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn no_plausible_zone_gives_no_names() {
+        let (zones, names) = accept_zones(&named(&[("TZ00", 290.0)]));
+        assert!(zones.is_empty());
+        assert!(names.is_empty());
+    }
+
+    #[test]
+    fn all_empty_names_give_an_empty_names_vec() {
+        let (zones, names) = accept_zones(&named(&[("", 318.15), ("", 303.15)]));
+        assert_eq!(zones.len(), 2);
+        assert!(
+            names.is_empty(),
+            "no label is sent when the platform gives no names"
+        );
+    }
+
+    #[test]
+    fn names_keep_the_order_of_the_zones() {
+        let input = named(&[("TZ02", 333.15), ("TZ00", 318.15), ("TZ01", 303.15)]);
+        let (zones, names) = accept_zones(&input);
+        assert_eq!(names, vec!["TZ02", "TZ00", "TZ01"]);
+        assert!((zones[0] - 60.0).abs() < 1e-9, "got {}", zones[0]);
+        assert!((zones[1] - 45.0).abs() < 1e-9, "got {}", zones[1]);
+        assert!((zones[2] - 30.0).abs() < 1e-9, "got {}", zones[2]);
+    }
+
+    #[test]
+    fn an_empty_name_keeps_its_place_among_named_zones() {
+        let (_, names) = accept_zones(&named(&[("", 318.15), ("TZ01", 303.15)]));
+        assert_eq!(names, vec!["", "TZ01"]);
+    }
+
+    #[test]
+    fn reading_carries_the_names_of_the_accepted_zones() {
+        let named_zones = named(&[("TZ00", 318.15), ("TZ01", 303.15)]);
+        let reading = reading_from_zones(&named_zones).unwrap();
+        assert_eq!(reading.zone_names, vec!["TZ00", "TZ01"]);
+        assert_eq!(reading.zones.len(), 2);
+    }
+
+    #[test]
+    fn item_name_reads_to_the_terminator_and_no_further() {
+        // Eight UTF-16 units in a buffer of two words, all zero to begin with.
+        let mut buffer = vec![0u64; 2];
+        let units: *mut u16 = buffer.as_mut_ptr().cast();
+        // SAFETY: the eight units lie inside the buffer, so each write is in bounds.
+        unsafe {
+            for (index, unit) in "TZ0".encode_utf16().enumerate() {
+                units.add(index).write(unit);
+            }
+        }
+        assert_eq!(item_name(units, &buffer), "TZ0");
+        // SAFETY: the eight units lie inside the buffer, so each write is in bounds.
+        unsafe {
+            for index in 0..8 {
+                units.add(index).write(u16::from(b'A'));
+            }
+        }
+        assert_eq!(
+            item_name(units, &buffer),
+            "AAAAAAAA",
+            "no terminator: the name stops at the end of the buffer"
+        );
+        assert_eq!(item_name(std::ptr::null(), &buffer), "");
     }
 
     #[test]
