@@ -4,15 +4,15 @@
   --surface-raised: #ffffff; /* Cards and rows inside the panel, over `surface`. Text `ink`, `ink-muted` and series marks read here. */
   --surface-sunken: #e8eaee; /* Chart tracks, fields and recessed areas over `surface`; never for text. */
   --ink: #14171c; /* Main text and numeric values over `surface`, `surface-raised` and `taskbar` (≥15:1 in both themes). */
-  --ink-muted: #545b66; /* Labels, units and secondary text over `surface`, `surface-raised` and `taskbar` (≥5,8:1 in both themes). */
+  --ink-muted: #545b66; /* Labels, units and secondary text over `surface`, `surface-raised` and `taskbar` (≥5.8:1 in both themes). */
   --border: #c6cad1; /* Decorative dividers between rows and cards. Do not use on control borders: they do not reach 3:1. */
-  --border-strong: #7b838f; /* Borders of fields, checkboxes and the outline of gauge icons over `surface-raised` (≥3,8:1 in light, ≥4,7:1 in dark). */
-  --brand: #00796b; /* Vitalis brand color: app icon, selected item, active line of the main chart. Text or icon over `surface`, `surface-raised` and `taskbar` (≥4,5:1). */
-  --on-brand: #ffffff; /* Text and glyphs over a `brand` fill (5,3:1 in light, 9:1 in dark). */
-  --focus: #1a56c4; /* Solid 2px focus ring on the app's own elements (≥5,7:1 over `surface`, `surface-raised`, `taskbar`). Native controls use the system focus. */
-  --series-a: #0072b2; /* Series 1: CPU user, app memory, network received. Marks ≥4,4:1 over `surface-raised`; palette derived from Okabe & Ito. */
+  --border-strong: #7b838f; /* Borders of fields, checkboxes and the outline of gauge icons over `surface-raised` (≥3.8:1 in light, ≥4.7:1 in dark). */
+  --brand: #00796b; /* Vitalis brand color: app icon, selected item, active line of the main chart. Text or icon over `surface`, `surface-raised` and `taskbar` (≥4.5:1). */
+  --on-brand: #ffffff; /* Text and glyphs over a `brand` fill (5.3:1 in light, 9:1 in dark). */
+  --focus: #1a56c4; /* Solid 2px focus ring on the app's own elements (≥5.7:1 over `surface`, `surface-raised`, `taskbar`). Native controls use the system focus. */
+  --series-a: #0072b2; /* Series 1: CPU user, app memory, network received. Marks ≥4.4:1 over `surface-raised`; palette derived from Okabe & Ito. */
   --series-b: #b84a00; /* Series 2: CPU system, disk write, network sent. Different from `series-a` in hue and lightness. */
-  --series-c: #9a6700; /* Series 3: compressed memory, warning state. Marks ≥4,4:1 over `surface-raised`. */
+  --series-c: #9a6700; /* Series 3: compressed memory, warning state. Marks ≥4.4:1 over `surface-raised`. */
   --series-d: #007a55; /* Series 4: GPU, battery charging. Never as the only difference from `series-b`: always pair it with a label. */
   --series-e: #2a7fb0; /* Series 5: disk read, temperature. Marks ≥3:1; do not use for small text in the light theme. */
   --series-f: #a8458a; /* Series 6: resident memory and other extra series. */

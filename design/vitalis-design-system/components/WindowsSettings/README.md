@@ -10,7 +10,7 @@ The consumer provides the native window (Mica, system title bar), the Windows Ap
 
 **General**
 
-- Startup: Start with Windows (`ToggleSwitch`) and Update interval (`ComboBox` with 0,5 s, 1 s, 2 s and 5 s, instead of a numeric field).
+- Startup: Start with Windows (`ToggleSwitch`) and Update interval (`ComboBox` with 0.5 s, 1 s, 2 s and 5 s, instead of a numeric field).
 - Listed processes: `NumberBox` with a number from 1 to 50.
 - Tray: Multiple graphics cards (`ComboBox`, instead of radio buttons) and Crisp icon (100% scale).
 

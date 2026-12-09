@@ -42,7 +42,7 @@ color: #14171c;
 | token | light | dark | usage |
 | --- | --- | --- | --- |
 | `--ink` | #14171c | #eef0f3 | Primary text and numeric values on `surface`, `surface-raised` and `taskbar` (≥15:1 in both themes). |
-| `--ink-muted` | #545b66 | #a6adb8 | Labels, units and secondary text on `surface`, `surface-raised` and `taskbar` (≥5,8:1 in both themes). |
+| `--ink-muted` | #545b66 | #a6adb8 | Labels, units and secondary text on `surface`, `surface-raised` and `taskbar` (≥5.8:1 in both themes). |
 
 ## Color · Fills and status backgrounds
 
@@ -61,7 +61,7 @@ color: #ffffff;
 
 | token | light | dark | usage |
 | --- | --- | --- | --- |
-| `--on-brand` | #ffffff | #06201c | Text and glyphs on `brand` fill (5,3:1 in light, 9:1 in dark). |
+| `--on-brand` | #ffffff | #06201c | Text and glyphs on `brand` fill (5.3:1 in light, 9:1 in dark). |
 
 ## Color · Borders and rings
 
@@ -81,7 +81,7 @@ color: #c6cad1;
 | token | light | dark | usage |
 | --- | --- | --- | --- |
 | `--border` | #c6cad1 | #3b3f47 | Decorative dividers between rows and cards. Do not use on control borders: they do not reach 3:1. |
-| `--border-strong` | #7b838f | #868e9a | Borders of fields, check boxes and the outline of meter icons on `surface-raised` (≥3,8:1 in light, ≥4,7:1 in dark). |
+| `--border-strong` | #7b838f | #868e9a | Borders of fields, check boxes and the outline of meter icons on `surface-raised` (≥3.8:1 in light, ≥4.7:1 in dark). |
 
 ## Color · Palette ramps and brand
 
@@ -100,11 +100,11 @@ color: #00796b;
 
 | token | light | dark | usage |
 | --- | --- | --- | --- |
-| `--brand` | #00796b | #3fd1bd | Vitalis brand color: app icon, selected item, active line of the main chart. Text or icon on `surface`, `surface-raised` and `taskbar` (≥4,5:1). |
-| `--focus` | #1a56c4 | #8ab4ff | Solid 2px focus ring on the app's own elements (≥5,7:1 on `surface`, `surface-raised`, `taskbar`). Native controls use the system focus. |
-| `--series-a` | #0072b2 | #56b4e9 | Series 1: CPU user, app memory, network received. Marks ≥4,4:1 on `surface-raised`; palette derived from Okabe & Ito. |
+| `--brand` | #00796b | #3fd1bd | Vitalis brand color: app icon, selected item, active line of the main chart. Text or icon on `surface`, `surface-raised` and `taskbar` (≥4.5:1). |
+| `--focus` | #1a56c4 | #8ab4ff | Solid 2px focus ring on the app's own elements (≥5.7:1 on `surface`, `surface-raised`, `taskbar`). Native controls use the system focus. |
+| `--series-a` | #0072b2 | #56b4e9 | Series 1: CPU user, app memory, network received. Marks ≥4.4:1 on `surface-raised`; palette derived from Okabe & Ito. |
 | `--series-b` | #b84a00 | #ff8a4c | Series 2: CPU system, disk write, network sent. Differs from `series-a` in hue and lightness. |
-| `--series-c` | #9a6700 | #f0b429 | Series 3: compressed memory, warning state. Marks ≥4,4:1 on `surface-raised`. |
+| `--series-c` | #9a6700 | #f0b429 | Series 3: compressed memory, warning state. Marks ≥4.4:1 on `surface-raised`. |
 | `--series-d` | #007a55 | #3ddc9b | Series 4: GPU, battery charging. Never as the only difference from `series-b`: always pair it with a label. |
 | `--series-e` | #2a7fb0 | #7cc4f0 | Series 5: disk read, temperature. Marks ≥3:1; do not use for small text in the light theme. |
 | `--series-f` | #a8458a | #e68ac6 | Series 6: resident memory and other extra series. |

@@ -10,9 +10,9 @@ Vitalis is a system monitor for Windows and macOS. The same app appears on two s
 ## Content and tone
 
 - Default language: Brazilian Portuguese, with all text translatable. Address the user as "you" and write labels as short nouns: "Processor", "Memory", "Network", "Sensors".
-- Units are always separated from the number by a space and use the decimal separator of the system language: `14,4 GiB`, `3,82 GHz`, `79°`, `1.513 rpm`, `25 KiB/s`. Size and rate units are binary (KiB, MiB, GiB), with one exception: the network rate in bit/s is decimal (kbit/s, Mbit/s, Gbit/s, Tbit/s; see ADR 0015). Percentage without a space: `53%`.
+- Units are always separated from the number by a space and use the decimal separator of the system language: `14.4 GiB`, `3.82 GHz`, `79°`, `1,513 rpm`, `25 KiB/s`. Size and rate units are binary (KiB, MiB, GiB), with one exception: the network rate in bit/s is decimal (kbit/s, Mbit/s, Gbit/s, Tbit/s; see ADR 0015). Percentage without a space: `53%`.
 - States have words: "Normal", "Warning", "Critical". Never convey a state by color alone.
-- No emoji, no exclamation marks, no marketing text inside the panel. Example list row: `Code editor — 22,5 GiB`.
+- No emoji, no exclamation marks, no marketing text inside the panel. Example list row: `Code editor — 22.5 GiB`.
 
 ## Visual foundations
 
