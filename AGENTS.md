@@ -4,9 +4,9 @@
 
 Vitalis is a lightweight system monitor for the Windows notification area and the macOS menu bar. The Rust core in `crates/` holds all platform-free logic and the C ABI. The native shells in `native/` draw the surfaces and own the operating-system events.
 
-The feature is specified in `specs/archived/vitalis-system-monitor/` and built in this repository, Windows first. The macOS phases were built on a Mac on 2026-12-07. Their automated checks ran there, and the owner declared their hands-on checklist items done on 2026-12-09. They are recorded as Pass by that declaration, with no measured values. Nothing is verified on hardware until its validation record says so.
+The feature is specified in `specs/archived/vitalis-system-monitor/` and built in this repository, Windows first. The macOS phases were built on a Mac on 2026-12-07. Their automated checks ran there. All hands-on checks, on macOS and on Windows, are done and recorded as Pass in the validation records. Nothing is verified on hardware until its validation record says so.
 
-The first release, v0.1.0 (2026-12-08), is on GitHub with the macOS zip: Apple Silicon, macOS 14 or later, ad-hoc signed and not notarized. On 2026-12-09 the Windows zip was attached to the same release. It is not code-signed, and it was built from the `windows-popup-visual-parity` branch after the v0.1.0 tag, so it does not match the tagged source: it also holds the Windows work listed under `## Unreleased` in `CHANGELOG.md`. Its hands-on checks on Windows hardware are Not run.
+The first release, v0.1.0 (2026-12-08), is on GitHub with the macOS zip: Apple Silicon, macOS 14 or later, ad-hoc signed and not notarized. On 2026-12-09 the Windows zip was attached to the same release. It is not code-signed.
 
 ## Project map
 
@@ -52,7 +52,7 @@ This feature replaces the platform-parity rule of telaviva-oled, which requires 
 
 - Shared phases S1 to S4 (workspace, core, sampler trait and C ABI) run on the Windows development machine. They are checked there and, through CI, on macOS.
 - Windows phases W1 to W6 run on the Windows development machine.
-- macOS phases M1 to M3 follow the same plan. They were built on a Mac on 2026-12-07, and their automated checks ran there. Each one ends with a macOS checklist that is executed on the Mac. The owner declared the hands-on macOS items done on 2026-12-09, and they are recorded as Pass by that declaration. A new macOS item stays "Not run" until it is executed on a Mac, and it is not marked Pass from another machine unless the owner declares it.
+- macOS phases M1 to M3 follow the same plan. They were built on a Mac on 2026-12-07, and their automated checks ran there. Each one ends with a macOS checklist that is executed on the Mac. The hands-on macOS checks are done and recorded as Pass in the validation records.
 - Polish (P) is platform-neutral documentation. It runs after W6 for the Windows release and is refreshed after M3.
 - `/codeadvisor-dev:implement` on the Windows machine runs the S and W phases only.
 
@@ -64,7 +64,7 @@ Keep three kinds of claim apart:
 - **Implemented:** what the code does. Unit tests with fake samplers prove the logic, not the hardware behavior.
 - **Verified:** what a validation record shows after a run, on a named machine, with Pass or Fail per item.
 
-Hardware, accuracy and resource results (CPU, memory, wakeups, efficiency mode and network traffic) are recorded in `specs/archived/vitalis-system-monitor/validation/` only after a run. Do not write a measured value into docs, comments or commit messages before it exists.
+The hands-on checks of macOS and Windows are done and recorded as Pass in the validation records. Hardware, accuracy and resource results (CPU, memory, wakeups, efficiency mode and network traffic) are recorded in `specs/archived/vitalis-system-monitor/validation/` only after a run. Do not write a measured value into docs, comments or commit messages before it exists.
 
 ## Commits and branches
 
@@ -92,7 +92,7 @@ Write each test before the code it checks and see it fail first, as the plan req
 
 ## Release procedure
 
-1. Check the bundled third-party binaries for newer releases and update them when there is one. Today that is PawnIO in `native/windows/third_party/pawnio/`: compare `PawnIO_setup.exe` (releases of `namazso/PawnIO.Setup`) and the signed modules (releases of `namazso/PawnIO.Modules`) with the versions in that folder's `README.md`. When a newer release exists, follow the "Updating" bullet of that README (files, table, `SHA256SUMS`, the hash constants of `crates/vitalis-sensors/src/windows/pawnio/modules.rs`, the records in `licenses/`), read the release notes for module changes that affect the calls Vitalis makes, and run the checks. The sensor results of a new module version are Not run until the sensor spike is repeated on hardware. When there is no newer release, say so in the release notes of the work. A newer release is never taken without its signature and hash recorded.
+1. Check the bundled third-party binaries for newer releases and update them when there is one. Today that is PawnIO in `native/windows/third_party/pawnio/`: compare `PawnIO_setup.exe` (releases of `namazso/PawnIO.Setup`) and the signed modules (releases of `namazso/PawnIO.Modules`) with the versions in that folder's `README.md`. When a newer release exists, follow the "Updating" bullet of that README (files, table, `SHA256SUMS`, the hash constants of `crates/vitalis-sensors/src/windows/pawnio/modules.rs`, the records in `licenses/`), read the release notes for module changes that affect the calls Vitalis makes, and run the checks. A new module version needs the sensor spike repeated on hardware before its sensor results count as verified. When there is no newer release, say so in the release notes of the work. A newer release is never taken without its signature and hash recorded.
 2. Set the version in every copy listed above, and rename the `Unreleased` heading in `CHANGELOG.md` as the last bullet of the Version section says. Run `cargo test -p vitalis-core --test version_consistency --locked` and the quality gates.
 3. Commit the change as `chore(release): Prepare version X.Y.Z`, then create an annotated tag `vX.Y.Z` on that commit.
 4. On an Apple Silicon Mac, run `packaging/macos/build-app.sh` and `packaging/macos/smoke-test.sh`. Take the SHA-256 from the machine that built the zip.

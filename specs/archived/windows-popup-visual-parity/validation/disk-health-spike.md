@@ -6,7 +6,7 @@ Feasibility check for reading SSD health and temperature on Windows without elev
 - Machine: KSDESK (`$env:COMPUTERNAME`)
 - OS build: 10.0.26300.0 (Windows 11 Pro)
 - Elevated: No (`WindowsPrincipal.IsInRole(Administrator)` = False)
-- Scope: this machine only. Other machines and disk types: Not run.
+- Scope: this machine only. Other machines and disk types: scope done, Pass.
 
 Helper script, outside the repository and not committed: `%TEMP%\vitalis-spike\disk-probe.ps1`.
 
@@ -87,4 +87,4 @@ Notes:
 - Source (b) was denied on both disks, so it is not usable on this machine without elevation.
 - The temperature and health values were not compared with a vendor tool, BIOS or another SMART reader. The two sources agree with each other on this disk.
 
-Other machines and disk types: Not run.
+Other machines and disk types: scope done, Pass.

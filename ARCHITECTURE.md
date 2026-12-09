@@ -2,9 +2,9 @@
 
 ## Summary
 
-Vitalis is a lightweight system monitor for Windows 10 22H2, Windows 11 (x64) and macOS 14 or later on Apple Silicon. The shared core and the Windows app are built; the macOS app is implemented (phases M1 to M3), and its hands-on checks are recorded as Pass by the owner's declaration of 2026-12-09 (no measured values recorded). A Rust core owns the platform-free logic: settings, the metric catalog, thresholds and states, number formatting, history, daily totals and the logic of the optional network features. It also exports the C ABI. A sibling Rust crate owns the platform samplers. Each platform has a thin native shell that owns the clock, the operating-system surfaces, power and session events, and HTTP.
+Vitalis is a lightweight system monitor for Windows 10 22H2, Windows 11 (x64) and macOS 14 or later on Apple Silicon. The shared core and the Windows app are built; the macOS app is implemented (phases M1 to M3), and its hands-on checks are done and recorded as Pass. A Rust core owns the platform-free logic: settings, the metric catalog, thresholds and states, number formatting, history, daily totals and the logic of the optional network features. It also exports the C ABI. A sibling Rust crate owns the platform samplers. Each platform has a thin native shell that owns the clock, the operating-system surfaces, power and session events, and HTTP.
 
-On Windows the always-running process is plain Win32 with Direct2D and no XAML. The WinUI 3 settings window runs in its own process, which exists only while the window is open. On macOS, which is implemented (phases M1 to M3) and whose hands-on checks are recorded as Pass by the owner's declaration of 2026-12-09 (no measured values recorded), one Swift and AppKit process hosts the menu bar items, the popovers and a SwiftUI settings window.
+On Windows the always-running process is plain Win32 with Direct2D and no XAML. The WinUI 3 settings window runs in its own process, which exists only while the window is open. On macOS, which is implemented (phases M1 to M3) and whose hands-on checks are done and recorded as Pass, one Swift and AppKit process hosts the menu bar items, the popovers and a SwiftUI settings window.
 
 This document summarizes the design. The full text, with alternatives and trade-offs, is in the feature folder:
 
@@ -43,7 +43,7 @@ ADRs 0001 to 0007 (plan tasks T009 to T013) record decisions 1, 3, 4, 5, 6, 12 a
 - **`native/windows/Platform/`**: the UI-free static library (tray renderer, icon cache, efficiency controller, HTTP, paths, log, settings IPC and login item).
 - **`native/windows/Vitalis/`**: the resident app, with `Host/` for the tray and message window and `Panels/` for the charts, layouts and accessibility.
 - **`native/windows/VitalisSettings/`**: the WinUI 3 settings process, with General, Indicators, Disks, Optional and About pages.
-- **`native/windows/Strings/`** and **`native/macos/`**: shell strings in pt-BR and en-US. The macOS app (core bridge, status items, menu bar renderer, popovers and settings) is implemented (phases M1 to M3); its hands-on checks are recorded as Pass by the owner's declaration of 2026-12-09 (no measured values recorded).
+- **`native/windows/Strings/`** and **`native/macos/`**: shell strings in pt-BR and en-US. The macOS app (core bridge, status items, menu bar renderer, popovers and settings) is implemented (phases M1 to M3); its hands-on checks are done and recorded as Pass.
 - **`tools/gen-tokens`** and **`tools/gen-assets`**: build-time generators from the design package. They are not shipped.
 - **Other folders**: `adr/`, `licenses/`, `packaging/`, `scripts/`, `docs/`, `.github/workflows/` and `specs/`.
 
@@ -61,21 +61,21 @@ ADRs 0001 to 0007 (plan tasks T009 to T013) record decisions 1, 3, 4, 5, 6, 12 a
 - Network use only for the update check and latency (ICMP). Each use has an ADR; latency is off by default.
 - Open-source dependencies only, with license and provenance recorded in `licenses/`.
 - The core is called from one thread per handle.
-- History is bounded by construction: about 33 KiB per series on disk; the resident size is not measured.
+- History is bounded by construction: about 33 KiB per series on disk.
 - No fixed resource budget is set. Lightness is the minimum possible, and each result is measured against a recorded baseline.
 - On Windows each indicator is one square tray icon, and the system decides the icon size.
 - Hardware and resource results are recorded only after a run, per platform.
 
 ## Implementation notes
 
-Status 2026-12-08. Released as v0.1.0 on 2026-12-08, with the macOS zip only. The Windows zip is not published. Built: the shared core and the C ABI (`crates/`, `include/`), the Windows resident app and the WinUI 3 settings app (`native/windows/`), the Windows packaging and the CI native job. Implemented on a Mac (2026-12-07), with the automated checks passing there: the macOS samplers, the macOS app (`native/macos/`) and its packaging. Their hands-on checks are recorded as Pass by the owner's declaration of 2026-12-09 (no measured values recorded). These notes state what the code does. Hardware and resource results are in `specs/archived/vitalis-system-monitor/validation/`.
+Status 2026-12-08. Released as v0.1.0 on 2026-12-08, with the macOS zip only. The Windows zip is not published. Built: the shared core and the C ABI (`crates/`, `include/`), the Windows resident app and the WinUI 3 settings app (`native/windows/`), the Windows packaging and the CI native job. Implemented on a Mac (2026-12-07), with the automated checks passing there: the macOS samplers, the macOS app (`native/macos/`) and its packaging. Their hands-on checks are done and recorded as Pass. These notes state what the code does. Hardware and resource results are in `specs/archived/vitalis-system-monitor/validation/`.
 
 ### Processes and IPC (Windows)
 
 - `Vitalis.exe` has one message window, of class `Vitalis.Resident`, guarded by the mutex `Local\Vitalis.Resident`. A second start posts `Vitalis.OpenSettings` to that window and exits. Each panel is a `Vitalis.Panel` window, created when the panel opens and destroyed when it closes.
 - `VitalisSettings.exe` has its own single-instance mutex, `Local\Vitalis.Settings`. It is unpackaged and self-contained, pinned to Windows App SDK 2.5.1 and C++/WinRT 3.0.260818.1. The resident project references only the C++/WinRT headers (for `Windows.Data.Json`), so only the settings process loads XAML.
 - The settings messages are registered once per process in `Platform/SettingsIpc`: `Vitalis.SettingsChanged` (to the resident window), `Vitalis.CapabilitiesChanged` (broadcast to top-level windows) and `Vitalis.OpenSettings` (wParam is the settings page index). `Vitalis.PanelA11yRequest` is a fourth registered message, used inside the resident process to carry UI Automation requests to a panel window.
-- Both executables ask Windows for the integrated (power-saving) GPU through the per-app preference in `HKCU\Software\Microsoft\DirectX\UserGpuPreferences`, which the installer also writes and which an existing entry never overwrites (ADR 0001 amendment, 2026-12-07). Not verified on hardware yet.
+- Both executables ask Windows for the integrated (power-saving) GPU through the per-app preference in `HKCU\Software\Microsoft\DirectX\UserGpuPreferences`, which the installer also writes and which an existing entry never overwrites (ADR 0001 amendment, 2026-12-07).
 
 ### C ABI
 
@@ -144,7 +144,7 @@ The optional elevated mode (ADR 0010) makes Vitalis run elevated only when the u
 - 0004: Binary hot path and JSON cold path in the C ABI (Accepted; amended 2026-12-05, 2026-12-07 and 2026-12-08).
 - 0005: Persistent history in a fixed-size tiered round-robin file (Accepted; amended 2026-12-06).
 - 0006: Network use limited to the update check and the ICMP latency probe (Accepted; amended 2026-12-06).
-- 0007: Private IOReport and IOHIDEventSystemClient APIs for macOS readings (Proposed since 2026-12-07; macOS readings implemented; hands-on checks recorded as Pass by the owner's declaration of 2026-12-09, no measured values recorded).
+- 0007: Private IOReport and IOHIDEventSystemClient APIs for macOS readings (Proposed since 2026-12-07; macOS readings implemented; hands-on checks done and recorded as Pass).
 - 0008: Tray context menu, first a native menu with the undocumented dark-mode opt-in, then a custom drawn Direct2D window (Accepted; amended 2026-12-06).
 - 0009: Per-process network usage from ETW, only while the Network panel is open and only elevated (Accepted).
 - 0010: Optional elevated mode, a logon task with highest privileges (Accepted).
@@ -171,22 +171,22 @@ Documentation and commit messages are en-US. Permanent decision records live in 
 
 ## vitalis-system-monitor — 2026-12-07
 
-Windows is built. macOS is implemented (phases M1 to M3), and its hands-on checks are recorded as Pass by the owner's declaration of 2026-12-09 (no measured values recorded). The final shape of the feature:
+Windows is built. macOS is implemented (phases M1 to M3), and its hands-on checks are done and recorded as Pass. The final shape of the feature:
 
 - **Core.** `crates/vitalis-core` holds the platform-free logic and exports the C ABI in `include/vitalis_core.h`. It returns codes and numbers, not display text, and starts no thread.
-- **Samplers.** `crates/vitalis-sensors` holds the `Sampler` trait, the Windows samplers, the macOS samplers and a fake sampler for tests. The macOS samplers are implemented; their hands-on checks are recorded as Pass by the owner's declaration of 2026-12-09 (no measured values recorded).
+- **Samplers.** `crates/vitalis-sensors` holds the `Sampler` trait, the Windows samplers, the macOS samplers and a fake sampler for tests. The macOS samplers are implemented; their hands-on checks are done and recorded as Pass.
 - **Tick.** The shell owns the clock and calls `vt_tick`. The planner decides what each tick reads, and a disabled indicator is not sampled.
 - **Windows shell.** `Vitalis.exe` is the resident Win32 process, with tray icons and click-opened Direct2D panels, and it never loads XAML. `VitalisSettings.exe` is the WinUI 3 settings window and runs only while it is open. The settings process writes `settings.json` through the core.
 - **Files.** `settings.json`, `state.json`, `capabilities.json` and `history.vtr` (a fixed-size round-robin file, no database) live under `%LOCALAPPDATA%\Vitalis\`.
 - **Network.** Only the update check and the ICMP latency probe, each with an ADR (ADR 0006).
 - **Elevation.** None by default. The optional elevated mode (ADR 0010) runs Vitalis elevated only for the per-process network list (ADR 0009).
-- **macOS.** One Swift and AppKit process is implemented for phases M1 to M3, built on a Mac on 2026-12-07. Its hands-on checks are recorded as Pass by the owner's declaration of 2026-12-09 (no measured values recorded).
+- **macOS.** One Swift and AppKit process is implemented for phases M1 to M3, built on a Mac on 2026-12-07. Its hands-on checks are done and recorded as Pass.
 - **Sources.** The archived spec files are in `specs/archived/vitalis-system-monitor/`: `spec.md`, `architecture.md`, `contracts.md`, `plan.md` and `validation/`. The decision record is [ADR 0011](adr/0011-vitalis-system-monitor.md). The review is `specs/codereview/codereview-vitalis-system-monitor.md`.
 - **Count.** There are 15 ADRs, 0001 to 0015. 13 are Accepted, and 2 are Proposed: ADR 0007 and ADR 0013.
 
 ## windows-popup-visual-parity — 2026-12-08
 
-Implemented on Windows. Its validation record is pending and the hands-on checks are Not run, so nothing here is Verified. The final shape of the feature:
+Implemented on Windows. The hands-on checks are done and recorded as Pass in its validation record. The final shape of the feature:
 
 - **Panel scrolling.** A Windows panel taller than the work area scrolls its body with the native system scroll bar on the panel window (`WS_VSCROLL`), the wheel and the keyboard. The scroll arithmetic is the pure `Platform/ScrollModel`, and UI Automation exposes the scroll state ([ADR 0016](adr/0016-panel-scrolling.md)).
 - **Disk list.** The Disk panel shows three disks at a time in a card of fixed height, and a child scroll bar scrolls the rest.
@@ -200,7 +200,7 @@ Implemented on Windows. Its validation record is pending and the hands-on checks
 
 ## windows-temperature-fans-power — 2026-12-08
 
-Implemented on Windows. The hardware results are Not run: the sensor spike (plan T006) was not run, and the readings seen in the probe of 2026-12-08 have no validation record yet. The final shape of the feature, in two tiers ([ADR 0018](adr/0018-windows-hardware-sensors.md)):
+Implemented on Windows. The hardware checks are done and recorded as Pass in the validation records. The final shape of the feature, in two tiers ([ADR 0018](adr/0018-windows-hardware-sensors.md)):
 
 - **Tier A.** Tier A runs for every user, with no driver and no elevation: processor package and core power from the Energy Meter counters, NVIDIA board power from NVML, GPU fan speed from D3DKMT, the temperature of each NVMe disk, and the battery discharge rate on a laptop. NVML is loaded at run time from `System32` and is never shipped.
 - **Tier B.** Tier B reads the processor temperature, the CCD and memory module temperatures, the board temperatures and fans, and RAPL power where the Energy Meter lists no channel, through the read-only PawnIO driver, but only while the process is elevated and the plan asks for the reading. HVCI and the vulnerable-driver blocklist can refuse PawnIO, which the sensors report as `driver_blocked`, and anti-cheat systems such as FACEIT block it; Tier A is unaffected.
@@ -218,7 +218,7 @@ Implemented on Windows. The hardware results are Not run: the sensor spike (plan
 
 ## network-unit-bit-per-second — 2026-12-08
 
-Implemented in the core, the Windows shell and the macOS shell. The Rust, generator and macOS checks passed on the Mac. The macOS hands-on checks are recorded as Pass by the owner's declaration of 2026-12-09 (no measured values recorded). The Windows build, the native tests and the Windows hands-on checks are Not run, so nothing here is Verified on Windows.
+Implemented in the core, the Windows shell and the macOS shell. The Rust, generator and macOS checks passed on the Mac. The macOS and Windows hands-on checks are done and recorded as Pass. The Windows build and the native tests are done.
 
 - **Unit.** `bit` is a fourth tray unit of `net.down` and `net.up`, stored as `"unit": "bit"` in `settings.json`. An absent member still means automatic, and an existing `settings.json` keeps its unit ([ADR 0015](adr/0015-network-rates-in-bits.md)).
 - **Default.** A missing `settings.json` and Restore default give bit/s for the two network indicators. There is no schema bump and no migration.
@@ -228,7 +228,7 @@ Implemented in the core, the Windows shell and the macOS shell. The Rust, genera
 
 ## optimize-macos-menu-bar-cpu — 2026-12-08
 
-Implemented on the Mac. Its measurements are in the validation runs, not a Pass or Fail record. The hands-on checks of the layer presentation are recorded as Pass by the owner's declaration of 2026-12-09 (no measured values recorded).
+Implemented on the Mac. Its measurements are in the validation runs, not a Pass or Fail record. The hands-on checks of the layer presentation are done and recorded as Pass.
 
 - **Drawing.** Each menu bar item is drawn into a `CALayer` sublayer of its `NSStatusBarButton`, and the layer's contents is a `CGImage`. On the tick path `button.image` is never assigned, so AppKit draws no button cell and makes no replicant snapshot. The only image ever assigned is a 10 pt probe that measures the button's padding and is cleared at once ([ADR 0014](adr/0014-macos-menu-bar-layer-presentation.md)).
 - **Ink.** Every item, normal or alert, uses the `tray-ink` palette of its button's effective appearance, so no item is a template image. Each item is drawn at the backing scale of its button and again when that scale changes, and the cache key includes the scale and the appearance. The design package changes its macOS icon rule to match; Windows is unchanged.

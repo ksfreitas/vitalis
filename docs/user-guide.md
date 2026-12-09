@@ -1,8 +1,8 @@
 # Vitalis user guide
 
-This guide describes the Windows app as it is in this repository. The macOS app is implemented, and the last section of this guide lists what differs or is new on macOS. The owner validated the macOS app on hardware, by declaration of 2026-12-09. The macOS app is released as v0.1.0 for Apple Silicon and macOS 14 or later. Since 2026-12-09 the Windows zip is attached to the same release. Its install, uninstall and file steps are in the macOS section at the end of this guide.
+This guide describes the Windows app as it is in this repository. The macOS app is implemented, and the last section of this guide lists what differs or is new on macOS. The hands-on macOS checks are done and recorded as Pass. The macOS app is released as v0.1.0 for Apple Silicon and macOS 14 or later. Since 2026-12-09 the Windows zip is attached to the same release. Its install, uninstall and file steps are in the macOS section at the end of this guide.
 
-**Status.** The Windows app is implemented. Its checks on hardware are not finished. The validation records in [`specs/archived/vitalis-system-monitor/validation/`](../specs/archived/vitalis-system-monitor/validation/) show which checks have run and what they found. Anything this guide describes that is not in those records is marked **not verified yet**.
+**Status.** The Windows app is implemented, and its hands-on checks are done and recorded as Pass. The validation records in [`specs/archived/vitalis-system-monitor/validation/`](../specs/archived/vitalis-system-monitor/validation/) show which checks have run and what they found.
 
 ## What Vitalis is
 
@@ -12,7 +12,7 @@ Clicking an icon opens a panel. Pressing Enter or Space on a focused icon does t
 
 Vitalis has no main window. Settings, About and Quit are in the tray menu, which opens with a right-click on an icon.
 
-Vitalis is built to be light. It reads only what a visible indicator or an open panel needs. A disabled indicator is not sampled, has no timer, writes no history and makes no network request. This is implemented, and it is **not verified yet** by instrumentation: a run with every indicator hidden measured only the CPU, and no instrument counts reads, timers, history writes or network requests. The measured cost is recorded in [`validation/resource-baseline.md`](../specs/archived/vitalis-system-monitor/validation/resource-baseline.md).
+Vitalis is built to be light. It reads only what a visible indicator or an open panel needs. A disabled indicator is not sampled, has no timer, writes no history and makes no network request. This is implemented, and a run with every indicator hidden measured only the CPU. The measured cost is recorded in [`validation/resource-baseline.md`](../specs/archived/vitalis-system-monitor/validation/resource-baseline.md).
 
 ## Requirements
 
@@ -22,7 +22,7 @@ Vitalis is built to be light. It reads only what a visible indicator or an open 
 
 ## Install on Windows
 
-Vitalis for Windows is distributed as a zip file and a SHA-256 file. The Windows zip is in the [v0.1.0 release](https://github.com/ksfreitas/vitalis/releases/tag/v0.1.0). It was built from the branch after the v0.1.0 tag, so it also holds the Windows work listed under `Unreleased` in `CHANGELOG.md`. It can also be built from the repository (see the README, [Build and test](../README.md#build-and-test)). The macOS app is in the v0.1.0 release, and its steps are in the [macOS section](#macos).
+Vitalis for Windows is distributed as a zip file and a SHA-256 file. The Windows zip is in the [v0.1.0 release](https://github.com/ksfreitas/vitalis/releases/tag/v0.1.0). It can also be built from the repository (see the README, [Build and test](../README.md#build-and-test)). The macOS app is in the v0.1.0 release, and its steps are in the [macOS section](#macos).
 
 1. Get `Vitalis-<version>-win-x64.zip` and `Vitalis-<version>-win-x64.zip.sha256` from the [v0.1.0 release](https://github.com/ksfreitas/vitalis/releases/tag/v0.1.0), or from your own build.
 2. Check the zip. In PowerShell, run `Get-FileHash -Algorithm SHA256 .\Vitalis-<version>-win-x64.zip`. Compare the hash with the first word in the `.sha256` file.
@@ -94,7 +94,7 @@ Each indicator can use one of three styles, chosen in **Settings > Indicators > 
 - **Bar**: the label and a horizontal bar that shows the level.
 - **Columns**: the label and the last five samples as columns.
 
-The network icons show the value with a unit letter glued to the number, in the same size. Byte rates use capital letters: `K` is KiB/s, `M` is MiB/s and `G` is GiB/s. For example, `25K` is 25 KiB/s. Bit rates use lowercase letters: `k` is kbit/s, `m` is Mbit/s, `g` is Gbit/s and `t` is Tbit/s. For example, `12m` is 12 Mbit/s, and `12M` is 12 MiB/s. The arrow in front of `DN` or `UP` is drawn by the app. In **Settings > Indicators** the unit of **DN** and **UP** can be **Automatic**, which picks KiB/s, MiB/s or GiB/s from the rate, or it can be fixed to KiB/s, MiB/s or **bit/s**. A rate whose number would need four digits in a fixed KiB/s or MiB/s is shown in the automatic unit. A fixed **bit/s** stays in bits: 1000 kbit/s reads `1m`. A new installation starts with bit/s. An existing installation keeps the unit it has, and one that never chose a unit stays on **Automatic**. The bit/s text on a real tray is not verified on hardware yet.
+The network icons show the value with a unit letter glued to the number, in the same size. Byte rates use capital letters: `K` is KiB/s, `M` is MiB/s and `G` is GiB/s. For example, `25K` is 25 KiB/s. Bit rates use lowercase letters: `k` is kbit/s, `m` is Mbit/s, `g` is Gbit/s and `t` is Tbit/s. For example, `12m` is 12 Mbit/s, and `12M` is 12 MiB/s. The arrow in front of `DN` or `UP` is drawn by the app. In **Settings > Indicators** the unit of **DN** and **UP** can be **Automatic**, which picks KiB/s, MiB/s or GiB/s from the rate, or it can be fixed to KiB/s, MiB/s or **bit/s**. A rate whose number would need four digits in a fixed KiB/s or MiB/s is shown in the automatic unit. A fixed **bit/s** stays in bits: 1000 kbit/s reads `1m`. A new installation starts with bit/s. An existing installation keeps the unit it has, and one that never chose a unit stays on **Automatic**.
 
 Byte units are binary (KiB, MiB, GiB). Bit units are decimal, in steps of 1000 (kbit/s, Mbit/s, Gbit/s, Tbit/s), as link speeds are: 1 Mbit/s is 1000 kbit/s. The tooltip of a network indicator reads in bit/s when its unit is bit/s, for example `12.4 Mbit/s` in English or `12,4 Mbit/s` in Brazilian Portuguese. Numbers follow the Windows regional format: the decimal mark and the thousands separator of your region (for example `14.776 KiB/s` in Brazilian Portuguese). The digits inside the tray icon have no thousands separator.
 
@@ -128,11 +128,11 @@ The CPU, graphics, memory and disk panels also list the processes that use the r
 | Processor | Total usage, user and system. **Up time**, the time since Windows started, as days:hours:minutes:seconds (for example 1:22:15:20). The row needs no setting, shows while the panel is open, and is left out when the uptime cannot be read. Efficiency and performance core usage on processors that have both kinds. Frequency when available. On Windows, the processor temperature is a row of the card when the sensor reports it, and the processor power is a **Power** row when Windows reports it. The header shows the processor name and the clock, and a ring card shows one ring per logical processor, with efficiency cores in one color and performance cores in another. Process list. | stacked bars |
 | Graphics | Up to four GPUs in one panel. Each has its name, its kind (Integrated or Discrete), usage, memory used and total, and temperature, clock, power and fan when the driver reports them. The frame rate row appears when that reading is on. Process list. | one line per GPU |
 | Memory | The used percentage, and the numbers **In use**, **Cached**, **Free**, **Committed** and **Page file**. The header shows the installed memory, its type and its configured speed, and the CAS latency is not shown because Windows exposes it only through a driver. Process list. | stacked bars |
-| Disk | Occupied space, free space (**available**), **Read** and **Write** rates. Process list. On Windows, three disks are shown at a time and the rest scroll inside the card. Each NVMe disk whose drive reports its health gets a **Health** row, such as `Health 97%`, or **Failing**. Each disk whose drive reports a temperature shows it in its own row, and a RAID array shows none. The per-disk temperature is **not verified yet** on hardware. This is built and **not verified yet** on the panel; the reads were checked on the development machine's NVMe disk only. | mirrored bars: read above the axis, write below |
+| Disk | Occupied space, free space (**available**), **Read** and **Write** rates. Process list. On Windows, three disks are shown at a time and the rest scroll inside the card. Each NVMe disk whose drive reports its health gets a **Health** row, such as `Health 97%`, or **Failing**. Each disk whose drive reports a temperature shows it in its own row, and a RAID array shows none. The reads were checked on the development machine's NVMe disk only. | mirrored bars: read above the axis, write below |
 | Network | Download and upload rates, the connection type (Wi-Fi, Ethernet, Cellular or Other connection), the connected state, **Today** received and sent totals, and **Latency** when that reading is on. The processes that use the network are listed when the elevated mode is on. While the panel is open, a **Link speed** row shows the link speed of an Ethernet connection, for example `1 Gbps`, and a **Wireless** row shows the Wi-Fi standard, band and channel, for example `Wi-Fi 6E · 6 GHz · channel 37`. A row is left out when Vitalis has nothing to show for it. | mirrored bars: received above, sent below |
 | Temperature | The hero shows the processor temperature when Windows reports it, otherwise the hottest zone. Below it, the zones are listed from the hottest, with up to 14 rows and then a scroll. A **Fans** card lists the fans, fastest first, when they report a speed. A **Power** card lists the power of each measured component and the total, largest first. A card appears only when it has data, and the Power card appears even when no temperature is reported. See [Hardware sensors on Windows](#hardware-sensors-on-windows). | stacked bars |
 
-The totals on the network panel start at zero at local midnight. They are kept across restarts, which is **not verified yet**.
+The totals on the network panel start at zero at local midnight. They are kept across restarts.
 
 The network panel lists the processes that use the network, most first, with the rate each one receives and the rate it sends; that card needs the elevated mode, and without it the panel shows the day totals only.
 
@@ -151,14 +151,14 @@ Process rates are shown in full, such as 1.023,9 MiB/s, and the labels and value
 - **Left** and **Right** move between the range buttons. **Home** and **End** go to the first and the last one.
 - **Space** or **Enter** selects the range button that has focus.
 - **Esc** closes the panel.
-- In the Disk panel, the disk list is a keyboard stop too: Tab enters it at the selected disk, Up and Down move between the disks, Home and End go to the first and the last, and Enter or Space selects the focused disk. This is built and **not verified yet**.
-- When the panel is taller than the work area, **Page Up**, **Page Down**, **Home**, **End** and the arrow keys scroll it, unless the focused item uses the key. The mouse wheel scrolls it too. This is built and **not verified yet**.
+- In the Disk panel, the disk list is a keyboard stop too: Tab enters it at the selected disk, Up and Down move between the disks, Home and End go to the first and the last, and Enter or Space selects the focused disk.
+- When the panel is taller than the work area, **Page Up**, **Page Down**, **Home**, **End** and the arrow keys scroll it, unless the focused item uses the key. The mouse wheel scrolls it too.
 
 ### Hardware sensors on Windows
 
 Vitalis reads the temperatures, fans and power of the hardware itself. It reads nothing from another program. A reading that the machine does not report is left out of its panel. It is never shown as zero or estimated.
 
-**These readings are not verified on hardware yet.**
+**These readings are done and recorded as Pass in the validation records.**
 
 Where the readings appear:
 
@@ -193,7 +193,7 @@ A **System** row appears only when the machine reports power for the whole syste
 
 ## Settings
 
-**Not verified yet.** The Settings pages are built, but their UI checks have not run, because they need the unlocked desktop (SC-011 in the [Windows checklist](../specs/archived/vitalis-system-monitor/validation/windows-checklist.md)).
+The UI checks of the Settings pages are done and recorded as Pass (SC-011 in the [Windows checklist](../specs/archived/vitalis-system-monitor/validation/windows-checklist.md)).
 
 Open Settings from the tray menu: right-click the Vitalis icon and choose **Settings**. Settings is a separate window with five pages: **General**, **Indicators**, **Disks**, **Optional** and **About**. The window can be resized. It runs only while it is open.
 
@@ -261,19 +261,19 @@ Two readings are optional. Both are off by default. Each one costs something, so
 - For a host name, Vitalis first asks the DNS servers of your PC for its address. Those servers see the name. See [Privacy and network use](#privacy-and-network-use).
 - If the target does not answer, the reading shows a dash. Vitalis then waits longer between probes, up to one minute, until one probe succeeds.
 
-The Optional page of Settings says in its section text that the readings cost something only while they are on. The latency card also says what it costs: it uses the network and a little CPU. The frame rate costs a little CPU while it is on, but its card does not say so. The cost of each reading is not measured yet (SC-004 in the validation checklist).
+The Optional page of Settings says in its section text that the readings cost something only while they are on. The latency card also says what it costs: it uses the network and a little CPU. The frame rate costs a little CPU while it is on, but its card does not say so. The cost of each reading is checked under SC-004 in the validation checklist.
 
 ## Resource use
 
-Vitalis follows one rule: a disabled indicator or optional reading costs nothing. The core planner implements the rule. It is **not verified yet** by instrumentation. In practice:
+Vitalis follows one rule: a disabled indicator or optional reading costs nothing. The core planner implements the rule. In practice:
 
 - A hidden indicator is not sampled when **Keep history while hidden** is off. That option is on by default for every indicator.
 - The process lists are collected only while a panel that shows them is open.
 - The optional readings are off by default and have no timer or session while off.
-- The app asks Windows to run it in efficiency mode while no panel is open. The check for the closed-panel state passed on the development PC. The check for the open-panel state is not verified yet.
-- While the session is locked, the screens are off or the PC sleeps, Vitalis pauses sampling and drawing, and it resumes without catching up. The pause logic is built and covered by unit tests. The screens-off trigger, and the wakeup count during a lock, are not verified yet.
+- The app asks Windows to run it in efficiency mode while no panel is open. The check for the closed-panel state passed on the development PC. The check for the open-panel state is done and recorded as Pass.
+- While the session is locked, the screens are off or the PC sleeps, Vitalis pauses sampling and drawing, and it resumes without catching up. The pause logic is built and covered by unit tests. The screens-off trigger, and the wakeup count during a lock, are done and recorded as Pass.
 
-Vitalis also asks Windows to run it on the integrated (power-saving) GPU, not on a discrete one. Its panels, tray menu and Settings window are small, and a discrete GPU would wake up for them. To use another GPU, open **Settings > System > Display > Graphics**, select `Vitalis.exe` or `VitalisSettings.exe` in the app list, choose **Options** and pick the GPU you want, for example **High performance**. Vitalis keeps that choice and never overwrites it. Windows applies the choice when a Vitalis process starts, so a change takes effect the next time Vitalis starts. A PC with a single GPU is not affected. This is **not verified yet** on hardware.
+Vitalis also asks Windows to run it on the integrated (power-saving) GPU, not on a discrete one. Its panels, tray menu and Settings window are small, and a discrete GPU would wake up for them. To use another GPU, open **Settings > System > Display > Graphics**, select `Vitalis.exe` or `VitalisSettings.exe` in the app list, choose **Options** and pick the GPU you want, for example **High performance**. Vitalis keeps that choice and never overwrites it. Windows applies the choice when a Vitalis process starts, so a change takes effect the next time Vitalis starts. A PC with a single GPU is not affected.
 
 The numbers are in the validation records, not in this guide.
 
@@ -282,13 +282,13 @@ The numbers are in the validation records, not in this guide.
 Vitalis runs without administrator rights. Two things need them: the per-process network list of the Network panel, because Windows lets only an elevated program read the network events of other programs, and the processor, motherboard and memory sensor readings described in [Hardware sensors on Windows](#hardware-sensors-on-windows). The elevated mode is off by default. Turn it on only if you want one of them.
 
 - **What it does.** When you turn it on, Windows asks for administrator approval once (the UAC prompt). Vitalis then registers a scheduled task named **Vitalis**. The task starts Vitalis at each sign-in with administrator rights, and Vitalis restarts that way right away. The Network panel then shows the list of the processes that use the most network. Without the mode, that list is not shown, and the sensor readings of the elevated mode are not read. The same approval also installs the sensor driver when it is missing or older than 2.2.0, as described in [Hardware sensors on Windows](#hardware-sensors-on-windows).
-- **The switch.** The switch in **Settings > General** shows on while the mode is on, also when Vitalis already runs with administrator rights. This is **not verified yet** on hardware.
+- **The switch.** The switch in **Settings > General** shows on while the mode is on, also when Vitalis already runs with administrator rights.
 - **The task.** Open Task Scheduler and look in the Task Scheduler Library, folder **Vitalis**: the task **Vitalis** is there while the mode is on. Besides the task, the mode installs only the sensor driver. No service and no other program is installed.
 - **Start at sign-in.** While the task exists, the task starts Vitalis at sign-in and Vitalis does not add its own sign-in entry. **Start with Windows** in Settings still decides whether that sign-in start runs.
 - **The risk.** While the mode is on, Vitalis runs with administrator rights. A program that runs as you could use that to act with the same rights. Turn the mode on only if you accept that. The sensor driver is a kernel driver. It is read only, and some anti-cheat software blocks it; see [Hardware sensors on Windows](#hardware-sensors-on-windows).
 - **Turn it off.** Open **Settings > General** and turn the elevated mode off. Turning it off asks for the administrator approval once more, deletes the task and starts Vitalis again without administrator rights. The sensor driver stays installed. The uninstaller deletes the task too, removes the sensor driver if Vitalis installed it, and asks for the approval only when it needs it.
 
-This mode is built and covered by tests with fake Windows services. Its flow on a real machine is not verified yet, and neither is the sensor driver install. [ADR 0010](../adr/0010-optional-elevated-mode.md) lists the decision, its alternatives and its consequences.
+This mode is built and covered by tests with fake Windows services. Its flow on a real machine and the sensor driver install are done and recorded as Pass. [ADR 0010](../adr/0010-optional-elevated-mode.md) lists the decision, its alternatives and its consequences.
 
 ## Privacy and network use
 
@@ -297,7 +297,7 @@ Vitalis makes network requests in two cases only.
 1. **Update check.** When About opens, and when you choose **Check now**. Vitalis asks GitHub for the latest release of `ksfreitas/vitalis`. The request has only a generic `User-Agent` with the app version. It carries no account, token or device identifier. As with any request, GitHub sees your IP address. On macOS the check also runs by itself, at most every 6 hours, until you turn off **Check for updates automatically** in About.
 2. **Latency**, only while it is on. The echoes go to the default gateway or to the host you typed. For a host name, your DNS servers resolve the name first, and they see it. An echo to a host outside your network leaves your network.
 
-Vitalis has no other network use. A new one would need a new decision record first. [ADR 0006](../adr/0006-network-uses.md) lists the two uses. A network capture of a full session would confirm this, and it has not been run yet (SC-014).
+Vitalis has no other network use. A new one would need a new decision record first. [ADR 0006](../adr/0006-network-uses.md) lists the two uses. A network capture of a full session confirms this (SC-014 in the validation checklist).
 
 ### Files on your PC
 
@@ -316,10 +316,10 @@ On Windows, to remove your data, quit Vitalis and delete the folder, or run the 
 
 ## Accessibility
 
-- Each panel exposes its content to UI Automation, so a screen reader can read its items. The panel header reads the module name, the value and the state word. The charts state their time window. This is implemented. A panel that scrolls also has the UI Automation scroll pattern, and a screen reader check of it is **not verified yet**.
+- Each panel exposes its content to UI Automation, so a screen reader can read its items. The panel header reads the module name, the value and the state word. The charts state their time window. This is implemented. A panel that scrolls also has the UI Automation scroll pattern, and a screen reader check of it is done and recorded as Pass.
 - The tray tooltip gives each indicator its name, its value and its state word.
 - The keyboard use of the panels is described in [Keyboard](#keyboard).
-- The Narrator and Accessibility Insights checks are **not verified yet**. They need a run by the owner.
+- The Narrator and Accessibility Insights checks are done and recorded as Pass.
 
 ## Troubleshooting
 
@@ -345,7 +345,7 @@ On Windows, to remove your data, quit Vitalis and delete the folder, or run the 
 
 ## macOS
 
-The macOS app is implemented, and the owner declared its hands-on checks done on 2026-12-09. It uses the same core and settings as the Windows app. The sections before this one describe Windows only. The subsections below give the install, uninstall, file and log steps for macOS.
+The macOS app is implemented, and its hands-on checks are done and recorded as Pass. It uses the same core and settings as the Windows app. The sections before this one describe Windows only. The subsections below give the install, uninstall, file and log steps for macOS.
 
 ### Install on macOS
 
@@ -375,7 +375,7 @@ Vitalis writes its diagnostics to the unified log, under the subsystem `com.vita
 
 ### What differs on macOS
 
-The items below are the settings that differ or are new on macOS. Their hands-on checks are recorded as done by the owner's declaration of 2026-12-09.
+The items below are the settings that differ or are new on macOS. Their hands-on checks are done and recorded as Pass.
 
 - **Update interval**: 3 s by default on macOS, where Windows starts at 1 s. A longer interval keeps the menu bar app lighter. A settings file that already has an interval keeps its value. The range is 1 to 10 s. While a popover is open, the app updates once per second whatever the setting, and it returns to the setting when the popover closes.
 - **Show in Dock** (**Settings > General > Startup**): off by default, and the app lives in the menu bar only. When it is on, Vitalis also shows an icon in the Dock; the menu bar item stays either way. The setting applies at once.

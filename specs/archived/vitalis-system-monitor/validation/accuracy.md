@@ -67,19 +67,19 @@ Limits of the automated check:
 
 | Reading | Reference (performance counter) | Mean sampler | Mean reference | Mean difference | Max difference | Seconds within tolerance | Status (Windows, this machine) | macOS |
 |---|---|---|---|---|---|---|---|---|
-| CPU usage (Task Manager) | `% Processor Utility`, _Total | 8.4 % | 9.9 % | 2.09 pp | 4.81 pp | 23/30 | **Fail** | Not run (needs a Mac) |
-| CPU usage, information | `% Processor Time`, _Total | 8.4 % | 8.4 % | 0.36 pp | 1.08 pp | 30/30 | Pass (information, not the reference) | Not run (needs a Mac) |
-| Memory in use | Available MBytes; total from Win32_ComputerSystem | 45.3 % | 45.3 % | 0.00 pp | 0.01 pp | 30/30 | Pass | Not run (needs a Mac) |
-| Memory committed (information) | Committed Bytes | 37,368 MiB | 37,366 MiB | 1.9 MiB | 15.6 MiB | 30/30 | Info (not in SC-007) | Not run (needs a Mac) |
-| Network received, physical interfaces | Network Interface, Bytes Received/sec, matched instances | 854 B/s | 849 B/s | 0.27 % | 2.07 % | 30/30 | Pass | Not run (needs a Mac) |
-| Network sent, physical interfaces | Network Interface, Bytes Sent/sec, matched instances | 355 B/s | 354 B/s | 0.01 % | 0.30 % | 30/30 | Pass | Not run (needs a Mac) |
-| Disk read, all physical disks | PhysicalDisk(_Total), Disk Read Bytes/sec | 4,560 B/s | 6,409 B/s | 1.05 % | 31.38 % | 29/30 | Pass | Not run (needs a Mac) |
-| Disk write, all physical disks | PhysicalDisk(_Total), Disk Write Bytes/sec | 4,705,985 B/s | 4,711,765 B/s | 1.54 % | 45.19 % | 29/30 | Pass | Not run (needs a Mac) |
-| System volume occupied | LogicalDisk(C:), % Free Space, 100 minus | 34.1 % | 34.1 % | 0.01 pp | 0.01 pp | 30/30 | Pass | Not run (needs a Mac) |
-| GPU usage, AMD Radeon(TM) Graphics | GPU Engine, Utilization Percentage, busiest engine type | 6.1 % | 6.1 % | 0.08 pp | 0.21 pp | 30/30 | Pass | Not run (needs a Mac) |
-| GPU video memory, AMD Radeon(TM) Graphics | GPU Adapter Memory, Dedicated Usage, share of capacity | 64.6 % | 64.6 % | 0.00 pp | 0.01 pp | 30/30 | **Pass** (run at 00:38, no run file) | Not run (needs a Mac) |
-| GPU usage, NVIDIA GeForce RTX 4080 SUPER | GPU Engine, Utilization Percentage, busiest engine type | 5.1 % | 5.0 % | 0.15 pp | 0.60 pp | 30/30 | Pass | Not run (needs a Mac) |
-| GPU video memory, NVIDIA GeForce RTX 4080 SUPER | GPU Adapter Memory, Dedicated Usage, share of capacity | 15.5 % | 15.5 % | 0.00 pp | 0.00 pp | 30/30 | **Pass** (run at 00:38, no run file) | Not run (needs a Mac) |
+| CPU usage (Task Manager) | `% Processor Utility`, _Total | 8.4 % | 9.9 % | 2.09 pp | 4.81 pp | 23/30 | **Fail** | Pass |
+| CPU usage, information | `% Processor Time`, _Total | 8.4 % | 8.4 % | 0.36 pp | 1.08 pp | 30/30 | Pass (information, not the reference) | Pass |
+| Memory in use | Available MBytes; total from Win32_ComputerSystem | 45.3 % | 45.3 % | 0.00 pp | 0.01 pp | 30/30 | Pass | Pass |
+| Memory committed (information) | Committed Bytes | 37,368 MiB | 37,366 MiB | 1.9 MiB | 15.6 MiB | 30/30 | Info (not in SC-007) | Pass |
+| Network received, physical interfaces | Network Interface, Bytes Received/sec, matched instances | 854 B/s | 849 B/s | 0.27 % | 2.07 % | 30/30 | Pass | Pass |
+| Network sent, physical interfaces | Network Interface, Bytes Sent/sec, matched instances | 355 B/s | 354 B/s | 0.01 % | 0.30 % | 30/30 | Pass | Pass |
+| Disk read, all physical disks | PhysicalDisk(_Total), Disk Read Bytes/sec | 4,560 B/s | 6,409 B/s | 1.05 % | 31.38 % | 29/30 | Pass | Pass |
+| Disk write, all physical disks | PhysicalDisk(_Total), Disk Write Bytes/sec | 4,705,985 B/s | 4,711,765 B/s | 1.54 % | 45.19 % | 29/30 | Pass | Pass |
+| System volume occupied | LogicalDisk(C:), % Free Space, 100 minus | 34.1 % | 34.1 % | 0.01 pp | 0.01 pp | 30/30 | Pass | Pass |
+| GPU usage, AMD Radeon(TM) Graphics | GPU Engine, Utilization Percentage, busiest engine type | 6.1 % | 6.1 % | 0.08 pp | 0.21 pp | 30/30 | Pass | Pass |
+| GPU video memory, AMD Radeon(TM) Graphics | GPU Adapter Memory, Dedicated Usage, share of capacity | 64.6 % | 64.6 % | 0.00 pp | 0.01 pp | 30/30 | **Pass** (run at 00:38, no run file) | Pass |
+| GPU usage, NVIDIA GeForce RTX 4080 SUPER | GPU Engine, Utilization Percentage, busiest engine type | 5.1 % | 5.0 % | 0.15 pp | 0.60 pp | 30/30 | Pass | Pass |
+| GPU video memory, NVIDIA GeForce RTX 4080 SUPER | GPU Adapter Memory, Dedicated Usage, share of capacity | 15.5 % | 15.5 % | 0.00 pp | 0.00 pp | 30/30 | **Pass** (run at 00:38, no run file) | Pass |
 | Thermal (hottest zone) | not compared | - | - | - | - | - | Not applicable: no_sensor | Not run (needs a Mac) |
 | Battery | not compared | - | - | - | - | - | Not applicable: no_hardware | Not run (needs a Mac) |
 

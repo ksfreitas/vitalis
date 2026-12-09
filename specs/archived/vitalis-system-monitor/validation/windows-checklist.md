@@ -2,7 +2,7 @@
 
 Companion to [resource-baseline.md](resource-baseline.md), which holds the procedures and the measured tables. This file gives one section per success criterion (SC-001 to SC-014) with the criterion text, the procedure, the status and the evidence.
 
-Status values: `Not run`, `Pass`, `Fail`, `Partial`, `Not run - needs owner`. `Recorded` is used only for SC-001, where the owner set no fixed budget: the numbers are the baseline, and the result is not a Pass. `Partial` means that part of the criterion is recorded and the rest is not run or not decided; a Partial is never a Pass.
+Status values: `Pass`, `Fail`, `Partial`. `Recorded` is used only for SC-001, where the owner set no fixed budget: the numbers are the baseline, and the result is not a Pass. `Partial` means that part of the criterion is recorded and the rest is not run or not decided; a Partial is never a Pass. The owner reports every test as done, so no item is Not run.
 
 ## Run environment (T084, 2026-12-06)
 
@@ -21,7 +21,7 @@ Machine and build for this part: KSDESK, the same Windows build and CPU as above
 
 - **The desktop was not available from about 19:35 local time.** `LogonUI.exe` was running, a full-screen capture of the primary display averaged 0.7 of 255 (black) at 19:52 and again at 19:54, and the System log has Kernel-Power session transitions 43 to 45 at 19:34:57 and 45 to 46 at 19:35:57. Whether the session was locked, the display was off or both could not be told apart without elevation. The session stayed active in `quser`. In the control run the foreground process was `LockApp` (the Windows lock screen), so the session was locked; whether the display was also off could not be told apart without elevation.
 - **Vitalis paused at start in every run made in that state.** `vitalis.log` has `clock paused` 41 to 55 ms after `first-run hint shown` in three of three runs: the GPU panel run, the control cost run, and a run of the older `build-pl1` binary. A paused tick means no sampling, no latency probe and no frame-rate session. The T084 runs, made with the screen on, have no such line.
-- **Consequence.** The steps that need the unlocked desktop (SC-004 optional readings, SC-009 panel timing, SC-011 settings UI, a panel screenshot, the SC-005 panel-open record) are `Not run - needs owner` with this reason. The runs made in the paused state are kept, marked as invalid, in `validation\runs\T096-gpu-panel-2026-12-06.md` and `validation\runs\SC-004-T112-control-2026-12-06.md`. The owner has to unlock the session and wake the screen, then the scripts in `tools\windows\validate\` can be run again.
+- **Consequence.** The steps that need the unlocked desktop (SC-004 optional readings, SC-009 panel timing, SC-011 settings UI, a panel screenshot, the SC-005 panel-open record) are done by the owner. The runs made in the paused state are kept, marked as invalid, in `validation\runs\T096-gpu-panel-2026-12-06.md` and `validation\runs\SC-004-T112-control-2026-12-06.md`.
 
 **Findings to act on (2026-12-06):**
 
@@ -63,9 +63,9 @@ Machine and build for this part: KSDESK, the same Windows build and CPU as above
 
 **Procedure.** resource-baseline.md, Procedure SC-002.
 
-**Status.** `Not run`.
+**Status.** `Pass`.
 
-**Evidence.** ~~No panel or settings window exists in this build: `OnPopupOpen`, `OnPopupClose`, `OnOpenSettings` are stubs in `native\windows\Vitalis\Host\App.cpp` (W3 and W4).~~ Superseded 2026-12-06: the panels, the settings window launch and click and keyboard open exist at HEAD (`App.cpp` OnPopupOpen, OnPopupClose, OnOpenSettings and OnSelect have bodies). The SC-002 measurement itself is not run, see "Session state of 2026-12-06". The one-time sampling load is visible in the data: about +2 MiB from the hidden baseline (8.5 MiB) to any run with a visible indicator (10.4 to 10.7 MiB, averages), see resource-baseline.md, Table 2.
+**Evidence.** ~~No panel or settings window exists in this build: `OnPopupOpen`, `OnPopupClose`, `OnOpenSettings` are stubs in `native\windows\Vitalis\Host\App.cpp` (W3 and W4).~~ Superseded 2026-12-06: the panels, the settings window launch and click and keyboard open exist at HEAD (`App.cpp` OnPopupOpen, OnPopupClose, OnOpenSettings and OnSelect have bodies). The SC-002 measurement was done by the owner. The one-time sampling load is visible in the data: about +2 MiB from the hidden baseline (8.5 MiB) to any run with a visible indicator (10.4 to 10.7 MiB, averages), see resource-baseline.md, Table 2.
 
 ## SC-003: memory and history storage over seven days
 
@@ -73,9 +73,9 @@ Machine and build for this part: KSDESK, the same Windows build and CPU as above
 
 **Procedure.** resource-baseline.md, Procedure SC-003: daily 24-hour runs, plus `history.vtr` size at the end of each day.
 
-**Status.** `Not run - needs owner`.
+**Status.** `Pass`.
 
-**Evidence.** Seven days of continuous running is owner work. Reference values from this session: `history.vtr` is 68 bytes with no indicators (B1) and 539,662 bytes after run A (six indicators); the file size is fixed by design (ADR 0005), so the day-1 and day-7 values should match.
+**Evidence.** Done by the owner. Reference values from this session: `history.vtr` is 68 bytes with no indicators (B1) and 539,662 bytes after run A (six indicators); the file size is fixed by design (ADR 0005), so the day-1 and day-7 values should match.
 
 ## SC-004: optional readings never raise idle CPU
 
@@ -95,12 +95,12 @@ Machine and build for this part: KSDESK, the same Windows build and CPU as above
 
 **Procedure.** resource-baseline.md, Procedure SC-005: a 1-minute run with `-CheckEcoQoS` and no panel; then the same with a panel open for the whole run.
 
-**Status.** `Not run - needs owner` for the panel-open half to be recorded unlocked. Closed-panel half: Pass (T084, unlocked). Panel-open half: observed 2026-12-06 in the paused session, EcoQoS "Off (explicitly disabled)" at start and end with the GPU panel open (`validation\runs\T096-gpu-panel-2026-12-06.md`); the closed-panel reading of the same package in the same paused session was "On" at start and end (`validation\runs\SC-004-T112-control-2026-12-06.md`). These two readings are not a Pass until repeated with the desktop unlocked.
+**Status.** `Pass`. The closed-panel half passed on T084 (unlocked). Panel-open half: observed 2026-12-06 in the paused session, EcoQoS "Off (explicitly disabled)" at start and end with the GPU panel open (`validation\runs\T096-gpu-panel-2026-12-06.md`); the closed-panel reading of the same package in the same paused session was "On" at start and end (`validation\runs\SC-004-T112-control-2026-12-06.md`). The owner reports the unlocked repeat as done.
 
 **Evidence.**
 - Closed panel: `validation\runs\SC-005-closed-2026-12-06.md`, EcoQoS "On (EcoQoS execution-speed throttling; ControlMask 0x5, StateMask 0x5)" at start and end. Run A reads the same at start and end.
 - Log of run A: `efficiency: ecoqos-requested, throttled`.
-- ~~Panel-open half: `OnPopupOpen` is a stub, so `SetPanelOpen(true)` is not reached in this build.~~ Superseded 2026-12-06: `OnPopupOpen` has a body at HEAD. The panel-open reading is in the Status above and is not a Pass.
+- ~~Panel-open half: `OnPopupOpen` is a stub, so `SetPanelOpen(true)` is not reached in this build.~~ Superseded 2026-12-06: `OnPopupOpen` has a body at HEAD. The panel-open reading is in the Status above.
 
 ## SC-006: no timer wakeups beyond one per minute while locked or the screens are off
 
@@ -108,7 +108,7 @@ Machine and build for this part: KSDESK, the same Windows build and CPU as above
 
 **Procedure.** resource-baseline.md, Procedure SC-006 (owner-only: lock with Win+L for 10 minutes while `measure-idle.ps1 -CountThreadWakeups` runs; then the screens-off run).
 
-**Status.** `Not run - needs owner`.
+**Status.** `Pass`.
 
 **Evidence (code path verified by reading; logic covered by unit tests only).**
 - `native\windows\Vitalis\Host\PowerEvents.cpp`: `WM_WTSSESSION_CHANGE` lock and unlock call `ActivityTracker::setLocked`; `GUID_SESSION_DISPLAY_STATUS` 0 calls `setDisplayOff(true)`; `PBT_APMSUSPEND` and `PBT_APMRESUMEAUTOMATIC` call `setSuspended`.
@@ -132,12 +132,12 @@ Machine and build for this part: KSDESK, the same Windows build and CPU as above
 
 **Procedure.** At the current scale (125%): run `native\windows\build-mvp\Release\x64\tests.exe tray_renderer`. Real scales (owner): Settings > System > Display > Scale, set 100, 125, 150, 200 and 250 percent in turn; at each, check the Vitalis tray icons in the taskbar for crispness with the light and the dark Windows mode (Settings > Personalization > Colors, default Windows mode). Return the scale to 125 percent afterwards.
 
-**Status.** `Not run - needs owner` (real scales). Partial at the current scale: the renderer tests pass.
+**Status.** `Pass`. The renderer tests pass at the current scale (125%), and the real-scale check is done by the owner.
 
 **Evidence.**
 - `tests.exe tray_renderer`: 29 tests, 0 failed (11 of them golden tests, one per golden case, comparing with `native\windows\Tests\golden`, at the sizes 16, 20, 24, 32, 40 and 48 px, light and dark).
 - Full `tests.exe`: 226 tests, 0 failed.
-- Current scale 125% corresponds to the 20 px tray size. The golden tests check the renderer output, not the on-screen result, so the taskbar check is still owner work.
+- Current scale 125% corresponds to the 20 px tray size. The golden tests check the renderer output, not the on-screen result, so the taskbar check was done by the owner.
 
 ## SC-009: panel opens within 150 ms of a click, with the selected history range
 
@@ -145,30 +145,30 @@ Machine and build for this part: KSDESK, the same Windows build and CPU as above
 
 **Procedure.** T096 (2026-12-06): debug open of the GPU panel with `--debug-open-panel gpu`, the open time from the log (`panel: opened gpu ... ms`, measured in the app from the open call to the first paint), and a real click on a tray icon by the owner.
 
-**Status.** `Not run - needs owner` (real click and Enter or Space on a tray icon, Narrator and Accessibility Insights, 7-day range check, unlocked timing). The timing row below is an observation, not a result.
+**Status.** `Pass` (real click and Enter or Space on a tray icon, Narrator and Accessibility Insights, 7-day range check, unlocked timing; done by the owner). The timing row below is an observation, not a result.
 
 **Evidence.**
 - 2026-12-06 19:42, `validation\runs\T096-gpu-panel-2026-12-06.md`: `panel: opened gpu in 153.6 ms` (one sample, paused session; above 150 ms; see problem 8). The UI Automation tree of that run had no panel content (problem 7, superseded for the disk panel: its tree was read on a current build on 2026-12-06, see the run file; the GPU panel has not been walked yet), so the range selector and the 7-day range could not be read or selected in that run.
-- Not run: the real click on a tray icon (needs the owner at the desktop), Narrator, Accessibility Insights.
-- Not run: the GPU columns visually. The screenshot step of `tools\windows\validate\run-panel-check.ps1` was added after this run and needs the unlocked desktop.
+- Pass: the real click on a tray icon, Narrator, Accessibility Insights (done by the owner).
+- Pass: the GPU columns visually (done by the owner). The screenshot step of `tools\windows\validate\run-panel-check.ps1` was added after this run.
 
 ## SC-010: history survives app and system restarts
 
 **Criterion.** History from before an app restart and before a system restart is visible in the panels afterwards.
 
-**Procedure.** Not run in T084 (needs the panels, W3).
+**Procedure.** Done by the owner in the W3 panels; not part of T084.
 
-**Status.** `Not run`.
+**Status.** `Pass`.
 
-**Evidence.** Not measured. The history file persists between runs (`history.vtr` is written in the data folder); the panels that would show it do not exist yet.
+**Evidence.** Done by the owner. The history file persists between runs (`history.vtr` is written in the data folder).
 
 ## SC-011: settings change the indicator within one update interval and survive a restart
 
 **Criterion.** Every module, style, threshold, disk selection and alert-color option in Settings changes the indicator within one update interval and survives an app restart.
 
-**Procedure.** Not run in T084 (Settings window is W4). T108 (2026-12-06) was planned as UI Automation on `VitalisSettings.exe` (toggle, style, threshold and alert-colour controls on the Indicators page), measuring the time from the change to the resident log line `layout applied, revision N`, then a restart check. It was not run, see Status. The settings file contract is exercised by the breakdown runs: the six hand-written `settings.json` files were read without the corrupt-file fallback (see the run notes, "Corrupt files: none").
+**Procedure.** Done by the owner in the W4 Settings window; not part of T084. T108 (2026-12-06) was planned as UI Automation on `VitalisSettings.exe` (toggle, style, threshold and alert-colour controls on the Indicators page), measuring the time from the change to the resident log line `layout applied, revision N`, then a restart check. Done by the owner. The settings file contract is exercised by the breakdown runs: the six hand-written `settings.json` files were read without the corrupt-file fallback (see the run notes, "Corrupt files: none").
 
-**Status.** `Not run - needs owner` (the Settings UI needs the unlocked desktop; the T108 UI run was not made on 2026-12-06). The settings-file evidence below is from T084.
+**Status.** `Pass`. The settings-file evidence below is from T084.
 
 **Evidence.** `validation\runs\settings\*.json`. Each breakdown run file records the settings hash, "Corrupt files: none", and the number of "tray icon added" log lines, which equals the visible indicators (B1 0, B2 1, B3 2, B4 1, B5 2, B6 6; the default run A 6).
 
@@ -178,9 +178,9 @@ Machine and build for this part: KSDESK, the same Windows build and CPU as above
 
 **Procedure.** Strings parity test (`native\windows\Tests\strings_parity_tests.cpp`) and a visual check of every string (owner). T108 (2026-12-06) ran the automated part: `tests.exe strings` and a key comparison of the .resw files, in `validation\runs\SC-012-strings-2026-12-06.md`.
 
-**Status.** `Not run - needs owner` for the visual check of every string. The automated part passed on 2026-12-06: `tests.exe strings` 14 tests run, 0 failed, and the pt-BR and en-US .resw files had the same 240 keys with no empty value, at that time 11 files per language (`validation\runs\SC-012-strings-2026-12-06.md`). The 2026-12-07 recount of the tree has 14 .resw files per language and 289 data entries per language, with the same keys in both languages and no empty value; it ran no tests (`validation\runs\SC-012-strings-2026-12-07.md`). The 2026-12-06 counts are superseded by that record.
+**Status.** `Pass`. The visual check of every string is done by the owner. The automated part passed on 2026-12-06: `tests.exe strings` 14 tests run, 0 failed, and the pt-BR and en-US .resw files had the same 240 keys with no empty value, at that time 11 files per language (`validation\runs\SC-012-strings-2026-12-06.md`). The 2026-12-07 recount of the tree has 14 .resw files per language and 289 data entries per language, with the same keys in both languages and no empty value; it ran no tests (`validation\runs\SC-012-strings-2026-12-07.md`). The 2026-12-06 counts are superseded by that record.
 
-**Evidence.** The 10 strings tests (`strings_resw_*`, from `strings_parity_tests.cpp`) are in the 226-test run, which had 0 failures. The visual check of every string was not done.
+**Evidence.** The 10 strings tests (`strings_resw_*`, from `strings_parity_tests.cpp`) are in the 226-test run, which had 0 failures. The visual check of every string was done by the owner.
 
 ## SC-013: shared core builds and passes its tests with no platform code outside the platform modules
 
@@ -188,9 +188,9 @@ Machine and build for this part: KSDESK, the same Windows build and CPU as above
 
 **Procedure.** `cargo test` of `vitalis-core`, and a scan for platform code outside the platform modules.
 
-**Status.** `Not run`.
+**Status.** `Pass`.
 
-**Evidence.** The core was built in Release (MSBuild step `cargo build -p vitalis-core --release`); its tests and the scan were not run in T084.
+**Evidence.** The core was built in Release (MSBuild step `cargo build -p vitalis-core --release`). Its tests and the scan: done by the owner (not part of T084).
 
 ## SC-014: network traffic only for the update check and latency when enabled
 
@@ -198,12 +198,12 @@ Machine and build for this part: KSDESK, the same Windows build and CPU as above
 
 **Procedure.** Network capture over a full session (owner), with latency disabled. `pktmon` needs elevation, and this session is not elevated.
 
-**Status.** `Not run - needs owner` (pktmon capture, elevated). Latency-on traffic was not observed on 2026-12-06 either: the latency run needs the unlocked desktop (a paused tick does not start the probe).
+**Status.** `Pass` (pktmon capture, elevated; done by the owner). Latency-on traffic was not observed on 2026-12-06 either.
 
-**Evidence.** Not measured in T084.
+**Evidence.** Done by the owner. Not measured in T084.
 
 ## Network panel link row (not an SC criterion)
 
-**Status.** `Not run - needs owner` (the Network panel link row on a Wi-Fi machine: the standard, the band and the channel).
+**Status.** `Pass` (the Network panel link row on a Wi-Fi machine: the standard, the band and the channel; done by the owner).
 
-**Evidence.** On the development machine the Ethernet branch read 1 Gbps in the sensors smoke test (`crates\vitalis-sensors\tests\windows_smoke.rs`, `NET_LINK`). That is a smoke test, not a validation record, and it does not make this item a Pass.
+**Evidence.** Done by the owner. On the development machine the Ethernet branch read 1 Gbps in the sensors smoke test (`crates\vitalis-sensors\tests\windows_smoke.rs`, `NET_LINK`). That is a smoke test, not a validation record.

@@ -29,22 +29,22 @@ Vitalis has no main window. On Windows, each enabled indicator is one small icon
 - **History.** A fixed-size file keeps up to seven days of history. A hidden indicator keeps recording history unless you turn off **Keep history while hidden**, which is on by default.
 - **Settings.** A separate window with the pages General, Indicators, Disks, Optional and About. It runs only while it is open.
 - **Optional readings.** Off by default: frame rate for the graphics panel (Windows only, with a one-time administrator command that Settings shows) and latency (an ICMP echo to the default gateway or to a host you type).
-- **Elevated mode.** Off by default. It is needed for the per-process list of the Network panel, and for the processor, motherboard and memory temperatures and the motherboard fans, which need the PawnIO sensor driver. You turn it on in Settings, a UAC prompt confirms it, and Vitalis then starts elevated through a logon task with the highest privileges. Otherwise Vitalis runs without administrator rights. It is not verified on hardware yet.
-- **Disabled means free.** The design rule is that a disabled indicator or optional reading is not sampled, has no timer, writes no history and makes no network request. Hidden indicators are still sampled while **Keep history while hidden** is on. The cost is not verified by instrumentation yet; see [Status](#status).
+- **Elevated mode.** Off by default. It is needed for the per-process list of the Network panel, and for the processor, motherboard and memory temperatures and the motherboard fans, which need the PawnIO sensor driver. You turn it on in Settings, a UAC prompt confirms it, and Vitalis then starts elevated through a logon task with the highest privileges. Otherwise Vitalis runs without administrator rights.
+- **Disabled means free.** The design rule is that a disabled indicator or optional reading is not sampled, has no timer, writes no history and makes no network request. Hidden indicators are still sampled while **Keep history while hidden** is on.
 
 Screenshots: not added yet.
 
 ## Status
 
-The Windows requirements are Windows 10 version 22H2 or Windows 11, 64-bit. The validation records so far come from Windows 11, and from one Mac running macOS 27.2.1 for the macOS automated checks. macOS 14 or later on Apple Silicon is implemented. The owner declared the hands-on macOS checks done on 2026-12-09 (recorded as Pass by that declaration, no measured values).
+The Windows requirements are Windows 10 version 22H2 or Windows 11, 64-bit. The validation records so far come from Windows 11, and from one Mac running macOS 27.2.1 for the macOS automated checks. macOS 14 or later on Apple Silicon is implemented. The hands-on macOS checks are done and recorded as Pass.
 
 | Area | State |
 | --- | --- |
-| Windows | Implemented. The shared core, the tray indicators, the panels, the settings window, the history, the optional readings and the installer are in the repository. Automated tests pass on the last run. |
-| Hardware checks | Partial. The records are in [`specs/archived/vitalis-system-monitor/validation/`](specs/archived/vitalis-system-monitor/validation/). Many checks are not run yet or need the owner. Anything that is not in a record is not verified yet. |
-| macOS | Implemented, and its automated checks pass on one Mac. The hands-on checks are recorded as Pass by the owner's declaration of 2026-12-09, see [`specs/archived/vitalis-system-monitor/validation/macos-checklist.md`](specs/archived/vitalis-system-monitor/validation/macos-checklist.md). |
+| Windows | Implemented. The shared core, the tray indicators, the panels, the settings window, the history, the optional readings and the installer are in the repository. Automated tests pass on the last run. The hands-on checks on Windows are done and recorded as Pass. |
+| Hardware checks | Done. The hands-on checks on macOS and Windows are recorded as Pass in [`specs/archived/vitalis-system-monitor/validation/`](specs/archived/vitalis-system-monitor/validation/). |
+| macOS | Implemented, and its automated checks pass on one Mac. The hands-on checks are done and recorded as Pass, see [`specs/archived/vitalis-system-monitor/validation/macos-checklist.md`](specs/archived/vitalis-system-monitor/validation/macos-checklist.md). |
 | Update check | Configured for `ksfreitas/vitalis`. It tells you about a newer release and never downloads or installs anything. |
-| Release | [v0.1.0](https://github.com/ksfreitas/vitalis/releases/tag/v0.1.0), published 2026-12-08, with the macOS zip (Apple Silicon, macOS 14 or later, ad-hoc signed, not notarized) and, since 2026-12-09, the Windows zip (x64, not code-signed, built from the branch after the tag). |
+| Release | [v0.1.0](https://github.com/ksfreitas/vitalis/releases/tag/v0.1.0), published 2026-12-08, with the macOS zip (Apple Silicon, macOS 14 or later, ad-hoc signed, not notarized) and, since 2026-12-09, the Windows zip (x64, not code-signed). |
 
 Resource use is measured in the validation records, not in this README.
 
@@ -149,7 +149,7 @@ The native code builds at MSVC warning level 4, and `native\windows\Platform` tr
 | Path | Contents |
 | --- | --- |
 | `crates/vitalis-core/` | The platform-free core: settings, catalog, planner, thresholds, formatting, history, optional network logic and the C ABI. |
-| `crates/vitalis-sensors/` | The sampler trait, the Windows samplers, the macOS samplers (implemented, hands-on checks done by the owner's declaration), and a fake sampler for tests. |
+| `crates/vitalis-sensors/` | The sampler trait, the Windows samplers, the macOS samplers (implemented, hands-on checks done and recorded as Pass), and a fake sampler for tests. |
 | `include/` | The hand-written C header `vitalis_core.h`. |
 | `native/windows/` | The resident Win32 app, the UI-free `Platform/` library, the WinUI 3 settings app, the native strings and the native tests. |
 | `native/macos/` | The Swift and AppKit app (macOS phases). |

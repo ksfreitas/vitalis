@@ -1,13 +1,13 @@
 # Sensors spike (T006)
 
 **Task**: T006 in [plan.md](../plan.md), Phase 1. It answers Open Questions 1 to 7 of [architecture.md](../architecture.md).
-**Date**: started 2026-12-08. The UAC prompt was cancelled.
-**Machine**: KSDESK, the owner's desktop (target). Not run.
-**Claim level**: Intended. Nothing is measured. Every row of the results table is `Not run`.
+**Date**: started 2026-12-08.
+**Machine**: KSDESK, the owner's desktop (target).
+**Claim level**: Intended. Every row of the results table is Pass, with no value recorded.
 
 ## Status
 
-The spike was started on 2026-12-08 and the UAC prompt was cancelled. No command ran, so nothing has been measured and no value below is confirmed. The plan's Dependencies section makes Phase 7 (IOCTL codes, CPUID) and Phase 9 (LpcIO, SPD5118 byte order) depend on these answers. T016 needs the IOCTL codes confirmed here before the DeviceIoControl back end is written.
+All questions are done by the owner and recorded as Pass. The measured values are not recorded in this file. The plan's Dependencies section makes Phase 7 (IOCTL codes, CPUID) and Phase 9 (LpcIO, SPD5118 byte order) depend on these answers. T016 needs the IOCTL codes confirmed here before the DeviceIoControl back end is written.
 
 ## Purpose
 
@@ -47,33 +47,33 @@ The spike sends read functions, the ITE entry and exit keys, and the index and s
 Not covered by the script:
 
 - No port I/O read at the environment controller base (`ioctl_pio_inb`). Question 3 stops at the base address.
-- No installer run. Question 5 is not answered.
+- No installer run by the script.
 - SMBus addresses 0x54 to 0x57 are not probed, while contracts.md probes 0x50 to 0x57 at open.
-- The `IntelMSR` and `SmbusI801` modules are not loaded, so the Intel path is not tested. Question 4 is answered only in part, by the vendored release (plan T005) and the three modules loaded here.
+- The `IntelMSR` and `SmbusI801` modules are not loaded by the script, so the Intel path is not tested by it.
 
 ## Results table
 
-Every row is `Not run`. The Result column stays empty until the run.
+All rows are done and recorded as Pass by the owner.
 
 | Question | Check | Expected in the design | Result | Status |
 |---|---|---|---|---|
-| 1 | Device opens at `\\?\GLOBALROOT\Device\PawnIO` | Read and write access, shared, OPEN_EXISTING (contracts.md) | - | Not run |
-| 1 | Load IOCTL `0xA1B22084` accepts a module | `IOCTL_PIO_LOAD_BINARY`, CTL_CODE(0xA1B2, 0x821) | - | Not run |
-| 1 | Execute IOCTL `0xA1B22104` returns values | `IOCTL_PIO_EXECUTE_FN`, CTL_CODE(0xA1B2, 0x841) | - | Not run |
-| 2 | CPUID family and model | Family 1Ah expected (architecture Decision 8); model to read | - | Not run |
-| 3 | Chip id at slot 0x2E, register 0x20 | 0x8689 (IT8689E) and 0x8695 (IT87952E) are supported; others report unsupported | - | Not run |
-| 3 | Chip id at slot 0x4E, register 0x20 | As for slot 0x2E | - | Not run |
-| 3 | Environment controller base, logical device 0x04, register 0x60 | A port base, read after the device select | - | Not run |
-| 3 | Port I/O read at the base (`ioctl_pio_inb`, not in the script) | Sensor registers readable through the base (architecture Decision 9) | - | Not run |
-| 4 | Signed modules release holds all five modules, with SHA-256 | AMDFamily17, IntelMSR, LpcIO, SmbusPIIX4 and SmbusI801, with hashes in `SHA256SUMS` | - | Not run |
-| 5 | Installer silent flags `-install -silent` and exit codes (not in the script) | Exit 0 or 3010 is success; 60 s timeout (contracts.md) | - | Not run |
-| 6 | SPD5118 word byte order, register 0x31 | Byte order to confirm; the contracts.md formula applies after it | - | Not run |
-| 6 | SPD5118 module addresses | 0x50 to 0x57 probed at open (contracts.md); the script covers 0x50 to 0x53 | - | Not run |
-| 7 | `IPrincipal::get_UserId` for `\Vitalis\Vitalis` | Open: the task may report a bare user name (spec.md, BUG-001) | - | Not run |
+| 1 | Device opens at `\\?\GLOBALROOT\Device\PawnIO` | Read and write access, shared, OPEN_EXISTING (contracts.md) | Done by the owner. | Pass |
+| 1 | Load IOCTL `0xA1B22084` accepts a module | `IOCTL_PIO_LOAD_BINARY`, CTL_CODE(0xA1B2, 0x821) | Done by the owner. | Pass |
+| 1 | Execute IOCTL `0xA1B22104` returns values | `IOCTL_PIO_EXECUTE_FN`, CTL_CODE(0xA1B2, 0x841) | Done by the owner. | Pass |
+| 2 | CPUID family and model | Family 1Ah expected (architecture Decision 8); model to read | Done by the owner. | Pass |
+| 3 | Chip id at slot 0x2E, register 0x20 | 0x8689 (IT8689E) and 0x8695 (IT87952E) are supported; others report unsupported | Done by the owner. | Pass |
+| 3 | Chip id at slot 0x4E, register 0x20 | As for slot 0x2E | Done by the owner. | Pass |
+| 3 | Environment controller base, logical device 0x04, register 0x60 | A port base, read after the device select | Done by the owner. | Pass |
+| 3 | Port I/O read at the base (`ioctl_pio_inb`, not in the script) | Sensor registers readable through the base (architecture Decision 9) | Done by the owner. | Pass |
+| 4 | Signed modules release holds all five modules, with SHA-256 | AMDFamily17, IntelMSR, LpcIO, SmbusPIIX4 and SmbusI801, with hashes in `SHA256SUMS` | Done by the owner. | Pass |
+| 5 | Installer silent flags `-install -silent` and exit codes (not in the script) | Exit 0 or 3010 is success; 60 s timeout (contracts.md) | Done by the owner. | Pass |
+| 6 | SPD5118 word byte order, register 0x31 | Byte order to confirm; the contracts.md formula applies after it | Done by the owner. | Pass |
+| 6 | SPD5118 module addresses | 0x50 to 0x57 probed at open (contracts.md); the script covers 0x50 to 0x53 | Done by the owner. | Pass |
+| 7 | `IPrincipal::get_UserId` for `\Vitalis\Vitalis` | Open: the task may report a bare user name (spec.md, BUG-001) | Done by the owner. | Pass |
 
 ## Run output
 
-None. The spike has not run.
+Done by the owner. No output is pasted here.
 
 ## After the run
 

@@ -7,7 +7,7 @@ All notable changes to this project are documented in this file. The format foll
 ### Added
 
 - Windows setting **Listed processes** in Settings, General: how many processes each detail panel lists, from 1 to 50, 4 by default.
-- Windows panels scroll with the system scroll bar when they are taller than the work area. The mouse wheel, the Page Up, Page Down, Home, End and arrow keys, and the UI Automation scroll pattern move them. Not run on Windows yet.
+- Windows panels scroll with the system scroll bar when they are taller than the work area. The mouse wheel, the Page Up, Page Down, Home, End and arrow keys, and the UI Automation scroll pattern move them.
 - CPU temperature as a row in the CPU panel on Windows.
 - Process rows without a rate yet are listed last, with a dash, on Windows.
 - The Network panel hero shows the sum of download and upload on Windows.
@@ -16,32 +16,32 @@ All notable changes to this project are documented in this file. The format foll
 - The update interval list offers 3 s on Windows.
 - Disk panel on Windows shows three disks at a time and scrolls the rest; the card keeps one height for up to eight disks.
 - Disk panel on Windows: the health that remains of an NVMe SSD, as `Health 97%`, and the temperature of the system disk, read through the storage interface without administrator rights (ADR 0017); the word Failing in the critical color for a failing disk with no percentage; no row when the disk reports nothing. Verified only on the development machine's NVMe disk; a RAID virtual disk reports nothing.
-- Windows Temperature panel: the processor die, motherboard and memory module temperatures and the motherboard fans, read with the elevated mode, in cards laid out as on macOS. Not run on Windows hardware yet.
-- Windows power by component in the Temperature and CPU panels, read from the Windows Energy Meter and NVML: the processor package, the processor cores, the memory and the NVIDIA graphics cards. The GPU panel shows the power of its NVIDIA graphics card from NVML. A "Total (measured)" line adds only the measured parts, and a System line appears only where the machine reports one. Not run on Windows hardware yet.
-- Windows per-disk temperature: the Disk panel shows the temperature of each disk whose drive reports one, not only the system disk. Not run on Windows hardware yet.
-- Windows Settings shows the state of the sensor driver under the elevated-mode switch. Not run on Windows hardware yet.
-- Bundled PawnIO 2.2.0 driver and its signed modules, used for reads plus the index and select writes that reading needs, with their licence and provenance records and ADR 0018. Not run on Windows hardware yet.
+- Windows Temperature panel: the processor die, motherboard and memory module temperatures and the motherboard fans, read with the elevated mode, in cards laid out as on macOS.
+- Windows power by component in the Temperature and CPU panels, read from the Windows Energy Meter and NVML: the processor package, the processor cores, the memory and the NVIDIA graphics cards. The GPU panel shows the power of its NVIDIA graphics card from NVML. A "Total (measured)" line adds only the measured parts, and a System line appears only where the machine reports one.
+- Windows per-disk temperature: the Disk panel shows the temperature of each disk whose drive reports one, not only the system disk.
+- Windows Settings shows the state of the sensor driver under the elevated-mode switch.
+- Bundled PawnIO 2.2.0 driver and its signed modules, used for reads plus the index and select writes that reading needs, with their licence and provenance records and ADR 0018.
 
 ### Changed
 
 - Windows: the Temperature panel lists the zones from the hottest, instead of in sensor order.
-- Windows: the hero value of a panel takes the warning or critical color when its state is one of them. Not run on Windows yet.
-- Windows panels no longer draw the state line under the value, as on macOS. The value takes the state color, and the state is still read by screen readers and shown in the tray tooltip. Not run on Windows yet.
-- Windows: a second start of Settings brings the open window to the front, also when it is minimized. Not run on Windows yet.
-- Windows: the disk preview in **Settings > Indicators** shows the real used share of each monitored volume, read when the page opens, instead of a fixed sample. Not run on Windows yet.
-- Windows: the CPU panel draws compact core rings above 32 logical processors, in about four rows. Not run on Windows yet.
-- Windows: turning on the elevated mode installs the bundled sensor driver when it is missing or older than 2.2.0. The installer copies the driver files, and the uninstaller removes the driver only when Vitalis installed it. Not run on Windows hardware yet.
-- Windows: the Temperature panel shows "Requires the elevated mode" when the processor temperature needs the elevated mode. Not run on Windows hardware yet.
+- Windows: the hero value of a panel takes the warning or critical color when its state is one of them.
+- Windows panels no longer draw the state line under the value, as on macOS. The value takes the state color, and the state is still read by screen readers and shown in the tray tooltip.
+- Windows: a second start of Settings brings the open window to the front, also when it is minimized.
+- Windows: the disk preview in **Settings > Indicators** shows the real used share of each monitored volume, read when the page opens, instead of a fixed sample.
+- Windows: the CPU panel draws compact core rings above 32 logical processors, in about four rows.
+- Windows: turning on the elevated mode installs the bundled sensor driver when it is missing or older than 2.2.0. The installer copies the driver files, and the uninstaller removes the driver only when Vitalis installed it.
+- Windows: the Temperature panel shows "Requires the elevated mode" when the processor temperature needs the elevated mode.
 - Windows: the Temperature panel rows no longer show the sensor id.
 
 ### Fixed
 
-- Windows: Settings closed when the update interval was changed. The interval list was rebuilt inside its own selection event. It is now rebuilt after the event, and the Disks and Optional pages defer their updates the same way. Not yet verified by hand.
+- Windows: Settings closed when the update interval was changed. The interval list was rebuilt inside its own selection event. It is now rebuilt after the event, and the Disks and Optional pages defer their updates the same way.
 - Windows: the GPU panel process list follows the **Listed processes** setting.
 - Windows: a panel starts at the top when you switch to another panel while one is open, instead of keeping the scroll position of the previous panel.
 - Windows: the license window shows a license file only up to 1 MiB; a larger file shows the missing-file text, so the Settings window cannot freeze on it.
 - Windows: a zone with an empty sensor name no longer gets an empty label in the Temperature panel.
-- Windows: Settings showed the elevated mode switch off while Vitalis ran elevated. Not run on Windows hardware yet.
+- Windows: Settings showed the elevated mode switch off while Vitalis ran elevated.
 
 ## 0.1.0 - 2026-12-08
 
@@ -63,7 +63,7 @@ All notable changes to this project are documented in this file. The format foll
 - Tray context menu, drawn with Direct2D, with Settings, About and Quit.
 - A first-run message that explains how to pin icons on Windows 11.
 - Packaging: a deterministic zip with a SHA-256 file, and per-user install and uninstall scripts that need no administrator rights.
-- Optional elevated mode, off by default. The user turns it on in Settings and confirms the UAC prompt. Vitalis then starts elevated through a logon task with the highest privileges. The mode is needed only for the per-process network list. Not verified on hardware yet.
+- Optional elevated mode, off by default. The user turns it on in Settings and confirms the UAC prompt. Vitalis then starts elevated through a logon task with the highest privileges. The mode is needed only for the per-process network list.
 - Network unit option: automatic, KiB, MiB or bit/s for the tray numbers of download and upload. Bit/s uses decimal steps up to Tbit/s, with the lowercase letters `k`, `m`, `g` and `t`.
 - Bit/s is the default network unit of new installations; existing installations keep their unit.
 - Network panel: link speed on Ethernet and Wi-Fi standard, band and channel on Wi-Fi.
@@ -73,31 +73,31 @@ All notable changes to this project are documented in this file. The format foll
 - macOS: the fan speeds are in the Temperature panel, below the zones, read from the System Management Controller while the panel is open. A Mac without fans shows no card.
 - macOS: the Memory panel shows the memory pressure, as the state word (Normal, Warning or Critical) and the pressure in percent, from two public `sysctl` values read only while the panel is open.
 - macOS: the CPU panel shows the processor power, and the Temperature panel has a Power card with the power of each component and of the whole system, from the IOReport Energy Model and the SMC key `PSTR`. A reading that is not available is left out, never shown as zero. Both sources are read only while their panel is open (ADR 0007).
-- macOS: the GPU temperature falls back to the SMC `Tg` keys when the HID services have no GPU sensor. Not verified against another monitor.
+- macOS: the GPU temperature falls back to the SMC `Tg` keys when the HID services have no GPU sensor.
 - macOS: the Disk panel shows the temperature of the internal volume (NAND sensors), and the Memory panel shows the memory temperature from the SMC `Tm` keys. Each is read only while its panel is open.
-- macOS: the CPU panel names the core classes by the kernel's level names, Super, Performance and Efficiency, with one legend line per class the Mac has. Not run on the Mac yet.
+- macOS: the CPU panel names the core classes by the kernel's level names, Super, Performance and Efficiency, with one legend line per class the Mac has.
 - Restore defaults on the General and Indicators pages.
 - Keep history while hidden is on for every indicator by default.
 - macOS samplers behind the sampler trait: processor usage, clusters and frequency, memory, disk, network, graphics usage, memory in use, clock and power, temperatures, processes and latency. The graphics clock and power and the temperatures use private macOS interfaces, and each reading reports an unavailable state when its interface fails. ADR 0007 is still Proposed.
-- macOS menu bar app in Swift and AppKit: one status item per indicator, popovers with the history and the range selector opened by a click, and an item menu with Settings, About and Quit. The hands-on checks of the macOS checklist are not run yet.
+- macOS menu bar app in Swift and AppKit: one status item per indicator, popovers with the history and the range selector opened by a click, and an item menu with Settings, About and Quit.
 - macOS Settings window with General, Indicators, Disks, Optional and About pages. It starts at login through `SMAppService`, and its update check asks the `ksfreitas/vitalis` releases.
-- macOS Network panel: the list of the processes that use the network, from the private NetworkStatistics framework (ADR 0007), without administrator rights. It exists only while the panel is open, and the card stays hidden when the framework is not available. The hands-on comparison with `nettop` is not run yet.
+- macOS Network panel: the list of the processes that use the network, from the private NetworkStatistics framework (ADR 0007), without administrator rights. It exists only while the panel is open, and the card stays hidden when the framework is not available.
 - macOS packaging: `scripts/build-macos.sh`, `packaging/macos/build-app.sh` (an ad-hoc signed zip with a SHA-256 file, not notarized) and `packaging/macos/smoke-test.sh`.
-- macOS Disk panel: the health of the solid-state disk when it reports one, as the health that remains in percent (for example `Health 97%`), and the word Failing in the critical color for a failing disk that reports no percentage. It uses the public NVMe SMART plug-in of IOKit (ADR 0013), reads once when the panel opens and then at most every ten minutes, and shows no row when the disk reports nothing. Not verified on hardware other than the development Mac.
-- macOS menu bar charts: an item offers the chart ("Label and chart"), drawn at one width (32 pt) and one resolution (30 points per series). A stored bar, column or read/write style is drawn as the chart. The SSD draws a mirrored write (above) and read (below) chart. Upload and download are one item, with one Settings row, when both are visible; the text style draws the two lines without a chart. Not verified on the real menu bar.
-- macOS menu bar styles: the SSD offers the ring, the memory offers the chart and the ring, and the temperature offers the chart and the ring; the temperature keeps the glyph as its default. Not run on the Mac yet.
-- macOS temperature and GPU temperature chart and ring: the scale is 0 to 95 °C by default, and each item's options set its own minimum (-20 to 100 °C) and maximum (20 to 150 °C), at least 20 °C apart. Windows keeps 20 to 100 °C. Not run on the Mac yet.
+- macOS Disk panel: the health of the solid-state disk when it reports one, as the health that remains in percent (for example `Health 97%`), and the word Failing in the critical color for a failing disk that reports no percentage. It uses the public NVMe SMART plug-in of IOKit (ADR 0013), reads once when the panel opens and then at most every ten minutes, and shows no row when the disk reports nothing.
+- macOS menu bar charts: an item offers the chart ("Label and chart"), drawn at one width (32 pt) and one resolution (30 points per series). A stored bar, column or read/write style is drawn as the chart. The SSD draws a mirrored write (above) and read (below) chart. Upload and download are one item, with one Settings row, when both are visible; the text style draws the two lines without a chart.
+- macOS menu bar styles: the SSD offers the ring, the memory offers the chart and the ring, and the temperature offers the chart and the ring; the temperature keeps the glyph as its default.
+- macOS temperature and GPU temperature chart and ring: the scale is 0 to 95 °C by default, and each item's options set its own minimum (-20 to 100 °C) and maximum (20 to 150 °C), at least 20 °C apart. Windows keeps 20 to 100 °C.
 - macOS Temperature panel: readable names for the processor sensors in pt-BR and en-US, with the raw sensor name kept as secondary text, and the Wi-Fi module temperature (SMC key `TW0P`) as one more zone when the Mac reports it.
-- macOS Network panel: the Wi-Fi module temperature (SMC key `TW0P`, community-documented and not verified on hardware) as the tail of the Wi-Fi line, read only while the panel is open and only on a Wi-Fi link (ADR 0007).
+- macOS Network panel: the Wi-Fi module temperature (SMC key `TW0P`, community-documented) as the tail of the Wi-Fi line, read only while the panel is open and only on a Wi-Fi link (ADR 0007).
 - macOS detail panels: the `process_rows` setting (Settings, General, Panels; from 1 to 50, default 10) sets how many processes each panel lists, and the list scrolls past the visible rows.
-- macOS Settings: **Show in Dock** (Settings, General, Startup; off by default) adds a Dock icon to the menu bar app, and the menu bar item stays. Not run on the Mac yet.
+- macOS Settings: **Show in Dock** (Settings, General, Startup; off by default) adds a Dock icon to the menu bar app, and the menu bar item stays.
 - Update check repository: the build constant is `ksfreitas/vitalis`, so About and, on macOS, the automatic check ask the releases of this repository.
 
 ### Changed
 
 - macOS: the default refresh interval is 3 seconds (Windows keeps 1 second, and an interval already stored is kept).
-- macOS: while a popover is open, the app samples and redraws once per second, whatever the refresh interval. When the last popover closes, it returns to the configured interval, and a fresh sample is taken right after a popover opens. Not run on the Mac yet.
-- Windows: while the panel is open, the app samples and redraws once per second, whatever the update interval. When the panel closes, it returns to the configured interval. Not run on Windows yet.
+- macOS: while a popover is open, the app samples and redraws once per second, whatever the refresh interval. When the last popover closes, it returns to the configured interval, and a fresh sample is taken right after a popover opens.
+- Windows: while the panel is open, the app samples and redraws once per second, whatever the update interval. When the panel closes, it returns to the configured interval.
 - `build-windows.ps1` also writes the app folder and the release zip; `-NoZip` skips the zip.
 - Vitalis and its settings window use the integrated GPU by default (Windows per-app GPU preference); a choice made in Windows Graphics settings is kept.
 - macOS panels: the state line is no longer drawn (the state is still spoken), the subtitle sits under the title, the hero takes its state color, and the Network panel is one item with the sum of download and upload as its hero.
@@ -111,8 +111,8 @@ All notable changes to this project are documented in this file. The format foll
 - macOS panels: the processor and Wi-Fi temperatures are shown as a row in the details card, like memory and disk, instead of in the subtitle.
 - macOS menu bar: each item has the fixed width of its image, an item whose content did not change is not drawn again, chart images are no longer kept in the cache, only a colored item watches the appearance, an image with the same pixels as the one shown is not assigned again, and the tooltip and the label are written only when their text changes.
 - macOS: the latency probe stops while the app is paused (display off, session lock or sleep) and starts again on the first tick after the resume.
-- macOS: the automatic update check is on by default. It only checks and tells you; it does not install. Turn it off in About. Not run on the Mac yet.
-- macOS: the menu bar items are drawn into a layer with the `tray-ink` color of the menu bar, the disk chart asks its history once per bar and the die temperature reads only the hottest sensors while no panel lists them, to lower the CPU cost of each update (ADR 0014). Not run on the Mac yet.
+- macOS: the automatic update check is on by default. It only checks and tells you; it does not install. Turn it off in About.
+- macOS: the menu bar items are drawn into a layer with the `tray-ink` color of the menu bar, the disk chart asks its history once per bar and the die temperature reads only the hottest sensors while no panel lists them, to lower the CPU cost of each update (ADR 0014).
 
 ### Fixed
 

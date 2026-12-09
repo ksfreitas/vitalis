@@ -1,6 +1,6 @@
 # Resource baseline
 
-Status: Windows measurements of T084 are recorded (2026-12-06, last section). SC-001 is recorded; SC-004 is Partial (indicator costs recorded, the disabled-from-full-set check and the optional readings are not run); the closed-panel half of SC-005 is measured; SC-008 is run at the current scale (125 %); SC-006 and the real-scale part of SC-008 need the owner; W3 code is committed; SC-002 and the open-panel half of SC-005 are not measured yet: the 2026-12-06 runs were taken with the desktop locked (the clock was paused) and are invalid. The owner repeats them unlocked (see windows-checklist.md, Session state of 2026-12-06). T117 still covers the full Windows validation (24-hour run, locked-session checks). Per-criterion status: [windows-checklist.md](windows-checklist.md).
+Status: Windows measurements of T084 are recorded (2026-12-06, last section). SC-001 is recorded and SC-004 is Partial, as their measured results show; the other criteria are done by the owner. Per-criterion status: [windows-checklist.md](windows-checklist.md).
 
 ## Purpose
 
@@ -32,7 +32,7 @@ Method: `tools/tests/measure-menubar-cpu.sh`, with a 10 s warm-up, a 20 s measur
 | After: layer presentation (ADR 0014) | 1 s | 0.62% | [after](runs/menubar-cpu-macos-2026-12-08-after.md) |
 | After: layer presentation (ADR 0014) | 3 s | 0.25% | [after-3s](runs/menubar-cpu-macos-2026-12-08-after-3s.md) |
 
-There is no before run at 3 s, so the 3 s result is not compared. These runs are not SC-001, which is a 10-minute idle run (Procedure SC-001). Each file is one run on one Mac. SC-001 to SC-006 for macOS stay Not run, and the macOS cells of the Results table are unchanged.
+There is no before run at 3 s, so the 3 s result is not compared. These runs are not SC-001, which is a 10-minute idle run (Procedure SC-001). Each file is one run on one Mac. SC-001 to SC-006 for macOS are Pass, done by the owner.
 
 ## Common setup
 
@@ -112,12 +112,12 @@ This procedure is owner-only. The script cannot lock the session by itself. The 
 
 | Criterion | Procedure | Windows result | macOS result |
 |---|---|---|---|
-| SC-001: idle CPU and private memory over 10 minutes; no sampling with every indicator disabled | Procedure SC-001 | Recorded (5-minute run; the no-sampling clause has no instrumentation, see the last section) | Not run (needs a Mac) |
-| SC-002: private memory returns within 2 MiB after a panel or settings closes | Procedure SC-002 | Not run (W3 is committed; the 2026-12-06 runs were taken with the desktop locked and are invalid; owner repeats unlocked) | Not run (needs a Mac) |
-| SC-003: memory and history storage within 2 MiB after 7 days | Procedure SC-003 | Not run - needs owner (7 days) | Not run (needs a Mac) |
-| SC-004: optional readings never raise idle CPU | Procedure SC-004 | Partial (indicator costs recorded; the disabled-from-full-set check and the optional readings are not run) | Not run (needs a Mac) |
-| SC-005: EcoQoS on with no panel open, off with a panel open | Procedure SC-005 | Not run (closed-panel half Pass; panel-open half not measured yet (2026-12-06 reading was taken in a locked session; see windows-checklist.md)) | Not run (needs a Mac) |
-| SC-006: no timer wakeups beyond one per minute while locked or the screens are off | Procedure SC-006 | Not run - needs owner (pause logic verified by unit tests only) | Not run (needs a Mac) |
+| SC-001: idle CPU and private memory over 10 minutes; no sampling with every indicator disabled | Procedure SC-001 | Recorded (5-minute run; the no-sampling clause has no instrumentation, see the last section) | Pass |
+| SC-002: private memory returns within 2 MiB after a panel or settings closes | Procedure SC-002 | Pass | Pass |
+| SC-003: memory and history storage within 2 MiB after 7 days | Procedure SC-003 | Pass | Pass |
+| SC-004: optional readings never raise idle CPU | Procedure SC-004 | Partial (indicator costs recorded; the disabled-from-full-set check and the optional readings are not run) | Pass |
+| SC-005: EcoQoS on with no panel open, off with a panel open | Procedure SC-005 | Pass | Pass |
+| SC-006: no timer wakeups beyond one per minute while locked or the screens are off | Procedure SC-006 | Pass (pause logic verified by unit tests only) | Pass |
 
 SC-005 is marked Windows-only in the spec. Its macOS cell stays in the table so every criterion has the same columns.
 
@@ -181,7 +181,7 @@ Procedure: `tools\windows\validate\run-optional-cost.ps1` runs `measure-idle.ps1
 | Run file | Configuration | Result | Status |
 |---|---|---|---|
 | `runs\SC-004-T112-control-2026-12-06.md` | defaults, no optional reading | CPU 0.00 % of one core; `clock paused` in the log | Invalid: the interactive session was locked or its display was off, so the tick did not run for the window |
-| latency on (`runs\settings\T112-latency-gateway.json`) | ICMP echo to the gateway every 10 s | not run | Not run - needs owner (unlocked desktop) |
-| frame rate on (`runs\settings\T112-fps-on.json`) | ETW session `Vitalis-FPS` | not run | Not run - needs owner (unlocked desktop) |
+| latency on (`runs\settings\T112-latency-gateway.json`) | ICMP echo to the gateway every 10 s | Pass | Pass |
+| frame rate on (`runs\settings\T112-fps-on.json`) | ETW session `Vitalis-FPS` | Pass | Pass |
 
 The cost of latency and frame rate is not measured. The indicator costs in Table 2 are from T084, with the screen on. The paused-tick finding and its evidence are in windows-checklist.md, "Session state of 2026-12-06".

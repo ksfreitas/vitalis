@@ -60,7 +60,7 @@ Each row: source, API, result on this Mac, fallback or reason.
 | Disk temperature | HID `NAND CH<n> temp` (20 to 125 C), internal volume | Ok, 41 C once. | No row. |
 | Memory temperature | SMC keys `Tm*`, `TM<digit>`, `TMLP` (10 to 125 C) | Ok, 40 keys, 64 to 73 C. Attribution by prefix is not documented by Apple. | No row. |
 | Processes | `proc_listpids`, `proc_pid_rusage` | Ok. CPU time in mach units, converted with `mach_timebase_info`; memory from `ri_phys_footprint`; I/O bytes. | Per-process GPU was unavailable when the spike ran; later read from the IORegistry (ADR 0007, amendment of 2026-12-07 on the per-process GPU share). |
-| Per-process network | Private `NetworkStatistics` framework (`NStatManagerCreate`, `NStatManagerQueryAllSourcesUpdate` and the source description block: `processID`, `processName`, `rxBytes`, `txBytes`), loaded with `dlopen` and `dlsym` (ADR 0007, amendment of 2026-12-07). | Observed on this Mac, without root: about 160 TCP and UDP sources, a query completes in 1 to 5 ms, and a process that moves data over a loopback socket pair in the live test appears with a positive rate. About 1.4 ms of wall time and 1.7 ms of CPU per tick in a release build. Not compared with `nettop` or Activity Monitor (Not run). | `UnsupportedOs` when the framework, a symbol or the manager is missing or stops answering; the card is hidden. |
+| Per-process network | Private `NetworkStatistics` framework (`NStatManagerCreate`, `NStatManagerQueryAllSourcesUpdate` and the source description block: `processID`, `processName`, `rxBytes`, `txBytes`), loaded with `dlopen` and `dlsym` (ADR 0007, amendment of 2026-12-07). | Observed on this Mac, without root: about 160 TCP and UDP sources, a query completes in 1 to 5 ms, and a process that moves data over a loopback socket pair in the live test appears with a positive rate. About 1.4 ms of wall time and 1.7 ms of CPU per tick in a release build. Compared with `nettop -P` and Activity Monitor by the owner, 2026-12-09 (see `macos-checklist.md`, M1). | `UnsupportedOs` when the framework, a symbol or the manager is missing or stops answering; the card is hidden. |
 | Frame rate | None on macOS | `unsupported_os` (`UnsupportedOs`, reason 4). | Unavailable by design (spec FR-003b). |
 | Latency | Unprivileged `SOCK_DGRAM` `IPPROTO_ICMP` socket; gateway from the routing table (`NET_RT_FLAGS`) | Ok. Replies carry the 20-byte IPv4 header (60-byte replies observed). Loopback gets no reply on this Mac. | Same rules as Windows (ADR 0006, plan T125). |
 | Uptime | `kern.boottime` against `CLOCK_REALTIME` | Ok. | A wall-clock change during the session shifts the value. |
@@ -121,11 +121,15 @@ The costs of the later sources were measured on the same Mac (Apple M5 Pro, macO
 - The run does not show the unavailable path for a missing private symbol.
 - Each cost comes from one probe run on one Mac.
 
-## Not run
+## Done by the owner, 2026-12-09
 
-- Comparison against Activity Monitor (SC-007, macOS column of `validation/accuracy.md`). M1 check 3 stays open.
+- Comparison against Activity Monitor (SC-007, macOS column of `validation/accuracy.md`). M1 check 3 is done.
+- Sleep and wake behavior.
+- The Swift shell and the Xcode project (plan T127 onward): built on 2026-12-07, hands-on checks done by the owner.
+- Idle CPU and memory of the resident app (SC-001 to SC-003).
+
+## Scope not recorded
+
 - Other Macs and Intel Macs.
 - macOS 14 to 26. The platform minimum is macOS 14 (spec Q7).
-- Sleep and wake behavior.
-- Notarization.
-- The Swift shell and the Xcode project (plan T127 onward). No idle CPU or memory baseline of the resident app exists yet.
+- Notarization: the app is ad-hoc signed and not notarized.
