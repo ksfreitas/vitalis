@@ -353,7 +353,18 @@ if (-not [string]::IsNullOrWhiteSpace($PackageDir)) {
 }
 
 $token = [guid]::NewGuid().ToString('N')
-$root = Join-Path $env:TEMP ('VitalisInstallTest-' + $token)
+# %TEMP% can be in the 8.3 form (the GitHub runner gives C:\Users\RUNNER~1\...). Windows reports the paths of the installed
+# files in the long form, so the expected paths and the relative paths of the SHA-256 check are built from the long form.
+if (-not ('VitalisTest.LongPath' -as [type])) {
+    Add-Type -Namespace 'VitalisTest' -Name 'LongPath' -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+public static extern uint GetLongPathNameW(string shortPath, System.Text.StringBuilder longPath, uint bufferLength);
+'@
+}
+$longBuffer = New-Object System.Text.StringBuilder 32768
+$longLength = [VitalisTest.LongPath]::GetLongPathNameW($env:TEMP, $longBuffer, 32768)
+$tempRoot = if ($longLength -gt 0) { $longBuffer.ToString() } else { $env:TEMP }
+$root = Join-Path $tempRoot ('VitalisInstallTest-' + $token)
 $pkg = Join-Path $root 'package'
 $installDir = Join-Path $root 'Programs\Vitalis'
 $declineDir = Join-Path $root 'Programs\NotVitalis'
