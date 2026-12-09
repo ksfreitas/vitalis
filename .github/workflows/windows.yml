@@ -76,7 +76,8 @@ jobs:
     needs: rust
     # windows-2022 is pinned, as in telaviva-oled, so the Visual Studio 17.14 and SDK 10.0.26100 expectations do not move
     # with the latest image. build-windows.ps1 checks the versions and the WinUI C++ and Roslyn components before it builds,
-    # and fails with a clear message when the image lacks one. The job never installs Visual Studio components.
+    # and fails with a clear message when the image lacks one. The job adds only the Windows App SDK C++ component group,
+    # which the image lacks (see the step below).
     runs-on: windows-2022
     timeout-minutes: 45
     steps:
@@ -113,6 +114,23 @@ jobs:
         with:
           path: ~/.nuget/packages
           key: windows-2022-nuget-${{ hashFiles('native/windows/*/*.vcxproj', 'native/windows/*/*.props', 'native/windows/*/*.targets', 'native/windows/*/packages.config', 'native/windows/*.props', 'native/windows/*.targets', 'native/windows/nuget.config') }}
+
+      # The windows-2022 image has Visual Studio 2022 Enterprise without the Windows App SDK C++ component group that
+      # build-windows.ps1 requires for the WinUI 3 settings app, so the job adds it with the Visual Studio Installer. Exit
+      # code 3010 means that a restart is pending, which the build does not need.
+      - name: Add the Windows App SDK C++ Visual Studio component
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installer = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer'
+          $vswhere = Join-Path $installer 'vswhere.exe'
+          $vsPath = (& $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1)
+          if ([string]::IsNullOrWhiteSpace($vsPath)) { throw 'No Visual Studio installation with the C++ tools was found' }
+          Write-Host "Visual Studio at $vsPath"
+          $arguments = @('modify', '--installPath', "`"$vsPath`"", '--add', 'Microsoft.VisualStudio.ComponentGroup.WindowsAppSDK.Cpp', '--quiet', '--norestart', '--nocache')
+          $process = Start-Process -FilePath (Join-Path $installer 'setup.exe') -ArgumentList $arguments -Wait -PassThru -NoNewWindow
+          Write-Host "Visual Studio Installer exit code $($process.ExitCode)"
+          if (($process.ExitCode -ne 0) -and ($process.ExitCode -ne 3010)) { throw "Visual Studio Installer failed with exit code $($process.ExitCode)" }
 
       # The scripts are Windows PowerShell 5.1 and run in their own powershell.exe process, so $LASTEXITCODE is the
       # script's exit code. build-windows.ps1 builds, packages (dist\Vitalis and the zip with its .sha256 file) and runs
