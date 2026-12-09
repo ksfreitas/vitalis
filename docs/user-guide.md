@@ -1,6 +1,6 @@
 # Vitalis user guide
 
-This guide describes the Windows app as it is in this repository. The macOS app is implemented, and the last section of this guide lists what differs or is new on macOS. The owner has not yet validated the macOS app on hardware. The macOS app is released as v0.1.0 for Apple Silicon and macOS 14 or later. Its install, uninstall and file steps are in the macOS section at the end of this guide.
+This guide describes the Windows app as it is in this repository. The macOS app is implemented, and the last section of this guide lists what differs or is new on macOS. The owner validated the macOS app on hardware, by declaration of 2026-12-09. The macOS app is released as v0.1.0 for Apple Silicon and macOS 14 or later. Since 2026-12-09 the Windows zip is attached to the same release. Its install, uninstall and file steps are in the macOS section at the end of this guide.
 
 **Status.** The Windows app is implemented. Its checks on hardware are not finished. The validation records in [`specs/archived/vitalis-system-monitor/validation/`](../specs/archived/vitalis-system-monitor/validation/) show which checks have run and what they found. Anything this guide describes that is not in those records is marked **not verified yet**.
 
@@ -22,9 +22,9 @@ Vitalis is built to be light. It reads only what a visible indicator or an open 
 
 ## Install on Windows
 
-Vitalis for Windows is distributed as a zip file and a SHA-256 file. The Windows zip is not published yet, so build it first (see the README, [Build and test](../README.md#build-and-test)). The macOS app is in the v0.1.0 release, and its steps are in the [macOS section](#macos).
+Vitalis for Windows is distributed as a zip file and a SHA-256 file. The Windows zip is in the [v0.1.0 release](https://github.com/ksfreitas/vitalis/releases/tag/v0.1.0). It was built from the branch after the v0.1.0 tag, so it also holds the Windows work listed under `Unreleased` in `CHANGELOG.md`. It can also be built from the repository (see the README, [Build and test](../README.md#build-and-test)). The macOS app is in the v0.1.0 release, and its steps are in the [macOS section](#macos).
 
-1. Get `Vitalis-<version>-win-x64.zip` and `Vitalis-<version>-win-x64.zip.sha256` from the build.
+1. Get `Vitalis-<version>-win-x64.zip` and `Vitalis-<version>-win-x64.zip.sha256` from the [v0.1.0 release](https://github.com/ksfreitas/vitalis/releases/tag/v0.1.0), or from your own build.
 2. Check the zip. In PowerShell, run `Get-FileHash -Algorithm SHA256 .\Vitalis-<version>-win-x64.zip`. Compare the hash with the first word in the `.sha256` file.
 3. Extract the zip to a folder of your choice.
 4. In the extracted folder, run the installer:
@@ -345,7 +345,7 @@ On Windows, to remove your data, quit Vitalis and delete the folder, or run the 
 
 ## macOS
 
-The macOS app is implemented, but the owner has not yet validated it on hardware. It uses the same core and settings as the Windows app. The sections before this one describe Windows only. The subsections below give the install, uninstall, file and log steps for macOS.
+The macOS app is implemented, and the owner declared its hands-on checks done on 2026-12-09. It uses the same core and settings as the Windows app. The sections before this one describe Windows only. The subsections below give the install, uninstall, file and log steps for macOS.
 
 ### Install on macOS
 
@@ -375,14 +375,14 @@ Vitalis writes its diagnostics to the unified log, under the subsystem `com.vita
 
 ### What differs on macOS
 
-The items below are the settings that differ or are new on macOS, and each is **not verified yet**.
+The items below are the settings that differ or are new on macOS. Their hands-on checks are recorded as done by the owner's declaration of 2026-12-09.
 
 - **Update interval**: 3 s by default on macOS, where Windows starts at 1 s. A longer interval keeps the menu bar app lighter. A settings file that already has an interval keeps its value. The range is 1 to 10 s. While a popover is open, the app updates once per second whatever the setting, and it returns to the setting when the popover closes.
 - **Show in Dock** (**Settings > General > Startup**): off by default, and the app lives in the menu bar only. When it is on, Vitalis also shows an icon in the Dock; the menu bar item stays either way. The setting applies at once.
 - **Listed processes** (**Settings > General > Panels**): how many processes each detail panel lists, from 1 to 50, 10 by default. The list has a fixed height and scrolls to show the rest. Its rows are sorted from the largest value down. The Network panel lists the processes that use the network in the same way, without administrator rights.
 - **Processor rings** (Processor panel): one ring per logical processor, colored by core class. The legend has one line for each class the Mac has: **Efficiency cores**, **Performance cores** and **Super cores**. The class names come from the kernel's performance levels, not from the position of the core.
-- **Wi-Fi temperature** (Network panel, and as a zone in the Temperature panel): it reads the SMC key `TW0P`, which the community's key tables name as the Wi-Fi module, and this reading is **not verified on hardware yet**.
+- **Wi-Fi temperature** (Network panel, and as a zone in the Temperature panel): it reads the SMC key `TW0P`, which the community's key tables name as the Wi-Fi module.
 - **Temperature scale** (**Settings > Indicators**: open the **Temperature** or **Graphics card temperature** row, with the chart or ring style): the lowest and the highest degree of the scale, 0 to 95 °C by default. The two ends need at least 20 °C between them. Windows uses a fixed scale of 20 to 100 °C.
 - **Check for updates automatically** (**Settings > About**): on by default. Vitalis checks for a newer version at most every 6 hours. It only tells you, and it never downloads or installs anything. Each check asks GitHub, which sees your IP address. To stop the checks, turn the switch off. A choice you already made is kept.
 - **Settings window**: it opens at 880 by 640 points and can be resized from 820 by 520 up to 956 by 1200 points. When an indicator's options sheet is taller than the sheet allows, the sheet scrolls.
-- **Network unit** (the menu bar settings, **Unit** of **Download** or **Upload**): the same units and letters as on Windows, with bit/s as the default for new installations. An existing installation keeps its unit. Not verified yet.
+- **Network unit** (the menu bar settings, **Unit** of **Download** or **Upload**): the same units and letters as on Windows, with bit/s as the default for new installations. An existing installation keeps its unit.

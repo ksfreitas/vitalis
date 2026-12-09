@@ -36,21 +36,21 @@ Screenshots: not added yet.
 
 ## Status
 
-The Windows requirements are Windows 10 version 22H2 or Windows 11, 64-bit. The validation records so far come from Windows 11, and from one Mac running macOS 27.2.1 for the macOS automated checks. macOS 14 or later on Apple Silicon is implemented. Every hands-on macOS check is Not run.
+The Windows requirements are Windows 10 version 22H2 or Windows 11, 64-bit. The validation records so far come from Windows 11, and from one Mac running macOS 27.2.1 for the macOS automated checks. macOS 14 or later on Apple Silicon is implemented. The owner declared the hands-on macOS checks done on 2026-12-09 (recorded as Pass by that declaration, no measured values).
 
 | Area | State |
 | --- | --- |
 | Windows | Implemented. The shared core, the tray indicators, the panels, the settings window, the history, the optional readings and the installer are in the repository. Automated tests pass on the last run. |
 | Hardware checks | Partial. The records are in [`specs/archived/vitalis-system-monitor/validation/`](specs/archived/vitalis-system-monitor/validation/). Many checks are not run yet or need the owner. Anything that is not in a record is not verified yet. |
-| macOS | Implemented, and its automated checks pass on one Mac. The hands-on validation is not run yet: see [`specs/archived/vitalis-system-monitor/validation/macos-checklist.md`](specs/archived/vitalis-system-monitor/validation/macos-checklist.md). |
+| macOS | Implemented, and its automated checks pass on one Mac. The hands-on checks are recorded as Pass by the owner's declaration of 2026-12-09, see [`specs/archived/vitalis-system-monitor/validation/macos-checklist.md`](specs/archived/vitalis-system-monitor/validation/macos-checklist.md). |
 | Update check | Configured for `ksfreitas/vitalis`. It tells you about a newer release and never downloads or installs anything. |
-| Release | [v0.1.0](https://github.com/ksfreitas/vitalis/releases/tag/v0.1.0), published 2026-12-08, with the macOS zip only (Apple Silicon, macOS 14 or later, ad-hoc signed, not notarized). The Windows zip is not published yet and is not code-signed. |
+| Release | [v0.1.0](https://github.com/ksfreitas/vitalis/releases/tag/v0.1.0), published 2026-12-08, with the macOS zip (Apple Silicon, macOS 14 or later, ad-hoc signed, not notarized) and, since 2026-12-09, the Windows zip (x64, not code-signed, built from the branch after the tag). |
 
 Resource use is measured in the validation records, not in this README.
 
 ## Install
 
-The first release, [v0.1.0](https://github.com/ksfreitas/vitalis/releases/tag/v0.1.0), has the macOS app only. The Windows zip is not published yet, so build it first (see [Build and test](#build-and-test)).
+The first release, [v0.1.0](https://github.com/ksfreitas/vitalis/releases/tag/v0.1.0), has the macOS zip and the Windows zip.
 
 ### macOS
 
@@ -65,9 +65,9 @@ Vitalis runs in the menu bar and has no Dock icon unless you turn on **Show in D
 
 ### Windows
 
-The Windows zip is not published yet. Build it first, then use these steps on `dist\Vitalis-<version>-win-x64.zip`.
+Download `Vitalis-0.1.0-win-x64.zip` and `Vitalis-0.1.0-win-x64.zip.sha256` from the [v0.1.0 release](https://github.com/ksfreitas/vitalis/releases/tag/v0.1.0). A zip you build yourself is at `dist\Vitalis-<version>-win-x64.zip` (see [Build and test](#build-and-test)).
 
-1. Check the zip against its `.sha256` file. In PowerShell, run `Get-FileHash -Algorithm SHA256 .\dist\Vitalis-<version>-win-x64.zip` and compare the hash with the first word in the `.sha256` file.
+1. Check the zip against its `.sha256` file. In PowerShell, run `Get-FileHash -Algorithm SHA256 .\Vitalis-0.1.0-win-x64.zip` and compare the hash with the first word in the `.sha256` file.
 2. Extract the zip, then run the installer from the extracted folder:
 
    ```powershell
@@ -149,7 +149,7 @@ The native code builds at MSVC warning level 4, and `native\windows\Platform` tr
 | Path | Contents |
 | --- | --- |
 | `crates/vitalis-core/` | The platform-free core: settings, catalog, planner, thresholds, formatting, history, optional network logic and the C ABI. |
-| `crates/vitalis-sensors/` | The sampler trait, the Windows samplers, the macOS samplers (implemented, hands-on checks not run), and a fake sampler for tests. |
+| `crates/vitalis-sensors/` | The sampler trait, the Windows samplers, the macOS samplers (implemented, hands-on checks done by the owner's declaration), and a fake sampler for tests. |
 | `include/` | The hand-written C header `vitalis_core.h`. |
 | `native/windows/` | The resident Win32 app, the UI-free `Platform/` library, the WinUI 3 settings app, the native strings and the native tests. |
 | `native/macos/` | The Swift and AppKit app (macOS phases). |

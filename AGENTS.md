@@ -4,9 +4,9 @@
 
 Vitalis is a lightweight system monitor for the Windows notification area and the macOS menu bar. The Rust core in `crates/` holds all platform-free logic and the C ABI. The native shells in `native/` draw the surfaces and own the operating-system events.
 
-The feature is specified in `specs/archived/vitalis-system-monitor/` and built in this repository, Windows first. The macOS phases were built on a Mac on 2026-12-07. Their automated checks ran there, and their hands-on checklist items are Not run. Nothing is verified on hardware until its validation record says so.
+The feature is specified in `specs/archived/vitalis-system-monitor/` and built in this repository, Windows first. The macOS phases were built on a Mac on 2026-12-07. Their automated checks ran there, and the owner declared their hands-on checklist items done on 2026-12-09. They are recorded as Pass by that declaration, with no measured values. Nothing is verified on hardware until its validation record says so.
 
-The first release, v0.1.0 (2026-12-08), is on GitHub with the macOS zip only: Apple Silicon, macOS 14 or later, ad-hoc signed and not notarized. The Windows zip is not published yet.
+The first release, v0.1.0 (2026-12-08), is on GitHub with the macOS zip: Apple Silicon, macOS 14 or later, ad-hoc signed and not notarized. On 2026-12-09 the Windows zip was attached to the same release. It is not code-signed, and it was built from the `windows-popup-visual-parity` branch after the v0.1.0 tag, so it does not match the tagged source: it also holds the Windows work listed under `## Unreleased` in `CHANGELOG.md`. Its hands-on checks on Windows hardware are Not run.
 
 ## Project map
 
@@ -52,7 +52,7 @@ This feature replaces the platform-parity rule of telaviva-oled, which requires 
 
 - Shared phases S1 to S4 (workspace, core, sampler trait and C ABI) run on the Windows development machine. They are checked there and, through CI, on macOS.
 - Windows phases W1 to W6 run on the Windows development machine.
-- macOS phases M1 to M3 follow the same plan. They were built on a Mac on 2026-12-07, and their automated checks ran there. Each one ends with a macOS checklist that is executed on the Mac. Every hands-on macOS item stays "Not run" until it is executed. Do not mark a macOS item as Pass from another machine.
+- macOS phases M1 to M3 follow the same plan. They were built on a Mac on 2026-12-07, and their automated checks ran there. Each one ends with a macOS checklist that is executed on the Mac. The owner declared the hands-on macOS items done on 2026-12-09, and they are recorded as Pass by that declaration. A new macOS item stays "Not run" until it is executed on a Mac, and it is not marked Pass from another machine unless the owner declares it.
 - Polish (P) is platform-neutral documentation. It runs after W6 for the Windows release and is refreshed after M3.
 - `/codeadvisor-dev:implement` on the Windows machine runs the S and W phases only.
 
@@ -96,5 +96,5 @@ Write each test before the code it checks and see it fail first, as the plan req
 2. Set the version in every copy listed above, and rename the `Unreleased` heading in `CHANGELOG.md` as the last bullet of the Version section says. Run `cargo test -p vitalis-core --test version_consistency --locked` and the quality gates.
 3. Commit the change as `chore(release): Prepare version X.Y.Z`, then create an annotated tag `vX.Y.Z` on that commit.
 4. On an Apple Silicon Mac, run `packaging/macos/build-app.sh` and `packaging/macos/smoke-test.sh`. Take the SHA-256 from the machine that built the zip.
-5. Publish a GitHub Release for the tag `vX.Y.Z` in `ksfreitas/vitalis`, with `Vitalis-X.Y.Z-macos-arm64.zip` and its `.sha256` file attached. It must be neither a draft nor a pre-release. Attach the Windows zip too once it is published.
+5. Publish a GitHub Release for the tag `vX.Y.Z` in `ksfreitas/vitalis`, with `Vitalis-X.Y.Z-macos-arm64.zip` and its `.sha256` file attached. It must be neither a draft nor a pre-release. Attach `Vitalis-X.Y.Z-win-x64.zip` and its `.sha256` file too. Build both zips from the tagged commit, with `scripts/build-windows.ps1` and `packaging/windows/build-app.ps1`, so that both zips match the tag.
 6. The in-app update check reads `releases/latest` of `ksfreitas/vitalis` (`UPDATE_REPOSITORY` in `crates/vitalis-core/src/net/update.rs`). GitHub's `releases/latest` ignores drafts and pre-releases, so publish the release as neither.
