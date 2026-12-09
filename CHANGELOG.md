@@ -4,50 +4,13 @@ All notable changes to this project are documented in this file. The format foll
 
 ## Unreleased
 
-### Added
-
-- Windows setting **Listed processes** in Settings, General: how many processes each detail panel lists, from 1 to 50, 4 by default.
-- Windows panels scroll with the system scroll bar when they are taller than the work area. The mouse wheel, the Page Up, Page Down, Home, End and arrow keys, and the UI Automation scroll pattern move them.
-- CPU temperature as a row in the CPU panel on Windows.
-- Process rows without a rate yet are listed last, with a dash, on Windows.
-- The Network panel hero shows the sum of download and upload on Windows.
-- The Network panel (hero, rates, total, per-process rates, chart peak and readout) follows the network unit, with bit/s by default on new installations. The day totals stay in bytes.
-- The About page of Settings shows the third-party license text in a window, instead of opening the licenses folder.
-- The update interval list offers 3 s on Windows.
-- Disk panel on Windows shows three disks at a time and scrolls the rest; the card keeps one height for up to eight disks.
-- Disk panel on Windows: the health that remains of an NVMe SSD, as `Health 97%`, and the temperature of the system disk, read through the storage interface without administrator rights (ADR 0017); the word Failing in the critical color for a failing disk with no percentage; no row when the disk reports nothing. Verified only on the development machine's NVMe disk; a RAID virtual disk reports nothing.
-- Windows Temperature panel: the processor die, motherboard and memory module temperatures and the motherboard fans, read with the elevated mode, in cards laid out as on macOS.
-- Windows power by component in the Temperature and CPU panels, read from the Windows Energy Meter and NVML: the processor package, the processor cores, the memory and the NVIDIA graphics cards. The GPU panel shows the power of its NVIDIA graphics card from NVML. A "Total (measured)" line adds only the measured parts, and a System line appears only where the machine reports one.
-- Windows per-disk temperature: the Disk panel shows the temperature of each disk whose drive reports one, not only the system disk.
-- Windows Settings shows the state of the sensor driver under the elevated-mode switch.
-- Bundled PawnIO 2.2.0 driver and its signed modules, used for reads plus the index and select writes that reading needs, with their licence and provenance records and ADR 0018.
-
-### Changed
-
-- Windows: the Temperature panel lists the zones from the hottest, instead of in sensor order.
-- Windows: the hero value of a panel takes the warning or critical color when its state is one of them.
-- Windows panels no longer draw the state line under the value, as on macOS. The value takes the state color, and the state is still read by screen readers and shown in the tray tooltip.
-- Windows: a second start of Settings brings the open window to the front, also when it is minimized.
-- Windows: the disk preview in **Settings > Indicators** shows the real used share of each monitored volume, read when the page opens, instead of a fixed sample.
-- Windows: the CPU panel draws compact core rings above 32 logical processors, in about four rows.
-- Windows: turning on the elevated mode installs the bundled sensor driver when it is missing or older than 2.2.0. The installer copies the driver files, and the uninstaller removes the driver only when Vitalis installed it.
-- Windows: the Temperature panel shows "Requires the elevated mode" when the processor temperature needs the elevated mode.
-- Windows: the Temperature panel rows no longer show the sensor id.
-
 ### Removed
 
 - Removed the design package documentation (README, API notes, component specifications and previews) from `design/vitalis-design-system/`. The folder keeps only the sources of the token and asset generators.
 
-### Fixed
-
-- Windows: Settings closed when the update interval was changed. The interval list was rebuilt inside its own selection event. It is now rebuilt after the event, and the Disks and Optional pages defer their updates the same way.
-- Windows: the GPU panel process list follows the **Listed processes** setting.
-- Windows: a panel starts at the top when you switch to another panel while one is open, instead of keeping the scroll position of the previous panel.
-- Windows: the license window shows a license file only up to 1 MiB; a larger file shows the missing-file text, so the Settings window cannot freeze on it.
-- Windows: a zone with an empty sensor name no longer gets an empty label in the Temperature panel.
-- Windows: Settings showed the elevated mode switch off while Vitalis ran elevated.
-
 ## 0.1.0 - 2026-12-08
+
+The macOS zip was published on 2026-12-08. The Windows zip was attached to the same release on 2026-12-09.
 
 ### Added
 
@@ -67,9 +30,10 @@ All notable changes to this project are documented in this file. The format foll
 - Tray context menu, drawn with Direct2D, with Settings, About and Quit.
 - A first-run message that explains how to pin icons on Windows 11.
 - Packaging: a deterministic zip with a SHA-256 file, and per-user install and uninstall scripts that need no administrator rights.
-- Optional elevated mode, off by default. The user turns it on in Settings and confirms the UAC prompt. Vitalis then starts elevated through a logon task with the highest privileges. The mode is needed only for the per-process network list.
+- Optional elevated mode, off by default. The user turns it on in Settings and confirms the UAC prompt. Vitalis then starts elevated through a logon task with the highest privileges. The mode is needed for the per-process network list and for the hardware sensors (temperatures, fans and power).
 - Network unit option: automatic, KiB, MiB or bit/s for the tray numbers of download and upload. Bit/s uses decimal steps up to Tbit/s, with the lowercase letters `k`, `m`, `g` and `t`.
 - Bit/s is the default network unit of new installations; existing installations keep their unit.
+- Windows: the Network panel (hero, rates, total, per-process rates, chart peak and readout) follows the network unit. The day totals stay in bytes.
 - Network panel: link speed on Ethernet and Wi-Fi standard, band and channel on Wi-Fi.
 - CPU model and per-core readings in the CPU panel.
 - Up time row in the CPU panel, next to User and System, shown as days:hours:minutes:seconds when the system reports it.
@@ -96,6 +60,20 @@ All notable changes to this project are documented in this file. The format foll
 - macOS detail panels: the `process_rows` setting (Settings, General, Panels; from 1 to 50, default 10) sets how many processes each panel lists, and the list scrolls past the visible rows.
 - macOS Settings: **Show in Dock** (Settings, General, Startup; off by default) adds a Dock icon to the menu bar app, and the menu bar item stays.
 - Update check repository: the build constant is `ksfreitas/vitalis`, so About and, on macOS, the automatic check ask the releases of this repository.
+- Windows setting **Listed processes** in Settings, General: how many processes each detail panel lists, from 1 to 50, 4 by default.
+- Windows panels scroll with the system scroll bar when they are taller than the work area. The mouse wheel, the Page Up, Page Down, Home, End and arrow keys, and the UI Automation scroll pattern move them.
+- CPU temperature as a row in the CPU panel on Windows.
+- Process rows without a rate yet are listed last, with a dash, on Windows.
+- The Network panel hero shows the sum of download and upload on Windows.
+- The About page of Settings shows the third-party license text in a window, instead of opening the licenses folder.
+- The update interval list offers 3 s on Windows.
+- Disk panel on Windows shows three disks at a time and scrolls the rest; the card keeps one height for up to eight disks.
+- Disk panel on Windows: the health that remains of an NVMe SSD, as `Health 97%`, and the temperature of the system disk, read through the storage interface without administrator rights (ADR 0017); the word Failing in the critical color for a failing disk with no percentage; no row when the disk reports nothing. Verified only on the development machine's NVMe disk; a RAID virtual disk reports nothing.
+- Windows Temperature panel: the processor die, motherboard and memory module temperatures and the motherboard fans, read with the elevated mode, in cards laid out as on macOS.
+- Windows power by component in the Temperature and CPU panels, read from the Windows Energy Meter and NVML: the processor package, the processor cores, the memory and the NVIDIA graphics cards. The GPU panel shows the power of its NVIDIA graphics card from NVML. A "Total (measured)" line adds only the measured parts, and a System line appears only where the machine reports one.
+- Windows per-disk temperature: the Disk panel shows the temperature of each disk whose drive reports one, not only the system disk.
+- Windows Settings shows the state of the sensor driver under the elevated-mode switch.
+- Bundled PawnIO 2.2.0 driver and its signed modules, used for reads plus the index and select writes that reading needs, with their licence and provenance records and ADR 0018.
 
 ### Changed
 
@@ -117,6 +95,15 @@ All notable changes to this project are documented in this file. The format foll
 - macOS: the latency probe stops while the app is paused (display off, session lock or sleep) and starts again on the first tick after the resume.
 - macOS: the automatic update check is on by default. It only checks and tells you; it does not install. Turn it off in About.
 - macOS: the menu bar items are drawn into a layer with the `tray-ink` color of the menu bar, the disk chart asks its history once per bar and the die temperature reads only the hottest sensors while no panel lists them, to lower the CPU cost of each update (ADR 0014).
+- Windows: the Temperature panel lists the zones from the hottest, instead of in sensor order.
+- Windows: the hero value of a panel takes the warning or critical color when its state is one of them.
+- Windows panels no longer draw the state line under the value, as on macOS. The value takes the state color, and the state is still read by screen readers and shown in the tray tooltip.
+- Windows: a second start of Settings brings the open window to the front, also when it is minimized.
+- Windows: the disk preview in **Settings > Indicators** shows the real used share of each monitored volume, read when the page opens, instead of a fixed sample.
+- Windows: the CPU panel draws compact core rings above 32 logical processors, in about four rows.
+- Windows: turning on the elevated mode installs the bundled sensor driver when it is missing or older than 2.2.0. The installer copies the driver files, and the uninstaller removes the driver only when Vitalis installed it.
+- Windows: the Temperature panel shows "Requires the elevated mode" when the processor temperature needs the elevated mode.
+- Windows: the Temperature panel rows no longer show the sensor id.
 
 ### Fixed
 
@@ -126,3 +113,10 @@ All notable changes to this project are documented in this file. The format foll
 - macOS: a pause releases the panel-only and process readers as well as the latency probe, and they open again on the first tick after the resume.
 - macOS Settings: the Disks page shows the real size of each volume, and a volume unplugged during the session shows as disconnected.
 - macOS Settings: the disk preview shows the real used share of the monitored volume instead of a fixed sample of 88%.
+- Windows: Settings closed when the update interval was changed. The interval list was rebuilt inside its own selection event. It is now rebuilt after the event, and the Disks and Optional pages defer their updates the same way.
+- Windows: the GPU panel process list follows the **Listed processes** setting.
+- Windows: a panel starts at the top when you switch to another panel while one is open, instead of keeping the scroll position of the previous panel.
+- Windows: the license window shows a license file only up to 1 MiB; a larger file shows the missing-file text, so the Settings window cannot freeze on it.
+- Windows: a zone with an empty sensor name no longer gets an empty label in the Temperature panel.
+- Windows: Settings showed the elevated mode switch off while Vitalis ran elevated.
+- Windows: the Temperature indicator is available on machines without ACPI thermal zones when the elevated mode is on, the processor is supported and the sensor driver files are present. Without elevation the Settings row says that the elevated mode is required. A processor power read error no longer discards a valid processor temperature read in the same tick.

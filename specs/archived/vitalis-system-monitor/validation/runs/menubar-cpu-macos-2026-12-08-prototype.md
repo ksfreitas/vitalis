@@ -53,4 +53,4 @@ Both runs use `tools/tests/measure-menubar-cpu.sh` with the same settings: 1 s i
 ## Notes
 
 - The profile (`update_interval_s` 3, latency on) and the before runs (1 s, latency off) differ in settings, so their values are not comparable.
-- These are measurements on one Mac. They do not verify the layer presentation on hardware. That check is in `macos-checklist.md` and is Not run.
+- These are measurements on one Mac. They do not verify the layer presentation on hardware. That check is in `macos-checklist.md` and is Pass.

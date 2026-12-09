@@ -71,8 +71,4 @@ The panel does not use the system transient backdrop (`DWMWA_SYSTEMBACKDROP_TYPE
   - A software render target for the panels.
   - A DXGI device created on the minimum-power adapter.
   - Both are a bigger change than a preference value.
-- Status: not verified on hardware yet.
-
-## Amendment (2026-12-09): design package documentation removed
-
-The mentions of the design package in the Sub-decision and in Consequences refer to its documentation, which was removed from `design/vitalis-design-system/` on 2026-12-09 (see the amendment of ADR 0011). The documentation remains readable in the git history, and the decision here is unchanged.
+- Status: done.

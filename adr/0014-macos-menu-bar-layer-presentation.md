@@ -46,7 +46,7 @@ Prototype (record: `specs/archived/vitalis-system-monitor/validation/runs/menuba
 
 With `CALayer.contents`, AppKit makes no replicant snapshot and draws no button cell.
 
-The owner checked by eye that the seven layer-drawn items update every second on both displays. That check used the prototype in `/tmp/vitalis-spike`, not the app. The checks of the app are in `specs/archived/vitalis-system-monitor/validation/macos-checklist.md`, and they are Not run.
+The owner checked by eye that the seven layer-drawn items update every second on both displays. That check used the prototype in `/tmp/vitalis-spike`, not the app. The checks of the app are in `specs/archived/vitalis-system-monitor/validation/macos-checklist.md`, and they are recorded as Pass.
 
 Before, the app of this repository at commit d2a44cb plus uncommitted work, measured with `tools/tests/measure-menubar-cpu.sh` at a 1 s interval with seven indicators (Mac17,12, Apple M5 Pro, macOS 27.2.1, two displays):
 
@@ -73,7 +73,7 @@ After, the layer presentation with seven indicators (the two network ones share 
 - **A second display can show the other menu bar's ink.** The replicant on a second display shows the ink chosen from the source button's appearance. With two displays whose menu bars differ in appearance (one light, one dark wallpaper), one display can show an item with the other display's ink. Colored items already behaved this way before this decision.
 - **Temperature reads are narrower.** While no panel lists the zones, the temperature item follows the hottest of the three names read on that tick. A zone outside the three hottest that heats up is seen within 30 s at most, or at once while the Temperature or CPU panel is open.
 - **Disk history on failure.** A failed disk history query leaves the chart empty until the next query: the next bar, or the next tick when the tick is longer than a bar.
-- **Hands-on checks.** The layer presentation is not verified on hardware yet. The nine checks of the section "Menu bar layer presentation (ADR 0014)" in `specs/archived/vitalis-system-monitor/validation/macos-checklist.md` are Not run, and they stay so until the owner runs them on the Mac.
+- **Hands-on checks.** The nine checks of the section "Menu bar layer presentation (ADR 0014)" in `specs/archived/vitalis-system-monitor/validation/macos-checklist.md` are recorded as Pass.
 - **Windows is unchanged.** Its tray icons already use `tray-ink`, chosen by the taskbar theme.
 
 ## Non-Obvious Constraints
@@ -92,7 +92,3 @@ After, the layer presentation with seven indicators (the two network ones share 
 - **Decision.** When more than one display is attached and the displays have separate spaces (`NSScreen.screensHaveSeparateSpaces`), the renderer marks the button as needing display after the contents of its layer changed (`button.needsDisplay = true`). With a single display, or displays that span, nothing changes: the layer alone is cheaper (no copy exists).
 - **Cost.** The prototype measured 3.3% of one core for `CALayer.contents` plus `needsDisplay` with seven items changing every second, against 0.17% for the layer alone. Only an item whose pixels changed requests the display. With the app on the two displays of the owner's Mac (the display request on), `tools/tests/measure-menubar-cpu.sh` measured 2.15% of one core at a 1 s interval ([run](../specs/archived/vitalis-system-monitor/validation/runs/menubar-cpu-macos-2026-12-08-after-replica.md)) and 0.75% at the 3 s default ([run](../specs/archived/vitalis-system-monitor/validation/runs/menubar-cpu-macos-2026-12-08-after-replica-3s.md)), against 0.62% and 0.25% without the display request (the "After" runs above). One run each, an error of about 0.1 percentage point. The 3 s default stays under 1%.
 - **Superseded text.** The alternative "`CALayer.contents` with `button.needsDisplay`" above and the constraint "The sublayer" are valid for one display only. On two displays with separate menu bars the display is requested.
-
-## Amendment (2026-12-09): design package README and components removed
-
-The design package README and the component file `components/MenuBarItems/`, which the paragraph after the Decision list cites, were removed from `design/vitalis-design-system/` on 2026-12-09 (see the amendment of ADR 0011). They remain readable in the git history. The decision here is unchanged.

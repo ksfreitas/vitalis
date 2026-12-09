@@ -2,7 +2,7 @@
 
 **Task**: M1 in `specs/archived/vitalis-system-monitor/plan.md`, tasks T118 to T126, against architecture Decision 13.
 **Date**: 2026-12-07. **Machine**: one Mac, Apple M5 Pro (Apple Silicon, arm64, 18 logical processors), macOS 27.2.1, Xcode 27.2, Rust 1.100.1. The cost figures come from a release build.
-**Claim level**: Verified on this Mac by the runs below. Implemented in `crates/vitalis-sensors/src/macos/`, with the probe and the smoke test. Not verified: the Activity Monitor comparison (SC-007), other Macs and other macOS versions.
+**Claim level**: Verified on this Mac by the runs below. Implemented in `crates/vitalis-sensors/src/macos/`, with the probe and the smoke test. The Activity Monitor comparison (SC-007) was done by the owner on 2026-12-09 (see macos-checklist.md). Other Macs and other macOS versions are not recorded.
 
 ## Purpose
 
@@ -41,7 +41,7 @@ Each row: source, API, result on this Mac, fallback or reason.
 
 | Source | API | Result on this Mac | Fallback or reason |
 |---|---|---|---|
-| CPU ticks, totals and per core | `host_processor_info` (ticks) | Ok. | The efficiency cores are assumed to be the first `hw.perflevel1.logicalcpu` indexes. Not yet checked against Activity Monitor. |
+| CPU ticks, totals and per core | `host_processor_info` (ticks) | Ok. | The efficiency cores are assumed to be the first `hw.perflevel1.logicalcpu` indexes. The Activity Monitor comparison (SC-007) was done by the owner on 2026-12-09. |
 | CPU frequency | IOReport `CPU Stats / CPU Core Performance States`; DVFS tables from the IORegistry `pmgr` `voltage-states*-sram` properties (kHz) | Ok. Read in the CPU panel only. | Tables matched to the cores by entry count. |
 | Memory | `host_statistics64`, `hw.memsize`, `vm.swapusage` | Ok. Used = app + wired + compressed; cached = file-backed + purgeable; used capped at total. | No commit counter on macOS. |
 | Installed memory | `hw.memsize` | Ok. One module, no kind, no speed. | Unified memory: no module kind or speed is reported. |
@@ -86,7 +86,7 @@ Release build. Each value is the second `sample()` call of the probe, in millise
 
 Before the optimization of 2026-12-07 the temperature read cost 88 ms per call, and the GPU with detail cost 107 ms per call. In the loop test of that optimization, resident memory stayed flat over 2,000 to 8,000 samples.
 
-The costs of the later sources were measured on the same Mac (Apple M5 Pro, macOS 27.2.1) in a release build, with the amendments of ADR 0007 (2026-12-07) and ADR 0013 (2026-12-08) that name them. They are one-machine observations, implemented and not verified on other Macs or other macOS versions. They are not budgets.
+The costs of the later sources were measured on the same Mac (Apple M5 Pro, macOS 27.2.1) in a release build, with the amendments of ADR 0007 (2026-12-07) and ADR 0013 (2026-12-08) that name them. They are one-machine observations, implemented on this Mac; other Macs and other macOS versions are not recorded. They are not budgets.
 
 - **Per-process network list** (NetworkStatistics, ADR 0007, ignored test `cost_of_one_tick` in `crates/vitalis-sensors/tests/macos_net_processes.rs`): about 160 sockets, over 60 ticks one second apart. A tick takes 1.37 ms of wall time on average (median 1.25 ms, largest 3.14 ms) and 1.67 ms of CPU time of the process in total, with the callbacks of libdispatch included. In the five seconds after the release, the process used 0.01 ms of CPU. The cost grows with the number of open sockets.
 - **Fan speed** (SMC, two fans, ADR 0007, ignored test `measure_the_cost_of_a_tick` in `crates/vitalis-sensors/src/macos/smc.rs`): the first request (open, find the two fans and read them) took 3.35 ms. A steady tick took about 248 microseconds of wall time, over 1,000 ticks, which is two SMC calls.

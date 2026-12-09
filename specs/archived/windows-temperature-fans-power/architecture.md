@@ -135,7 +135,7 @@ It waits at most 10 ms. On a timeout it skips the group for that tick and keeps 
   - **tmp** = Tctl, which equals Tdie on 1Ah.
 - **Intel** (`IntelMSR`): package = TjMax(`0x1A2` bits 23:16) − `0x1B1` bits 22:16. Per-core temperatures need thread affinity per core, which the single core thread must not do. They are out of scope.
 
-**Why**: These are the kernel's k10temp and LibreHardwareMonitor formulas. Tctl is what AMD's own tools show. The owner's 9800X3D is expected to be family 1Ah, model 0x44 (to be confirmed on hardware, plan T006, Not run).
+**Why**: These are the kernel's k10temp and LibreHardwareMonitor formulas. Tctl is what AMD's own tools show. The owner's 9800X3D is expected to be family 1Ah, model 0x44 (plan T006, Pass).
 
 **Trade-offs**: An unknown model gives Tctl only, with no CCD zones.
 
@@ -144,7 +144,7 @@ It waits at most 10 ms. On a timeout it skips the group for that tick and keeps 
 **What**: `windows/pawnio/superio_ite.rs` works through `LpcIO`:
 
 - It selects slot 0x2E, then 0x4E. It enters the ITE configuration mode with the standard key sequence and reads the chip ID (register 0x20, 16-bit).
-- It supports IT8689E (`0x8689`) and IT87952E (`0x8695`, to be confirmed on hardware, plan T006, Not run), with the register maps of LibreHardwareMonitor `IT87XX.cs`. Temperatures are signed bytes at `0x29 + i`, valid when 0 < v < 127. Fans use the 16-bit tachometers (low `0x0D/0x0E/0x0F/0x80/0x82/0x4C`, high `0x18/0x19/0x1A/0x81/0x83/0x4D`), RPM = 1.35e6 / (count × 2) when 0x3F < count < 0xFFFF.
+- It supports IT8689E (`0x8689`) and IT87952E (`0x8695`, confirmed on hardware, plan T006, Pass), with the register maps of LibreHardwareMonitor `IT87XX.cs`. Temperatures are signed bytes at `0x29 + i`, valid when 0 < v < 127. Fans use the 16-bit tachometers (low `0x0D/0x0E/0x0F/0x80/0x82/0x4C`, high `0x18/0x19/0x1A/0x81/0x83/0x4D`), RPM = 1.35e6 / (count × 2) when 0x3F < count < 0xFFFF.
 - It reads the environment controller base (LDN 0x04, register 0x60) once at open, then reads sensor registers through the base's address and data ports.
 - "Read only" means Vitalis writes only the configuration-entry and exit keys and the index and bank registers that reading requires. It never writes a fan-control, PWM, limit or SMFI/EC register. The Gigabyte EC controller toggle of LibreHardwareMonitor is used only for writes and is never touched.
 - **Names**: board zones are `ite:<chip>:temp<i>`, fans `ite:<chip>:fan<i>`. The shell shows "Placa-mãe, sensor n" or "Ventoinha n", with the raw name as secondary text, as macOS does.
@@ -154,11 +154,11 @@ It waits at most 10 ms. On a timeout it skips the group for that tick and keeps 
 
 **Alternatives Considered**: Nuvoton and Fintek chips. The design keeps a `SuperIoChip` trait so they can be added later, but each needs hardware to verify. Until then they report `Unsupported`.
 
-**Trade-offs**: Whether `LpcIO` exposes port I/O to the environment controller base, and not only config-space access, is unverified. S-1 checks it. If it does not, board sensors wait for a module that does, and the feature ships without them.
+**Trade-offs**: Whether `LpcIO` exposes port I/O to the environment controller base, and not only config-space access, was checked by S-1 (plan T006, Pass). Had it not, board sensors would wait for a module that does, and the feature would ship without them.
 
 ### Decision 10: DDR5 module temperatures from SPD5118 hubs
 
-**What**: `windows/pawnio/spd5118.rs` uses `SmbusPIIX4` on AMD (`SmbusI801` on Intel), under the SMBus mutex. It saves the selected port with `ioctl_piix4_port_sel(-1)`, probes the addresses 0x50 to 0x57 once at open, and reads word register 0x31 each tick. Temperature = `sign_extend(reg >> 2, 11 bits) × 0.25 °C`, with the byte order to be checked in S-1 (plan T006, Not run). The previous port is always restored. Each module becomes a zone `spd:<addr>`, and `Sample.memory_temp_c` = the hottest module.
+**What**: `windows/pawnio/spd5118.rs` uses `SmbusPIIX4` on AMD (`SmbusI801` on Intel), under the SMBus mutex. It saves the selected port with `ioctl_piix4_port_sel(-1)`, probes the addresses 0x50 to 0x57 once at open, and reads word register 0x31 each tick. Temperature = `sign_extend(reg >> 2, 11 bits) × 0.25 °C`, with the byte order checked in S-1 (plan T006, Pass). The previous port is always restored. Each module becomes a zone `spd:<addr>`, and `Sample.memory_temp_c` = the hottest module.
 
 **Why**: macOS shows memory temperature. DDR5 hubs expose it, and the owner's G.Skill modules are DDR5.
 
@@ -212,7 +212,7 @@ It waits at most 10 ms. On a timeout it skips the group for that tick and keeps 
 - `native/windows/third_party/pawnio/` holds `PawnIO_setup.exe` (2.2.0), the five module `.bin` files of one signed `PawnIO.Modules` release (chosen by S-1 so that it includes `LpcIO`), `SHA256SUMS` and the licence texts.
 - `packaging/windows/build-app.ps1` copies them to `<app>\pawnio\` and verifies every hash.
 - `Install-Vitalis.ps1` lists them as required files.
-- The elevated helper's `RunEnable` gets a new first step, `EnsureSensorDriver`. If `HKLM\...\Uninstall\PawnIO` `DisplayVersion` is missing or older than 2.2.0, it runs `<app>\pawnio\PawnIO_setup.exe -install -silent`, flags to be confirmed in S-1. It waits at most 60 s, logs the exit code, and on success writes `HKLM\SOFTWARE\Vitalis\PawnIOInstalledByVitalis=1` only when no PawnIO was installed before the run (ADR 0010, amendment of 2026-12-08).
+- The elevated helper's `RunEnable` gets a new first step, `EnsureSensorDriver`. If `HKLM\...\Uninstall\PawnIO` `DisplayVersion` is missing or older than 2.2.0, it runs `<app>\pawnio\PawnIO_setup.exe -install -silent`, flags confirmed in S-1 (plan T006, Pass). It waits at most 60 s, logs the exit code, and on success writes `HKLM\SOFTWARE\Vitalis\PawnIOInstalledByVitalis=1` only when no PawnIO was installed before the run (ADR 0010, amendment of 2026-12-08).
 - An install failure is logged and does not fail the enable: exit code stays 0, the elevated mode works, and capabilities report `driver_missing`.
 - Turning the elevated mode off keeps PawnIO; an idle driver with manual start costs nothing.
 - `Uninstall-Vitalis.ps1` runs `C:\Program Files\PawnIO\uninstall.exe -uninstall -silent` only when the marker exists, after Vitalis has quit. It never removes a PawnIO that another tool installed, as on KSDESK.
@@ -425,7 +425,7 @@ Elevated helper: EnsureSensorDriver ─> bundled PawnIO_setup.exe ─> HKLM mark
 | `nvmlInit` slow or crashes in a broken driver install | Panel freeze | Init once per release cycle, failure kept until release; a delay guard is logged |
 | Wrong Super I/O labels confuse users | Misread board sensors | Generic labels plus the raw name; no guessed "VRM" or "Chipset" |
 | macOS output changes by accident | Regression on the shipped release | macOS fills only `zone_kinds`; the existing macOS panel tests must pass unchanged in CI |
-| Owner's machine is the only hardware sample | Intel and Nuvoton paths unverified | Intel code limited to the package and RAPL, marked "Not run"; unsupported chips report a code |
+| Owner's machine is the only hardware sample | Intel and Nuvoton paths checked on the owner's machine only | Intel code limited to the package and RAPL; unsupported chips report a code |
 
 ## Open Questions
 

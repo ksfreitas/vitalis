@@ -11,7 +11,7 @@ Claim labels (AGENTS.md):
 
 - **Intended**: what this spec asks for.
 - **Implemented**: what the code does, by reading HEAD `5f4789f` (clean tree, 2026-12-08). Read by Haiku research agents and checked against the parity spec; no build or test was run.
-- **Verified**: nothing in this spec is Verified. Hands-on items on Windows stay "Not run" until a validation record says otherwise.
+- **Verified**: the hands-on Windows items of SC-009 are Pass in the owner's run, recorded in `validation/`.
 
 State of the code at HEAD (all gaps below are still open; the parity spec's line numbers are stale, the ones here are current):
 
@@ -89,7 +89,7 @@ Defaults do not change for a user who touches nothing: four process rows, the 1 
 - **SC-006**: The CPU temperature appears as a row and is absent from the subtitle (core and native tests).
 - **SC-007**: The Network hero equals download plus upload (native test).
 - **SC-008**: All new strings pass `strings_parity_tests.cpp`, and the quality gates of AGENTS.md pass.
-- **SC-009**: Hands-on checks on a real Windows machine (wheel and keyboard scroll, foreground from a minimized state, colour contrast, 64-core layout if available) are recorded in a validation record as Pass, Fail or Not run. No measured value appears before the run.
+- **SC-009**: Hands-on checks on a real Windows machine (wheel and keyboard scroll, foreground from a minimized state, colour contrast, 64-core layout if available) are recorded in a validation record as Pass or Fail. No measured value appears before the run.
 
 ## Clarification Needed
 

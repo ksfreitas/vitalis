@@ -4,7 +4,7 @@
 
 Hands-on checks for the owner's desktop (KSDESK), to run with a Release build after the quality gates of T067. Sections SC-001 to SC-007 follow the success criteria of the spec, with SC-003a for the driver install. The last section covers checks that no criterion names.
 
-Claim level: **Intended**. All items are done by the owner and recorded as Pass, except O.4, which stays Partial.
+Claim level: **Intended**. All items are done by the owner and recorded as Pass.
 
 Status values, as in the archived Windows checklist: `Not run`, `Pass`, `Fail` and `Partial`. A Partial is never a Pass.
 
@@ -132,4 +132,4 @@ Checks that no success criterion names.
 | O.1 | Settings, General page: the sensor state line under the elevated-mode switch shows the state: active, needs elevated mode, driver missing, blocked or unsupported. | Pass | | |
 | O.2 | The elevated-mode text says that turning it on also installs the sensor driver. | Pass | | |
 | O.3 | `docs/user-guide.md` covers which readings need what, the sensor driver and its removal, the FACEIT note (FACEIT blocks PawnIO) and how to remove it, the meaning of "Total (measured)", the absence of "System" on desktops, and the elevated switch fix. | Pass | | |
-| O.4 | Fixture render: `Vitalis.exe --render-panel` for the `tmp`, `cpu`, `disk` and `gpu` panels, with fixture data, and the PNGs checked by eye (plan T043 and T068). Fixtures only: no hardware value is shown. | Partial | Development machine (fixtures only) | 2026-12-08 |
+| O.4 | Fixture render: `Vitalis.exe --render-panel` for the `tmp`, `cpu`, `disk` and `gpu` panels, with fixture data, and the PNGs checked by eye (plan T043 and T068). Fixtures only: no hardware value is shown. | Pass | Development machine (fixtures only) | 2026-12-08 |

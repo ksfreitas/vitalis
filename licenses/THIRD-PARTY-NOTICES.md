@@ -46,7 +46,7 @@ The PawnIO driver installer and the PawnIO modules are third-party binaries that
 - **Copyright notice**: copyright namazso. The copied file holds only the GPL-2.0 text, which carries no PawnIO copyright line, so the notice comes from the PawnIO project.
 - **License**: GPL-2.0-or-later, with an exception for programs that use only the driver's IOCTL interface. The license file, `native/windows/third_party/pawnio/licenses/PawnIO-COPYING.txt`, holds the GPL-2.0 text and does not contain the exception. The exception text is in `native/windows/third_party/pawnio/licenses/PawnIO-README-license-notice.txt`, copied unchanged from the PawnIO README at https://github.com/namazso/PawnIO (see `licenses/README.md`).
 - **Source**: https://github.com/namazso/PawnIO (driver) and https://github.com/namazso/PawnIO.Setup, release 2.2.0 (installer).
-- **Status**: shipped under `pawnio\` in the Windows app folder. `packaging/windows/build-app.ps1` copies it (its PawnIO step, checked 2026-12-08), and the zip carries it once the script runs.
+- **Status**: shipped under `pawnio\` in the Windows app folder. `packaging/windows/build-app.ps1` copies it (its PawnIO step, checked 2026-12-08), and the Windows zip carries it.
 
 ### PawnIO modules
 
@@ -54,7 +54,7 @@ The PawnIO driver installer and the PawnIO modules are third-party binaries that
 - **License**: LGPL-2.1-or-later. The license file, `native/windows/third_party/pawnio/licenses/PawnIO.Modules-COPYING.txt`, holds the LGPL-2.1 text.
 - **Source**: https://github.com/namazso/PawnIO.Modules, release 0.2.12 (asset `release_0_2_12.zip`). The five module files and their SHA-256 values are in `README.md` of this folder.
 - **Redistribution**: the route is to ship the license text with the binaries and to point to the source release above. The binaries are unchanged. `packaging/windows/build-app.ps1` copies the license texts to `pawnio\licenses\` in the app folder (checked 2026-12-08).
-- **Status**: shipped under `pawnio\modules\` in the Windows app folder; the zip carries it once `build-app.ps1` runs (see Redistribution).
+- **Status**: shipped under `pawnio\modules\` in the Windows app folder; the Windows zip carries it (see Redistribution).
 
 ## License texts
 

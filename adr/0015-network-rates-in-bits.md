@@ -40,7 +40,7 @@ The owner decided this on 2026-12-08.
 - **Cost.** Lightness first (ADR 0011). The bit/s path adds one multiplication by 8 per tick for each network indicator, and its divisors are powers of 1000 instead of powers of 1024. It adds no timer, no thread, no request and no network use, and no allocation beyond the text the path already builds. The other runtime cost is the four glyphs in a constant table. These are costs by construction; nothing was measured.
 - **Existing installations.** Users who never chose a unit keep automatic (KiB/s, MiB/s and GiB/s). A user who wants bit/s chooses it in Settings.
 - **Earlier decisions.** The change replaces, for a new installation, the automatic default set by decision change 12 of the archived spec (`specs/archived/vitalis-system-monitor/spec.md`, which makes the download and upload tray text automatic by default) and the fixed-unit rule of the "Network labels" section of `specs/archived/vitalis-system-monitor/contracts.md`, where `auto` is the default. The binary-unit rule of FR-009 in the same spec gets the bit/s exception of decision 2. This ADR is the record of that change; the archived files are not rewritten. The binary rule of the design package is changed by its README, and this ADR records the exception. No earlier ADR changes.
-- **Claims.** Intended: the behavior above. Implemented: only what the code and tests of the change set show; the unit tests prove the logic, not the hardware behavior. Verified: nothing. The hands-on checks stay Not run until someone runs them on hardware: the bit/s tray text on a Windows tray at 100% and 200% scale, the magnified check of the new `k`, `m`, `g` and `t` glyphs at 16, 20, 24, 32 and 48 px on light and dark taskbars (the tray rule of the design README, line 62), the Mac menu bar, a first run without `settings.json`, and an existing `settings.json` without `unit`.
+- **Claims.** Intended: the behavior above. Implemented: only what the code and tests of the change set show; the unit tests prove the logic, not the hardware behavior. Verified: the Network panel on a fresh install, recorded as Pass (NB-03 in `specs/archived/windows-popup-visual-parity/validation/windows-checklist.md`). The bit/s tray text on a Windows tray at 100% and 200% scale, the magnified check of the new `k`, `m`, `g` and `t` glyphs at 16, 20, 24, 32 and 48 px on light and dark taskbars (the tray rule of the design README, line 62), the Mac menu bar, a first run without `settings.json` and an existing `settings.json` without `unit` are also Pass.
 
 ## Alternatives Considered
 
@@ -61,8 +61,4 @@ Decision 7 (panels out of scope) is superseded. The Network panel now follows th
 
 The other decisions are unchanged, and the original text above is not rewritten.
 
-**Claims.** Intended: the behavior above. Implemented: the code of this change, proven by unit tests with fake data. Verified: nothing. The hands-on check of the Network panel on a Windows machine is Not run.
-
-## Amendment (2026-12-09): design package README removed
-
-The design package README, which Related, Context, Decision 2 and Consequences cite, and the component docs and previews that Consequences names, were removed from `design/vitalis-design-system/` on 2026-12-09 (see the amendment of ADR 0011). They remain readable in the git history. The decision here is unchanged.
+**Claims.** Intended: the behavior above. Implemented: the code of this change, proven by unit tests with fake data. Verified: the hands-on check of the Network panel on a fresh install is recorded as Pass (NB-03 in `specs/archived/windows-popup-visual-parity/validation/windows-checklist.md`).

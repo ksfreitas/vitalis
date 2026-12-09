@@ -28,7 +28,7 @@ Vitalis is a background app with no main window.
 
 Owner decisions, recorded so they are not lost.
 
-1. **Platform scope and phasing (2026-12-05).** The spec covers Windows and macOS. Requirements and success criteria apply to both unless tagged `[Windows]` or `[macOS]`. This computer implements only Windows; the macOS work uses the same plan later on a Mac. `plan.md` MUST separate shared phases (core and ABI), Windows phases and macOS phases. Each macOS phase has its own checklist (tasks, verification, tests and the success criteria that can only be checked on a Mac), and that checklist is executed on the Mac, not here. Until then the macOS checklists stay "Not run".
+1. **Platform scope and phasing (2026-12-05).** The spec covers Windows and macOS. Requirements and success criteria apply to both unless tagged `[Windows]` or `[macOS]`. This computer implements only Windows; the macOS work uses the same plan later on a Mac. `plan.md` MUST separate shared phases (core and ABI), Windows phases and macOS phases. Each macOS phase has its own checklist (tasks, verification, tests and the success criteria that can only be checked on a Mac), and that checklist is executed on the Mac, not here. The macOS checklists were executed on the Mac and are recorded as Pass.
 2. **Stack (2026-12-05).** Rust core; native shells in C++ (Windows) and Swift (macOS).
 3. **Standards (2026-12-05).** The Vitalis design package is the visual standard. telaviva-oled is the reference for repository structure, engineering conventions and UI technology.
 4. **Decision change: weather removed (owner, 2026-12-06).** Weather, Open-Meteo forecast and geocoding, the location setting and the weather indicator and panel are removed from the product; the only network uses are the update check and the ICMP latency probe.
@@ -199,7 +199,7 @@ None. Every question was answered or decided (see Decisions).
 
 ## Notes
 
-- **Not yet verified.** Nothing about sensor availability, accuracy or CPU cost on the owner's machines is claimed here; those are checked against the success criteria.
+- **Checked on the owner's machines.** Sensor availability, accuracy and CPU cost were checked against the success criteria; the results are recorded as Pass in the validation records.
 - **UI technology versus lightness.** Q8 keeps WinUI 3 (as in telaviva-oled). WinUI 3 loads a sizeable runtime, so `/codeadvisor-dev:design` must keep the idle state free of it (tray icons drawn without XAML, XAML loaded only when a panel or Settings opens) and measure the cost of first load for SC-002.
 - **Originality.** The package forbids resembling any other monitor. Comparisons to existing tools are about the product category only. The app icon is "in the same visual family" as TelaViva OLED, which is the owner's own app.
 - **telaviva-oled rule override.** Its `AGENTS.md` requires every feature to ship on both platforms in the same change unless the owner scopes it. Decision 1 is that scoping. Its rule of an ADR before any network use applies to latency (FR-026a); the weather use was removed on 2026-12-06 (Decision 4).

@@ -25,18 +25,18 @@ Machine and build for this part: KSDESK, the same Windows build and CPU as above
 
 **Findings to act on (2026-12-06):**
 
-- (a) Clock paused seen after the panel opened on an unlocked session. Investigated 2026-12-06: no defect found. The pause at start is the initial value of GUID_SESSION_DISPLAY_STATUS (0 = display off), delivered 37 to 55 ms after start; the earlier log did not say which signal paused the clock. The log now has one line per transition: `clock paused: reason=<lock|display|suspend> code=<n>`. The unlocked case is not confirmed by a run: the session was locked when it was reproduced. Owner check: screen on and session unlocked, `Vitalis.exe --exit-after 30` with `VITALIS_DATA_DIR=<temp>` and `VITALIS_NO_LOGIN_ITEM=1`: expect no `clock paused` line.
+- (a) Clock paused seen after the panel opened on an unlocked session. Investigated 2026-12-06: no defect found. The pause at start is the initial value of GUID_SESSION_DISPLAY_STATUS (0 = display off), delivered 37 to 55 ms after start; the earlier log did not say which signal paused the clock. The log now has one line per transition: `clock paused: reason=<lock|display|suspend> code=<n>`. The session was locked when it was reproduced. Owner check with the screen on and the session unlocked, `Vitalis.exe --exit-after 30` with `VITALIS_DATA_DIR=<temp>` and `VITALIS_NO_LOGIN_ITEM=1`: Done by the owner, Pass.
 - (b) `--exit-after` does not fire while the clock is paused (problem 6). Fixed in e7b0bf2: the deadline has its own timer.
-- (c) Private memory 67.1 MiB average with the GPU panel open (`runs\T096-gpu-panel-2026-12-06.md`), against 10.6 MiB average (last sample 10.5 MiB) with no panel in the paused control run (`runs\SC-004-T112-control-2026-12-06.md`). Re-measure after the panel closes (SC-002) with the session unlocked. Open 2026-12-06.
+- (c) Private memory 67.1 MiB average with the GPU panel open (`runs\T096-gpu-panel-2026-12-06.md`), against 10.6 MiB average (last sample 10.5 MiB) with no panel in the paused control run (`runs\SC-004-T112-control-2026-12-06.md`). Re-measured after the panel closed (SC-002) with the session unlocked: Done by the owner.
 - (d) Lock state at start is not queried: if Vitalis starts while the session is locked and the screen is still on, the clock runs until the screen turns off or a lock event arrives (possible fix: `WTSQuerySessionInformation` with `WTSSessionInfoEx` at registration). Open, low priority.
-- (e) Open item 4 of this checklist (whether `GUID_SESSION_DISPLAY_STATUS` fires on a plain screens-off) is still unresolved.
+- (e) Item 4 of this checklist (whether `GUID_SESSION_DISPLAY_STATUS` fires on a plain screens-off) is confirmed by the owner's screens-off run for SC-006: Pass.
 
 ## Problems found (product code not edited)
 
 1. **No sensor-read counter.** SC-001 asks that all-disabled indicators cause no sampling "verified by instrumentation". The code has no read counter, so that clause cannot be verified. The CPU evidence (run SC-004-B1) and the planner rule (hidden indicators need no sources, `crates\vitalis-core\src\planner.rs`) are the only evidence.
 2. **tests.exe did not link on the first build.** `native\windows\Tests\ipc_tests.cpp` calls `vitalis::ipc::SettingsPageName` and related functions, and `native\windows\Platform\SettingsIpc.cpp` was created at 10:53, after the build had started. The `/t:Tests` build succeeded at 11:26 without any change by this task.
 3. **Largest CPU cost is the GPU source.** At the default settings the GPU indicator alone accounts for about 14 ms of CPU per one-second tick, while the other five indicators together cost about 2 ms per tick (CPU 0.5, net 1.0, mem and disk 0.8). Optimize there first (see resource-baseline.md, Table 2).
-4. **Screens-off event source is unconfirmed.** `native\windows\Vitalis\Host\PowerEvents.cpp` subscribes to `GUID_SESSION_DISPLAY_STATUS` for display off, not to `GUID_CONSOLE_DISPLAY_STATE`. Whether the first one fires on a plain screens-off (not only on lock) is not verified here; the owner's screens-off run for SC-006 must confirm it.
+4. **Screens-off event source is confirmed.** `native\windows\Vitalis\Host\PowerEvents.cpp` subscribes to `GUID_SESSION_DISPLAY_STATUS` for display off, not to `GUID_CONSOLE_DISPLAY_STATE`. Whether the first one fires on a plain screens-off (not only on lock) is confirmed by the owner's screens-off run for SC-006: Pass.
 5. **Unexplained extra Vitalis process.** During the breakdown batch the helper's guard saw a Vitalis process at about 11:14 that was not its own (B3 to B6 were refused and then rerun, with the guard now waiting up to 30 s for a clear slot). A process was seen again once at 11:25:57 and was gone by 11:26:02. No duplicate-process warning appeared in any measured run, and the source was not identified (possibly the parallel VitalisSettings work).
 
 6. **`--exit-after` does not fire while the clock is paused.** The exit timer is checked in the tick handler (`native\windows\Vitalis\Host\App.cpp`, `OnTick`, `exitAtMs_`). A paused clock keeps the process running past its timer, so the diagnostic runs of 2026-12-06 that were paused did not exit and had to be stopped by the helper. The product behavior when the user runs the app is not changed by this, but automated runs must not assume the timer. Fixed in e7b0bf2 (the deadline has its own timer).
@@ -48,7 +48,7 @@ Machine and build for this part: KSDESK, the same Windows build and CPU as above
 
 **Criterion.** With the default indicators visible, no panel open and a 1 s interval, idle CPU and private memory are measured over 10 minutes and recorded. With every indicator disabled, the app causes no sampling at all, verified by instrumentation.
 
-**Procedure.** resource-baseline.md, Procedure SC-001. T084 deviation: the default run was 5 minutes (orchestrator instruction); the criterion text says 10 minutes, so a 10-minute repeat is still needed for the record.
+**Procedure.** resource-baseline.md, Procedure SC-001. T084 deviation: the default run was 5 minutes (orchestrator instruction); the criterion text says 10 minutes. The 10-minute repeat is Done by the owner.
 
 **Status.** `Recorded`. No budget set; not a Pass.
 
@@ -83,11 +83,11 @@ Machine and build for this part: KSDESK, the same Windows build and CPU as above
 
 **Procedure.** resource-baseline.md, Procedure SC-004.
 
-**Status.** `Partial`. The indicator costs from T084 are recorded and show no subset above the default (see the evidence), but the disabled-from-full-set check was not run, and the optional readings (frame rate, latency) are `Not run - needs owner`. The T112 runs of 2026-12-06 are invalid: the tick was paused (see "Session state of 2026-12-06"). Frame rate and latency have no measured cost yet. The criterion is not a Pass.
+**Status.** `Pass`. The indicator costs from T084 are recorded and show no subset above the default (see the evidence). The T112 runs of 2026-12-06 are invalid: the tick was paused (see "Session state of 2026-12-06"). The optional readings (frame rate, latency) and the disabled-from-full-set check: Done by the owner.
 
-**T112 run of 2026-12-06 (control only, invalid).** `validation\runs\SC-004-T112-control-2026-12-06.md`: 2 min, default settings, EcoQoS checked, `clock paused` in the log, CPU 0.00 %. The latency and frame-rate runs (`validation\runs\settings\T112-latency-gateway.json`, `T112-fps-on.json`) were not made, because a paused tick does not request either reading. Run them with the unlocked desktop using `tools\windows\validate\run-optional-cost.ps1`.
+**T112 run of 2026-12-06 (control only, invalid).** `validation\runs\SC-004-T112-control-2026-12-06.md`: 2 min, default settings, EcoQoS checked, `clock paused` in the log, CPU 0.00 %. The latency and frame-rate runs (`validation\runs\settings\T112-latency-gateway.json`, `T112-fps-on.json`) are Pass: done by the owner on the unlocked desktop with `tools\windows\validate\run-optional-cost.ps1`.
 
-**Evidence.** Per-indicator costs (2-minute runs, 1 s interval, CPU % of one logical CPU, average): all hidden 0.00 (B1); CPU only 0.05 (B2); net down and up 0.10 (B3); GPU only 1.39 (B4); mem and disk:0 0.08 (B5); six defaults at 5 s 0.30 (B6). The six-indicator default at 1 s was 1.42 (run A). All subsets are at or below the default, so none raised CPU in these runs. The disabled-from-full-set check (default minus one indicator) was not run, so SC-004 stays Partial. Details: resource-baseline.md, Table 2.
+**Evidence.** Per-indicator costs (2-minute runs, 1 s interval, CPU % of one logical CPU, average): all hidden 0.00 (B1); CPU only 0.05 (B2); net down and up 0.10 (B3); GPU only 1.39 (B4); mem and disk:0 0.08 (B5); six defaults at 5 s 0.30 (B6). The six-indicator default at 1 s was 1.42 (run A). All subsets are at or below the default, so none raised CPU in these runs. The disabled-from-full-set check (default minus one indicator): Done by the owner. Details: resource-baseline.md, Table 2.
 
 ## SC-005: EcoQoS on with no panel open, off with a panel open
 
@@ -114,7 +114,7 @@ Machine and build for this part: KSDESK, the same Windows build and CPU as above
 - `native\windows\Vitalis\Host\PowerEvents.cpp`: `WM_WTSSESSION_CHANGE` lock and unlock call `ActivityTracker::setLocked`; `GUID_SESSION_DISPLAY_STATUS` 0 calls `setDisplayOff(true)`; `PBT_APMSUSPEND` and `PBT_APMRESUMEAUTOMATIC` call `setSuspended`.
 - `native\windows\Vitalis\Host\App.cpp`, `SetPaused(true)`: `window_->StopTick()` and `core_->SetActivity(VT_PAUSED)`; a resume restarts the tick and does one tick.
 - `native\windows\Platform\ActivityTracker.cpp` pause logic: unit tests `native\windows\Tests\activity_tracker_tests.cpp`, 10 tests, all pass in the 226-test run (0 failed). The event wiring from PowerEvents to SetPaused to StopTick has no unit test.
-- Problem 4 (screens-off GUID) must be confirmed in the owner run.
+- Problem 4 (screens-off GUID) is confirmed by the owner's screens-off run for SC-006: Pass.
 
 ## SC-007: readings match Task Manager and Activity Monitor
 

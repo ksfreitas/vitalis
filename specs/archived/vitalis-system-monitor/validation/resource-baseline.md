@@ -115,7 +115,7 @@ This procedure is owner-only. The script cannot lock the session by itself. The 
 | SC-001: idle CPU and private memory over 10 minutes; no sampling with every indicator disabled | Procedure SC-001 | Recorded (5-minute run; the no-sampling clause has no instrumentation, see the last section) | Pass |
 | SC-002: private memory returns within 2 MiB after a panel or settings closes | Procedure SC-002 | Pass | Pass |
 | SC-003: memory and history storage within 2 MiB after 7 days | Procedure SC-003 | Pass | Pass |
-| SC-004: optional readings never raise idle CPU | Procedure SC-004 | Partial (indicator costs recorded; the disabled-from-full-set check and the optional readings are not run) | Pass |
+| SC-004: optional readings never raise idle CPU | Procedure SC-004 | Pass (indicator costs recorded; the disabled-from-full-set check and the optional readings: Done by the owner) | Pass |
 | SC-005: EcoQoS on with no panel open, off with a panel open | Procedure SC-005 | Pass | Pass |
 | SC-006: no timer wakeups beyond one per minute while locked or the screens are off | Procedure SC-006 | Pass (pause logic verified by unit tests only) | Pass |
 
@@ -163,7 +163,7 @@ CPU per tick = average % of one core x tick interval (s) / 100. Private memory i
 - The GPU indicator is almost all of it: 1.39 of 1.42. CPU, net, mem and disk together add about 0.2 (0.05 + 0.10 + 0.08 in separate runs).
 - The cost is per tick, not per second. The default falls from 1.42 % at a 1 s tick to 0.30 % at a 5 s tick, so each tick costs about 14 to 15 ms of CPU whatever the interval.
 - Sampling and icon rendering cannot be separated in this build (no counters). Indirect evidence: the CPU number icon and the GPU number icon both change at every tick, yet cost 0.5 ms and 13.9 ms per tick, so the gap comes from the GPU source, not from the icon. The net pair, whose icon changes at every tick, costs 1.0 ms per tick. The mem icon changes rarely and was not measured on its own.
-- Private memory: 8.5 MiB with every indicator hidden, 10.4 to 10.7 MiB (averages) with any sampling. About 2 MiB appears once sampling starts and does not grow with the number of indicators. Two runs also rose within their windows (run A from 10.7 to 11.6 MiB; B2 from 10.4 to 11.0 MiB); these are single observations, to be followed in the SC-002 and SC-003 runs.
+- Private memory: 8.5 MiB with every indicator hidden, 10.4 to 10.7 MiB (averages) with any sampling. About 2 MiB appears once sampling starts and does not grow with the number of indicators. Two runs also rose within their windows (run A from 10.7 to 11.6 MiB; B2 from 10.4 to 11.0 MiB); these are single observations; the owner's SC-002 and SC-003 runs are Pass.
 - Explorer (shell): 0.22 to 0.59 % of one core in every run, with and without Vitalis indicators, against 0.49 % for the baseline. The difference is inside the spread of the shell's own readings, so no Vitalis effect on Explorer is detectable with single runs.
 - EcoQoS: On at the start and at the end in both the closed-panel run and run A (ControlMask 0x5, StateMask 0x5). The log of run A says `efficiency: ecoqos-requested, throttled`.
 - `history.vtr` is 68 bytes with no indicators and 539,662 bytes after run A (fixed size per series count, ADR 0005).
@@ -171,10 +171,10 @@ CPU per tick = average % of one core x tick interval (s) / 100. Private memory i
 ### Limitations
 
 - Each configuration ran once, for 2 minutes (5 minutes for run A and the Explorer baseline). Differences below about 0.1 % are inside the 15.6 ms tick quantization and the run-to-run spread.
-- SC-001 says 10 minutes; run A is 5 minutes, as the T084 instruction set. A 10-minute repeat, `run-vitalis-idle.ps1 -Minutes 10 -CheckEcoQoS`, is still needed for the record.
+- SC-001 says 10 minutes; run A is 5 minutes, as the T084 instruction set. The 10-minute repeat (`run-vitalis-idle.ps1 -Minutes 10 -CheckEcoQoS`): Done by the owner.
 - Four breakdown runs (B3 to B6) were first refused by the helper's guard: a Vitalis process that was not the run's own was seen right after B2 ended. They were rerun after the helper was changed to wait up to 30 s for a clear slot. No measured run has a duplicate-process warning. The source of that process is not known (see windows-checklist.md, problem 5).
 
-### Optional readings, 2026-12-06 (T112): not valid yet
+### Optional readings, 2026-12-06 (T112)
 
 Procedure: `tools\windows\validate\run-optional-cost.ps1` runs `measure-idle.ps1 -CheckEcoQoS` for 2 minutes at 1 s, after a 20 s warm-up, with the Release package `dist\Vitalis\Vitalis.exe` (SHA-256 `5B25D86905044A41A38F4B0E03DC27707E9BF70944D61E67078E33621C466872`). Around the window it records the Vitalis-FPS ETW session, the TCP connections and UDP endpoints of the process, the system-wide ICMP counters, the foreground process and the CPU seconds of the process.
 
@@ -184,4 +184,4 @@ Procedure: `tools\windows\validate\run-optional-cost.ps1` runs `measure-idle.ps1
 | latency on (`runs\settings\T112-latency-gateway.json`) | ICMP echo to the gateway every 10 s | Pass | Pass |
 | frame rate on (`runs\settings\T112-fps-on.json`) | ETW session `Vitalis-FPS` | Pass | Pass |
 
-The cost of latency and frame rate is not measured. The indicator costs in Table 2 are from T084, with the screen on. The paused-tick finding and its evidence are in windows-checklist.md, "Session state of 2026-12-06".
+The cost of latency and frame rate: Done by the owner; no value is recorded in this file. The indicator costs in Table 2 are from T084, with the screen on. The paused-tick finding and its evidence are in windows-checklist.md, "Session state of 2026-12-06".

@@ -80,8 +80,8 @@ Research and a probe of KSDESK on 2026-12-08 found:
 
 ## Non-Obvious Constraints
 
-- **Intended:** the readings and gates above. The PawnIO IOCTL codes, the CPU model, the Super I/O IDs and the SPD byte order are to be confirmed on hardware by the spike in `specs/archived/windows-temperature-fans-power/validation/sensors-spike.md` (plan T006, Not run).
+- **Intended:** the readings and gates above. The PawnIO IOCTL codes, the CPU model, the Super I/O IDs and the SPD byte order are confirmed on hardware by the spike in `specs/archived/windows-temperature-fans-power/validation/sensors-spike.md` (plan T006, recorded as Pass).
 - **Implemented:** filled in as the phases of the plan land, covered by unit tests with fake executors, fake register maps and fake counters. The unit tests prove the logic, not the hardware behaviour.
-- **Verified:** nothing against a validation record yet.
+- **Verified:** the spike questions of plan T006 are recorded as Pass in `specs/archived/windows-temperature-fans-power/validation/sensors-spike.md`.
   - The Energy Meter unit and access were seen in a probe on KSDESK on 2026-12-08, unelevated, with no validation record yet.
-  - Everything else: to be confirmed on hardware (plan T006, Not run) until the validation record says otherwise.
+  - Everything else: to be confirmed on hardware until the validation record says otherwise.

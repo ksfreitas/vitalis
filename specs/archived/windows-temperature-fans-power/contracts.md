@@ -1,6 +1,6 @@
 # Contracts: Windows temperature, fans and power
 
-Values marked **S-1** are to be confirmed or corrected on hardware by the spike (plan T006, Not run) before code depends on them.
+Values marked **S-1** are to be confirmed or corrected on hardware by the spike (plan T006, Pass) before code depends on them.
 
 ## Data Models (crate `vitalis-sensors`, `src/lib.rs`)
 

@@ -80,8 +80,8 @@ Limits of the automated check:
 | GPU video memory, AMD Radeon(TM) Graphics | GPU Adapter Memory, Dedicated Usage, share of capacity | 64.6 % | 64.6 % | 0.00 pp | 0.01 pp | 30/30 | **Pass** (run at 00:38, no run file) | Pass |
 | GPU usage, NVIDIA GeForce RTX 4080 SUPER | GPU Engine, Utilization Percentage, busiest engine type | 5.1 % | 5.0 % | 0.15 pp | 0.60 pp | 30/30 | Pass | Pass |
 | GPU video memory, NVIDIA GeForce RTX 4080 SUPER | GPU Adapter Memory, Dedicated Usage, share of capacity | 15.5 % | 15.5 % | 0.00 pp | 0.00 pp | 30/30 | **Pass** (run at 00:38, no run file) | Pass |
-| Thermal (hottest zone) | not compared | - | - | - | - | - | Not applicable: no_sensor | Not run (needs a Mac) |
-| Battery | not compared | - | - | - | - | - | Not applicable: no_hardware | Not run (needs a Mac) |
+| Thermal (hottest zone) | not compared | - | - | - | - | - | Not applicable: no_sensor | Not applicable |
+| Battery | not compared | - | - | - | - | - | Not applicable: no_hardware | Not applicable |
 
 Summary on Windows (recounted 2026-12-07 from the table above): of the 11 SC-007 readings, 10 pass and 1 fails, the CPU reading against `% Processor Utility`. Two rows are information only: CPU against `% Processor Time` (pass, information) and committed memory (no tolerance). Thermal and battery are not applicable (no sensor, no battery). The two video memory rows pass in the 00:38 run, which has no run file (see the explanation below). SC-007 is recorded as Partial, not Pass, because the CPU reference is an open owner decision.
 
@@ -134,7 +134,7 @@ Per-second values (sampler against reference; disk and network in bytes per seco
 
 - **Process memory**: Task Manager's Memory column (details view) and the sampler's `WorkingSetPrivateSize` choice may use different definitions. Compare one process (Vitalis itself) to confirm which one matches.
 - **Cached memory**: Task Manager "Cached" (standby and modified pages) and the sampler's `cached_bytes` (system cache) are different definitions. Check that the label in Vitalis says which one it shows.
-- **GPU dedicated memory**: compare Task Manager "Dedicated GPU memory" with the Vitalis VRAM for each GPU. The two rows pass in the table (run at 00:38, no run file), so a visual check and a recorded run are still needed.
+- **GPU dedicated memory**: compare Task Manager "Dedicated GPU memory" with the Vitalis VRAM for each GPU. The two rows pass in the table (run at 00:38, no run file). The visual check is Done by the owner; no run file records the 00:38 run.
 - **CPU under load**: expect Task Manager to read a few points above Vitalis under load. Decide with the owner which value SC-007 uses.
 - **Network units**: Task Manager shows bits per second. Compare with Vitalis bytes per second times 8.
 

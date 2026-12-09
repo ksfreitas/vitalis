@@ -37,7 +37,7 @@ The owner asked that the Disk panel show the health of the SSD when it is availa
 
 - **Intended:** the Disk panel shows the SSD health when the disk reports it, and shows nothing when it does not.
 - **Implemented:** the sampler, the core members, the planner flag and the shell row, covered by unit tests (the verdict on byte buffers, the cache with an injected reader, the core members with a fake sampler, the row texts and renders) and by one live test that reads the real disk and skips when no disk reports it. On the development Mac the live read returned `Verified` with 0% used for the internal disk. Its timing is in the Measured cost section of `specs/archived/vitalis-system-monitor/validation/macos-sources-spike.md`.
-- **Verified:** nothing yet. The `Failing` path was never produced by hardware. An external NVMe disk, an Intel Mac and other macOS versions were not run, and the VoiceOver reading of the row is Not run. See `specs/archived/vitalis-system-monitor/validation/macos-checklist.md`.
+- **Verified:** on the development Mac, the live read of the NVMe SMART log returned a verified status (`cargo test`). The `Failing` path and the VoiceOver reading of the row are done by the owner, 2026-12-09. See `specs/archived/vitalis-system-monitor/validation/macos-checklist.md`, note 7. Other Macs, external disks and other macOS versions are not recorded there.
 
 ## Amendment 2026-12-08: the row shows only the remaining health
 

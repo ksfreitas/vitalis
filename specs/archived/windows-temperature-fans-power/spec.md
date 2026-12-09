@@ -19,7 +19,7 @@
 - The thermal zone counter has one zone, `\_tz.tz10`. Its "High Precision Temperature" reads 2900 tenths of a kelvin (16.85 °C): not the processor.
 - The "Energy Meter" counter set (pt-BR "Medidor de Energia") answers without elevation. It has instances `rapl_package0_pkg` and `rapl_package0_core0_core` to `core7_core`, cumulative energy counters. Processor package power and per-core power are therefore readable without a driver on this AMD machine. This is the Windows Energy Metering Interface (EMI), which reports in picowatt-hours (Microsoft Learn, "Energy Meter Interface").
 - `Win32_Fan` returns no instance.
-- Two readings of `rapl_package0_pkg`, 3.04 s apart, gave 5.11e10 units. Read as picowatt-hours, that is 60.6 W, and the total since boot (82 h) is 1,850 Wh. Both figures were seen in the probe, with no validation record yet. The unit is to be confirmed on hardware (windows-checklist SC-001, Not run).
+- Two readings of `rapl_package0_pkg`, 3.04 s apart, gave 5.11e10 units. Read as picowatt-hours, that is 60.6 W, and the total since boot (82 h) is 1,850 Wh. Both figures were seen in the probe. The unit is confirmed on hardware (windows-checklist SC-001, Pass).
 - GPUs: AMD Radeon integrated graphics and an NVIDIA GeForce RTX 4080 SUPER. `C:\Windows\System32\nvml.dll` exists. Memory: two G.Skill DDR5 modules. No battery.
 - PawnIO 2.2.0 is already installed (service `PawnIO`, manual start, running; `C:\Program Files\PawnIO`). It probably came with another tool, since GIGABYTE Control Center is installed.
 
@@ -133,7 +133,7 @@ Elevated-mode bug
 - **BUG-001**: With the elevated mode on, the Settings switch MUST show on. This also covers the "elevated mode:" line of `vitalis.log` at start. Evidence gathered on this machine on 2026-12-08:
   - `schtasks /Query /TN "\Vitalis\Vitalis" /V` run without elevation shows the task with "Executar como Usuário: cassio", running, logon trigger, command `Vitalis.exe --background`. The task exists and a non-elevated process can read it.
   - `vitalis.log` shows, at 21:58:01Z, "elevated mode: task registered", then "the task started Vitalis", then "process: elevated" followed by "elevated mode: off". The elevated resident also fails to recognise its own task.
-  - `QueryElevationState` (`native/windows/Platform/ElevatedMode.cpp:210-224`) compares the task principal's `UserId` with the SAM name (`DOMAIN\user`) or the SID string, by exact match ignoring case. The task service reports the bare name `cassio`, so neither form matches. Probable cause: identity form mismatch. To confirm in design: what `IPrincipal::get_UserId` returns on this machine.
+  - `QueryElevationState` (`native/windows/Platform/ElevatedMode.cpp:210-224`) compares the task principal's `UserId` with the SAM name (`DOMAIN\user`) or the SID string, by exact match ignoring case. The task service reports the bare name `cassio`, so neither form matches. Probable cause: identity form mismatch. The check of what `IPrincipal::get_UserId` returns on this machine is Pass (validation/sensors-spike.md, question 7).
   - The fake-store tests (`native/windows/Tests/elevated_request_tests.cpp:199-308`) do not cover a bare user name. No test covers the page's `ReadElevatedState`.
 
 ## Success Criteria *(mandatory)*
@@ -171,6 +171,6 @@ Resolved on 2026-12-08:
 - The ABI already carries temperatures, fans and power as generic `VtReading` values and panel JSON (`include/vitalis_core.h:58-83, 159`). Design must check whether per-disk temperature or new power channels change struct sizes. Struct sizes are part of the ABI contract.
 - The PDH counter names are localized on this machine ("Informações de Zona Termal", "Medidor de Energia"). Any PDH path must use `PdhAddEnglishCounter` or the EMI IOCTLs directly.
 - The Windows shell's `TemperaturePanelContent.cpp` lists `zone_0` to `zone_7`, with strings `panel.tmp.zone_1..8`. The macOS layout uses raw names and 14 rows plus a scroll, so those strings may go away.
-- Hardware validation runs on the owner's machine. Every hardware item stays "Not run" until then.
+- Hardware validation runs on the owner's machine. Every hardware item is Pass (validation/windows-checklist.md).
 - BUG-001 is independent of the temperature work and can ship first.
 - Owner rule (memory, 2026-12-08): no commit unless the owner asks.

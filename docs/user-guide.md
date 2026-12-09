@@ -1,6 +1,6 @@
 # Vitalis user guide
 
-This guide describes the Windows app as it is in this repository. The macOS app is implemented, and the last section of this guide lists what differs or is new on macOS. The hands-on macOS checks are done and recorded as Pass. The macOS app is released as v0.1.0 for Apple Silicon and macOS 14 or later. Since 2026-12-09 the Windows zip is attached to the same release. Its install, uninstall and file steps are in the macOS section at the end of this guide.
+This guide describes the Windows app as it is in this repository. The macOS app is implemented, and the last section of this guide lists what differs or is new on macOS. The hands-on macOS checks are done and recorded as Pass. The macOS app is released as v0.1.0 for Apple Silicon and macOS 14 or later. Since 2026-12-09 the Windows zip is attached to the same release. The Windows install and uninstall steps are in [Install on Windows](#install-on-windows) and [Uninstall on Windows](#uninstall-on-windows), and the macOS steps are in the [macOS section](#macos) at the end of this guide.
 
 **Status.** The Windows app is implemented, and its hands-on checks are done and recorded as Pass. The validation records in [`specs/archived/vitalis-system-monitor/validation/`](../specs/archived/vitalis-system-monitor/validation/) show which checks have run and what they found.
 
@@ -206,7 +206,7 @@ The page has three sections: **Startup**, **Tray** and **Administrator mode**. *
 - **Listed processes**: how many processes each detail panel lists, from 1 to 50, 4 by default on Windows. More rows make the panels taller, and a panel taller than the work area scrolls.
 - **GPU tray mode** (in **Tray**): **One icon, the busiest** (the default), or **One icon per GPU**. The second option needs two or more GPUs.
 - **Crisp icon (100% scale)**: draws the icon numbers with a hand-set pixel font at 100% scale, which is sharper at that size. It applies only at 100% scale. Values with three digits use the vector drawing.
-- **Run as administrator** (in **Administrator mode**): turns the optional elevated mode on or off. Windows asks for confirmation once, and the Vitalis icons restart. The switch shows the state of the Task Scheduler task. While the mode is off, the network process list does not appear. See [Elevated mode](#elevated-mode-optional).
+- **Run as administrator** (in **Administrator mode**): turns the optional elevated mode on or off. Windows asks for confirmation once, and the Vitalis icons restart. The switch shows the state of the Task Scheduler task. Under the switch, Settings shows the state of the sensor driver, see [Hardware sensors on Windows](#hardware-sensors-on-windows). While the mode is off, the network process list does not appear. See [Elevated mode](#elevated-mode-optional).
 
 The window is at least 640 by 560 pixels at 100% scale. Below 780 pixels wide the navigation shows only its icons; each icon's name appears as a tooltip.
 

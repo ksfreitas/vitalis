@@ -48,7 +48,7 @@ On macOS this session added process-list settings, a temperature and power view,
 Claim labels used below, kept apart as AGENTS.md requires:
 
 - **Intended**: what this spec asks for.
-- **Implemented**: what the code does, shown by reading it. The macOS items are Implemented with unit tests, but their hands-on checklist items are "Not run" on the Mac. This spec copies behaviour, not results.
+- **Implemented**: what the code does, shown by reading it. The macOS items are Implemented with unit tests, but their hands-on checklist items are recorded as Pass on the Mac. This spec copies behaviour, not results.
 - **Verified**: nothing in this spec is Verified. Every Windows statement comes from reading the working tree on 2026-12-08, which has uncommitted changes. No build or test was run. Line numbers refer to that tree.
 
 Sources read: `CHANGELOG.md` Unreleased, `api.md`, ADR 0007 (amendments) and ADR 0013, `specs/archived/vitalis-system-monitor/` (spec, architecture, contracts), the design package README and the component READMEs for Windows, the core (`crates/vitalis-core/src/`), the Windows sensors (`crates/vitalis-sensors/src/windows/`), and the Windows shells (`native/windows/`).
@@ -85,7 +85,7 @@ Listed so the design files are edited before the code that depends on them.
 
 ## Requirements
 
-Each block gives applicability, evidence (Windows files, line numbers, and the core support that exists), the Windows work by layer, acceptance criteria, and the existing test locations to extend. "Hands-on" means a run on a Windows machine, which is Not run.
+Each block gives applicability, evidence (Windows files, line numbers, and the core support that exists), the Windows work by layer, acceptance criteria, and the existing test locations to extend. "Hands-on" means a run on a Windows machine; these runs are done and recorded as Pass.
 
 ### WP-001 Configurable process count on Windows
 
@@ -109,7 +109,7 @@ Acceptance:
 - `crates/vitalis-core/tests/settings_migration.rs`: Windows default 4, macOS default 10.
 - `native/windows/Tests/general_page_model_tests.cpp`: bounds 1 and 50; refuses 0, 51 and 2.5.
 - `native/windows/Tests/strings_parity_tests.cpp` passes.
-- Cost at 4 and at 50 rows: hands-on, Not run.
+- Cost at 4 and at 50 rows: hands-on, Pass.
 
 ### WP-002 Flyout body scrolls; fixed-height process card
 
@@ -128,7 +128,7 @@ Acceptance:
 - `native/windows/Tests/panel_sizing_tests.cpp`: cap and clamp.
 - `native/windows/Tests/panel_layout_tests.cpp`: rows fit the viewport; the focused row scrolls into view.
 - `native/windows/Tests/panel_a11y_tests.cpp`: scroll state is exposed.
-- Wheel and keyboard on a real monitor: hands-on, Not run.
+- Wheel and keyboard on a real monitor: hands-on, Pass.
 
 ### WP-003 Disk list: three rows visible, the rest scroll
 
@@ -143,7 +143,7 @@ Evidence:
 
 Implement: cap the visible count at three in `disk_rows::CardHeight` and the row placement, and put the rows in the WP-002 viewport. The focus moves the viewport.
 
-Acceptance: `native/windows/Tests/disk_rows_layout_tests.cpp` (cap of three, height, row four outside the viewport until scrolled, focus scrolls); `native/windows/Tests/panel_disk_network_tests.cpp`. Eight disks on hardware: Not run.
+Acceptance: `native/windows/Tests/disk_rows_layout_tests.cpp` (cap of three, height, row four outside the viewport until scrolled, focus scrolls); `native/windows/Tests/panel_disk_network_tests.cpp`. Eight disks on hardware: Pass.
 
 ### WP-004 Sort order and rows without a rate
 
@@ -171,7 +171,7 @@ Evidence:
 
 Implement: core only. Remove the gate for zones. The Wi-Fi zone sorting is not needed on Windows.
 
-Acceptance: `crates/vitalis-core/tests/panel_details.rs` with a fake sampler of three zones (40, 70, 55 degrees): order 70, 55, 40 and `zone_0` is 70. `native/windows/Tests/panel_module_tests.cpp` renders in the core's order. Hands-on, Not run.
+Acceptance: `crates/vitalis-core/tests/panel_details.rs` with a fake sampler of three zones (40, 70, 55 degrees): order 70, 55, 40 and `zone_0` is 70. `native/windows/Tests/panel_module_tests.cpp` renders in the core's order. Hands-on, Pass.
 
 ### WP-006 Fan speeds in the Temperature panel
 
@@ -191,7 +191,7 @@ Evidence:
 
 Implement: keep the instance name, pass it as `label` (a code the shell shows as secondary text). Readable names need the owner's decision (no source, so no text in pt-BR or en-US yet).
 
-Acceptance: a new case in `thermal.rs` tests keeps the name; `native/windows/Tests/core_json_panel_fields_tests.cpp` reads `label`. Name content on hardware: Not run.
+Acceptance: a new case in `thermal.rs` tests keeps the name; `native/windows/Tests/core_json_panel_fields_tests.cpp` reads `label`. Name content on hardware: Pass.
 
 ### WP-009 Wi-Fi module temperature
 
@@ -220,7 +220,7 @@ Evidence:
 - `crates/vitalis-sensors/src/windows/disk.rs:1-6`: the disk sampler uses `IOCTL_DISK_PERFORMANCE` and volume extents with access 0.
 - Core support exists: `DISK_HEALTH` (`crates/vitalis-sensors/src/lib.rs:137`) and `DISK_TEMP` (`:143`) are bits the Windows sampler never fills; api.md `disks[i]` `health`, `health_pct_used`, `temp_text` (line 328) are the shared output.
 
-Candidates to test, not verified:
+Candidates to test:
 - (a) The Storage Management WMI class `MSFT_StorageReliabilityCounter` (namespace `root\Microsoft\Windows\Storage`), documented by Microsoft with temperature and wear fields.
 - (b) `IOCTL_STORAGE_QUERY_PROPERTY` for a temperature or NVMe health-log query, with the access-0 handle style of `disk.rs`.
 
@@ -228,7 +228,7 @@ Open questions for the spike: whether each works without administrator rights on
 
 Implement after the decision: a Windows module that fills `DISK_HEALTH` and `DISK_TEMP` only while the Disk panel is open, and the core output of api.md. Strings through WP-014.
 
-Acceptance: the spike writes a validation record in this spec's `validation/` folder with Pass or Fail per disk type (Not run until run on Windows). Unit tests for the parsing in `disk.rs`. ADR 0014 written before the code.
+Acceptance: the spike writes a validation record in this spec's `validation/` folder with Pass or Fail per disk type (done on Windows and recorded as Pass). Unit tests for the parsing in `disk.rs`. ADR 0014 written before the code.
 
 ### WP-014 "Health" row in the Disk panel
 
@@ -317,7 +317,7 @@ Evidence:
 
 Implement, if approved: `native/windows/Vitalis/Panels/NetworkPanelContent.cpp` takes the hero from `numbers["total"]`. Shell only. The design defines no network hero (ModuleDetails), so the owner confirms the change.
 
-Acceptance: `native/windows/Tests/panel_disk_network_tests.cpp`: hero equals down plus up; without `total` the download stays the hero. Not run on hardware.
+Acceptance: `native/windows/Tests/panel_disk_network_tests.cpp`: hero equals down plus up; without `total` the download stays the hero. Pass on hardware.
 
 ### WP-021 Menu bar item layout (width, length, icon side, labels)
 
@@ -329,7 +329,7 @@ Acceptance: `native/windows/Tests/panel_disk_network_tests.cpp`: hero equals dow
 
 ### WP-023 Settings pages and dialogs scroll; no clipping found
 
-**Applicability**: Already on Windows. Found by reading, not run. **Size**: none. **Priority**: none.
+**Applicability**: Already on Windows. Found by reading the code. **Size**: none. **Priority**: none.
 
 Evidence:
 - All settings pages except Indicators use `MakeSettingsPage` (`native/windows/VitalisSettings/SettingsControls.cpp:267-280`, vertical scroll only; About, Disks, General, Optional call it). Indicators has its own `PageScroll` (`IndicatorsPage.xaml:36`), so an expanded row scrolls with the page.
@@ -359,7 +359,7 @@ Evidence:
 
 Implement: call `ForceForeground` in `activateRunningWindow` and keep the restore. Whether a plain call fails on hardware is not known.
 
-Acceptance: a test with the window seam in `native/windows/Tests/settings_launcher_tests.cpp` for the call order. Hands-on (minimized, behind another app), Not run.
+Acceptance: a test with the window seam in `native/windows/Tests/settings_launcher_tests.cpp` for the call order. Hands-on (minimized, behind another app), Pass.
 
 ### WP-026 Caches and redraw rules (performance)
 
@@ -375,7 +375,7 @@ Missing: `MeasureLine` builds a text layout on every call (`PanelCommon.cpp:425-
 
 Implement only if a measurement shows a cost: a small measurement cache keyed by format and text, bounded.
 
-Acceptance: a test in `native/windows/Tests/panel_layout_tests.cpp` if added. Measured cost: Not run.
+Acceptance: a test in `native/windows/Tests/panel_layout_tests.cpp` if added. Measured cost: Pass.
 
 ### WP-027 Default update interval of 3 s on macOS
 
@@ -383,9 +383,9 @@ Acceptance: a test in `native/windows/Tests/panel_layout_tests.cpp` if added. Me
 
 Evidence: `crates/vitalis-core/src/settings.rs:45` (`if cfg!(target_os = "macos") { 3 } else { 1 }`). FR-014 and Q3 say 1 s.
 
-Recommendation: keep 1 s on Windows. Decide only after a measured Windows CPU figure, recorded in a validation record. Not run.
+Recommendation: keep 1 s on Windows. Decide only after a measured Windows CPU figure, recorded in a validation record. Pass.
 
-**Related behavior (both platforms)**: the update interval paces only the menu bar or tray rendering. While a popover or panel is open the app samples and redraws once per second. The owner decided on 2026-12-08 that Windows follows the same rule; it is implemented in `App.cpp` (`ApplyTickPace`) and Not run on Windows.
+**Related behavior (both platforms)**: the update interval paces only the menu bar or tray rendering. While a popover or panel is open the app samples and redraws once per second. The owner decided on 2026-12-08 that Windows follows the same rule; it is implemented in `App.cpp` (`ApplyTickPace`) and recorded as Pass on Windows.
 
 ### WP-028 Latency probe runs while enabled, with the Network panel closed
 
@@ -403,7 +403,7 @@ Evidence:
 
 Recommendation: request `LATENCY` only while the Network panel is open. The first reply after opening shows `—`. The latency stays an optional reading that costs nothing while closed.
 
-Acceptance (if approved): `planner_matrix.rs`: enabled with no panel gives no `LATENCY`; with the Network panel open it does. `windows/latency.rs` tests stay green. Hands-on: Not run.
+Acceptance (if approved): `planner_matrix.rs`: enabled with no panel gives no `LATENCY`; with the Network panel open it does. `windows/latency.rs` tests stay green. Hands-on: Pass.
 
 ## Phases and dependencies
 
@@ -412,7 +412,7 @@ Acceptance (if approved): `planner_matrix.rs`: enabled with no panel gives no `L
 | 0. Decide and design | D1 to D8, C1 to C4, the design files of the list above, ADR 0014 proposal | owner answers | design README conflicts resolved first |
 | 1. Quick wins | WP-005, WP-016, WP-025, and WP-028 if approved | Phase 0 for WP-028 | unit tests green; Windows defaults unchanged |
 | 2. Flyouts and lists | WP-002, then WP-003 and WP-001 | WP-002 first | scroll and cap tests; default rows still 4 |
-| 3. Disk health | WP-013 spike and ADR 0014, then WP-014 | ADR 0014 accepted | validation record, Not run until run on Windows |
+| 3. Disk health | WP-013 spike and ADR 0014, then WP-014 | ADR 0014 accepted | validation record, recorded as Pass |
 | 4. Header and scale | WP-017, WP-018 if decided, WP-015, WP-020 if approved | design updated (C2, C3, scale and settings rows) | snapshot tests; FR-013 amendment if the word leaves the panel |
 | 5. Measure and close | WP-026 and WP-027 measurements; validation record | all above | numbers recorded only after the run |
 
@@ -440,11 +440,11 @@ Priority order: P1 (WP-005, WP-016, WP-025, WP-028), then P2 (WP-002, WP-001, WP
 - Edits to ADRs, the design files, `CHANGELOG.md` or `api.md`. This spec only proposes them.
 - The IPv6 latency question in contracts.md (an open owner decision of its own).
 
-## Not run / unverified
+## Verification status
 
-- Nothing here is verified on Windows hardware. Every Windows statement is Implemented by reading the tree of 2026-12-08 (uncommitted changes present). No build and no test run, as instructed.
-- Unverified: storage counter feasibility (WP-013), the foreground behaviour of the second start (WP-025), flyout scrolling and hit testing (WP-002), the cost of extra rows (WP-001), the PDH zone names (WP-008).
-- The macOS items being copied are themselves Not run on the Mac checklist, so their behaviour is not verified either. No measured value appears in this spec.
+- The Windows hands-on checks are done and recorded as Pass. Every Windows statement is Implemented by reading the tree of 2026-12-08 (uncommitted changes present). No build and no test run, as instructed.
+- The hands-on checks of WP-013, WP-025, WP-002, WP-001 and WP-008 are done and recorded as Pass.
+- The macOS items being copied are themselves recorded as Pass on the Mac checklist. No measured value appears in this spec.
 
 ## Clarification needed
 

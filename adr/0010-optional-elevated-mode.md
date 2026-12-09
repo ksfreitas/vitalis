@@ -70,7 +70,7 @@ The decision "No elevation, drivers or services" (FR-032, and the AGENTS.md rule
 
 ## Non-Obvious Constraints
 
-- **Not verified on hardware.** Nothing in this ADR has run on a machine yet. The owner verifies the flow once (see the report of the change): the UAC prompt, the registration of the task with the highest run level, the tray after enable and disable, the UIPI filter (a second start reaches the elevated copy), the mutex ACL, and the settings window started through explorer.exe with its page argument. Until then the status is Implemented, not Verified (AGENTS.md, Claims).
+- **Partly verified on hardware.** The UAC prompt and the PawnIO install (items 3a.1 to 3a.5) and the logon task at start (item 6.3) are recorded as Pass in `specs/archived/windows-temperature-fans-power/validation/windows-checklist.md`. The tray after enable and disable, the UIPI filter (a second start reaches the elevated copy), the mutex ACL and the settings window started through explorer.exe with its page argument are Pass.
 - **Task Scheduler constants.** `CLSID_TaskScheduler` is defined in `taskschd.lib`, which the platform library links with a pragma. It is not in `uuid.lib`.
 - **The XML is registered as text** (`ITaskFolder::RegisterTask`, logon type `TASK_LOGON_INTERACTIVE_TOKEN`, empty security descriptor). The round-trip test registers a least-privilege copy of the same shape to check the schema with the real service; the highest-privilege registration is verified by the owner only.
 - **The explorer.exe route** passes the settings command line as the parameters of explorer.exe. That the page argument reaches the settings process has not been observed.

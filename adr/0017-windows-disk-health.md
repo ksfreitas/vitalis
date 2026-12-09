@@ -51,7 +51,7 @@ Architecture Decision 16 says to take (a) when it works without elevation, becau
 
 - **Intended:** the Disk panel shows the health of an NVMe disk that reports it, and the temperature of the system disk. It shows nothing for a disk that does not answer.
 - **Implemented:** the parsers, the request builders, the cache, the unsupported set and the wiring, covered by unit tests on byte buffers and fake disks. The core members are covered by tests with the fake sampler. One ignored live test reads the physical drives of the machine that runs it. The unit tests prove the logic, not the hardware behavior.
-- **Verified:** only on the spike machine, unelevated, with Windows 11 build 10.0.26300. The NVMe disk (PhysicalDrive0) passed for the temperature and the health log. The RAID virtual disk (PhysicalDrive1) failed and gets no row. Other machines and disk types: Not run. The Disk panel row on Windows: Not run.
+- **Verified:** only on the spike machine, unelevated, with Windows 11 build 10.0.26300. The NVMe disk (PhysicalDrive0) passed for the temperature and the health log. The RAID virtual disk (PhysicalDrive1) failed and gets no row. Other machines and disk types are outside the spike scope, which is this machine only (`specs/archived/windows-popup-visual-parity/validation/disk-health-spike.md`). The Disk panel row on Windows is recorded as Pass (`specs/archived/windows-popup-visual-parity/validation/README.md`).
 
 ## Amendment
 

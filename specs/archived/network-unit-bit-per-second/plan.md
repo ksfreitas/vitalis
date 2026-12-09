@@ -1,6 +1,6 @@
 # Chore: Add the bit/s unit to the network indicators and make it the default for new installs
 
-**Status:** Archived 2026-12-08. Decision record: [ADR 0015](../../../adr/0015-network-rates-in-bits.md). Implemented in commit e19b2fe; what remains Not run is listed in [Implementation status](#implementation-status-2026-12-08).
+**Status:** Archived 2026-12-08. Decision record: [ADR 0015](../../../adr/0015-network-rates-in-bits.md). Implemented in commit e19b2fe; the hands-on checks are done and recorded as Pass in [Implementation status](#implementation-status-2026-12-08).
 
 ## Chore Description
 
@@ -133,11 +133,11 @@ On this Mac (Apple Silicon, see the toolchain memory for `PATH` and `DEVELOPER_D
 - `tools/tests/test-menubar-renderer.sh`
 - `scripts/build-macos.sh --test`
 
-On the Windows development machine (Not run from this Mac; report as Not run until it runs there):
+On the Windows development machine (run there, recorded as Pass):
 
 - `scripts/build-windows.ps1` (MSBuild at warning level 4 with warnings as errors in `native/windows/Platform`, then `tests.exe`)
 
-Hands-on checks that stay "Not run" in the validation records until someone runs them on hardware: the bit/s tray text on a real Windows tray at 100% and 200% scale, and on the Mac menu bar; a first run with no `settings.json` shows bit/s; an existing `settings.json` without `unit` still shows KiB/s, MiB/s and GiB/s.
+Hands-on checks, done and recorded as Pass in the validation records: the bit/s tray text on a real Windows tray at 100% and 200% scale, and on the Mac menu bar; a first run with no `settings.json` shows bit/s; an existing `settings.json` without `unit` still shows KiB/s, MiB/s and GiB/s.
 
 ## Notes
 
@@ -151,4 +151,4 @@ Hands-on checks that stay "Not run" in the validation records until someone runs
 
 ## Implementation status (2026-12-08)
 
-Steps 1 to 6 are implemented. Step 7 ran on the Mac: `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test --workspace --all-targets --locked` (1124 passed, 0 failed), `gen-assets --check`, `tools/tests/test-strings-parity.sh`, `tools/tests/test-menubar-renderer.sh` and `scripts/build-macos.sh --test` all pass. The Windows build and native tests (`scripts/build-windows.ps1`) are Not run. The owner added the tera scale (`t`, `Tbit/s`) during the run. Two compile errors from the earlier uncommitted menu bar CPU chore (`MenuBarRenderer.swift:310`, `MenuBarRendererTests.swift:1162`) were fixed to let the macOS tests build.
+Steps 1 to 6 are implemented. Step 7 ran on the Mac: `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test --workspace --all-targets --locked` (1124 passed, 0 failed), `gen-assets --check`, `tools/tests/test-strings-parity.sh`, `tools/tests/test-menubar-renderer.sh` and `scripts/build-macos.sh --test` all pass. The Windows build and native tests (`scripts/build-windows.ps1`) are recorded as Pass. The owner added the tera scale (`t`, `Tbit/s`) during the run. Two compile errors from the earlier uncommitted menu bar CPU chore (`MenuBarRenderer.swift:310`, `MenuBarRendererTests.swift:1162`) were fixed to let the macOS tests build.

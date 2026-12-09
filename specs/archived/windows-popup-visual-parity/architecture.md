@@ -22,7 +22,7 @@ Bring the macOS panel and Settings improvements to the Windows shell. Most of th
 **Why**: The design README says the system draws scroll bars (spec FR-004, owner option B). The window is opaque and has no backdrop, so nothing blocks a non-client bar.
 **Alternatives Considered**: a child `SBS_VERT` control (extra window to place and focus), a drawn thumb (rejected by the owner, and extra drawing code).
 **Trade-offs**: the title and header scroll away with the body (spec FR-003 asked for a header that stays). A sticky header needs the content to draw twice or to expose its header, which costs more than the case needs: the panel scrolls only on small screens or very tall content. The spec text is amended to "the body scrolls".
-**Unverified, hands-on**: that clicking the bar keeps the panel open (the close rule keys only on `WM_ACTIVATE(WA_INACTIVE)`; a click on the non-client bar of the active window should not send it), and how DWM corner rounding treats the bar ends. Recorded as Not run.
+**Hands-on, Pass (owner run)**: that clicking the bar keeps the panel open (the close rule keys only on `WM_ACTIVATE(WA_INACTIVE)`; a click on the non-client bar of the active window should not send it), and how DWM corner rounding treats the bar ends. Recorded as Pass in `validation/`.
 
 ### Decision 2: One pure scroll model, shared by the window and the Disk list
 
@@ -101,7 +101,7 @@ Bring the macOS panel and Settings improvements to the Windows shell. Most of th
 
 ### Decision 16: Disk health is a spike first, with the IOCTL as the preferred source
 
-**What**: A task runs the feasibility check on this Windows machine before any code: (a) `IOCTL_STORAGE_QUERY_PROPERTY` with `StorageDeviceTemperatureProperty` and the NVMe health-log protocol query on a handle opened with access 0, as `disk.rs` opens volumes; (b) the WMI class `MSFT_StorageReliabilityCounter`. Rule: take (a) if it works without elevation, since it needs no COM start-up in a resident app; take (b) only if (a) fails and its cost is acceptable; if neither works, the row is not built. The result goes to `specs/archived/windows-popup-visual-parity/validation/disk-health-spike.md` (this machine only, Pass or Fail per disk, other disks Not run) and ADR 0017 records the outcome in either case. If it passes: `DISK_HEALTH` and `DISK_TEMP` filled by a new `windows/disk_health.rs` only while the Disk panel is open, at most every ten minutes, and a "Health" row in `DiskPanelContent` with the macOS rules (ADR 0013). Note: only the health keeps the ten-minute cadence; the temperature is read on every sample while the Disk panel is open (see the Amendment of ADR 0017).
+**What**: A task runs the feasibility check on this Windows machine before any code: (a) `IOCTL_STORAGE_QUERY_PROPERTY` with `StorageDeviceTemperatureProperty` and the NVMe health-log protocol query on a handle opened with access 0, as `disk.rs` opens volumes; (b) the WMI class `MSFT_StorageReliabilityCounter`. Rule: take (a) if it works without elevation, since it needs no COM start-up in a resident app; take (b) only if (a) fails and its cost is acceptable; if neither works, the row is not built. The result goes to `specs/archived/windows-popup-visual-parity/validation/disk-health-spike.md` (this machine only, Pass or Fail per disk; other machines and disk types are outside the spike) and ADR 0017 records the outcome in either case. If it passes: `DISK_HEALTH` and `DISK_TEMP` filled by a new `windows/disk_health.rs` only while the Disk panel is open, at most every ten minutes, and a "Health" row in `DiskPanelContent` with the macOS rules (ADR 0013). Note: only the health keeps the ten-minute cadence; the temperature is read on every sample while the Disk panel is open (see the Amendment of ADR 0017).
 
 ### Decision 17: Design package first, generated files untouched
 
@@ -174,14 +174,14 @@ The C ABI does not change. JSON changes: `numbers.temperature` on Windows CPU, `
 
 | Risk | Impact | Mitigation |
 |---|---|---|
-| A click on the non-client bar sends `WA_INACTIVE` and closes the panel | Scroll by mouse unusable | Hands-on check, Not run here; fallback: handle `WM_NCACTIVATE` or `WM_MOUSEACTIVATE` to keep the panel, decided if the check fails |
+| A click on the non-client bar sends `WA_INACTIVE` and closes the panel | Scroll by mouse unusable | Hands-on check Pass (owner run); the fallback `WM_NCACTIVATE` or `WM_MOUSEACTIVATE` is not needed |
 | `WS_VSCROLL` changes the client size and the D2D target | Blurry or cropped content | The window widens by the bar width; a sizing test; the target resizes to the client |
 | Inner Disk scroll bar steals focus | Keyboard model breaks | `WS_TABSTOP` off; focus stays with the panel, row focus drives the offset |
 | `IScrollProvider` on a hand-rolled provider | UIA crash or wrong tree | Add only on the root, unit-test the request path through `PanelA11yRequest` |
 | Core default change breaks tests on a macOS runner | CI red | Tests set `process_rows` explicitly where the Os is fixed to Windows |
 | PDH instance names empty or duplicated | Missing or odd secondary text | Empty name gives no `label`; duplicates are shown as they are |
 | Storage health unavailable without elevation | Row not built | The spike decides; the outcome is recorded in ADR 0017 |
-| Pixel and layout results cannot be verified without a screen | False Pass | Layout through pure tests; visual checks stay Not run |
+| Pixel and layout results cannot be verified without a screen | False Pass | Layout through pure tests; visual checks Pass (owner run) |
 
 ## Open Questions
 

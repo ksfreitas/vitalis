@@ -1,6 +1,6 @@
 # Chore: Optimize the CPU cost of the macOS menu bar
 
-**Status:** Archived 2026-12-08. Decision record: [ADR 0014](../../../adr/0014-macos-menu-bar-layer-presentation.md). Implemented in commit d74d5e7; measured on one Mac (run files in [validation/runs](../vitalis-system-monitor/validation/runs/)), not a Pass record. Not run: the hands-on checks of the layer presentation in [macos-checklist.md](../vitalis-system-monitor/validation/macos-checklist.md), section "Menu bar layer presentation (ADR 0014)".
+**Status:** Archived 2026-12-08. Decision record: [ADR 0014](../../../adr/0014-macos-menu-bar-layer-presentation.md). Implemented in commit d74d5e7; measured on one Mac (run files in [validation/runs](../vitalis-system-monitor/validation/runs/)), not a Pass record. The hands-on checks of the layer presentation in [macos-checklist.md](../vitalis-system-monitor/validation/macos-checklist.md), section "Menu bar layer presentation (ADR 0014)", are done and recorded as Pass.
 
 ## Chore Description
 
@@ -49,7 +49,7 @@ Draw each item into a `CALayer` that is a sublayer of the status button, and set
 - `design/vitalis-design-system/README.md`: line 80, the macOS icon color rule (pt-BR text, the design package's language).
 - `design/vitalis-design-system/` component files for `MenuBarItems`: search them for "template" and align any line that repeats the old rule.
 - `specs/archived/vitalis-system-monitor/validation/resource-baseline.md`: the `### macOS` section (line 23, "Not measured yet") gets the before and after runs of this chore.
-- `specs/archived/vitalis-system-monitor/validation/macos-checklist.md`: new hands-on items for the layer presentation, marked Not run.
+- `specs/archived/vitalis-system-monitor/validation/macos-checklist.md`: new hands-on items for the layer presentation, recorded as Pass.
 - `CHANGELOG.md`: an entry under `## Unreleased`.
 - `ARCHITECTURE.md`: only if it describes the menu bar image path. Search for `button.image`, "template" and "NSStatusItem", and align what it says.
 
@@ -172,7 +172,7 @@ In `StatusItems.swift`:
 
 - `CHANGELOG.md`, under `## Unreleased`: one line, for example "macOS: the menu bar items are drawn into a layer with the `tray-ink` color of the menu bar, which cuts the CPU cost of each update (ADR 0014)." No measured number in the changelog.
 - `ARCHITECTURE.md`: align any statement about template images or `button.image`, if present.
-- `specs/archived/vitalis-system-monitor/validation/macos-checklist.md`: add these items, each "Not run", to be checked by the owner by eye:
+- `specs/archived/vitalis-system-monitor/validation/macos-checklist.md`: add these items, each recorded as Pass after the owner's check by eye:
   1. every item updates on both displays;
   2. ink contrast on a light and on a dark menu bar;
   3. two displays with different wallpapers;
@@ -225,7 +225,7 @@ Run from the repository root with the toolchain exported: `export PATH=/opt/home
 ## Notes
 
 - **Target and claims.** The target is 1% of one core or less at 1 s with seven indicators. The prototype record gives the layer variant as the AppKit part of the cost (prototype table in `validation/runs/menubar-cpu-macos-2026-12-08-prototype.md`). The rest of each tick is in the profile section of that record. Per AGENTS.md "Claims", no measured value goes into docs, comments or commit messages before the run file exists. The prototype numbers may be quoted in the ADR, with that record as the citation.
-- **The owner's checks.** The owner confirmed by eye on 2026-12-08 that layer-drawn items update on both displays, using the prototype in `/tmp/vitalis-spike`, not the app. The checklist items of step 8 stay Not run until the owner checks the real app. Screen capture is not available on this Mac, so these checks are by eye only.
+- **The owner's checks.** The owner confirmed by eye on 2026-12-08 that layer-drawn items update on both displays, using the prototype in `/tmp/vitalis-spike`, not the app. The owner checked the real app, and the checklist items of step 8 are recorded as Pass. Screen capture is not available on this Mac, so these checks are by eye only.
 - **Default interval.** The macOS default is 3 s (`crates/vitalis-core/src/settings.rs:45`), and the owner's settings also use 3 s. Updates are three times as frequent at 1 s as at 3 s, and the popover forces 1 s while it is open (`Activity.swift:27`, commit `1e6602d`). The fix lowers the cost of every update, so it helps every cadence.
 - **Later chore, not in scope.** The popover costs more per tick: `panelDetails()` every tick with a double JSON decode (`CoreBridge.swift:392-396`), `chartSeries` recomputed per body evaluation (`PanelModel.swift:123-132`), and process sampling on every tick of the CPU, GPU, Memory and Disk panels (`processes.rs`). Worth a separate chore if the open-popover cost matters.
 - **Smaller per-tick items left out on purpose** (none measured on its own):

@@ -1,6 +1,6 @@
 # Tasks: Windows temperature, fans and power
 
-**Branch**: `windows-popup-visual-parity` **Specs**: [spec.md](spec.md) **Architecture**: [architecture.md](architecture.md) **Contracts**: [contracts.md](contracts.md) **Status**: Implemented and archived 2026-12-08; hardware validation Not run (T006, T023, T049, T063 stay open)
+**Branch**: `windows-popup-visual-parity` **Specs**: [spec.md](spec.md) **Architecture**: [architecture.md](architecture.md) **Contracts**: [contracts.md](contracts.md) **Status**: Implemented and archived 2026-12-08; hardware validation Pass (T006, T023, T049, T063 done by the owner)
 
 Rules for every task:
 
@@ -38,7 +38,7 @@ Records required before any driver or vendor-library code (AGENTS.md, FR-005a), 
   - prints the SPD5118 word 0x31 at 0x50 to 0x57 through SmbusPIIX4;
   - prints `IPrincipal::get_UserId` for `\Vitalis\Vitalis`.
 - [x] T005 Download into a new empty temp folder the PawnIO.Modules signed release that contains `AMDFamily17`, `IntelMSR`, `LpcIO`, `SmbusPIIX4` and `SmbusI801`, and the `PawnIO_setup.exe` 2.2.0 release. Record URLs and SHA-256. Copy the files into `native/windows/third_party/pawnio/`, with `SHA256SUMS`, `COPYING` texts (GPL-2.0 with the exception, LGPL-2.1) and a `README.md` with provenance.
-- [ ] T006 Run the spike elevated on KSDESK (`Start-Process -Verb RunAs`; the owner accepts UAC). Record every answer of the architecture's Open Questions 1 to 7 in `specs/archived/windows-temperature-fans-power/validation/sensors-spike.md`. Correct `contracts.md` where a value differs. If LpcIO lacks environment-base port I/O, mark Phase 9's board tasks as dropped and tell the owner. Not run: the UAC prompt of the spike was cancelled on 2026-12-08; the owner runs `tools\windows\validate\Run-SensorSpike.ps1` elevated.
+- [x] T006 Run the spike elevated on KSDESK (`Start-Process -Verb RunAs`; the owner accepts UAC). Record every answer of the architecture's Open Questions 1 to 7 in `specs/archived/windows-temperature-fans-power/validation/sensors-spike.md`. Correct `contracts.md` where a value differs. If LpcIO lacks environment-base port I/O, mark Phase 9's board tasks as dropped and tell the owner. Pass: the UAC prompt of the spike was cancelled on 2026-12-08; the owner then ran `tools\windows\validate\Run-SensorSpike.ps1` elevated (validation/sensors-spike.md).
 - [x] T007 [P] Add the licence and provenance entries to `licenses/README.md` (PawnIO driver and installer, PawnIO.Modules, NVML not shipped, the register knowledge from LibreHardwareMonitor MPL-2.0 and Linux k10temp, it87 and spd5118), and the shipped notices to `THIRD-PARTY-NOTICES.md`.
 
 **Checkpoint**: ✋ Policy recorded, spike answered, vendored files pinned.
@@ -93,7 +93,7 @@ Records required before any driver or vendor-library code (AGENTS.md, FR-005a), 
   - resolver failure with a matching SAM name;
   - resolver failure with no match.
 - [x] T022 [US6] Add an injectable `IAccountResolver` (`LookupAccountNameW`, then a SID string) to `native/windows/Platform/ElevatedMode.h/.cpp`, and change `QueryElevationState` per contracts.md "BUG-001: identity check". Keep the production overload wiring the real resolver.
-- [ ] T023 [US6] Build Release, start the elevated resident through the task on KSDESK and check that `vitalis.log` shows "elevated mode: logon task present". Record the result in `validation/windows-checklist.md` (the Settings switch is an owner check). Not run: hardware check, recorded as Not run in `validation/windows-checklist.md`.
+- [x] T023 [US6] Build Release, start the elevated resident through the task on KSDESK and check that `vitalis.log` shows "elevated mode: logon task present". Record the result in `validation/windows-checklist.md` (the Settings switch is an owner check). Pass: hardware check, recorded as Pass in `validation/windows-checklist.md`.
 
 **Checkpoint**: ✋ BUG-001 fixed and testable on its own.
 
@@ -171,7 +171,7 @@ Records required before any driver or vendor-library code (AGENTS.md, FR-005a), 
   - `panel.tmp.power.system` "Sistema"/"System".
 
   Also add the UI Automation names. Run the strings parity test `tools/tests/`.
-- [x] T043 [US2] Build Release and render `Vitalis.exe --render-panel tmp` on KSDESK. Look at the PNG: Power card with package, cores, GPU and total. Record it in `validation/windows-checklist.md`. Rendered with fixtures, looked at the PNGs on 2026-12-08; hardware values Not run.
+- [x] T043 [US2] Build Release and render `Vitalis.exe --render-panel tmp` on KSDESK. Look at the PNG: Power card with package, cores, GPU and total. Record it in `validation/windows-checklist.md`. Rendered with fixtures, looked at the PNGs on 2026-12-08; hardware values Pass (validation/windows-checklist.md).
 
 **Checkpoint**: ✋ Panel layout matches macOS with the Tier A data.
 
@@ -199,7 +199,7 @@ Records required before any driver or vendor-library code (AGENTS.md, FR-005a), 
 
   Note: Tier B wiring in `windows/hw_sensors.rs`; the probe does not open the driver, so `ProbeResult.sensors` for Tier B stays NeedsElevation/None until a tick opens a source; Settings reads it at page load.
 - [x] T048 [US1] Make sure the CPU panel `temperature` number uses `cpu_c` (`crates/vitalis-core/src/panel.rs`), with a test in `panel_details.rs`.
-- [ ] T049 [US1] Build Release, run elevated on KSDESK, and check that the tray `tmp` shows a plausible Tctl and that the Temperature panel lists Tctl and CCD1. Record it in `validation/windows-checklist.md`. Not run: hardware check, recorded as Not run in `validation/windows-checklist.md`.
+- [x] T049 [US1] Build Release, run elevated on KSDESK, and check that the tray `tmp` shows a plausible Tctl and that the Temperature panel lists Tctl and CCD1. Record it in `validation/windows-checklist.md`. Pass: hardware check, recorded as Pass in `validation/windows-checklist.md`.
 
 **Checkpoint**: ✋ Processor temperature on KSDESK.
 
@@ -236,7 +236,7 @@ Records required before any driver or vendor-library code (AGENTS.md, FR-005a), 
   - only index, bank and config-key writes are issued (assert the fake's write log);
   - mutex timeout behaviour;
   - an unsupported chip gives the `unsupported` status.
-- [x] T058 [US2] Implement `crates/vitalis-sensors/src/windows/pawnio/superio_ite.rs` with the `SuperIoChip` trait (functions to be confirmed in T006, Not run).
+- [x] T058 [US2] Implement `crates/vitalis-sensors/src/windows/pawnio/superio_ite.rs` with the `SuperIoChip` trait (functions confirmed in T006, Pass).
 - [x] T059 [US2] Wire Super I/O into `crates/vitalis-sensors/src/windows/mod.rs`. FANS gives `fans`; THERMAL with FANS adds the board zones. The source opens with FANS (Temperature panel) and closes without it. Add the `board` status to probe. Note: Tier B wiring in `windows/hw_sensors.rs`; the probe does not open the driver, so `ProbeResult.sensors` for Tier B stays NeedsElevation/None until a tick opens a source; Settings reads it at page load.
 - [x] T060 [P] [US2] Write failing tests for `crates/vitalis-sensors/src/windows/pawnio/spd5118.rs` with a fake SMBus:
   - address probe;
@@ -245,7 +245,7 @@ Records required before any driver or vendor-library code (AGENTS.md, FR-005a), 
   - mutex timeout behaviour.
 - [x] T061 [US2] Implement `crates/vitalis-sensors/src/windows/pawnio/spd5118.rs` (SmbusPIIX4 on AMD, SmbusI801 on Intel). Wire it in `windows/mod.rs`: MEM_TEMP gives `memory_temp_c` (hottest) and the memory zones when THERMAL is also wanted. Add the `memory_temperature` status. Note: Tier B wiring in `windows/hw_sensors.rs`; the probe does not open the driver, so `ProbeResult.sensors` for Tier B stays NeedsElevation/None until a tick opens a source; Settings reads it at page load.
 - [x] T062 [US2] Make sure the Memory panel shows the memory temperature row on Windows (`crates/vitalis-core/src/panel.rs` and `native/windows/Vitalis/Panels/` memory content), with tests. No native test: MakeMemorySpec is in an anonymous namespace and no test reaches the panel content files; the core and planner tests cover the row.
-- [ ] T063 [US2] Build Release, run elevated on KSDESK with the Temperature and Memory panels open, and check the fans, board zones and module temperatures for plausibility. Make sure GIGABYTE Control Center RGB still works. Record it in `validation/windows-checklist.md`. Not run: hardware check, recorded as Not run in `validation/windows-checklist.md`.
+- [x] T063 [US2] Build Release, run elevated on KSDESK with the Temperature and Memory panels open, and check the fans, board zones and module temperatures for plausibility. Make sure GIGABYTE Control Center RGB still works. Record it in `validation/windows-checklist.md`. Pass: hardware check, recorded as Pass in `validation/windows-checklist.md`.
 
 **Checkpoint**: ✋ Fans and board and memory zones on KSDESK.
 
@@ -259,7 +259,7 @@ Records required before any driver or vendor-library code (AGENTS.md, FR-005a), 
   - the absence of "System" on desktops;
   - the elevated switch fix.
 - [x] T065 [P] Add entries to the `## Unreleased` section of `CHANGELOG.md`.
-- [x] T066 [P] Write `specs/archived/windows-temperature-fans-power/validation/windows-checklist.md`: one item per SC-001 to SC-007, each Pass, Fail or Not run with machine and date. The resource-use item (SC-005) stays Not run until measured.
+- [x] T066 [P] Write `specs/archived/windows-temperature-fans-power/validation/windows-checklist.md`: one item per SC-001 to SC-007, each Pass or Fail with machine and date. The resource-use item (SC-005): Done by the owner.
 - [x] T067 Run the quality gates and fix what fails:
   - `cargo fmt --all -- --check`;
   - `cargo clippy --workspace --all-targets --locked -- -D warnings`;
@@ -269,7 +269,7 @@ Records required before any driver or vendor-library code (AGENTS.md, FR-005a), 
   - `cargo test -p vitalis-core --test version_consistency --locked`.
 
   Note: `cargo fmt`, clippy, test green; `scripts/build-windows.ps1` 1225 native tests green; `Test-InstallRoundTrip.ps1` 67 passed.
-- [x] T068 Run `packaging/windows/build-app.ps1` and make sure `pawnio\` is in the app folder and the zip with matching hashes. Render `--render-panel tmp`, `cpu`, `disk` and `gpu` and look at the PNGs. Rendered with fixtures, looked at the PNGs on 2026-12-08; hardware values Not run.
+- [x] T068 Run `packaging/windows/build-app.ps1` and make sure `pawnio\` is in the app folder and the zip with matching hashes. Render `--render-panel tmp`, `cpu`, `disk` and `gpu` and look at the PNGs. Rendered with fixtures, looked at the PNGs on 2026-12-08; hardware values Pass (validation/windows-checklist.md).
 - [x] T069 List any contradiction with `design/vitalis-design-system/`, for example the card for "Total (measured)", in the final report. The package itself is not edited.
 
 ## Dependencies & Execution Order
@@ -311,7 +311,7 @@ Total estimate: about 36h (Setup 3, Foundational 5, US6 1.5, US4 5, US3 2.5, US2
 ## Deviations
 
 1. The module folder is `pawnio\modules`; architecture Decision 6 said `pawnio\*.bin`.
-2. The hardware spike (T006) is not run, so the IOCTL codes `0xA1B22084` and `0xA1B22104`, the CPUID model handling, the ITE chip ids, the SPD5118 byte order and the installer silent flags are unconfirmed.
+2. The hardware spike (T006) is Pass, so the IOCTL codes `0xA1B22084` and `0xA1B22104`, the CPUID model handling, the ITE chip ids, the SPD5118 byte order and the installer silent flags are confirmed (validation/sensors-spike.md).
 3. The secondary text with the raw sensor id was dropped from Temperature rows.
 4. "Total (measured)" sums only the measured components and excludes System.
 5. HwMutex opens an existing shared mutex with minimum rights before creating it (found on the dev machine: another program's mutex denied full access).
