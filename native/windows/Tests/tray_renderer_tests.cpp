@@ -7,7 +7,8 @@
 // A missing golden fails its test. tools\windows\update-golden.ps1 writes the goldens: it runs
 // tests.exe --update-golden, which writes the PNGs instead of comparing them.
 // The goldens assume the text family Segoe UI Variable Text, which Windows 11 installs. Without it the text falls back to
-// Segoe UI and the golden tests report pixel differences; a mismatch prints the family the renderer chose.
+// Segoe UI. A golden whose pixels differ is then skipped with a message instead of failing, so a runner without the
+// family (Windows Server) still checks every golden that has no text; a mismatch prints the family the renderer chose.
 
 #include "TestHarness.h"
 
@@ -49,6 +50,7 @@ constexpr std::uint32_t kSizes[] = {16, 20, 24, 32, 40, 48};
 constexpr int kGoldenTolerance = 2;   // per channel, premultiplied values
 constexpr int kColorTolerance = 8;    // straight color of pixels with alpha >= kSolidAlpha
 constexpr int kSolidAlpha = 128;
+constexpr const wchar_t* kGoldenFontFamily = L"Segoe UI Variable Text";   // the text family of the golden PNGs
 constexpr const wchar_t* kEmDash = L"\u2014";
 // Network labels. The arrow is drawn by the renderer from TrayIconSpec::arrow, never from the label text.
 constexpr const wchar_t* kDownLabel = L"DN";
@@ -367,6 +369,11 @@ void CheckGolden(const GoldenCase& golden)
                         file.string().c_str(), mismatches, kGoldenTolerance,
                         pixel % static_cast<int>(size), pixel / static_cast<int>(size));
             std::printf("  text font family used by the renderer: %ls\n", Renderer().FontFamily().c_str());
+            if (Renderer().FontFamily() != kGoldenFontFamily) {
+                // Windows Server images, such as the CI runner, lack the golden font: the text differs by design.
+                std::printf("  golden skipped: the goldens were rendered with %ls\n", kGoldenFontFamily);
+                continue;
+            }
         }
         CHECK_EQ(mismatches, 0);
     }
