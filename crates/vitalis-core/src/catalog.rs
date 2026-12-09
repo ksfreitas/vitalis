@@ -242,8 +242,8 @@ pub fn windows_styles() -> &'static [&'static str] {
 
 /// macOS display styles allowed for a module.
 pub fn macos_styles(module: Module) -> &'static [&'static str] {
-    // The former design preview listed no entry for GPU:
-    // GPU follows CPU. The preview also lacked the temperature chart and ring and the disk ring,
+    // The design preview (components/MenuBarItems/preview.html) lists no entry for GPU:
+    // GPU follows CPU. The preview also lacks the temperature chart and ring and the disk ring,
     // which the owner added on 2026-12-08. `columns` is in no module's list.
     match module {
         Module::Cpu | Module::Gpu => &["chart", "bars", "ring", "glyph", "text"],

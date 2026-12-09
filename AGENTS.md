@@ -16,7 +16,7 @@ The first release, v0.1.0 (2026-12-08), is on GitHub with the macOS zip: Apple S
 - `api.md`: the consumer reference of the C ABI.
 - `native/windows/`: the resident Win32 app (`Vitalis/`), the UI-free `Platform/` library, the WinUI 3 settings app (`VitalisSettings/`), the string files (`Strings/`) and the native tests (`Tests/`).
 - `native/macos/`: the Swift and AppKit app, built on a Mac (phases M2 and M3). `project.yml` is the XcodeGen spec of the committed `Vitalis.xcodeproj` (ADR 0012).
-- `design/vitalis-design-system/`: the generator sources only: `tokens.json`, `tokens.css` and `assets/` (icon and logo SVGs, tray digit master). Generated code comes from it through `tools/`, and generated files are not edited by hand.
+- `design/vitalis-design-system/`: the design package, the visual standard. Generated code comes from it through `tools/`, and generated files are not edited by hand.
 - `specs/archived/vitalis-system-monitor/`: specification, architecture, contracts, plan and validation records.
 - `adr/`: architecture decision records, named `NNNN-slug.md`.
 - `docs/user-guide.md`: the user guide.
@@ -35,9 +35,9 @@ The first release, v0.1.0 (2026-12-08), is on GitHub with the macOS zip: Apple S
 - **Lightness first.** Minimum CPU and memory use is the first criterion for every choice, before convenience. When two designs meet the requirement, pick the cheaper one and record the trade-off in an ADR.
 - **Disabled means free.** A disabled indicator or optional reading causes no sampling, no timer, no history write and no network use. The planner (`crates/vitalis-core/src/planner.rs`) decides what each tick reads. Do not add a source outside that plan.
 - **Core returns codes.** The core returns status codes, reason codes and numbers, never display text. Shells own their strings.
-- **Strings in both languages.** Every user-visible string exists in pt-BR and en-US, comes from the shell's resource files and is never hard-coded. Unknown system languages fall back to pt-BR. Text is direct: short nouns as labels, no emoji, no exclamation marks and no marketing text.
+- **Strings in both languages.** Every user-visible string exists in pt-BR and en-US, comes from the shell's resource files and is never hard-coded. Unknown system languages fall back to pt-BR. Text follows the tone of the design package: direct, short nouns as labels, no emoji, no exclamation marks and no marketing text.
   - Exception: the tray labels in the `kPolicies` table of `native/windows/VitalisSettings/IndicatorsModel.cpp` (for example `CPU`, `DN` and `UP`) and the unit letters of the rates are literals that mirror the icon labels of the core catalog. They are the accepted exception to this rule.
-- **Design sources.** `design/vitalis-design-system/` holds only the sources of `tools/gen-tokens` and `tools/gen-assets`. The visual rules (surfaces, tray icon rules, tone) are no longer kept as a separate package; the code and the ADRs are the reference. Do not copy art, names, layouts or text from another monitor, and do not ship font files.
+- **Design package as standard.** `design/vitalis-design-system/` defines the surfaces, tokens, tray rules and tone. Its `README.md` wins over component files, and component files win over comments in the token files. Do not copy art, names, layouts or text from another monitor, and do not ship font files.
 - **One thread per core handle.** A shell calls one core handle from one thread. The core starts no thread of its own. The only extra threads are the optional readings, and only while they are enabled. The ETW readings of the Network panel exist only while that panel is open (ADR 0009).
 - **The ABI is a contract.** `include/vitalis_core.h` and the Rust structs change together, and the header contract test must pass. Struct sizes and field offsets are part of the ABI. The per-tick path passes binary data only; JSON is for cold calls.
 - **Network only with an ADR.** The network uses are the update check and the ICMP latency probe (ADR 0006). Write the ADR before any code that makes a request. No other network call is allowed.

@@ -84,19 +84,20 @@ Generated from `cargo metadata --format-version 1 --locked` on 2026-12-05, for t
 - **Fonts**: no font file is shipped (FR-037). The package names system fonts only (Segoe UI Variable on Windows, SF Pro on macOS). It contains no `.ttf`, `.otf`, `.woff`, `.woff2` or `.eot` file.
 - **Third-party notices**: no copyright or license notice in its text files (checked 2026-12-05).
 
-Contents, as they remain in the folder:
+Contents, kept as delivered:
 
-- `tokens.json` and `tokens.css`. `tokens.json` is the input of `tools/gen-tokens`.
-- `assets/Icons/`: 11 SVG icons (battery, clock, cpu, disk, fan, gpu, memory, network, power, sensors, weather).
-- `assets/Logo/`: `vitalis-app.svg`, `vitalis-app-small.svg`, `vitalis-app-macos.svg`, `vitalis-mark.svg` and `vitalis-app-1024.png`.
-- `assets/Tray/`: `digits-3x5.json` (tray digit data, input of `tools/gen-assets`).
-- Removed 2026-12-09: the package documentation (`README.md`, `manifest.json`, `api/`, the 13 folders of `components/` with specifications and previews, and `components/bundle.js`) and the README files of `assets/`. They stay in the git history; the provenance and license records below still apply to what was derived from them.
+- `README.md` (principles, tone, visual and Windows tray rules), `manifest.json`, `tokens.json` and `tokens.css`. `tokens.json` is the input of `tools/gen-tokens`.
+- `api/`: Markdown reference for tokens and components.
+- `assets/Icons/`: 11 SVG icons (battery, clock, cpu, disk, fan, gpu, memory, network, power, sensors, weather) and `README.md`.
+- `assets/Logo/`: `vitalis-app.svg`, `vitalis-app-small.svg`, `vitalis-app-macos.svg`, `vitalis-mark.svg`, `vitalis-app-1024.png` and `README.md`.
+- `assets/Tray/`: `digits-3x5.json` (tray digit data, input of `tools/gen-assets`) and `README.md`.
+- `components/`: 13 component folders (specifications and previews) and `bundle.js`.
 
 ## Tray glyph data derived from the design package and drawn for bit/s (`tools/gen-assets/data/net-glyphs.json`)
 
-- **Provenance**: the glyph shapes of the network tray icon (3 x 5 letters D N U P K M G, 4 x 7 digits and the units K M G, and the 5 x 5 down and up arrows) come from the reference implementation in the design package, `components/bundle.js` (removed from the repository on 2026-12-09; see git history): lines 19 and 23 to 25, with the letter N from line 27 (the package defines N there as 110/101/101/101/101). The lowercase k, m, g and t (3 x 5 and 4 x 7, for the bit/s unit) are not in the design package: they were drawn in this repository on 2026-12-08, from no third-party source.
+- **Provenance**: the glyph shapes of the network tray icon (3 x 5 letters D N U P K M G, 4 x 7 digits and the units K M G, and the 5 x 5 down and up arrows) come from the reference implementation in the design package, `components/bundle.js`: lines 19 and 23 to 25, with the letter N from line 27 (the package defines N there as 110/101/101/101/101). The lowercase k, m, g and t (3 x 5 and 4 x 7, for the bit/s unit) are not in the design package: they were drawn in this repository on 2026-12-08, from no third-party source.
 - **Ownership and license**: the same design package as above, owned by the project owner and used under the project's MIT license. It is not a third-party asset. The lowercase k, m, g and t are drawn in this repository and fall under the same MIT license.
-- **Changes made**: the letter N is 101/111/111/111/101 instead of the shipped 110/101/101/101/101, which has no diagonal and reads as a broken D. The provenance note of the file records this change. `components/bundle.js` (removed from the repository on 2026-12-09; see git history) is not edited. The other glyphs keep the design package shapes; the lowercase k, m, g and t are added on top of them, as described in Provenance.
+- **Changes made**: the letter N is 101/111/111/111/101 instead of the shipped 110/101/101/101/101, which has no diagonal and reads as a broken D. The provenance note of the file records this change. `components/bundle.js` is not edited. The other glyphs keep the design package shapes; the lowercase k, m, g and t are added on top of them, as described in Provenance.
 - **Use**: input of `tools/gen-assets`, which writes the net tables into `native/windows/Platform/PixelMasterData.h`. The generated tables are compiled into the app.
 
 ## Module icon geometry derived from the design package (`native/windows/Platform/ModuleIconData.h`, `native/windows/VitalisSettings/ModuleIcons.xaml`)
@@ -108,11 +109,11 @@ Contents, as they remain in the folder:
 
 ## UI icon geometry derived from the design package (`tools/gen-assets/data/ui-icons.json`, `native/windows/Platform/UiIconData.h`, `native/windows/VitalisSettings/UiIcons.xaml`)
 
-The fourteen icons of the settings window (gear, bars, disk, sliders, info, drag handle, chevron, plus, pin, refresh, license, ping, frames and pixel) are copied from the SVG symbol sprite on line 75 of the owner's design package, `design/vitalis-design-system/components/WindowsSettings/preview.html` (removed from the repository on 2026-12-09; see git history). They are the owner's design, used under the project's MIT license, and not a third-party asset; no icon from another application is used. The generator, `cargo run -p gen-assets`, turns them into fill-only geometry: the strokes are outlined with the tiny-skia stroker, and the knob fills of the sliders icon, which the sprite paints in the background colour, are applied as knockouts that cut the bars. The coordinates are rounded to three decimals. The owner's design package itself is not edited. The C++ header and the XAML dictionary are regenerated with the other gen-assets outputs and are not part of a shipped binary until a shell includes them.
+The fourteen icons of the settings window (gear, bars, disk, sliders, info, drag handle, chevron, plus, pin, refresh, license, ping, frames and pixel) are copied from the SVG symbol sprite on line 75 of the owner's design package, `design/vitalis-design-system/components/WindowsSettings/preview.html`. They are the owner's design, used under the project's MIT license, and not a third-party asset; no icon from another application is used. The generator, `cargo run -p gen-assets`, turns them into fill-only geometry: the strokes are outlined with the tiny-skia stroker, and the knob fills of the sliders icon, which the sprite paints in the background colour, are applied as knockouts that cut the bars. The coordinates are rounded to three decimals. The owner's design package itself is not edited. The C++ header and the XAML dictionary are regenerated with the other gen-assets outputs and are not part of a shipped binary until a shell includes them.
 
 ## Settings window glyphs and app icon drawn in code (`native/macos/Vitalis/Settings/VitalisGlyphs.swift`)
 
-- **Provenance**: the sidebar glyphs of the macOS Settings window (gear, menu bar, disk, sliders, info and drag handle) are drawn in SwiftUI `Canvas` code from the 16 px glyphs of the owner's design package, `design/vitalis-design-system/components/MacSettings/preview.html` (removed from the repository on 2026-12-09; see git history). The About page draws the app icon (dark rounded plate, gradient ring and pulse line) from `design/vitalis-design-system/assets/Logo/vitalis-app-macos.svg`, on its 1024 grid.
+- **Provenance**: the sidebar glyphs of the macOS Settings window (gear, menu bar, disk, sliders, info and drag handle) are drawn in SwiftUI `Canvas` code from the 16 px glyphs of the owner's design package, `design/vitalis-design-system/components/MacSettings/preview.html`. The About page draws the app icon (dark rounded plate, gradient ring and pulse line) from `design/vitalis-design-system/assets/Logo/vitalis-app-macos.svg`, on its 1024 grid.
 - **Ownership and license**: the same design package as above, owned by the project owner and used under the project's MIT license. It is not a third-party asset; no icon from another application is used.
 - **Use**: code only. No image file, asset catalog entry or font file is added for these glyphs.
 
@@ -169,7 +170,7 @@ The fourteen icons of the settings window (gear, bars, disk, sliders, info, drag
 - **License**: GPL-2.0-or-later, with an exception for programs that use only the driver's IOCTL interface. The exception is stated in the license notice of the PawnIO README, copied unchanged to `native/windows/third_party/pawnio/licenses/PawnIO-README-license-notice.txt` (SHA-256 `80ff9b48b780c0d4d116c93707974e960a577d5b71a76a17cafe05b0b2f143c8`, fetched 2026-12-08). It lets a program combine with PawnIO when it communicates with it solely through the device IO control interface, which is the only way Vitalis uses it. `native/windows/third_party/pawnio/licenses/PawnIO-COPYING.txt` holds the plain GPL-2.0 text. Source: https://github.com/namazso/PawnIO.
 - **Use**: installed silently by the elevated helper, step `EnsureSensorDriver` (ADR 0010 amendment of 2026-12-08, ADR 0018), when PawnIO is missing or older than 2.2.0. Vitalis talks to `\Device\PawnIO` with `DeviceIoControl`, links no PawnIO code and ships no PawnIO DLL.
 - **Changes made**: none. The installer is redistributed unchanged.
-- **Status**: shipped under `pawnio\` in the Windows app folder. `packaging/windows/build-app.ps1` copies the installer there after its SHA-256 check against `SHA256SUMS` (its PawnIO step, checked 2026-12-08), and the zip carries that folder once the script runs.
+- **Status**: shipped under `pawnio\` in the Windows app folder. `packaging/windows/build-app.ps1` copies the installer there after its SHA-256 check against `SHA256SUMS` (its PawnIO step, checked 2026-12-08), and the Windows zip carries that folder.
 
 ## PawnIO modules (`native/windows/third_party/pawnio/modules/`)
 
@@ -183,7 +184,7 @@ The fourteen icons of the settings window (gear, bars, disk, sliders, info, drag
 - **Use**: loaded into the PawnIO driver by the Tier B sensor tier (ADR 0018), only while the elevated mode (ADR 0010) is on. Vitalis checks each module's SHA-256 again before it loads the module.
 - **Changes made**: none. The binaries are redistributed unchanged.
 - **Redistribution**: under LGPL-2.1-or-later, the route is to ship the license text and to point to the source release. The text is in the repository, and `build-app.ps1` copies it to `pawnio\licenses\` in the app folder (checked 2026-12-08).
-- **Status**: shipped under `pawnio\modules\` in the Windows app folder; the zip carries it once `build-app.ps1` runs (see Redistribution).
+- **Status**: shipped under `pawnio\modules\` in the Windows app folder; the Windows zip carries it (see Redistribution).
 
 ## NVML (nvml.dll of the NVIDIA display driver)
 

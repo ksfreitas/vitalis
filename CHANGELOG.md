@@ -4,10 +4,6 @@ All notable changes to this project are documented in this file. The format foll
 
 ## Unreleased
 
-### Removed
-
-- Removed the design package documentation (README, API notes, component specifications and previews) from `design/vitalis-design-system/`. The folder keeps only the sources of the token and asset generators.
-
 ## 0.1.0 - 2026-12-08
 
 The macOS zip was published on 2026-12-08. The Windows zip was attached to the same release on 2026-12-09.

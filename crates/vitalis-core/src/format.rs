@@ -1,6 +1,6 @@
 //! Number formatting: unit scaling, binary units, separators and tray text.
 //!
-//! The readouts follow the product rules: a space
+//! The readouts follow the design package (`design/vitalis-design-system/README.md`): a space
 //! between a number and its unit, `%` and `°` attached to the number, binary units (`KiB`,
 //! `MiB`, `GiB`, `TiB`, `KiB/s`) and the separators of the system locale. Thousands take the
 //! group separator, as in `1.513 rpm` (pt-BR). Unavailable values (NaN or infinite) show an em
@@ -739,7 +739,7 @@ mod tests {
 
     #[test]
     fn fixed_unit_above_three_digits_falls_back_to_the_automatic_unit_for_that_reading() {
-        // 999 is the most a tray number holds (product rule: two digits, three when needed).
+        // 999 is the most a tray number holds (design README: two digits, three when needed).
         // 1000 KiB/s would need four digits, so that reading shows in the automatic unit: 1 M.
         assert_eq!(
             net_tray_in(999.6 * 1024.0, NetUnit::Kib),

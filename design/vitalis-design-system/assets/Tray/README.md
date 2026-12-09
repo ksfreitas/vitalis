@@ -1,0 +1,1 @@
+Supporting data for the tray icons. `digits-3x5.json` holds the bitmaps of the digits 0–9 on a 3 × 5 grid (`1` = lit pixel, 15 characters per digit, row by row). In the `number` icon, draw each pixel as a 2 × 2 px square, with a 1 px gap between digits.

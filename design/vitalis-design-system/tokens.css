@@ -1,27 +1,27 @@
 /* Vitalis — generated from tokens.json */
 :root, [data-theme="light"] {
-  --surface: #f3f4f6; /* Fundo do conteúdo desenhado dentro de painéis e janelas; texto `ink` e `ink-muted` assentam aqui. */
-  --surface-raised: #ffffff; /* Cartões e linhas dentro do painel, sobre `surface`. Texto `ink`, `ink-muted` e marcas de série leem aqui. */
-  --surface-sunken: #e8eaee; /* Trilhos de gráficos, campos e áreas rebaixadas sobre `surface`; nunca para texto. */
-  --ink: #14171c; /* Texto principal e valores numéricos sobre `surface`, `surface-raised` e `taskbar` (≥15:1 nos dois temas). */
-  --ink-muted: #545b66; /* Rótulos, unidades e texto secundário sobre `surface`, `surface-raised` e `taskbar` (≥5,8:1 nos dois temas). */
-  --border: #c6cad1; /* Divisórias decorativas entre linhas e cartões. Não use em bordas de controle: elas não chegam a 3:1. */
-  --border-strong: #7b838f; /* Bordas de campos, caixas de seleção e contorno de ícones-medidor sobre `surface-raised` (≥3,8:1 no claro, ≥4,7:1 no escuro). */
-  --brand: #00796b; /* Cor da marca Vitalis: ícone do app, item selecionado, linha ativa de gráfico principal. Texto ou ícone sobre `surface`, `surface-raised` e `taskbar` (≥4,5:1). */
-  --on-brand: #ffffff; /* Texto e glifos sobre preenchimento `brand` (5,3:1 no claro, 9:1 no escuro). */
-  --focus: #1a56c4; /* Anel de foco sólido de 2px nos elementos próprios do app (≥5,7:1 sobre `surface`, `surface-raised`, `taskbar`). Controles nativos usam o foco do sistema. */
-  --series-a: #0072b2; /* Série 1: CPU usuário, memória de apps, rede recebida. Marcas ≥4,4:1 sobre `surface-raised`; paleta derivada de Okabe & Ito. */
-  --series-b: #b84a00; /* Série 2: CPU sistema, gravação em disco, rede enviada. Diferente de `series-a` por matiz e luminosidade. */
-  --series-c: #9a6700; /* Série 3: memória comprimida, estado de atenção. Marcas ≥4,4:1 sobre `surface-raised`. */
-  --series-d: #007a55; /* Série 4: GPU, bateria carregando. Nunca como única diferença em relação a `series-b`: sempre acompanhe com rótulo. */
-  --series-e: #2a7fb0; /* Série 5: leitura de disco, temperatura. Marcas ≥3:1; não use para texto pequeno no tema claro. */
-  --series-f: #a8458a; /* Série 6: memória residente e demais séries extras. */
-  --status-ok: #00759e; /* Estado normal. Azul, fora do eixo vermelho-verde; acompanha sempre o rótulo 'Normal' ou um ícone. */
-  --status-warn: #9a6700; /* Atenção (padrão ≥70%). Acompanha sempre o rótulo 'Atenção' ou o ícone de alerta. */
-  --status-crit: #b3261e; /* Crítico (padrão ≥90%). Acompanha sempre o rótulo 'Crítico' ou o ícone de alerta; o valor numérico continua visível. */
-  --taskbar: #eceef1; /* Fundo de referência da barra de tarefas do Windows e da barra de menus do Mac nas pré-visualizações. O sistema decide o fundo real; o ícone só escolhe `tray-ink`. */
-  --tray-ink: #111418; /* Tinta única de todos os ícones de bandeja e barra de menus, sobre `taskbar`. Claro: barra clara; escuro: barra escura. Nunca preto fixo. */
-  --tray-track: #11141840; /* Parte vazia dos medidores de bandeja (trilho de barra, anel, colunas), sobre `taskbar`. Decorativa; o valor está no preenchimento e no número. */
+  --surface: #f3f4f6; /* Background of the content drawn inside panels and windows; text `ink` and `ink-muted` sit here. */
+  --surface-raised: #ffffff; /* Cards and rows inside the panel, over `surface`. Text `ink`, `ink-muted` and series marks read here. */
+  --surface-sunken: #e8eaee; /* Chart tracks, fields and recessed areas over `surface`; never for text. */
+  --ink: #14171c; /* Main text and numeric values over `surface`, `surface-raised` and `taskbar` (≥15:1 in both themes). */
+  --ink-muted: #545b66; /* Labels, units and secondary text over `surface`, `surface-raised` and `taskbar` (≥5,8:1 in both themes). */
+  --border: #c6cad1; /* Decorative dividers between rows and cards. Do not use on control borders: they do not reach 3:1. */
+  --border-strong: #7b838f; /* Borders of fields, checkboxes and the outline of gauge icons over `surface-raised` (≥3,8:1 in light, ≥4,7:1 in dark). */
+  --brand: #00796b; /* Vitalis brand color: app icon, selected item, active line of the main chart. Text or icon over `surface`, `surface-raised` and `taskbar` (≥4,5:1). */
+  --on-brand: #ffffff; /* Text and glyphs over a `brand` fill (5,3:1 in light, 9:1 in dark). */
+  --focus: #1a56c4; /* Solid 2px focus ring on the app's own elements (≥5,7:1 over `surface`, `surface-raised`, `taskbar`). Native controls use the system focus. */
+  --series-a: #0072b2; /* Series 1: CPU user, app memory, network received. Marks ≥4,4:1 over `surface-raised`; palette derived from Okabe & Ito. */
+  --series-b: #b84a00; /* Series 2: CPU system, disk write, network sent. Different from `series-a` in hue and lightness. */
+  --series-c: #9a6700; /* Series 3: compressed memory, warning state. Marks ≥4,4:1 over `surface-raised`. */
+  --series-d: #007a55; /* Series 4: GPU, battery charging. Never as the only difference from `series-b`: always pair it with a label. */
+  --series-e: #2a7fb0; /* Series 5: disk read, temperature. Marks ≥3:1; do not use for small text in the light theme. */
+  --series-f: #a8458a; /* Series 6: resident memory and other extra series. */
+  --status-ok: #00759e; /* Normal state. Blue, outside the red-green axis; always accompanies the label 'Normal' or an icon. */
+  --status-warn: #9a6700; /* Warning (default ≥70%). Always accompanies the label 'Warning' or the alert icon. */
+  --status-crit: #b3261e; /* Critical (default ≥90%). Always accompanies the label 'Critical' or the alert icon; the numeric value stays visible. */
+  --taskbar: #eceef1; /* Reference background of the Windows taskbar and the Mac menu bar in the previews. The system decides the actual background; the icon only chooses `tray-ink`. */
+  --tray-ink: #111418; /* Single ink of all tray and menu bar icons, over `taskbar`. Light: light bar; dark: dark bar. Never fixed black. */
+  --tray-track: #11141840; /* Empty part of the tray gauges (bar track, ring, columns), over `taskbar`. Decorative; the value is in the fill and the number. */
 }
 [data-theme="dark"] {
   --surface: #17181b;
@@ -48,28 +48,28 @@
   --tray-track: #ffffff4d;
 }
 :root {
-  --space-1: 4px; /* Respiro mínimo entre rótulo e valor. */
-  --space-2: 8px; /* Espaço entre linhas de lista e dentro de cartões compactos. */
-  --space-3: 12px; /* Padding de cartão do painel. */
-  --space-4: 16px; /* Margem do painel e espaço entre cartões. */
-  --space-6: 24px; /* Espaço entre seções de configurações. */
-  --radius-sm: 4px; /* Campos, etiquetas e barras desenhadas pelo app. */
-  --radius-md: 8px; /* Cartões do painel. A moldura do painel é do sistema. */
-  --radius-round: 50%; /* Anéis, pontos de estado. */
-  --icon-tray-100: 16px; /* Windows, bandeja a 100%. Grade-base: todos os glifos. */
-  --icon-tray-125: 20px; /* Windows a 125%: exportar rasterizado do SVG 16, não esticar. */
-  --icon-tray-150: 24px; /* Windows a 150%. */
-  --icon-tray-200: 32px; /* Windows a 200% (e acima, múltiplos de 16). */
-  --icon-menubar: 18px; /* Altura útil de um item na barra de menus do Mac (imagem 1x; exportar 2x e 3x). */
-  --icon-panel: 20px; /* Glifo do cabeçalho de módulo dentro do painel. */
+  --space-1: 4px; /* Minimum gap between label and value. */
+  --space-2: 8px; /* Space between list rows and inside compact cards. */
+  --space-3: 12px; /* Panel card padding. */
+  --space-4: 16px; /* Panel margin and space between cards. */
+  --space-6: 24px; /* Space between settings sections. */
+  --radius-sm: 4px; /* Fields, tags and bars drawn by the app. */
+  --radius-md: 8px; /* Panel cards. The panel frame belongs to the system. */
+  --radius-round: 50%; /* Rings, status dots. */
+  --icon-tray-100: 16px; /* Windows, tray at 100%. Base grid: all glyphs. */
+  --icon-tray-125: 20px; /* Windows at 125%: export rasterized from the SVG 16, do not stretch. */
+  --icon-tray-150: 24px; /* Windows at 150%. */
+  --icon-tray-200: 32px; /* Windows at 200% (and above, multiples of 16). */
+  --icon-menubar: 18px; /* Usable height of an item in the Mac menu bar (1x image; export 2x and 3x). */
+  --icon-panel: 20px; /* Module header glyph inside the panel. */
   --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
   --font-mono: "Cascadia Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
-  --text-metric-hero: 600 28px/32px var(--font-sans); /* Valor principal de um módulo no topo do painel. Use números tabulares. */
-  --text-metric-value: 600 20px/24px var(--font-sans); /* Valor dentro de anéis e cartões. Números tabulares. */
-  --text-title: 600 13px/18px var(--font-sans); /* Título de módulo e de seção do painel. */
-  --text-body: 400 13px/18px var(--font-sans); /* Linhas de lista, nomes de processo. */
-  --text-caption: 400 11px/14px var(--font-sans); /* Rótulos, unidades e legendas. Mínimo de 11px. */
-  --text-readout: 400 12px/16px var(--font-mono); /* Valores alinhados em colunas (frequência, temperatura, rpm). */
+  --text-metric-hero: 600 28px/32px var(--font-sans); /* Main value of a module at the top of the panel. Use tabular numbers. */
+  --text-metric-value: 600 20px/24px var(--font-sans); /* Value inside rings and cards. Tabular numbers. */
+  --text-title: 600 13px/18px var(--font-sans); /* Module and panel section title. */
+  --text-body: 400 13px/18px var(--font-sans); /* List rows, process names. */
+  --text-caption: 400 11px/14px var(--font-sans); /* Labels, units and captions. Minimum of 11px. */
+  --text-readout: 400 12px/16px var(--font-mono); /* Values aligned in columns (frequency, temperature, rpm). */
 }
 .metric-hero {
   font-family: var(--font-sans);

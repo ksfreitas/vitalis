@@ -1,0 +1,295 @@
+{
+  "manifestVersion": 3,
+  "name": "Vitalis",
+  "namespace": "Vitalis",
+  "files": [
+    "assets/Icons/README.md",
+    "assets/Logo/README.md",
+    "assets/Tray/README.md",
+    "assets/Tray/digits-3x5.json",
+    "components/AppIcon/README.md",
+    "components/GpuPanel/README.md",
+    "components/HoverDetail/README.md",
+    "components/LiveMeters/README.md",
+    "components/MacSettings/README.md",
+    "components/MenuBarItems/README.md",
+    "components/ModuleDetails/README.md",
+    "components/ModuleSettings/README.md",
+    "components/PopoverPanel/README.md",
+    "components/TrayIcons/README.md",
+    "components/WindowsRendering/README.md",
+    "components/WindowsSettings/README.md",
+    "components/WindowsTray/README.md",
+    "components/bundle.js",
+    "tokens.css"
+  ],
+  "libraries": [],
+  "components": [
+    {
+      "name": "AppIcon",
+      "group": "Brand",
+      "summary": "Vitalis app icon: a disc with a gradient from aqua green to blue and a white pulse line, in the same visual family as TelaViva OLED (solid object, gr…"
+    },
+    {
+      "name": "GpuPanel",
+      "group": "Details",
+      "summary": "Single popup for the graphics card that brings together all the system's GPUs (integrated, dedicated, external): shared history, side-by-side comparison and processes with the GPU d…"
+    },
+    {
+      "name": "HoverDetail",
+      "group": "Details",
+      "summary": "Detail panel that opens when the mouse hovers (or when focused with the keyboard) over an indicator in the Windows tray or the Mac menu bar."
+    },
+    {
+      "name": "LiveMeters",
+      "group": "Tray",
+      "summary": "The dynamic icons of the Windows tray: component label on top and value below, in the number, bar and columns styles."
+    },
+    {
+      "name": "MacSettings",
+      "group": "Settings",
+      "summary": "Vitalis settings window on macOS 27, in the style of System Settings: edge-to-edge sidebar with colored icons, glass search field, bar…"
+    },
+    {
+      "name": "MenuBarItems",
+      "group": "Menu bar",
+      "summary": "Mac menu bar items, with no width limit: glyph and value, label stacked with a chart or bars, ring, text, and network upload and download."
+    },
+    {
+      "name": "ModuleDetails",
+      "group": "Details",
+      "summary": "Detail panels for CPU, memory, disk and network: header with value, history with range selector, secondary numbers and the processes that use the most reso…"
+    },
+    {
+      "name": "ModuleSettings",
+      "group": "Settings",
+      "summary": "List of modules with visibility and one format per platform, and the live preview of the Windows tray and the Mac menu bar."
+    },
+    {
+      "name": "PopoverPanel",
+      "group": "Panels",
+      "summary": "Graphic content of a module panel: header, rings, history chart and process list, over surface."
+    },
+    {
+      "name": "TrayIcons",
+      "group": "Icons",
+      "summary": "Module glyphs for the Windows tray and the Mac menu bar, on a 16 px grid, single ink."
+    },
+    {
+      "name": "WindowsRendering",
+      "group": "Rendering",
+      "summary": "How the tray icon is drawn at each Windows scale: pixel master at 16 px and vector with smoothing from 20 px up, each one at the exact size of…"
+    },
+    {
+      "name": "WindowsSettings",
+      "group": "Settings",
+      "summary": "Windows settings window in WinUI 3: side navigation with icons, card pages and one row per indicator showing its own tray icon…"
+    },
+    {
+      "name": "WindowsTray",
+      "group": "Tray",
+      "summary": "The strip of indicators beside the Windows clock: one square icon per module, with the component label on top and a large number below, from 100% to 200%."
+    }
+  ],
+  "assetGroups": [
+    {
+      "name": "Icons",
+      "order": [
+        "cpu.svg",
+        "gpu.svg",
+        "memory.svg",
+        "disk.svg",
+        "network.svg",
+        "sensors.svg",
+        "battery.svg",
+        "fan.svg",
+        "power.svg",
+        "clock.svg",
+        "weather.svg"
+      ],
+      "files": [
+        {
+          "path": "assets/Icons/cpu.svg",
+          "id": "bf52d1250caf1876236808451d390450"
+        },
+        {
+          "path": "assets/Icons/gpu.svg",
+          "id": "d422e2b418ccb42e9e2be11c54af6e64"
+        },
+        {
+          "path": "assets/Icons/memory.svg",
+          "id": "c8d341a5f54f49aba7f678c6ae864fc0"
+        },
+        {
+          "path": "assets/Icons/disk.svg",
+          "id": "2975b1a7bc83a4a6c56a3f5d4ac2526b"
+        },
+        {
+          "path": "assets/Icons/network.svg",
+          "id": "4a9198988900e880e9568c50d439a460"
+        },
+        {
+          "path": "assets/Icons/sensors.svg",
+          "id": "ce80a21a94316d89c36d496beb9f59a9"
+        },
+        {
+          "path": "assets/Icons/battery.svg",
+          "id": "2c79adebeca8e25f404baf51b2bcab59"
+        },
+        {
+          "path": "assets/Icons/fan.svg",
+          "id": "415636c94c0f3f9a220984845b1543d0"
+        },
+        {
+          "path": "assets/Icons/power.svg",
+          "id": "f8ae9ff90691af697afce9bcf1750f62"
+        },
+        {
+          "path": "assets/Icons/clock.svg",
+          "id": "26e9bd7f0ac48f0c1bec66f0d0a6ff83"
+        },
+        {
+          "path": "assets/Icons/weather.svg",
+          "id": "cfbf9daa4c30f233778bec34f6b4ad67"
+        }
+      ]
+    },
+    {
+      "name": "Logo",
+      "tile": "l",
+      "order": [
+        "vitalis-app.svg",
+        "vitalis-app-small.svg",
+        "vitalis-app-macos.svg",
+        "vitalis-app-1024.png",
+        "vitalis-mark.svg"
+      ],
+      "files": [
+        {
+          "path": "assets/Logo/vitalis-app.svg",
+          "id": "909c58d69456752b95dbfa5cff6b70d0"
+        },
+        {
+          "path": "assets/Logo/vitalis-app-small.svg",
+          "id": "bbb703aec22b860bd81e27e79c952087"
+        },
+        {
+          "path": "assets/Logo/vitalis-app-macos.svg",
+          "id": "d295f4e21e36a16a3c549f8427750c60"
+        },
+        {
+          "path": "assets/Logo/vitalis-app-1024.png",
+          "id": "0666d72cfca272d33363176728c7031a"
+        },
+        {
+          "path": "assets/Logo/vitalis-mark.svg",
+          "id": "c5b9684e69bf61b43dded2f11222775f"
+        }
+      ]
+    },
+    {
+      "name": "Tray"
+    }
+  ],
+  "storage": {
+    "files": {
+      "assets/Icons/battery.svg": {
+        "store": "blob",
+        "id": "2c79adebeca8e25f404baf51b2bcab59",
+        "bytes": 275,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/clock.svg": {
+        "store": "blob",
+        "id": "26e9bd7f0ac48f0c1bec66f0d0a6ff83",
+        "bytes": 203,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/cpu.svg": {
+        "store": "blob",
+        "id": "bf52d1250caf1876236808451d390450",
+        "bytes": 327,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/disk.svg": {
+        "store": "blob",
+        "id": "2975b1a7bc83a4a6c56a3f5d4ac2526b",
+        "bytes": 271,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/fan.svg": {
+        "store": "blob",
+        "id": "415636c94c0f3f9a220984845b1543d0",
+        "bytes": 595,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/gpu.svg": {
+        "store": "blob",
+        "id": "d422e2b418ccb42e9e2be11c54af6e64",
+        "bytes": 280,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/memory.svg": {
+        "store": "blob",
+        "id": "c8d341a5f54f49aba7f678c6ae864fc0",
+        "bytes": 416,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/network.svg": {
+        "store": "blob",
+        "id": "4a9198988900e880e9568c50d439a460",
+        "bytes": 189,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/power.svg": {
+        "store": "blob",
+        "id": "f8ae9ff90691af697afce9bcf1750f62",
+        "bytes": 148,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/sensors.svg": {
+        "store": "blob",
+        "id": "ce80a21a94316d89c36d496beb9f59a9",
+        "bytes": 278,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/weather.svg": {
+        "store": "blob",
+        "id": "cfbf9daa4c30f233778bec34f6b4ad67",
+        "bytes": 273,
+        "type": "image/svg+xml"
+      },
+      "assets/Logo/vitalis-app-1024.png": {
+        "store": "blob",
+        "id": "0666d72cfca272d33363176728c7031a",
+        "bytes": 368535,
+        "type": "image/png"
+      },
+      "assets/Logo/vitalis-app-macos.svg": {
+        "store": "blob",
+        "id": "d295f4e21e36a16a3c549f8427750c60",
+        "bytes": 769,
+        "type": "image/svg+xml"
+      },
+      "assets/Logo/vitalis-app-small.svg": {
+        "store": "blob",
+        "id": "bbb703aec22b860bd81e27e79c952087",
+        "bytes": 479,
+        "type": "image/svg+xml"
+      },
+      "assets/Logo/vitalis-app.svg": {
+        "store": "blob",
+        "id": "909c58d69456752b95dbfa5cff6b70d0",
+        "bytes": 478,
+        "type": "image/svg+xml"
+      },
+      "assets/Logo/vitalis-mark.svg": {
+        "store": "blob",
+        "id": "c5b9684e69bf61b43dded2f11222775f",
+        "bytes": 223,
+        "type": "image/svg+xml"
+      }
+    },
+    "blobBytesUsed": 373739
+  }
+}
