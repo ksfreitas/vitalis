@@ -212,9 +212,19 @@ jobs:
       - name: Install and uninstall round trip (fake package)
         shell: powershell
         run: |
+          # The FAIL and SKIP lines are copied into annotations, which the Actions API serves without a sign-in.
+          $ErrorActionPreference = 'Continue'
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File packaging\windows\Test-InstallRoundTrip.ps1 -RequireTaskChecks 2>&1 | ForEach-Object { "$_" } | Tee-Object -FilePath roundtrip-fake.log
+          $exitCode = $LASTEXITCODE
           $ErrorActionPreference = 'Stop'
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File packaging\windows\Test-InstallRoundTrip.ps1 -RequireTaskChecks
-          if ($LASTEXITCODE -ne 0) { throw "Test-InstallRoundTrip.ps1 failed with exit code $LASTEXITCODE" }
+          if ($exitCode -ne 0) {
+              foreach ($line in @(Get-Content -LiteralPath roundtrip-fake.log | Where-Object { $_ -match '^(FAIL|SKIP)|Result:' } | Select-Object -First 12)) {
+                  $text = ($line.Trim() -replace '%', '%25')
+                  if ($text.Length -gt 450) { $text = $text.Substring(0, 450) }
+                  Write-Host "::error title=round-trip-fake::$text"
+              }
+              throw "Test-InstallRoundTrip.ps1 failed with exit code $exitCode"
+          }
 
       # The same round trip on the packaged folder. The test copies dist\Vitalis to %TEMP% and never starts the installed
       # Vitalis.exe. dist\Vitalis holds no installer scripts (build-app.ps1 adds them to the zip root only), so the test
@@ -222,9 +232,18 @@ jobs:
       - name: Install and uninstall round trip (dist\Vitalis)
         shell: powershell
         run: |
+          $ErrorActionPreference = 'Continue'
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File packaging\windows\Test-InstallRoundTrip.ps1 -PackageDir dist\Vitalis -RequireTaskChecks 2>&1 | ForEach-Object { "$_" } | Tee-Object -FilePath roundtrip-dist.log
+          $exitCode = $LASTEXITCODE
           $ErrorActionPreference = 'Stop'
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File packaging\windows\Test-InstallRoundTrip.ps1 -PackageDir dist\Vitalis -RequireTaskChecks
-          if ($LASTEXITCODE -ne 0) { throw "Test-InstallRoundTrip.ps1 -PackageDir dist\Vitalis failed with exit code $LASTEXITCODE" }
+          if ($exitCode -ne 0) {
+              foreach ($line in @(Get-Content -LiteralPath roundtrip-dist.log | Where-Object { $_ -match '^(FAIL|SKIP)|Result:' } | Select-Object -First 12)) {
+                  $text = ($line.Trim() -replace '%', '%25')
+                  if ($text.Length -gt 450) { $text = $text.Substring(0, 450) }
+                  Write-Host "::error title=round-trip-dist::$text"
+              }
+              throw "Test-InstallRoundTrip.ps1 -PackageDir dist\Vitalis failed with exit code $exitCode"
+          }
 
       # Only the zip and its SHA-256 file are uploaded, not the app folder. The step fails when neither file exists.
       - name: Upload release zip and SHA-256
