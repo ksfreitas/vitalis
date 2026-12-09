@@ -58,6 +58,9 @@
   <data name="settings.indicators.unavailable" xml:space="preserve">
     <value>Not available on this computer</value>
   </data>
+  <data name="settings.indicators.unavailable.needs_elevation" xml:space="preserve">
+    <value>Requires the elevated mode</value>
+  </data>
   <data name="settings.indicators.summary.thresholds" xml:space="preserve">
     <value>{0} · warning at {1} · critical at {2}</value>
   </data>

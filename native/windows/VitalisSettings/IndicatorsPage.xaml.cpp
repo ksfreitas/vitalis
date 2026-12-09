@@ -382,6 +382,7 @@ namespace winrt::VitalisSettings::implementation
 
         texts_.hidden = Wide(vitalis::strings::IDS_SETTINGS_INDICATORS_HIDDEN);
         texts_.unavailable = Wide(vitalis::strings::IDS_SETTINGS_INDICATORS_UNAVAILABLE);
+        texts_.needsElevation = Wide(vitalis::strings::IDS_SETTINGS_INDICATORS_UNAVAILABLE_NEEDS_ELEVATION);
         texts_.thresholds = Wide(vitalis::strings::IDS_SETTINGS_INDICATORS_SUMMARY_THRESHOLDS);
         texts_.rate = Wide(vitalis::strings::IDS_SETTINGS_INDICATORS_SUMMARY_RATE);
         for (std::size_t i = 0; i < std::size(kStyleNames); ++i) {
@@ -611,6 +612,7 @@ namespace winrt::VitalisSettings::implementation
         input.style = view.style;
         input.visible = view.visible;
         input.unavailable = !available;
+        input.unavailableReason = settings::AvailabilityOf(*policy, capabilities_).reason;
         input.thresholds = policy->thresholds;
         if (policy->thresholds) {
             const std::wstring unit = Wide(policy->maxThreshold > 100.0 ? vitalis::strings::IDS_SETTINGS_INDICATORS_UNIT_CELSIUS

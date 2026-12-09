@@ -237,13 +237,17 @@ impl Sampler for WindowsSampler {
         // The Tier B sources are reported, never opened, by the probe (architecture Decision 17). A source that has
         // not been tried reads NeedsElevation without an elevated process and nothing with one.
         let sensors = self.hw.statuses();
-        // A readable Tier B processor temperature makes the thermal source available (FR-016). ACPI is the fallback.
+        // The thermal source: ACPI zones first, then the Tier B processor temperature (FR-016). The Tier B answer comes from
+        // the module files, the elevation and the processor status (`tier_b_thermal`), so the probe opens no device (see
+        // `HwSensors::thermal_probe`).
         let acpi_thermal = self.thermal.probe();
-        let thermal = if sensors.cpu_temperature == Some(SensorStatus::Ok) {
-            Ok(())
-        } else {
-            acpi_thermal
-        };
+        let thermal = thermal_available(
+            acpi_thermal,
+            tier_b_thermal(
+                sensors.cpu_temperature,
+                self.hw.thermal_probe(pawnio::modules::module_present),
+            ),
+        );
         let (gpu, gpus) = self.gpu.probe();
         let (disk, volumes) = self.disk.probe();
         // The frame rate is available when the permission is. The session is not started by the probe.
@@ -593,6 +597,23 @@ fn hottest(modules: &[(u8, f32)]) -> Option<f32> {
     modules.iter().map(|&(_, celsius)| celsius).reduce(f32::max)
 }
 
+/// The availability of the thermal source for the probe (FR-016): the ACPI thermal zones first, then the Tier B processor
+/// temperature. The reason of an unavailable source is the Tier B one, since ACPI gives only `NoSensor`.
+fn thermal_available(acpi: Sampled<()>, tier_b: Sampled<()>) -> Sampled<()> {
+    acpi.or(tier_b)
+}
+
+/// The Tier B half of the thermal probe, given the status of the processor source (`ProbeResult::sensors`). A source that
+/// failed (any status but Ok and NeedsElevation, for example DriverMissing or Unsupported) is NoSensor, whatever the module
+/// files say. A source never tried (None) or open (Ok) keeps the answer of `HwSensors::thermal_probe`, and NeedsElevation
+/// keeps it too, so an unelevated process reads the elevated-mode reason.
+fn tier_b_thermal(status: Option<SensorStatus>, probe: Sampled<()>) -> Sampled<()> {
+    match status {
+        None | Some(SensorStatus::Ok | SensorStatus::NeedsElevation) => probe,
+        Some(_) => Err(Reason::NoSensor),
+    }
+}
+
 /// Fills the Energy Meter parts that the meter does not list from the RAPL counters of the processor (architecture
 /// Decision 1). The counters are read only when the meter lists no package channel. A part that the meter lists keeps
 /// its value, and PSYS becomes the system power only when the meter gives none.
@@ -621,6 +642,7 @@ fn push_missing(components: &mut Vec<PowerComponent>, name: &str, watts: Option<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::SensorStatus;
 
     /// The latency probe runs only while LATENCY is requested, and it stops when the request ends.
     #[test]
@@ -1008,5 +1030,56 @@ mod tests {
     fn the_hottest_memory_module_is_the_reading() {
         assert_eq!(hottest(&[(0x50, 40.0), (0x51, 42.5)]), Some(42.5));
         assert_eq!(hottest(&[]), None);
+    }
+
+    /// ACPI first: a thermal zone that reads makes the source available, whatever the processor source says.
+    #[test]
+    fn acpi_zones_make_the_thermal_source_available_whatever_tier_b_says() {
+        assert_eq!(
+            thermal_available(Ok(()), Err(Reason::NeedsElevation)),
+            Ok(())
+        );
+        assert_eq!(thermal_available(Ok(()), Err(Reason::NoSensor)), Ok(()));
+    }
+
+    /// Without an ACPI zone the processor temperature decides: available, or the reason that the processor source gives.
+    #[test]
+    fn without_acpi_zones_the_tier_b_answer_is_the_thermal_answer() {
+        assert_eq!(thermal_available(Err(Reason::NoSensor), Ok(())), Ok(()));
+        assert_eq!(
+            thermal_available(Err(Reason::NoSensor), Err(Reason::NeedsElevation)),
+            Err(Reason::NeedsElevation)
+        );
+        assert_eq!(
+            thermal_available(Err(Reason::NoSensor), Err(Reason::NoSensor)),
+            Err(Reason::NoSensor)
+        );
+    }
+
+    /// A processor source that failed makes the Tier B answer NoSensor, whatever the module file says. An open source,
+    /// a source never tried and one that needs elevation keep the answer of `thermal_probe`.
+    #[test]
+    fn a_failed_processor_source_is_no_sensor_for_the_thermal_probe() {
+        for status in [
+            SensorStatus::DriverMissing,
+            SensorStatus::DriverBlocked,
+            SensorStatus::Unsupported,
+            SensorStatus::NoSensor,
+        ] {
+            assert_eq!(
+                tier_b_thermal(Some(status), Ok(())),
+                Err(Reason::NoSensor),
+                "{status:?} is a failure"
+            );
+        }
+        assert_eq!(tier_b_thermal(Some(SensorStatus::Ok), Ok(())), Ok(()));
+        assert_eq!(tier_b_thermal(None, Ok(())), Ok(()));
+        assert_eq!(
+            tier_b_thermal(
+                Some(SensorStatus::NeedsElevation),
+                Err(Reason::NeedsElevation)
+            ),
+            Err(Reason::NeedsElevation)
+        );
     }
 }

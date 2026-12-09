@@ -961,4 +961,24 @@ mod tests {
             assert_eq!(value["sensors"]["power"], json!(code));
         }
     }
+
+    #[test]
+    fn thermal_needs_elevation_is_written_as_the_tmp_reason_and_read_back() {
+        // The processor temperature without the elevated mode: tmp is unavailable with needs_elevation (reason 9).
+        let probe = ProbeResult {
+            thermal: Err(Reason::NeedsElevation),
+            ..ProbeResult::default()
+        };
+        let json = probe_to_json(&probe, 1);
+        let value: serde_json::Value = serde_json::from_str(&json).expect("JSON");
+        assert_eq!(
+            value["modules"]["tmp"],
+            json!({"available": false, "reason": "needs_elevation"})
+        );
+        let read = parse(&json).expect("parses");
+        assert_eq!(
+            read.module(Module::Tmp).and_then(|status| status.reason),
+            Some(Reason::NeedsElevation)
+        );
+    }
 }

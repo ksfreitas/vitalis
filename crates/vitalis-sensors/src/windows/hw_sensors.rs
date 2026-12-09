@@ -16,7 +16,7 @@ use super::pawnio::modules::{self, Module};
 use super::pawnio::spd5118::Spd5118;
 use super::pawnio::superio_ite::{IteReading, IteSuperIo};
 use super::pawnio::{ModuleCalls, PawnError, TierBSource, TierBState};
-use crate::{FanReading, SensorStatus, SensorStatuses};
+use crate::{FanReading, Reason, Sampled, SensorStatus, SensorStatuses};
 
 /// The most ticks a value is kept while its mutex is busy (architecture Decision 7).
 const MAX_STALE_TICKS: u32 = 3;
@@ -546,6 +546,21 @@ impl<O: ModuleOpener, X: HwMutexes> HwSensors<O, X> {
             gpu_power: None,
         }
     }
+
+    /// The availability of the processor temperature for the probe (FR-016). It opens nothing and reads no module. The
+    /// processor must be supported and the file of its module must be in the app folder (`modules_present`). Then an
+    /// elevated process can read it (Ok), and any other process needs the elevated mode (NeedsElevation). Without the
+    /// file, or on a processor outside the supported families, the reason is NoSensor.
+    pub fn thermal_probe(&self, modules_present: impl Fn(Module) -> bool) -> Sampled<()> {
+        if !cpu_supported(self.ident) || !modules_present(processor_module(self.ident)) {
+            return Err(Reason::NoSensor);
+        }
+        if self.elevated {
+            Ok(())
+        } else {
+            Err(Reason::NeedsElevation)
+        }
+    }
 }
 
 /// The fans of a board reading (FANS), named `ite:<chip>:fan<i>` (contracts.md "Sensor ids").
@@ -565,10 +580,11 @@ pub fn board_fans(reading: &IteReading) -> Vec<FanReading> {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
     use std::collections::HashMap;
     use std::rc::Rc;
 
+    use super::super::tier_b_thermal;
     use super::*;
 
     /// The environment controller base of the fake chip.
@@ -1162,5 +1178,123 @@ mod tests {
     fn a_busy_group_without_a_last_value_gives_nothing() {
         let mut stale = StaleCount::default();
         assert_eq!(held::<u8>(&None, &mut stale), None);
+    }
+
+    /// The thermal probe opens nothing. An elevated process with a supported processor and the module file of that
+    /// processor reads the processor temperature, so the source is available (FR-016, ADR 0018).
+    #[test]
+    fn thermal_probe_is_available_when_elevated_with_the_module_file() {
+        let sensors = fake_sensors(FakeOpener::with(amd_config()), true, amd_ident());
+        assert_eq!(sensors.thermal_probe(|_| true), Ok(()));
+        assert!(
+            sensors.opener.opened.is_empty(),
+            "the probe opens no module"
+        );
+    }
+
+    /// Without elevation the processor temperature needs the elevated mode: the reason is NeedsElevation, and no
+    /// module is opened.
+    #[test]
+    fn thermal_probe_asks_for_the_elevated_mode_without_elevation() {
+        let sensors = fake_sensors(FakeOpener::with(amd_config()), false, amd_ident());
+        assert_eq!(sensors.thermal_probe(|_| true), Err(Reason::NeedsElevation));
+        assert!(
+            sensors.opener.opened.is_empty(),
+            "the probe opens no module"
+        );
+    }
+
+    /// Without the module file the processor temperature cannot be read, in either mode. The reason is NoSensor, the
+    /// closest existing code: no reason means a missing driver.
+    #[test]
+    fn thermal_probe_without_the_module_file_is_no_sensor_in_either_mode() {
+        for elevated in [true, false] {
+            let sensors = fake_sensors(FakeOpener::with(amd_config()), elevated, amd_ident());
+            assert_eq!(
+                sensors.thermal_probe(|_| false),
+                Err(Reason::NoSensor),
+                "elevated: {elevated}"
+            );
+        }
+    }
+
+    /// The module file that the probe checks is the one of the processor: AMDFamily17 for AMD and IntelMSR for Intel.
+    #[test]
+    fn thermal_probe_checks_the_module_file_of_the_processor() {
+        let asked = RefCell::new(Vec::new());
+        let amd = fake_sensors(FakeOpener::with(amd_config()), true, amd_ident());
+        assert_eq!(
+            amd.thermal_probe(|module| {
+                asked.borrow_mut().push(module);
+                true
+            }),
+            Ok(())
+        );
+        assert_eq!(*asked.borrow(), vec![Module::AmdFamily17]);
+
+        asked.borrow_mut().clear();
+        let intel = fake_sensors(FakeOpener::with(ite_config()), true, intel_ident());
+        assert_eq!(
+            intel.thermal_probe(|module| {
+                asked.borrow_mut().push(module);
+                true
+            }),
+            Ok(())
+        );
+        assert_eq!(*asked.borrow(), vec![Module::IntelMsr]);
+    }
+
+    /// A processor outside the supported families has no Tier B temperature: NoSensor, whatever the module files say.
+    #[test]
+    fn thermal_probe_of_an_unsupported_processor_is_no_sensor() {
+        let ident = CpuIdent {
+            vendor_amd: true,
+            family: 0x10,
+            model: 0,
+        };
+        let sensors = fake_sensors(FakeOpener::with(amd_config()), true, ident);
+        assert_eq!(sensors.thermal_probe(|_| true), Err(Reason::NoSensor));
+    }
+
+    /// Once the processor source has failed, the thermal probe follows that failure: a DriverMissing source is NoSensor,
+    /// although the process is elevated and the module file is there. Before any attempt the module file decides.
+    #[test]
+    fn a_failed_processor_source_makes_the_thermal_probe_no_sensor() {
+        let mut opener = FakeOpener::with(amd_config());
+        opener.fail = Some(SensorStatus::DriverMissing);
+        let mut sensors = fake_sensors(opener, true, amd_ident());
+        let module_file = sensors.thermal_probe(|_| true);
+        assert_eq!(
+            tier_b_thermal(sensors.statuses().cpu_temperature, module_file),
+            Ok(()),
+            "never tried: the module file decides"
+        );
+
+        assert_eq!(sensors.read_cpu(true, false, 0), CpuHw::default());
+        assert_eq!(
+            sensors.statuses().cpu_temperature,
+            Some(SensorStatus::DriverMissing)
+        );
+        assert_eq!(
+            tier_b_thermal(sensors.statuses().cpu_temperature, module_file),
+            Err(Reason::NoSensor),
+            "a failed processor source is unavailable"
+        );
+    }
+
+    /// A processor source that opened keeps the thermal probe available.
+    #[test]
+    fn an_open_processor_source_keeps_the_thermal_probe_available() {
+        let mut sensors = fake_sensors(FakeOpener::with(amd_config()), true, amd_ident());
+        assert_eq!(
+            sensors.read_cpu(true, false, 0).tctl_or_package_c,
+            Some(60.0)
+        );
+        assert_eq!(sensors.statuses().cpu_temperature, Some(SensorStatus::Ok));
+        let module_file = sensors.thermal_probe(|_| true);
+        assert_eq!(
+            tier_b_thermal(sensors.statuses().cpu_temperature, module_file),
+            Ok(())
+        );
     }
 }

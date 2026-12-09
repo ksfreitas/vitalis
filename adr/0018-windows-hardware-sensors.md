@@ -3,7 +3,7 @@
 **Status:** Accepted
 **Date:** 2026-12-08
 **Feature:** windows-temperature-fans-power
-**Spec:** [Feature spec](../specs/windows-temperature-fans-power/spec.md) · [Architecture](../specs/windows-temperature-fans-power/architecture.md) · [Contracts](../specs/windows-temperature-fans-power/contracts.md)
+**Spec:** [Feature spec](../specs/archived/windows-temperature-fans-power/spec.md) · [Architecture](../specs/archived/windows-temperature-fans-power/architecture.md) · [Contracts](../specs/archived/windows-temperature-fans-power/contracts.md)
 **Related:**
 - [ADR 0010](0010-optional-elevated-mode.md): the elevated mode this tier depends on.
 - [ADR 0017](0017-windows-disk-health.md): the disk temperature source, extended to every disk.
@@ -80,7 +80,7 @@ Research and a probe of KSDESK on 2026-12-08 found:
 
 ## Non-Obvious Constraints
 
-- **Intended:** the readings and gates above. The PawnIO IOCTL codes, the CPU model, the Super I/O IDs and the SPD byte order are to be confirmed on hardware by the spike in `specs/windows-temperature-fans-power/validation/sensors-spike.md` (plan T006, Not run).
+- **Intended:** the readings and gates above. The PawnIO IOCTL codes, the CPU model, the Super I/O IDs and the SPD byte order are to be confirmed on hardware by the spike in `specs/archived/windows-temperature-fans-power/validation/sensors-spike.md` (plan T006, Not run).
 - **Implemented:** filled in as the phases of the plan land, covered by unit tests with fake executors, fake register maps and fake counters. The unit tests prove the logic, not the hardware behaviour.
 - **Verified:** nothing against a validation record yet.
   - The Energy Meter unit and access were seen in a probe on KSDESK on 2026-12-08, unelevated, with no validation record yet.

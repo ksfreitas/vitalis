@@ -1,6 +1,6 @@
 //! One-off elevated hardware spike.
 //!
-//! It serves specs/windows-temperature-fans-power, plan tasks T004 and T006. The tool is not part of
+//! It serves specs/archived/windows-temperature-fans-power, plan tasks T004 and T006. The tool is not part of
 //! the product: the release scripts do not build it and no build ships it. It runs the commands of a
 //! script file, one per line, and appends each result to an output file and to stdout.
 //!
@@ -21,7 +21,7 @@
 //!
 //! This is a one-off elevated spike. The tool issues no hardware writes of its own: it runs only what the
 //! script says. A script for this spike may contain only read functions and the select and index writes
-//! listed in `specs/windows-temperature-fans-power/contracts.md`. Nothing else goes to the driver.
+//! listed in `specs/archived/windows-temperature-fans-power/contracts.md`. Nothing else goes to the driver.
 
 #[cfg(windows)]
 fn main() -> std::process::ExitCode {

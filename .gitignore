@@ -34,4 +34,7 @@ xcuserdata/
 native/windows/build-*/
 
 # Output of tools/windows/validate/Run-SensorSpike.ps1: a raw dump of one machine, not a record.
-specs/windows-temperature-fans-power/validation/sensors-spike-output.txt
+specs/archived/windows-temperature-fans-power/validation/sensors-spike-output.txt
+
+# ks-codereview reports are local only and are never committed
+/specs/codereview/

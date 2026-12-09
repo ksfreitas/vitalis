@@ -12,4 +12,4 @@ These files are third-party binaries, copied unchanged from the official release
 
 - **Installer signature.** `PawnIO_setup.exe` has a valid Authenticode signature: signer `CN=namazso.eu, O=namazso, L=Debrecen, C=HU`, issuer `GLOBALTRUST 2015 CODESIGNING 1`, with a Microsoft timestamp.
 - **Licences.** The PawnIO driver is GPL-2.0-or-later with an exception for programs that use only its IOCTL interface. The modules are LGPL-2.1-or-later. The full records are in `licenses/README.md`.
-- **Updating.** To move to a newer release, replace the files, update the table above and `SHA256SUMS`, update the hash constants in `crates/vitalis-sensors/src/windows/pawnio/`, and re-run the sensor spike (`specs/windows-temperature-fans-power/validation/sensors-spike.md`).
+- **Updating.** To move to a newer release, replace the files, update the table above and `SHA256SUMS`, update the hash constants in `crates/vitalis-sensors/src/windows/pawnio/`, and re-run the sensor spike (`specs/archived/windows-temperature-fans-power/validation/sensors-spike.md`).

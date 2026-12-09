@@ -46,6 +46,7 @@ std::optional<RateUnit> RateUnitOf(std::string_view value);
 struct RowTexts {
     std::wstring hidden;                 // "Oculto na bandeja"
     std::wstring unavailable;            // "Indisponivel neste computador"
+    std::wstring needsElevation;         // "Requer o modo elevado": the text of needs_elevation; empty keeps unavailable
     std::wstring thresholds;             // "{0} - atencao em {1} - critico em {2}": style, warning, critical
     std::wstring rate;                   // "{0} - {1}": style, rate unit
     std::wstring styleNames[3];          // the names of kStyleValues, in order
@@ -57,6 +58,7 @@ struct RowSummaryInput {
     std::string style = "number";
     bool visible = false;
     bool unavailable = false;            // an explicit available:false (ModuleState::unavailable): dimmed, with its text
+    std::string unavailableReason;       // the reason code of an unavailable row; needs_elevation has its own text
     bool thresholds = true;              // false for net.down and net.up
     std::optional<std::wstring> warn;    // formatted with its unit by the shell, e.g. "70%" or "80 degC"
     std::optional<std::wstring> crit;
@@ -64,7 +66,8 @@ struct RowSummaryInput {
 };
 
 // The summary line. An unavailable row says so first, then a hidden row, then the style with its limits or its unit.
-// A threshold row without its limits shows the style only.
+// An unavailable row for needs_elevation says the elevated-mode text instead, when the shell gave one; otherwise it keeps the
+// generic text. A threshold row without its limits shows the style only.
 std::wstring RowSummary(const RowSummaryInput& input, const RowTexts& texts);
 
 // ---- Reorder

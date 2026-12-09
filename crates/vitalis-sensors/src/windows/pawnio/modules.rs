@@ -105,6 +105,18 @@ pub fn modules_dir() -> Option<PathBuf> {
     Some(exe.parent()?.join("pawnio").join("modules"))
 }
 
+/// True when the blob of `module` is a file in `folder`. Only the file is looked at: the device is not opened and the blob
+/// is neither read nor hashed.
+fn blob_present(folder: &Path, module: Module) -> bool {
+    folder.join(module.file_name()).is_file()
+}
+
+/// True when the blob of `module` is in the module folder of the app (see [`modules_dir`]). The probe uses it to report the
+/// processor temperature, so it never opens a device.
+pub fn module_present(module: Module) -> bool {
+    modules_dir().is_some_and(|folder| blob_present(&folder, module))
+}
+
 /// Opens one module on its own device handle. The blob is read first and must match its hash, and only then is the device
 /// opened and the blob loaded, so a refused file never reaches the driver. A missing blob or device is `DriverMissing`, an
 /// oversized blob, a hash mismatch or a refused load is `DriverBlocked`, and an open without elevation is
@@ -196,5 +208,28 @@ mod tests {
     fn modules_dir_is_the_pawnio_modules_folder_of_the_app() {
         let dir = modules_dir().expect("the test executable has a path");
         assert!(dir.ends_with("pawnio/modules") || dir.ends_with(r"pawnio\modules"));
+    }
+
+    /// A blob is present only as a file of its own name in the folder: a missing file, or another module's file, is not.
+    #[test]
+    fn a_blob_is_present_only_as_a_file_of_its_own_name() {
+        let folder =
+            std::env::temp_dir().join(format!("vitalis-modules-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).expect("the test folder");
+        assert!(!blob_present(&folder, Module::AmdFamily17), "no file yet");
+
+        let blob = folder.join(Module::AmdFamily17.file_name());
+        std::fs::write(&blob, b"blob").expect("the test blob");
+        assert!(
+            blob_present(&folder, Module::AmdFamily17),
+            "the file is there"
+        );
+        assert!(
+            !blob_present(&folder, Module::IntelMsr),
+            "another module's file is not this one"
+        );
+
+        let _ = std::fs::remove_dir_all(&folder);
     }
 }

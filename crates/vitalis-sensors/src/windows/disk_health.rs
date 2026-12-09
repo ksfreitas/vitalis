@@ -17,7 +17,7 @@
 //! temperature is not asked again until the volume table changes; that set never affects the health. A disk that
 //! reports nothing gets no row.
 //!
-//! The byte layouts are the ones that the spike checked (`specs/windows-popup-visual-parity/validation/disk-health-spike.md`).
+//! The byte layouts are the ones that the spike checked (`specs/archived/windows-popup-visual-parity/validation/disk-health-spike.md`).
 //! The parsers, the request builders and the cache are plain code over byte buffers and the [`DiskQueries`] trait, so
 //! the tests need no hardware.
 

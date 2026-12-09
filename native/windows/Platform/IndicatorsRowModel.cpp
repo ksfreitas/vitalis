@@ -8,6 +8,9 @@
 namespace vitalis::settings {
 namespace {
 
+// The reason code of a module that needs the elevated mode (ADR 0010). It has its own unavailable text.
+constexpr std::string_view kReasonNeedsElevation = "needs_elevation";
+
 // The position of a style or a unit in its list, or the list length when it is not there.
 template <typename T, std::size_t N>
 std::size_t PositionOf(const T (&list)[N], const T& value)
@@ -83,6 +86,9 @@ std::optional<RateUnit> RateUnitOf(std::string_view value)
 std::wstring RowSummary(const RowSummaryInput& input, const RowTexts& texts)
 {
     if (input.unavailable) {
+        if (std::string_view(input.unavailableReason) == kReasonNeedsElevation && !texts.needsElevation.empty()) {
+            return texts.needsElevation;
+        }
         return texts.unavailable;
     }
     if (!input.visible) {

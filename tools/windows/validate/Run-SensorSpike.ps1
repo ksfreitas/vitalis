@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Runs the one-off hardware spike of specs/windows-temperature-fans-power (plan T006). Needs an elevated PowerShell.
+Runs the one-off hardware spike of specs/archived/windows-temperature-fans-power (plan T006). Needs an elevated PowerShell.
 
 .DESCRIPTION
 Builds `crates/vitalis-sensors/examples/sensors_spike.rs` in release mode and runs it with the script `Sensors-Spike.txt` that
@@ -8,9 +8,9 @@ sits beside this file. The spike loads the signed PawnIO modules of `native/wind
 installed PawnIO driver. The script reads the processor identity, the AMD SMN and RAPL registers, the Super I/O chip ids and
 environment controller base, the SPD5118 temperature registers of the memory modules, and whether the Vitalis logon task
 exists. Its writes are the select, index and entry-key writes that reading needs. The allowed functions are listed under
-"Allowed module functions" in specs/windows-temperature-fans-power/contracts.md. The answers go to `<OutFile>` (default:
+"Allowed module functions" in specs/archived/windows-temperature-fans-power/contracts.md. The answers go to `<OutFile>` (default:
 validation\sensors-spike-output.txt under the feature spec). Paste that file into
-`specs/windows-temperature-fans-power/validation/sensors-spike.md`. The default output file is git-ignored.
+`specs/archived/windows-temperature-fans-power/validation/sensors-spike.md`. The default output file is git-ignored.
 
 Run it from an administrator PowerShell, from the repository root:
     powershell -NoProfile -ExecutionPolicy Bypass -File tools\windows\validate\Run-SensorSpike.ps1
@@ -32,7 +32,7 @@ if (-not (New-Object Security.Principal.WindowsPrincipal $identity).IsInRole([Se
     throw 'Run this script from an elevated (administrator) PowerShell.'
 }
 if ($OutFile -eq '') {
-    $OutFile = Join-Path $root 'specs\windows-temperature-fans-power\validation\sensors-spike-output.txt'
+    $OutFile = Join-Path $root 'specs\archived\windows-temperature-fans-power\validation\sensors-spike-output.txt'
 }
 
 Push-Location $root
