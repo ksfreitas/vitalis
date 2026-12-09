@@ -23,4 +23,19 @@ std::wstring FormatBucketClock(std::int64_t wallMs, std::int32_t utcOffsetMin, b
 // that rounds to zero has no minus sign.
 std::wstring FormatChartValue(float value, int decimals, const NumberStyle& style, const std::wstring& unit);
 
+// A byte rate written as bit/s, the rule of the core's format_rate_bits: the rate is bytesPerSecond * 8 with decimal steps of
+// 1000 through bit/s, kbit/s, Mbit/s, Gbit/s and Tbit/s. Whole numbers of bit/s and kbit/s, one decimal place from Mbit/s up,
+// trailing zeros trimmed, grouped and marked as style, e.g. "850 kbit/s" or "12,4 Mbit/s" in pt-BR. A rate above 999,9 Tbit/s
+// reads as 999,9 Tbit/s, and a negative rate as 0 bit/s. A NaN or infinite rate gives U+2014 (em dash).
+std::wstring FormatBitRate(double bytesPerSecond, const NumberStyle& style);
+
+// The unit mode of a rate chart: Binary writes the values with the chart's own unit suffix (KiB/s, the default), Bits writes
+// the values, which are bytes per second, as bit/s with FormatBitRate.
+enum class ChartRateUnit { Binary, Bits };
+
+// The readout text of one chart value in the mode: FormatChartValue(value, decimals, style, unit) for Binary, and
+// FormatBitRate(value, style) for Bits, where decimals and unit are not used.
+std::wstring FormatRateValue(float value, int decimals, const NumberStyle& style, const std::wstring& unit,
+                             ChartRateUnit mode);
+
 }  // namespace vitalis

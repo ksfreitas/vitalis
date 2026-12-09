@@ -31,16 +31,9 @@ constexpr int kLabelFontWeight = 400;
 constexpr float kMeasureWidth = 1.0e6f;
 // Hero value: right aligned in a box of this width.
 constexpr float kHeroWidth = 200.0f;
-// The state line starts this far below the top of the hero: hero row (32) and gap (2).
-constexpr float kStateLineOffset = 34.0f;
-// State dot: 8 px diameter, then a 4 px gap to the state word.
-constexpr float kDotRadius = 4.0f;
-constexpr float kDotGap = 4.0f;
 // Focus ring: 2 DIP stroke, drawn 1 DIP inside its rectangle.
 constexpr float kFocusWidth = 2.0f;
 constexpr float kFocusInset = 1.0f;
-// Extra width of the state word box, so that the measured word is never clipped.
-constexpr float kWordSlack = 1.0f;
 // Vertical offsets inside one process row: the name and the value share a baseline (see DrawProcessList), and the bar sits
 // below them.
 constexpr float kProcessNameHeight = 18.0f;  // body line height
@@ -330,15 +323,6 @@ void DrawOutsideFocusRing(ID2D1RenderTarget* rt, const D2D1_RECT_F& control, con
                kFocusRingWidth);
 }
 
-void FillDot(ID2D1RenderTarget* rt, float cx, float cy, float radius, const tokens::Rgba& color)
-{
-    const ComPtr<ID2D1SolidColorBrush> brush = MakeBrush(rt, color);
-    if (!brush) {
-        return;
-    }
-    rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), radius, radius), brush.Get());
-}
-
 void DrawRing(ID2D1RenderTarget* rt, const D2D1_RECT_F& box, float stroke, double percent, const tokens::Rgba& track,
               const tokens::Rgba& arc)
 {
@@ -464,20 +448,12 @@ void DrawSectionTitle(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const TextS
 }
 
 void DrawHero(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const TextStyles& styles, const tokens::ThemeColors& theme,
-              const std::wstring& text, std::uint8_t state, const std::wstring& stateLine, float right, float top)
+              const std::wstring& text, std::uint8_t state, float right, float top)
 {
+    // The value takes the color of its state role: ink, or the warning or critical status color.
+    const ThemeColorField valueField = HeroValueColorField(HeroValueRole(state));
     DrawLine(rt, dwrite, styles.hero.Get(), text, D2D1::RectF(right - kHeroWidth, top, right, top + kHeroHeight),
-             theme.kInk, Align::Right);
-
-    // State line: the dot, a gap, then the state line (the word and its limit), all right aligned to right.
-    const float lineWidth = MeasureLine(dwrite, styles.caption.Get(), stateLine);
-    const float lineTop = top + kStateLineOffset;
-    const float lineLeft = right - lineWidth - kWordSlack;
-    DrawLine(rt, dwrite, styles.caption.Get(), stateLine,
-             D2D1::RectF(lineLeft, lineTop, right, lineTop + kCaptionHeight), theme.kInkMuted, Align::Right);
-    const float dotCenterX = right - lineWidth - kDotGap - kDotRadius;
-    const float dotCenterY = lineTop + kCaptionHeight / 2.0f;
-    FillDot(rt, dotCenterX, dotCenterY, kDotRadius, StateColor(theme, state));
+             theme.*valueField, Align::Right);
 }
 
 void DrawSubtitle(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const TextStyles& styles,
@@ -503,11 +479,26 @@ void DrawNumbersGrid(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const TextSt
 
         // The value is measured first, so that the label can be trimmed before it.
         const float valueWidth = MeasureLine(dwrite, styles.readout.Get(), row.value) + kNumberValueSlack;
+        // A critical row draws its value in the critical status color (NumberRow.critical).
         DrawLine(rt, dwrite, styles.readout.Get(), row.value,
-                 D2D1::RectF(right - valueWidth, valueTop, right, valueTop + kReadoutHeight), theme.kInk, Align::Right);
+                 D2D1::RectF(right - valueWidth, valueTop, right, valueTop + kReadoutHeight),
+                 row.critical ? theme.kStatusCrit : theme.kInk, Align::Right);
         DrawLine(rt, dwrite, styles.label.Get(), row.label,
                  D2D1::RectF(left, labelTop, right - valueWidth - kGap, labelTop + kReadoutHeight), theme.kInkMuted,
                  Align::Left);
+
+        // The detail follows the label on the same baseline. It is cut with an ellipsis where the value starts, and it is
+        // left out when the label has used up the room, so it never overlaps the label.
+        if (!row.detail.empty()) {
+            const float labelWidth = MeasureLine(dwrite, styles.label.Get(), row.label);
+            const float detailLeft = left + labelWidth + kGap;
+            const float detailRight = right - valueWidth - kGap;
+            if (detailLeft < detailRight) {
+                DrawLine(rt, dwrite, styles.label.Get(), row.detail,
+                         D2D1::RectF(detailLeft, labelTop, detailRight, labelTop + kReadoutHeight), theme.kInkMuted,
+                         Align::Left);
+            }
+        }
     }
 }
 

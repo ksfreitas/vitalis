@@ -71,6 +71,46 @@ std::optional<vitalis::settings::CoreSettings> OpenCore()
     return vitalis::settings::CoreSettings::Create();
 }
 
+// The status code of sensors.cpu_temperature in capabilities.json, read through a new settings core. Empty when the file is
+// missing or unreadable, or when the source is not listed (contracts.md, "Capabilities").
+std::wstring CpuTemperatureCode()
+{
+    std::optional<vitalis::settings::CoreSettings> core = OpenCore();
+    if (!core) {
+        return std::wstring();
+    }
+    const std::optional<vitalis::Capabilities> capabilities = core->Capabilities();
+    if (!capabilities) {
+        return std::wstring();
+    }
+    const auto found = capabilities->sensors.find(L"cpu_temperature");
+    return found == capabilities->sensors.end() ? std::wstring() : found->second;
+}
+
+// The string id of a key of general::SensorStateKey (Settings.General.resw). Nothing for any other key.
+std::optional<unsigned> SensorStateTextId(std::wstring_view key)
+{
+    if (key == L"settings.general.elevated.sensors.ok") {
+        return vitalis::strings::IDS_SETTINGS_GENERAL_ELEVATED_SENSORS_OK;
+    }
+    if (key == L"settings.general.elevated.sensors.needs_elevation") {
+        return vitalis::strings::IDS_SETTINGS_GENERAL_ELEVATED_SENSORS_NEEDS_ELEVATION;
+    }
+    if (key == L"settings.general.elevated.sensors.driver_missing") {
+        return vitalis::strings::IDS_SETTINGS_GENERAL_ELEVATED_SENSORS_DRIVER_MISSING;
+    }
+    if (key == L"settings.general.elevated.sensors.driver_blocked") {
+        return vitalis::strings::IDS_SETTINGS_GENERAL_ELEVATED_SENSORS_DRIVER_BLOCKED;
+    }
+    if (key == L"settings.general.elevated.sensors.unsupported") {
+        return vitalis::strings::IDS_SETTINGS_GENERAL_ELEVATED_SENSORS_UNSUPPORTED;
+    }
+    if (key == L"settings.general.elevated.sensors.no_sensor") {
+        return vitalis::strings::IDS_SETTINGS_GENERAL_ELEVATED_SENSORS_NO_SENSOR;
+    }
+    return std::nullopt;
+}
+
 // Replaces every occurrence of a placeholder such as "{0}" in a localized text with a value.
 std::wstring ReplaceToken(std::wstring text, std::wstring_view token, std::wstring const& value)
 {
@@ -121,6 +161,21 @@ int IntervalMember(json::JsonObject const& object)
     }
     return static_cast<int>(std::clamp(std::round(number), static_cast<double>(kIntervalMin),
                                        static_cast<double>(kIntervalMax)));
+}
+
+// The stored process rows, rounded and kept in the 1 to 50 range. The default when it is missing or not a number.
+int ProcessRowsMember(json::JsonObject const& object)
+{
+    const std::optional<json::IJsonValue> value = FindMember(object, L"process_rows");
+    if (!value || value->ValueType() != json::JsonValueType::Number) {
+        return general::kProcessRowsDefault;
+    }
+    const double number = value->GetNumber();
+    if (!std::isfinite(number)) {
+        return general::kProcessRowsDefault;
+    }
+    return static_cast<int>(std::clamp(std::round(number), static_cast<double>(general::kProcessRowsMin),
+                                       static_cast<double>(general::kProcessRowsMax)));
 }
 
 // True when gpu_tray_mode is per_gpu. A missing or other value is busiest, the default.
@@ -263,6 +318,19 @@ namespace winrt::VitalisSettings::implementation
             OnIntervalSelected(intervalBox_.SelectedIndex());
         });
 
+        // Listed processes: a whole number of processes per panel card, 1 to 50. Other input is refused (OnProcessRowsChanged).
+        processRowsBox_ = xc::NumberBox();
+        processRowsBox_.MinWidth(160);
+        processRowsBox_.Minimum(static_cast<double>(general::kProcessRowsMin));
+        processRowsBox_.Maximum(static_cast<double>(general::kProcessRowsMax));
+        processRowsBox_.SmallChange(1.0);
+        processRowsBox_.SpinButtonPlacementMode(xc::NumberBoxSpinButtonPlacementMode::Compact);
+        NameControl(processRowsBox_, Loc(vitalis::strings::IDS_SETTINGS_GENERAL_PROCESS_ROWS_NAME),
+                    Loc(vitalis::strings::IDS_SETTINGS_GENERAL_PROCESS_ROWS_HELP));
+        processRowsBox_.ValueChanged([this](xc::NumberBox const&, xc::NumberBoxValueChangedEventArgs const& args) {
+            OnProcessRowsChanged(args.NewValue());
+        });
+
         resetButton_ = xc::Button();
         resetButton_.Content(winrt::box_value(Loc(vitalis::strings::IDS_SETTINGS_GENERAL_RESET_NAME)));
         NameControl(resetButton_, Loc(vitalis::strings::IDS_SETTINGS_GENERAL_RESET_NAME),
@@ -301,6 +369,8 @@ namespace winrt::VitalisSettings::implementation
         elevated_.toggle.IsEnabled(false);
         elevated_.toggle.Toggled([this](auto const&, auto const&) { OnElevatedToggled(); });
         elevatedOffNote_ = MakeNote(Loc(vitalis::strings::IDS_SETTINGS_GENERAL_ELEVATED_OFF_NOTE), captionStyle);
+        // The sensor state line sits under the switch; its text comes from ShowSensorState once the page has read capabilities.
+        sensorNote_ = MakeNote(winrt::hstring{}, captionStyle);
 
         // The cards, in the order of the page. Each section title has 24 DIP above it with the card gap of the page.
         std::vector<xaml::UIElement> children;
@@ -315,6 +385,9 @@ namespace winrt::VitalisSettings::implementation
         children.push_back(Card(HeaderIcon(pageResources, L"Icon.Clock", L"Icon.Clock.StrokeWidth", L""),
                                 Loc(vitalis::strings::IDS_SETTINGS_GENERAL_UPDATE_INTERVAL_NAME),
                                 Loc(vitalis::strings::IDS_SETTINGS_GENERAL_UPDATE_INTERVAL_HELP), intervalBox_));
+        children.push_back(Card(HeaderIcon(pageResources, L"", L"", L""),
+                                Loc(vitalis::strings::IDS_SETTINGS_GENERAL_PROCESS_ROWS_NAME),
+                                Loc(vitalis::strings::IDS_SETTINGS_GENERAL_PROCESS_ROWS_HELP), processRowsBox_));
         children.push_back(vitalis::settings::ui::MakeSectionTitle(
             Loc(vitalis::strings::IDS_SETTINGS_GENERAL_SECTION_TRAY)));
         children.push_back(Card(HeaderIcon(pageResources, L"Icon.Gpu.Stroke", L"Icon.Gpu.StrokeWidth", L"Icon.Gpu.Fill"),
@@ -330,6 +403,7 @@ namespace winrt::VitalisSettings::implementation
         children.push_back(Card(HeaderIcon(pageResources, L"Icon.Network", L"Icon.Network.StrokeWidth", L""),
                                 Loc(vitalis::strings::IDS_SETTINGS_GENERAL_ELEVATED_NAME),
                                 Loc(vitalis::strings::IDS_SETTINGS_GENERAL_ELEVATED_DESCRIPTION), elevated_.panel));
+        children.push_back(sensorNote_);
         children.push_back(elevatedOffNote_);
         Content(vitalis::settings::ui::MakeSettingsPage(children));
     }
@@ -362,6 +436,7 @@ namespace winrt::VitalisSettings::implementation
         stored_.startAtLogin = BoolMember(*settings, L"start_at_login", true);
         stored_.crispIcon = BoolMember(*settings, L"crisp_icon", false);
         stored_.updateIntervalS = IntervalMember(*settings);
+        stored_.processRows = ProcessRowsMember(*settings);
         stored_.perGpu = PerGpuMember(*settings);
 
         // The controls take the stored values with their change events suppressed, so nothing is saved back.
@@ -369,6 +444,7 @@ namespace winrt::VitalisSettings::implementation
         startAtLoginToggle_.IsOn(stored_.startAtLogin);
         crispIconToggle_.IsOn(stored_.crispIcon);
         PopulateIntervalChoices(stored_.updateIntervalS);
+        ShowProcessRows(stored_.processRows);
         gpuModeBox_.SelectedIndex(general::GpuModeIndex(stored_.perGpu));
         UpdateGpuAvailability();
     }
@@ -376,6 +452,15 @@ namespace winrt::VitalisSettings::implementation
     void GeneralPage::PopulateIntervalChoices(int storedSeconds)
     {
         const ScopedFlag populating(populating_, true);
+        // The ComboBox must not be rebuilt inside its own SelectionChanged event: a rejected patch reloads the stored values
+        // there. A list that still matches the stored value is kept, and only the selection moves.
+        const bool sameList = !general::NeedsRepopulate(intervalChoices_, storedSeconds) &&
+                              static_cast<std::size_t>(intervalBox_.Items().Size()) == intervalChoices_.size();
+        if (sameList) {
+            intervalBox_.SelectedIndex(general::SelectedIntervalIndex(storedSeconds));
+            return;
+        }
+
         intervalChoices_ = general::IntervalChoices(storedSeconds);
         intervalBox_.Items().Clear();
         for (const int seconds : intervalChoices_) {
@@ -386,12 +471,19 @@ namespace winrt::VitalisSettings::implementation
         intervalBox_.SelectedIndex(general::SelectedIntervalIndex(storedSeconds));
     }
 
+    void GeneralPage::ShowProcessRows(int rows)
+    {
+        const ScopedFlag populating(populating_, true);
+        processRowsBox_.Value(static_cast<double>(rows));
+    }
+
     void GeneralPage::SetAvailable(bool available)
     {
         available_ = available;
         startAtLoginToggle_.IsEnabled(available);
         crispIconToggle_.IsEnabled(available);
         intervalBox_.IsEnabled(available);
+        processRowsBox_.IsEnabled(available);
         gpuModeBox_.IsEnabled(available);
         resetButton_.IsEnabled(available);
         perGpuItem_.IsEnabled(available && perGpuSupported_);
@@ -492,8 +584,35 @@ namespace winrt::VitalisSettings::implementation
         }
         if (SavePatch(general::IntervalPatch(seconds))) {
             stored_.updateIntervalS = seconds;
-            // Once another value is stored, a stored value that was outside the fixed choices is no longer listed.
-            PopulateIntervalChoices(seconds);
+            // Clearing the list inside its own SelectionChanged event can fault the ComboBox, so the list is filled again after
+            // this handler returns. A list that already shows the stored value is left alone. Once another value is stored, a
+            // stored value outside the fixed choices is no longer listed.
+            if (general::NeedsRepopulate(intervalChoices_, seconds)) {
+                const auto strong = get_strong();
+                DispatcherQueue().TryEnqueue([strong, seconds] { strong->PopulateIntervalChoices(seconds); });
+            }
+        }
+    }
+
+    void GeneralPage::OnProcessRowsChanged(double value)
+    {
+        if (populating_) {
+            return;
+        }
+        if (!general::ProcessRowsInRange(value)) {
+            // An empty, fractional or out-of-range entry is not saved. The stored count goes back into the box after this
+            // handler returns, so the box is not written inside its own ValueChanged event.
+            const auto strong = get_strong();
+            const int stored = stored_.processRows;
+            DispatcherQueue().TryEnqueue([strong, stored] { strong->ShowProcessRows(stored); });
+            return;
+        }
+        const int rows = static_cast<int>(value);
+        if (rows == stored_.processRows) {
+            return;
+        }
+        if (SavePatch(general::ProcessRowsPatch(rows))) {
+            stored_.processRows = rows;
         }
     }
 
@@ -526,11 +645,14 @@ namespace winrt::VitalisSettings::implementation
         winrt::apartment_context uiThread;
         co_await winrt::resume_background();
         const bool installed = vitalis::elevated::QueryElevationState().taskInstalled;
+        // The sensor state is read with the elevated state, from capabilities.json through a settings core.
+        const std::wstring sensorCode = CpuTemperatureCode();
         co_await uiThread;
         // A request in progress or an open confirmation owns the switch; its result sets the state.
         if (!elevatedBusy_ && !confirming_) {
             ShowElevatedInstalled(installed);
         }
+        ShowSensorState(sensorCode);
     }
 
     void GeneralPage::ShowElevatedInstalled(bool installed)
@@ -667,5 +789,17 @@ namespace winrt::VitalisSettings::implementation
     {
         // The note explains the switch when it is off; it is not needed while the mode is on.
         elevatedOffNote_.Visibility(elevated_.toggle.IsOn() ? xaml::Visibility::Collapsed : xaml::Visibility::Visible);
+    }
+
+    void GeneralPage::ShowSensorState(std::wstring const& code)
+    {
+        // An empty or unknown code, or a key without a text, hides the line.
+        const std::optional<unsigned> id = SensorStateTextId(general::SensorStateKey(code));
+        if (!id) {
+            sensorNote_.Visibility(xaml::Visibility::Collapsed);
+            return;
+        }
+        sensorNote_.Text(Loc(*id));
+        sensorNote_.Visibility(xaml::Visibility::Visible);
     }
 }

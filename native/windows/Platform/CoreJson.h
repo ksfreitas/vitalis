@@ -15,8 +15,10 @@
 // of the wrong type and a required value out of range give std::nullopt. So does an optional member
 // of the wrong type or out of range, except the optional members that ParsePanelDetails reads
 // leniently: those keep their default. They are the hero's unit, state and reason; busiest_slot;
-// fps_reason; free_total_partial; a process's gpu_slot; the GPU texts; a disk's reason; the members of the link (a link
-// that is not valid is left out); and the text, code or value of a subtitle or numbers entry while one of them is valid.
+// fps_reason; free_total_partial; a process's gpu_slot; the GPU texts; a disk's reason, health, health_pct_used and
+// temp_text; the members of the link (a link
+// that is not valid is left out); the text, code or value of a subtitle or numbers entry while one of them is valid; and the label,
+// kind and sum of such an entry.
 // Unknown members are
 // ignored, so a newer core can add fields without breaking this shell (additive changes keep the
 // contract version).
@@ -79,9 +81,13 @@ struct Capabilities {
     std::vector<GpuCapability> gpus;
     std::vector<VolumeCapability> volumes;
     ModuleAvailability fps;
+    // The status codes of the optional "sensors" object, keyed by source ("cpu_temperature", "board", "memory_temperature",
+    // "power", "gpu_power"). Empty when the object is absent, as on macOS. The codes are text; the shell maps them.
+    std::map<std::wstring, std::wstring> sensors;
 };
 
-// Parses the capabilities document. Requires schema 1, written_at_ms, modules, gpus, volumes and fps.
+// Parses the capabilities document. Requires schema 1, written_at_ms, modules, gpus, volumes and fps. The optional sensors
+// object is read into sensors.
 std::optional<Capabilities> ParseCapabilities(std::string_view json);
 
 // The hero value of a panel: the large number at the top of the panel.
@@ -103,6 +109,9 @@ struct PanelText {
     std::string text;
     std::string code;
     std::optional<bool> flag;  // absent when the entry has no boolean value
+    std::string label;         // the raw source name some entries carry (e.g. a sensor name); empty when absent or not a string
+    std::string kind;          // a zone's kind: cpu, cpu_die, board, memory, acpi or other; empty when absent or not a string
+    bool sum = false;          // power_total: true when the total is the sum of the measured parts; false when absent
 };
 
 // One monitored disk of the "disks" list of a disk panel. The system disk has the empty id.
@@ -116,6 +125,9 @@ struct PanelDisk {
     std::string freeText;           // formatted free space; empty when absent
     std::string readText;           // formatted read rate; empty when absent
     std::string writeText;          // formatted write rate; empty when absent
+    int health = 0;            // health code: 1 verified, 2 failing; 0 when the disk reports none (health)
+    int healthPctUsed = -1;    // endurance used, 0 to 100 percent; -1 when unknown (health_pct_used)
+    std::string tempText;      // formatted temperature of this disk; empty when absent (temp_text)
 };
 
 // One row of the process list of a panel, e.g. {"Navegador", 17.7, "17,7%"}.
@@ -216,7 +228,8 @@ struct PanelData {
 // "processes_reason" and "link". module and hero (with text) are required; the lists are empty when absent. An entry needs a key and
 // one of text, code or a boolean value; an entry without them gives nullopt. Each disk of "disks" needs id, label and
 // state (0 to 4); used_pct is optional and may be null, the texts and volume_id are optional strings, and reason (1 to 9)
-// is kept only when it is in range. Each GPU needs
+// is kept only when it is in range; health (1 or 2), health_pct_used (0 to 100) and temp_text are optional the same way.
+// Each GPU needs
 // slot (0 to 3), name and kind; its usage is optional, and its texts are empty when absent. Each core needs usage (0 to
 // 100) and class ("performance" or "efficiency"). A reason code is an integer from 1 to 9. The network list is read only
 // for the module "net", from the same "processes" array as the generic list. The hero's "warn" and "crit" are optional numbers;

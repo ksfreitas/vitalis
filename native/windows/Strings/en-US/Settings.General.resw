@@ -29,7 +29,7 @@
     <value>Restore defaults</value>
   </data>
   <data name="settings.general.reset.help" xml:space="preserve">
-    <value>Resets the update interval, start with Windows, the graphics cards and the crisp icon to their defaults. Administrator mode does not change.</value>
+    <value>Resets the update interval, start with Windows, the graphics cards, the crisp icon and the listed processes to their defaults. Administrator mode does not change.</value>
   </data>
   <data name="settings.general.start_at_login.name" xml:space="preserve">
     <value>Start with Windows</value>
@@ -45,6 +45,12 @@
   </data>
   <data name="settings.general.update_interval.seconds" xml:space="preserve">
     <value>{0} s</value>
+  </data>
+  <data name="settings.general.process_rows.name" xml:space="preserve">
+    <value>Listed processes</value>
+  </data>
+  <data name="settings.general.process_rows.help" xml:space="preserve">
+    <value>How many processes the detail panels list. More rows make the panels taller.</value>
   </data>
   <data name="settings.general.crisp_icon.name" xml:space="preserve">
     <value>Crisp icon (100% scale)</value>
@@ -71,7 +77,7 @@
     <value>Run as administrator</value>
   </data>
   <data name="settings.general.elevated.description" xml:space="preserve">
-    <value>Needed to list the processes that use the network. Windows asks for confirmation once, and Vitalis starts from Task Scheduler when you sign in to your account.</value>
+    <value>Needed to list the processes that use the network. It also installs the sensor driver that reads processor, board and memory temperatures and fans.</value>
   </data>
   <data name="settings.general.elevated.off_note" xml:space="preserve">
     <value>Without administrator mode, the network process list does not appear.</value>
@@ -80,7 +86,7 @@
     <value>Turn on administrator mode?</value>
   </data>
   <data name="settings.general.elevated.enable.body" xml:space="preserve">
-    <value>Vitalis will start with administrator rights from Task Scheduler when you sign in to your account. Windows asks for your confirmation once. The Vitalis icons in the tray will restart.</value>
+    <value>Vitalis will start with administrator rights from Task Scheduler when you sign in to your account, and it installs the sensor driver that reads processor, board and memory temperatures and fans. Windows asks for your confirmation once. The Vitalis icons in the tray will restart.</value>
   </data>
   <data name="settings.general.elevated.disable.title" xml:space="preserve">
     <value>Turn off administrator mode?</value>
@@ -102,6 +108,24 @@
   </data>
   <data name="settings.general.elevated.failed" xml:space="preserve">
     <value>Could not change administrator mode (code {0})</value>
+  </data>
+  <data name="settings.general.elevated.sensors.ok" xml:space="preserve">
+    <value>Hardware sensors active</value>
+  </data>
+  <data name="settings.general.elevated.sensors.needs_elevation" xml:space="preserve">
+    <value>Hardware sensors: requires the elevated mode</value>
+  </data>
+  <data name="settings.general.elevated.sensors.driver_missing" xml:space="preserve">
+    <value>Hardware sensors: driver not installed</value>
+  </data>
+  <data name="settings.general.elevated.sensors.driver_blocked" xml:space="preserve">
+    <value>Hardware sensors: driver blocked by Windows</value>
+  </data>
+  <data name="settings.general.elevated.sensors.unsupported" xml:space="preserve">
+    <value>Hardware sensors: processor or board not supported</value>
+  </data>
+  <data name="settings.general.elevated.sensors.no_sensor" xml:space="preserve">
+    <value>Hardware sensors: no reading on this machine</value>
   </data>
   <data name="settings.general.error.title" xml:space="preserve">
     <value>Setting not saved</value>

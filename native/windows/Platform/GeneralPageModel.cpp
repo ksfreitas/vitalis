@@ -2,6 +2,7 @@
 #include "GeneralPageModel.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <iterator>
 
@@ -34,6 +35,11 @@ int IntervalAt(const std::vector<int>& choices, int index)
     return choices[static_cast<std::size_t>(index)];
 }
 
+bool NeedsRepopulate(const std::vector<int>& currentChoices, int storedSeconds)
+{
+    return IntervalChoices(storedSeconds) != currentChoices;
+}
+
 int GpuModeIndex(bool perGpu)
 {
     return perGpu ? kGpuModePerGpuIndex : kGpuModeBusiestIndex;
@@ -57,9 +63,20 @@ std::string BoolPatch(std::string_view field, bool value)
     return patch;
 }
 
+bool ProcessRowsInRange(double rows)
+{
+    return std::isfinite(rows) && std::floor(rows) == rows && rows >= static_cast<double>(kProcessRowsMin) &&
+           rows <= static_cast<double>(kProcessRowsMax);
+}
+
 std::string IntervalPatch(int seconds)
 {
     return "{\"update_interval_s\": " + std::to_string(seconds) + "}";
+}
+
+std::string ProcessRowsPatch(int rows)
+{
+    return "{\"process_rows\": " + std::to_string(rows) + "}";
 }
 
 std::string GpuModePatch(bool perGpu)
@@ -69,7 +86,8 @@ std::string GpuModePatch(bool perGpu)
 
 std::string ResetGeneralPatch()
 {
-    return "{\"update_interval_s\": null, \"start_at_login\": null, \"crisp_icon\": null, \"gpu_tray_mode\": null}";
+    return "{\"update_interval_s\": null, \"start_at_login\": null, \"crisp_icon\": null, \"gpu_tray_mode\": null, "
+           "\"process_rows\": null}";
 }
 
 ElevatedOutcome ElevatedOutcomeFor(bool enableRequested, const elevated::ElevatedResult& result)
@@ -105,6 +123,46 @@ std::string_view NoticeKey(ElevatedNotice notice)
     case ElevatedNotice::Failed: return "settings.general.elevated.failed";
     }
     return "settings.general.elevated.failed";
+}
+
+namespace {
+
+// The codes of contracts.md, "Capabilities", with the resource keys of Settings.General.resw. The shell maps the keys to its
+// string ids (GeneralPage.xaml.cpp, SensorStateTextId).
+struct SensorStateEntry {
+    std::wstring_view code;
+    std::wstring_view key;
+};
+constexpr SensorStateEntry kSensorStateEntries[] = {
+    { L"ok", L"settings.general.elevated.sensors.ok" },
+    { L"needs_elevation", L"settings.general.elevated.sensors.needs_elevation" },
+    { L"driver_missing", L"settings.general.elevated.sensors.driver_missing" },
+    { L"driver_blocked", L"settings.general.elevated.sensors.driver_blocked" },
+    { L"unsupported", L"settings.general.elevated.sensors.unsupported" },
+    { L"no_sensor", L"settings.general.elevated.sensors.no_sensor" },
+};
+
+}  // namespace
+
+std::wstring SensorStateKey(const std::wstring& code)
+{
+    const std::wstring_view wanted(code);
+    for (const SensorStateEntry& entry : kSensorStateEntries) {
+        if (entry.code == wanted) {
+            return std::wstring(entry.key);
+        }
+    }
+    return std::wstring();
+}
+
+std::vector<std::wstring_view> SensorStateKeys()
+{
+    std::vector<std::wstring_view> keys;
+    keys.reserve(std::size(kSensorStateEntries));
+    for (const SensorStateEntry& entry : kSensorStateEntries) {
+        keys.push_back(entry.key);
+    }
+    return keys;
 }
 
 }  // namespace vitalis::general

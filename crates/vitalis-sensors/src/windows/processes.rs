@@ -29,13 +29,20 @@ use windows_sys::Win32::System::Threading::{
 use windows_sys::Win32::System::WindowsProgramming::SYSTEM_PROCESS_INFORMATION;
 
 use super::gpu::SlotAdapter;
-use crate::{ProcessReading, ProcessUsage, Sampled};
+use crate::{ProcessReading, ProcessUsage, Sampled, MAX_PROCESS_ROWS};
 
-/// Most processes one reading returns: the union of the three rankings, see [`rank_union`].
+/// Entries each ranking (CPU, memory, I/O) keeps at least, before the union is taken. The `process_rows` setting
+/// raises it above this value, see [`ranking_caps`].
+const MIN_PER_RANKING: usize = 8;
+/// Most processes one reading returns at [`MIN_PER_RANKING`] rows: the union of the rankings, see [`ranking_caps`].
 const TOP_TOTAL: usize = 16;
-/// Entries each ranking (CPU, memory, I/O) contributes before the union is taken.
-const TOP_PER_RANKING: usize = 8;
-/// Processes that get a GPU query per call: the first CPU users, then known GPU users, then more CPU users.
+/// Rankings in the union: CPU, memory and I/O.
+const RANKINGS: usize = 3;
+/// Most processes one reading returns above [`MIN_PER_RANKING`] rows. The largest `process_rows` gives 150, so this
+/// bound is not reached by the setting itself.
+const MAX_TOTAL: usize = 200;
+/// Fewest processes that get a GPU query per call. The `process_rows` setting raises the count to the rows listed,
+/// up to [`MAX_TOTAL`], see [`gpu_candidates`].
 const GPU_CANDIDATES: usize = 8;
 /// CPU users taken before the known GPU users. The candidates after the known users are CPU users again.
 const GPU_CPU_CANDIDATES: usize = 4;
@@ -154,10 +161,13 @@ pub struct ProcessSampler {
     gpu_previous_ms: Option<u64>,
     /// Processes that used a GPU at the previous GPU call, with their share, highest share first.
     known_gpu: Vec<(u32, i64, f32)>,
+    /// Rows each ranking keeps: the `process_rows` setting, between 1 and [`MAX_PROCESS_ROWS`]. It starts at the
+    /// Windows default and is changed by [`ProcessSampler::set_rows`].
+    rows: usize,
 }
 
 impl ProcessSampler {
-    /// Creates a sampler with no buffers and no history.
+    /// Creates a sampler with no buffers and no history, and the Windows default of rows.
     pub fn new() -> ProcessSampler {
         ProcessSampler {
             buffer: Vec::new(),
@@ -167,10 +177,11 @@ impl ProcessSampler {
             gpu_previous: HashMap::new(),
             gpu_previous_ms: None,
             known_gpu: Vec::new(),
+            rows: super::DEFAULT_ROWS,
         }
     }
 
-    /// Reads the processes and returns the top 16 by CPU, memory or I/O (see `rank_union`).
+    /// Reads the processes and returns the top `process_rows` by CPU, memory or I/O, see `rank_union`.
     ///
     /// `with_gpu` adds the per-process GPU share for a few candidates; it costs a few queries per
     /// call, so the shell asks for it only while a panel that shows it is open. `gpu_slots` is the
@@ -234,7 +245,7 @@ impl ProcessSampler {
 
         // The names are decoded for the rows that are shown only. `bytes` views the list buffer, so it
         // ends its use here, before the GPU query takes `self` mutably.
-        let picked = rank_union(&rows);
+        let picked = rank_union(&rows, self.rows());
         let mut top: Vec<ProcessUsage> = picked
             .iter()
             .filter_map(|&index| rows.get(index))
@@ -267,7 +278,8 @@ impl ProcessSampler {
         Ok(ProcessReading { top })
     }
 
-    /// Frees the list buffer, the history and the GPU node times. The next call starts afresh.
+    /// Frees the list buffer, the history and the GPU node times. The next call starts afresh. The row
+    /// setting is kept.
     pub fn release(&mut self) {
         self.buffer = Vec::new();
         self.previous = HashMap::new();
@@ -275,6 +287,16 @@ impl ProcessSampler {
         self.gpu_previous = HashMap::new();
         self.gpu_previous_ms = None;
         self.known_gpu = Vec::new();
+    }
+
+    /// Sets how many rows each ranking keeps, between 1 and [`MAX_PROCESS_ROWS`]. The next call uses it.
+    pub fn set_rows(&mut self, rows: usize) {
+        self.rows = rows.clamp(1, MAX_PROCESS_ROWS);
+    }
+
+    /// How many rows each ranking keeps. The tests of the parent module read it too.
+    pub(crate) fn rows(&self) -> usize {
+        self.rows
     }
 
     /// GPU share of the candidates of this call, over the slots of `gpu_slots`. Keeps the node running
@@ -305,7 +327,7 @@ impl ProcessSampler {
             })
             .map(|(pid, _, _)| *pid)
             .collect();
-        let candidates = gpu_candidates(&cpu_order, &known);
+        let candidates = gpu_candidates(&cpu_order, &known, self.rows());
 
         let mut outcomes = HashMap::new();
         let mut kept: HashMap<(u32, i64), NodeTimes> = HashMap::new();
@@ -395,11 +417,27 @@ fn same_process_previous(
         .filter(|old| old.create_time == create_time)
 }
 
-/// Indices of the rows that make the reading. Each of the three rankings (CPU, memory, I/O) takes its
-/// top [`TOP_PER_RANKING`] rows among the rows with a positive value. The union is deduplicated and
-/// ordered by the best position any ranking gives a row, then by pid, and cut to [`TOP_TOTAL`].
-fn rank_union(rows: &[Row]) -> Vec<usize> {
-    let metrics: [fn(&Row) -> f64; 3] = [
+/// The rows each ranking keeps and the most rows the union holds, for the `process_rows` setting.
+///
+/// At or below [`MIN_PER_RANKING`] rows the reading is the one of before the setting: 8 rows per ranking and
+/// [`TOP_TOTAL`] in the union. Above it each ranking keeps `process_rows` rows, and the union holds up to
+/// [`RANKINGS`] times that, capped at [`MAX_TOTAL`].
+fn ranking_caps(process_rows: usize) -> (usize, usize) {
+    let per_ranking = process_rows.max(MIN_PER_RANKING);
+    let total = if per_ranking == MIN_PER_RANKING {
+        TOP_TOTAL
+    } else {
+        (per_ranking * RANKINGS).min(MAX_TOTAL)
+    };
+    (per_ranking, total)
+}
+
+/// Indices of the rows that make the reading. Each of the three rankings (CPU, memory, I/O) takes its top rows among
+/// the rows with a positive value, as many as [`ranking_caps`] gives for `process_rows`. The union is deduplicated
+/// and ordered by the best position any ranking gives a row, then by pid, and cut to the total of [`ranking_caps`].
+fn rank_union(rows: &[Row], process_rows: usize) -> Vec<usize> {
+    let (per_ranking, total) = ranking_caps(process_rows);
+    let metrics: [fn(&Row) -> f64; RANKINGS] = [
         |row| f64::from(row.cpu_pct),
         |row| row.memory_bytes as f64,
         |row| row.io_bytes_per_s,
@@ -415,7 +453,7 @@ fn rank_union(rows: &[Row]) -> Vec<usize> {
                 .total_cmp(&metric(&rows[a]))
                 .then(rows[a].pid.cmp(&rows[b].pid))
         });
-        for (position, &index) in order.iter().take(TOP_PER_RANKING).enumerate() {
+        for (position, &index) in order.iter().take(per_ranking).enumerate() {
             let slot = &mut best[index];
             *slot = Some(slot.map_or(position, |old| old.min(position)));
         }
@@ -428,23 +466,24 @@ fn rank_union(rows: &[Row]) -> Vec<usize> {
     picked.sort_by(|a, b| a.0.cmp(&b.0).then(rows[a.1].pid.cmp(&rows[b.1].pid)));
     picked
         .into_iter()
-        .take(TOP_TOTAL)
+        .take(total)
         .map(|(_, index)| index)
         .collect()
 }
 
 /// The processes that get a GPU query in one call: the first [`GPU_CPU_CANDIDATES`] of `cpu_order`
-/// (highest CPU first), then `known` (highest GPU share first), then the rest of `cpu_order`, up to
-/// [`GPU_CANDIDATES`] in total with no duplicates.
-fn gpu_candidates(cpu_order: &[u32], known: &[u32]) -> Vec<u32> {
-    let mut picked: Vec<u32> = Vec::with_capacity(GPU_CANDIDATES);
+/// (highest CPU first), then `known` (highest GPU share first), then the rest of `cpu_order`. The count is `rows`,
+/// kept between [`GPU_CANDIDATES`] and [`MAX_TOTAL`], with no duplicates.
+fn gpu_candidates(cpu_order: &[u32], known: &[u32], rows: usize) -> Vec<u32> {
+    let limit = rows.clamp(GPU_CANDIDATES, MAX_TOTAL);
+    let mut picked: Vec<u32> = Vec::with_capacity(limit);
     let order = cpu_order
         .iter()
         .take(GPU_CPU_CANDIDATES)
         .chain(known.iter())
         .chain(cpu_order.iter().skip(GPU_CPU_CANDIDATES));
     for &pid in order {
-        if picked.len() == GPU_CANDIDATES {
+        if picked.len() == limit {
             break;
         }
         if !picked.contains(&pid) {
@@ -963,7 +1002,7 @@ mod tests {
         let rows: Vec<Row> = (0..20u32)
             .map(|pid| row(pid, pid as f32, u64::from(19 - pid) * 1000, 0.0))
             .collect();
-        let picked = rank_union(&rows);
+        let picked = rank_union(&rows, 4);
         let mut pids = pids_of(&rows, &picked);
         pids.sort_unstable();
         assert_eq!(pids, (0..8).chain(12..20).collect::<Vec<u32>>());
@@ -972,7 +1011,7 @@ mod tests {
     #[test]
     fn rank_union_lists_a_process_that_leads_several_rankings_once() {
         let rows = vec![row(1, 9.0, 9, 9.0), row(2, 1.0, 1, 1.0)];
-        let picked = rank_union(&rows);
+        let picked = rank_union(&rows, 4);
         assert_eq!(pids_of(&rows, &picked), vec![1, 2]);
     }
 
@@ -990,7 +1029,7 @@ mod tests {
         }
         // Three disjoint groups of eight. Each group's leader has best position 0, so the first
         // three entries are the leaders; then the list goes position by position, by pid.
-        let picked = rank_union(&rows);
+        let picked = rank_union(&rows, 4);
         assert_eq!(
             pids_of(&rows, &picked),
             vec![0, 8, 16, 1, 9, 17, 2, 10, 18, 3, 11, 19, 4, 12, 20, 5]
@@ -1004,8 +1043,116 @@ mod tests {
             row(6, 0.0, 0, 0.0),
             row(7, 0.0, 0, 0.0),
         ];
-        let picked = rank_union(&rows);
+        let picked = rank_union(&rows, 4);
         assert_eq!(pids_of(&rows, &picked), vec![5]);
+    }
+
+    #[test]
+    fn ranking_caps_keep_eight_and_sixteen_up_to_eight_rows() {
+        for process_rows in 0..=8 {
+            assert_eq!(ranking_caps(process_rows), (8, 16), "{process_rows} rows");
+        }
+    }
+
+    #[test]
+    fn ranking_caps_follow_the_rows_above_eight_and_stay_under_the_bound() {
+        assert_eq!(ranking_caps(9), (9, 27));
+        assert_eq!(ranking_caps(10), (10, 30));
+        assert_eq!(ranking_caps(50), (50, 150));
+        assert_eq!(ranking_caps(MAX_PROCESS_ROWS), (MAX_PROCESS_ROWS, 150));
+        assert!(ranking_caps(MAX_PROCESS_ROWS).1 < MAX_TOTAL);
+    }
+
+    #[test]
+    fn rank_union_at_rows_four_is_the_reading_of_before_the_setting() {
+        // Three disjoint groups of eight rows, one per ranking: 24 candidates, and the union keeps 16. The same
+        // order as the sixteen-cap test above, and the same reading at eight rows.
+        let mut rows = Vec::new();
+        for pid in 0..8u32 {
+            rows.push(row(pid, (10 + (8 - pid)) as f32, 0, 0.0));
+        }
+        for pid in 8..16u32 {
+            rows.push(row(pid, 0.0, u64::from(10 + (16 - pid)), 0.0));
+        }
+        for pid in 16..24u32 {
+            rows.push(row(pid, 0.0, 0, f64::from(10 + (24 - pid))));
+        }
+        let picked = rank_union(&rows, 4);
+        assert_eq!(
+            pids_of(&rows, &picked),
+            vec![0, 8, 16, 1, 9, 17, 2, 10, 18, 3, 11, 19, 4, 12, 20, 5]
+        );
+        assert_eq!(rank_union(&rows, 8), picked);
+    }
+
+    #[test]
+    fn rank_union_at_rows_ten_keeps_ten_per_ranking() {
+        // Three disjoint groups of twelve rows, one per ranking. Each ranking keeps its ten largest, so the two
+        // smallest of each group are left out: 30 rows in all.
+        let mut rows = Vec::new();
+        for pid in 0..12u32 {
+            rows.push(row(pid, (20 - pid) as f32, 0, 0.0));
+        }
+        for pid in 12..24u32 {
+            rows.push(row(pid, 0.0, u64::from(30 - pid) * 1_000, 0.0));
+        }
+        for pid in 24..36u32 {
+            rows.push(row(pid, 0.0, 0, f64::from(40 - pid)));
+        }
+        let picked = rank_union(&rows, 10);
+        let mut pids = pids_of(&rows, &picked);
+        pids.sort_unstable();
+        assert_eq!(
+            pids,
+            (0..10).chain(12..22).chain(24..34).collect::<Vec<u32>>()
+        );
+    }
+
+    #[test]
+    fn rank_union_at_rows_fifty_keeps_fifty_per_ranking_within_150() {
+        // Three disjoint groups of sixty rows, one per ranking: each ranking keeps its fifty largest, so the union
+        // holds 150 rows, the most that 50 rows give.
+        let mut rows = Vec::new();
+        for pid in 0..60u32 {
+            rows.push(row(pid, (100 - pid) as f32, 0, 0.0));
+        }
+        for pid in 60..120u32 {
+            rows.push(row(pid, 0.0, u64::from(200 - pid) * 1_000, 0.0));
+        }
+        for pid in 120..180u32 {
+            rows.push(row(pid, 0.0, 0, f64::from(300 - pid)));
+        }
+        let picked = rank_union(&rows, 50);
+        assert_eq!(picked.len(), 150, "fifty per ranking, three rankings");
+        // The CPU group has values 100 down to 41 by pid, so its fifty largest are pids 0 to 49 and pid 50 is the
+        // fifty-first. Memory and I/O are zero for that group, so no other ranking keeps pid 50.
+        let pids = pids_of(&rows, &picked);
+        assert!(
+            (0..50).all(|pid| pids.contains(&pid)),
+            "the fifty largest CPU users are kept"
+        );
+        assert!(!pids.contains(&50), "the fifty-first CPU user is left out");
+    }
+
+    #[test]
+    fn set_rows_starts_at_the_windows_default_and_keeps_one_to_the_maximum() {
+        let mut sampler = ProcessSampler::new();
+        assert_eq!(sampler.rows(), crate::windows::DEFAULT_ROWS);
+        sampler.set_rows(10);
+        assert_eq!(sampler.rows(), 10);
+        sampler.set_rows(0);
+        assert_eq!(sampler.rows(), 1);
+        sampler.set_rows(500);
+        assert_eq!(sampler.rows(), MAX_PROCESS_ROWS);
+    }
+
+    /// The row setting is kept by `release`, which frees only the buffer and the history.
+    #[test]
+    fn set_rows_survives_release() {
+        let mut sampler = ProcessSampler::new();
+        sampler.set_rows(20);
+        sampler.release();
+        assert_eq!(sampler.rows(), 20);
     }
 
     // ---- GPU candidates and slots -----------------------------------------------------------
@@ -1015,15 +1162,27 @@ mod tests {
         let cpu_order: Vec<u32> = (1..=10).collect();
         let known: Vec<u32> = (20..=28).collect();
         assert_eq!(
-            gpu_candidates(&cpu_order, &known),
+            gpu_candidates(&cpu_order, &known, 4),
             vec![1, 2, 3, 4, 20, 21, 22, 23]
         );
         // A known user that is also a top CPU user is not listed twice; the free places go to the
         // next CPU users.
         assert_eq!(
-            gpu_candidates(&cpu_order, &[2, 20]),
+            gpu_candidates(&cpu_order, &[2, 20], 4),
             vec![1, 2, 3, 4, 20, 5, 6, 7]
         );
+    }
+
+    /// The count of GPU candidates follows the listed rows: at least eight, and at most the overall bound.
+    #[test]
+    fn gpu_candidates_follow_the_listed_rows() {
+        let cpu_order: Vec<u32> = (1..=60).collect();
+        let known: Vec<u32> = (100..=130).collect();
+        assert_eq!(gpu_candidates(&cpu_order, &known, 4).len(), 8);
+        assert_eq!(gpu_candidates(&cpu_order, &known, 20).len(), 20);
+        assert_eq!(gpu_candidates(&cpu_order, &known, 50).len(), 50);
+        let many: Vec<u32> = (1..=300).collect();
+        assert_eq!(gpu_candidates(&many, &[], 500).len(), MAX_TOTAL);
     }
 
     #[test]

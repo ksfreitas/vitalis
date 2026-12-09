@@ -251,6 +251,33 @@ std::optional<VolumeCapability> ParseVolume(const json::JsonObject& object)
     return volume;
 }
 
+// The optional "sensors" object: each source maps to its status code, kept as text (contracts.md, "Capabilities"). An absent
+// or null object gives no entries, and a null source is left out. An object that is not an object, or a code that is not
+// text, refuses the document, as the other optional members do.
+bool ReadSensors(const json::JsonObject& root, std::map<std::wstring, std::wstring>& out)
+{
+    if (!Member(root, L"sensors").has_value()) {
+        return true;
+    }
+    const std::optional<json::JsonObject> sensors = ObjectMember(root, L"sensors");
+    if (!sensors) {
+        return false;
+    }
+    for (const auto& entry : *sensors) {
+        const json::IJsonValue value = entry.Value();
+        if (!value || value.ValueType() == json::JsonValueType::Null) {
+            continue;
+        }
+        if (value.ValueType() != json::JsonValueType::String) {
+            return false;
+        }
+        const winrt::hstring source = entry.Key();
+        const winrt::hstring code = value.GetString();
+        out.emplace(std::wstring(source.c_str(), source.size()), std::wstring(code.c_str(), code.size()));
+    }
+    return true;
+}
+
 }  // namespace
 
 std::optional<Layout> ParseLayout(std::string_view text)
@@ -357,6 +384,9 @@ std::optional<Capabilities> ParseCapabilities(std::string_view text)
             return std::nullopt;
         }
         caps.fps = *fpsAvailability;
+        if (!ReadSensors(*root, caps.sensors)) {
+            return std::nullopt;
+        }
         return caps;
     } catch (...) {
         return std::nullopt;
@@ -393,7 +423,9 @@ bool ReadList(const json::JsonObject& object, const wchar_t* name, std::vector<E
 }
 
 // An entry needs its key and one of text, code or a boolean value. The shell shows the text when there is one, maps
-// the code otherwise, and reads the flag for a boolean value.
+// the code otherwise, and reads the flag for a boolean value. The optional label names the raw source (e.g. a sensor); a
+// label of another type is left empty and does not refuse the entry. The optional kind names the kind of a zone, and sum
+// marks the total of the power parts; a kind of another type is left empty and a sum of another type is false.
 std::optional<PanelText> ParsePanelText(const json::JsonObject& object)
 {
     const std::optional<std::string> key = StringMember(object, L"key");
@@ -408,6 +440,9 @@ std::optional<PanelText> ParsePanelText(const json::JsonObject& object)
     entry.text = text.value_or(std::string());
     entry.code = code.value_or(std::string());
     entry.flag = flag;
+    entry.label = StringMember(object, L"label").value_or(std::string());
+    entry.kind = StringMember(object, L"kind").value_or(std::string());
+    entry.sum = BoolMember(object, L"sum").value_or(false);
     return entry;
 }
 
@@ -430,6 +465,16 @@ std::optional<PanelDisk> ParsePanelDisk(const json::JsonObject& object)
     if (const std::optional<std::int64_t> reason = IntegerMember(object, L"reason", 1, 9)) {
         disk.reason = static_cast<uint8_t>(*reason);
     }
+    // The health is a code of 1 (verified) or 2 (failing), health_pct_used the endurance used in percent, and temp_text the
+    // temperature of the disk. Each is optional: a missing or mistyped member keeps its default and does not refuse
+    // the disk, so the disk list stays whole.
+    if (const std::optional<std::int64_t> health = IntegerMember(object, L"health", 1, 2)) {
+        disk.health = static_cast<int>(*health);
+    }
+    if (const std::optional<std::int64_t> used = IntegerMember(object, L"health_pct_used", 0, 100)) {
+        disk.healthPctUsed = static_cast<int>(*used);
+    }
+    disk.tempText = StringMember(object, L"temp_text").value_or(std::string());
     disk.id = *id;
     disk.label = *label;
     disk.state = static_cast<uint8_t>(*state);

@@ -207,11 +207,21 @@ void GpuPanelContent::Draw(ID2D1RenderTarget* rt, const D2D1_RECT_F& rectDip, co
     DrawProcessCard(rt, theme, ProcessCardTop());
 }
 
+void GpuPanelContent::SetProcessRows(int rows)
+{
+    const std::size_t before = ProcessRowCount();
+    ModulePanelContent::SetProcessRows(rows);
+    if (ProcessRowCount() != before) {
+        // The card is measured again at the new count: the largest height so far would keep a longer card.
+        maxHeightDip_ = 0.0f;
+    }
+}
+
 void GpuPanelContent::Update(const PanelData& data)
 {
     gpuData_ = data;
     gpuSlots_ = GpuSlotsOf(data);
-    gpuRows_ = GpuProcessRows(data.processes);
+    gpuRows_ = GpuProcessRows(data.processes, ProcessRowCount());
     fpsNote_ = FpsNoteOf(data.fpsReason);
 
     std::vector<panel::ChartSeriesSpec> series;
@@ -332,9 +342,9 @@ void GpuPanelContent::DrawGpuTable(ID2D1RenderTarget* rt, IDWriteFactory* dwrite
 
 float GpuPanelContent::ProcessCardHeight() const
 {
-    // Always the reserved rows, whatever the processes are, so the height does not move with them.
-    return GpuProcessCardHeight(kGpuProcessRows, GpuProcessCardMetrics{panel::kPad, panel::kTitleHeight, panel::kGap,
-                                                                        panel::kProcessRowPitch});
+    // Always the rows of the setting, whatever the processes are, so the height does not move with them.
+    return GpuProcessCardHeight(ProcessRowCount(), GpuProcessCardMetrics{panel::kPad, panel::kTitleHeight, panel::kGap,
+                                                                          panel::kProcessRowPitch});
 }
 
 void GpuPanelContent::DrawProcessCard(ID2D1RenderTarget* rt, const tokens::ThemeColors& theme, float top)

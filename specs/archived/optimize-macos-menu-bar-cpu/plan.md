@@ -1,5 +1,7 @@
 # Chore: Optimize the CPU cost of the macOS menu bar
 
+**Status:** Archived 2026-12-08. Decision record: [ADR 0014](../../../adr/0014-macos-menu-bar-layer-presentation.md). Implemented in commit d74d5e7; measured on one Mac (run files in [validation/runs](../vitalis-system-monitor/validation/runs/)), not a Pass record. Not run: the hands-on checks of the layer presentation in [macos-checklist.md](../vitalis-system-monitor/validation/macos-checklist.md), section "Menu bar layer presentation (ADR 0014)".
+
 ## Chore Description
 
 The macOS app uses far more CPU than the Windows tray app while its menu bar items update every second. The Windows tray app stays near 1% (1.42% of one core with six indicators at a 1 s tick, `specs/archived/vitalis-system-monitor/validation/resource-baseline.md`, table 1). The goal is to cut the macOS cost drastically, to 1% of one core or less with seven indicators (the two network ones share one item) at a 1 s interval, without losing what the menu bar shows.

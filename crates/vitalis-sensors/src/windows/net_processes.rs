@@ -33,30 +33,25 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::c_void;
-use std::mem::size_of;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-use std::ptr::{null, null_mut};
+use std::ptr::null;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 
 use windows_sys::core::GUID;
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
-use windows_sys::Win32::Security::{
-    GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY,
-};
 use windows_sys::Win32::System::Diagnostics::Etw::{
     CloseTrace, EnableTraceEx2, OpenTraceW, ProcessTrace, StartTraceW, TdhGetProperty,
     TdhGetPropertySize, CONTROLTRACE_HANDLE, EVENT_CONTROL_CODE_ENABLE_PROVIDER, EVENT_RECORD,
     EVENT_TRACE_LOGFILEW, EVENT_TRACE_LOGFILEW_0, EVENT_TRACE_LOGFILEW_1, PROCESSTRACE_HANDLE,
     PROCESS_TRACE_MODE_EVENT_RECORD, PROCESS_TRACE_MODE_REAL_TIME, PROPERTY_DATA_DESCRIPTOR,
 };
-use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
 use super::fps_etw::{
     file_name, image_path, stop_by_name, stop_controller, wide_name, SessionProperties,
 };
-use crate::{net_process_order, NetProcessRow, Reason, Sampled};
+use super::pawnio::is_process_elevated;
+use crate::{net_process_order, NetProcessRow, Reason, Sampled, MAX_PROCESS_ROWS};
 
 /// Name of the real-time session. A session with this name left by an earlier crash is stopped at start.
 const SESSION_NAME: &str = "Vitalis-NET";
@@ -82,7 +77,8 @@ const RECV_IDS: [u16; 4] = [11, 27, 43, 59];
 /// Event IDs below this bound are counted one by one for the self-check. The provider uses IDs up to 59.
 const EVENT_ID_LIMIT: usize = 128;
 
-/// Rows of the list: the processes with the most bytes per second, see [`ranked_rows`].
+/// Rows of the list kept at least: the processes with the most bytes per second, see [`ranked_rows`]. The
+/// `process_rows` setting raises the limit above this value, see [`NetProcessSampler::candidate_limit`].
 const CANDIDATE_LIMIT: usize = 8;
 /// Image names kept by process ID. The cache is cleared when it grows past this, so it stays small.
 const NAME_CACHE_LIMIT: usize = 512;
@@ -282,9 +278,9 @@ fn rates_between(
         .collect()
 }
 
-/// The rows of the list: the rows with traffic, in the order of [`net_process_order`], at most
-/// [`CANDIDATE_LIMIT`]. A row with no traffic, or with a rate that is not a number, is left out.
-pub(crate) fn ranked_rows(rows: Vec<NetProcessRow>) -> Vec<NetProcessRow> {
+/// The rows of the list: the rows with traffic, in the order of [`net_process_order`], at most `limit`. A row with no
+/// traffic, or with a rate that is not a number, is left out. `limit` is at least 1.
+pub(crate) fn ranked_rows(rows: Vec<NetProcessRow>, limit: usize) -> Vec<NetProcessRow> {
     let mut rows: Vec<NetProcessRow> = rows
         .into_iter()
         .filter(|row| {
@@ -293,17 +289,18 @@ pub(crate) fn ranked_rows(rows: Vec<NetProcessRow>) -> Vec<NetProcessRow> {
         })
         .collect();
     rows.sort_by(net_process_order);
-    rows.truncate(CANDIDATE_LIMIT);
+    rows.truncate(limit);
     rows
 }
 
-/// The rows of the list for `rates`. The processes that can make the list are named by `name`, and then ranked
-/// by [`ranked_rows`]. A process outside the candidates is never named.
+/// The rows of the list for `rates`, at most `limit`. The processes that can make the list are named by `name`, and
+/// then ranked by [`ranked_rows`]. A process outside the candidates is never named.
 pub(crate) fn list_rows(
     rates: Vec<Rate>,
+    limit: usize,
     mut name: impl FnMut(u32) -> String,
 ) -> Vec<NetProcessRow> {
-    let rows = top_rates(rates)
+    let rows = top_rates(rates, limit)
         .into_iter()
         .map(|rate| NetProcessRow {
             pid: rate.pid,
@@ -312,16 +309,16 @@ pub(crate) fn list_rows(
             up_bytes_per_s: rate.up,
         })
         .collect();
-    ranked_rows(rows)
+    ranked_rows(rows, limit)
 }
 
-/// The candidates of [`ranked_rows`]: the busiest [`CANDIDATE_LIMIT`] rates and every rate equal to the last of
-/// them. A tie at the cutoff stays in, so the name decides it in the ranking, as it would with every row.
-fn top_rates(mut rates: Vec<Rate>) -> Vec<Rate> {
-    if rates.len() > CANDIDATE_LIMIT {
+/// The candidates of [`ranked_rows`]: the busiest `limit` rates and every rate equal to the last of them. A tie at
+/// the cutoff stays in, so the name decides it in the ranking, as it would with every row. `limit` is at least 1.
+fn top_rates(mut rates: Vec<Rate>, limit: usize) -> Vec<Rate> {
+    if rates.len() > limit {
         let total = |rate: &Rate| rate.down + rate.up;
-        rates.select_nth_unstable_by(CANDIDATE_LIMIT - 1, |a, b| total(b).total_cmp(&total(a)));
-        let cutoff = total(&rates[CANDIDATE_LIMIT - 1]);
+        rates.select_nth_unstable_by(limit - 1, |a, b| total(b).total_cmp(&total(a)));
+        let cutoff = total(&rates[limit - 1]);
         rates.retain(|rate| total(rate) >= cutoff);
     }
     rates
@@ -339,37 +336,11 @@ pub(crate) fn display_name(pid: u32, image: Option<&str>) -> String {
         .map_or_else(|| pid.to_string(), str::to_owned)
 }
 
-/// True when the calling process is elevated: its token has `TokenIsElevated` set. A failed query counts as not
-/// elevated, so the list then reports `NeedsElevation`.
-pub(crate) fn is_elevated() -> bool {
-    let mut token: HANDLE = null_mut();
-    // SAFETY: GetCurrentProcess returns a pseudo handle that needs no closing. `token` receives a handle that is
-    // closed below when the call succeeds.
-    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
-        return false;
-    }
-    let mut elevation = TOKEN_ELEVATION { TokenIsElevated: 0 };
-    let mut returned: u32 = 0;
-    // SAFETY: `elevation` is a TOKEN_ELEVATION of the size given, and `returned` is a valid out pointer.
-    let ok = unsafe {
-        GetTokenInformation(
-            token,
-            TokenElevation,
-            (&mut elevation as *mut TOKEN_ELEVATION).cast::<c_void>(),
-            size_of::<TOKEN_ELEVATION>() as u32,
-            &mut returned,
-        )
-    };
-    // SAFETY: `token` came from OpenProcessToken above and is closed once.
-    unsafe { CloseHandle(token) };
-    ok != 0 && elevation.TokenIsElevated != 0
-}
-
 /// Stops a `Vitalis-NET` session that an earlier crash left running, so that no provider stays enabled. The
 /// resident app calls it once at its start. An unelevated process makes no ETW call (see the module
 /// documentation), so without elevation this does nothing.
 pub fn stop_stale_session() {
-    if is_elevated() {
+    if is_process_elevated() {
         stop_by_name(&wide_name(SESSION_NAME));
     }
 }
@@ -707,6 +678,9 @@ pub struct NetProcessSampler {
     meter: RateMeter,
     /// Image names by process ID, until release.
     names: HashMap<u32, String>,
+    /// Rows the list keeps: the `process_rows` setting, between 1 and [`MAX_PROCESS_ROWS`]. It starts at the Windows
+    /// default and is changed by [`NetProcessSampler::set_rows`].
+    rows: usize,
 }
 
 impl Default for NetProcessSampler {
@@ -724,7 +698,7 @@ impl NetProcessSampler {
     /// Creates the sampler with the session named `name`. The application uses [`NetProcessSampler::new`]; a
     /// test or the self-check uses another name, because starting a session stops any session with the same name.
     pub fn with_session_name(name: &str) -> Self {
-        Self::with_elevation_check(name, is_elevated)
+        Self::with_elevation_check(name, is_process_elevated)
     }
 
     /// Creates the sampler with the session named `name` and `elevation_check` in place of the token check.
@@ -738,6 +712,7 @@ impl NetProcessSampler {
             elevation_check,
             meter: RateMeter::new(),
             names: HashMap::new(),
+            rows: super::DEFAULT_ROWS,
         }
     }
 
@@ -794,7 +769,9 @@ impl NetProcessSampler {
         };
         match rates {
             None => Ok(Vec::new()),
-            Some(rates) => Ok(list_rows(rates, |pid| self.name_of(pid))),
+            Some(rates) => Ok(list_rows(rates, self.candidate_limit(), |pid| {
+                self.name_of(pid)
+            })),
         }
     }
 
@@ -817,13 +794,24 @@ impl NetProcessSampler {
     }
 
     /// Stops the session and joins its thread, and forgets the rates, the names and the failure. The next
-    /// request starts from a gap.
+    /// request starts from a gap. The row setting is kept.
     pub fn release(&mut self) {
         self.session = None;
         self.status = Ok(());
         self.last_failure = None;
         self.meter = RateMeter::new();
         self.names.clear();
+    }
+
+    /// Sets how many rows the list keeps, between 1 and [`MAX_PROCESS_ROWS`]. It survives
+    /// [`NetProcessSampler::release`].
+    pub fn set_rows(&mut self, rows: usize) {
+        self.rows = rows.clamp(1, MAX_PROCESS_ROWS);
+    }
+
+    /// How many rows the list keeps at most: the setting, and never fewer than [`CANDIDATE_LIMIT`].
+    pub(crate) fn candidate_limit(&self) -> usize {
+        self.rows.max(CANDIDATE_LIMIT)
     }
 
     /// What the self-check shows: the elevation, whether the session runs, the last failed start and the event
@@ -1120,7 +1108,7 @@ mod tests {
             })
             .collect();
         let mut named = Vec::new();
-        let rows = list_rows(rates, |pid| {
+        let rows = list_rows(rates, CANDIDATE_LIMIT, |pid| {
             named.push(pid);
             format!("p{pid}.exe")
         });
@@ -1159,7 +1147,7 @@ mod tests {
             down: 40.0,
             up: 0.0,
         });
-        let rows = list_rows(rates, |pid| match pid {
+        let rows = list_rows(rates, CANDIDATE_LIMIT, |pid| match pid {
             30 => "a.exe".to_owned(),
             31 => "z.exe".to_owned(),
             _ => "m.exe".to_owned(),
@@ -1172,22 +1160,28 @@ mod tests {
 
     #[test]
     fn rows_without_traffic_are_dropped() {
-        let rows = ranked_rows(vec![
-            row(1, "idle.exe", 0.0, 0.0),
-            row(2, "busy.exe", 10.0, 0.0),
-            row(3, "bad.exe", f64::NAN, 0.0),
-        ]);
+        let rows = ranked_rows(
+            vec![
+                row(1, "idle.exe", 0.0, 0.0),
+                row(2, "busy.exe", 10.0, 0.0),
+                row(3, "bad.exe", f64::NAN, 0.0),
+            ],
+            CANDIDATE_LIMIT,
+        );
         assert_eq!(rows.iter().map(|r| r.pid).collect::<Vec<_>>(), vec![2]);
     }
 
     #[test]
     fn rows_are_ranked_by_total_then_name_without_case_then_pid() {
-        let rows = ranked_rows(vec![
-            row(2, "b.exe", 50.0, 50.0),
-            row(3, "z.exe", 200.0, 100.0),
-            row(7, "A.exe", 50.0, 50.0),
-            row(5, "a.exe", 50.0, 50.0),
-        ]);
+        let rows = ranked_rows(
+            vec![
+                row(2, "b.exe", 50.0, 50.0),
+                row(3, "z.exe", 200.0, 100.0),
+                row(7, "A.exe", 50.0, 50.0),
+                row(5, "a.exe", 50.0, 50.0),
+            ],
+            CANDIDATE_LIMIT,
+        );
         assert_eq!(
             rows.iter().map(|r| r.pid).collect::<Vec<_>>(),
             vec![3, 5, 7, 2],
@@ -1201,9 +1195,75 @@ mod tests {
             (1..=10)
                 .map(|pid| row(pid, "p.exe", pid as f64, 0.0))
                 .collect(),
+            CANDIDATE_LIMIT,
         );
         assert_eq!(rows.len(), CANDIDATE_LIMIT);
         assert_eq!(rows[0].pid, 10, "the busiest first");
+    }
+
+    #[test]
+    fn ranked_rows_keeps_the_limit_it_is_given() {
+        let rows = ranked_rows(
+            (1..=12)
+                .map(|pid| row(pid, "p.exe", pid as f64, 0.0))
+                .collect(),
+            10,
+        );
+        assert_eq!(rows.len(), 10);
+        assert_eq!(rows[9].pid, 3, "the tenth busiest is the last kept");
+    }
+
+    #[test]
+    fn list_rows_at_ten_keeps_ten_candidates_and_the_rest_is_not_named() {
+        let rates: Vec<Rate> = (1..=12)
+            .map(|pid| Rate {
+                pid,
+                down: f64::from(pid),
+                up: 0.0,
+            })
+            .collect();
+        let mut named = Vec::new();
+        let rows = list_rows(rates, 10, |pid| {
+            named.push(pid);
+            format!("p{pid}.exe")
+        });
+        assert_eq!(
+            rows.iter().map(|row| row.pid).collect::<Vec<_>>(),
+            vec![12, 11, 10, 9, 8, 7, 6, 5, 4, 3]
+        );
+        assert_eq!(named.len(), 10, "only the rows that are kept are named");
+    }
+
+    /// The list keeps the setting of the rows, and never fewer than eight; the setting is clamped to 1 to 50.
+    #[test]
+    fn candidate_limit_is_eight_at_the_default_and_follows_the_rows_above_it() {
+        let mut sampler = NetProcessSampler::new();
+        assert_eq!(
+            sampler.candidate_limit(),
+            CANDIDATE_LIMIT,
+            "the default of four gives eight"
+        );
+        sampler.set_rows(4);
+        assert_eq!(sampler.candidate_limit(), 8);
+        sampler.set_rows(10);
+        assert_eq!(sampler.candidate_limit(), 10);
+        sampler.set_rows(0);
+        assert_eq!(
+            sampler.candidate_limit(),
+            8,
+            "clamped to one, then the floor of eight"
+        );
+        sampler.set_rows(500);
+        assert_eq!(sampler.candidate_limit(), MAX_PROCESS_ROWS);
+    }
+
+    /// The row setting is kept by `release`, which stops the session and forgets the rates and the names.
+    #[test]
+    fn set_rows_survives_release() {
+        let mut sampler = NetProcessSampler::new();
+        sampler.set_rows(20);
+        sampler.release();
+        assert_eq!(sampler.candidate_limit(), 20);
     }
 
     #[test]
@@ -1270,7 +1330,7 @@ mod tests {
     #[test]
     #[ignore = "starts a real ETW session; needs an elevated process; run with --test-threads=1"]
     fn live_session_runs_only_while_requested() {
-        if !is_elevated() {
+        if !is_process_elevated() {
             eprintln!("skipped: the process is not elevated");
             return;
         }

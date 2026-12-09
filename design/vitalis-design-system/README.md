@@ -2,14 +2,14 @@ Vitalis é um monitor de sistema para Windows e macOS. O mesmo app aparece em du
 
 ## Princípios
 
-- **Interface nativa.** O sistema desenha janelas, molduras, menus, caixas de seleção, listas e barras de rolagem. O Vitalis desenha só duas coisas: os ícones de bandeja e de barra de menus, e o conteúdo gráfico dentro dos painéis (anéis, gráficos, barras de processo).
+- **Interface nativa.** O sistema desenha janelas, molduras, menus, caixas de seleção, listas e barras de rolagem. Um painel mais alto que a área de trabalho, e uma lista com mais linhas do que cabem, usam a barra de rolagem do sistema. O Vitalis desenha só duas coisas: os ícones de bandeja e de barra de menus, e o conteúdo gráfico dentro dos painéis (anéis, gráficos, barras de processo).
 - **Tudo é configurável.** Cada módulo tem visibilidade, estilo de exibição (rótulo + número, barra ou colunas no Windows; gráfico, colunas, barras, anel, glifo ou texto no Mac), ordem, limiares de alerta e a opção de desligar a cor de alerta. Nenhum ícone existe sem um interruptor em Configurações.
 - **Arte própria e vetorial.** Todo desenho é SVG criado para o Vitalis, de tinta única, em grade de 16 px. Veja "Originalidade" abaixo antes de adicionar qualquer arte.
 - **Pequeno primeiro.** Se um desenho não lê a 16 px sobre a barra de tarefas, ele não entra no sistema, por mais bonito que fique grande.
 
 ## Conteúdo e tom
 
-- Idioma padrão: português do Brasil, com todos os textos traduzíveis. Trate a pessoa por "você" e escreva rótulos como substantivos curtos: "Processador", "Memória", "Rede", "Sensores", "Bateria".
+- Idioma padrão: português do Brasil, com todos os textos traduzíveis. Trate a pessoa por "você" e escreva rótulos como substantivos curtos: "Processador", "Memória", "Rede", "Sensores".
 - Unidades sempre separadas do número por espaço e com o separador decimal do idioma do sistema: `14,4 GiB`, `3,82 GHz`, `79°`, `1.513 rpm`, `25 KiB/s`. Unidades de tamanho e de taxa são binárias (KiB, MiB, GiB), com uma exceção: a taxa de rede em bit/s é decimal (kbit/s, Mbit/s, Gbit/s, Tbit/s; ver ADR 0015). Porcentagem sem espaço: `53%`.
 - Estados têm palavra: "Normal", "Atenção", "Crítico". Nunca comunique estado só por cor.
 - Sem emoji, sem exclamação, sem texto de marketing dentro do painel. Exemplo de linha de lista: `Editor de código — 22,5 GiB`.
@@ -20,7 +20,7 @@ Vitalis é um monitor de sistema para Windows e macOS. O mesmo app aparece em du
 - **Superfícies.** Conteúdo do painel em `surface`; cartões em `surface-raised`; trilhos de gráfico em `surface-sunken`. Texto `ink` para valores e `ink-muted` para rótulos; nunca `ink-muted` abaixo de `caption` (11 px).
 - **Cor de marca.** `brand` identifica o app e o item ativo. Não pinte módulos inteiros de `brand`; a cor dos dados vem de `series-a` a `series-f`.
 - **Cor de dados.** Use as séries na ordem. A mesma métrica mantém a mesma série em todos os painéis: CPU usuário `series-a`, CPU sistema `series-b`, memória comprimida `series-c`, rede recebida `series-a` e enviada `series-b`. Séries que precisam ser distinguidas diferem em luminosidade, não só em matiz.
-- **Estados.** `status-ok`, `status-warn` e `status-crit` só colorem o preenchimento do medidor e um ponto de estado ao lado de uma palavra. Limiares padrão: atenção a partir de 70%, crítico a partir de 90% (invertidos na bateria).
+- **Estados.** `status-ok`, `status-warn` e `status-crit` colorem o preenchimento do medidor. No cabeçalho do painel não há linha de estado: o valor grande recebe a cor, `status-ok` mantém `ink`, `status-warn` e `status-crit` pintam o valor, e o estado indisponível fica esmaecido. A palavra do estado fica na leitura de tela e na dica da bandeja. Nenhum outro texto recebe cor de estado. Limiares padrão: atenção a partir de 70%, crítico a partir de 90%.
 - **Tipografia.** Fonte do sistema (`sans`: Segoe UI Variable no Windows, SF Pro no Mac). Todo número usa `font-variant-numeric: tabular-nums`. Valores em colunas usam `readout` (mono). Nenhum arquivo de fonte é distribuído.
 - **Espaço e forma.** Passos de `space-1` (4 px) a `space-6`. Cartões usam `radius-md`; barras e campos desenhados pelo app, `radius-sm`; anéis e pontos, `radius-round`. A moldura do painel e seus cantos são do sistema.
 - **Foco.** Elementos próprios do app usam anel sólido de 2 px em `focus`. Controles nativos mantêm o foco do sistema.
@@ -32,7 +32,7 @@ Vitalis é um monitor de sistema para Windows e macOS. O mesmo app aparece em du
 
 **Ícone de bandeja do Windows: rótulo em cima, número embaixo.** A bandeja é pequena e precisa ser lida de relance, então cada ícone diz *o quê* e *quanto* sempre no mesmo lugar:
 
-- Rótulo curto em caixa alta: `CPU`, `GPU` (com o índice `GPU0`, `GPU1`… quando há uma por GPU), `MEM`, `SSD`, `TMP`, `BAT`. Rede: na linha do rótulo, uma seta sólida seguida de `DN` (download) ou `UP` (upload); na linha do número, o valor com a letra da unidade colada, no mesmo tamanho: K, M, G para bytes (`25K`, `181K`, `2M`; K, M, G = KiB/s, MiB/s, GiB/s) e k, m, g, t para bit/s, em passos decimais de 1000 (`850k`, `12m`, `12t`; k, m, g, t = kbit/s, Mbit/s, Gbit/s, Tbit/s; ver ADR 0015). Seta no vetor: 30% da altura e 26% da largura do ícone, haste fina (18% da largura da seta, mínimo 1 px) e ponta longa (60% da altura), com a base na linha de base do rótulo. Com quatro caracteres (`181K`) o número cai para 50% da altura do ícone. A 16 px no mestre de pixels: seta de 5 × 5 (haste de 1 px, ponta de 5 × 3) mais `DN`/`UP` em 3 × 5; número em dígitos de 4 × 7, ou de 3 × 5 quando tem quatro caracteres. Nunca use o caractere de seta da fonte.
+- Rótulo curto em caixa alta: `CPU`, `GPU` (com o índice `GPU0`, `GPU1`… quando há uma por GPU), `MEM`, `SSD`, `TMP`. Rede: na linha do rótulo, uma seta sólida seguida de `DN` (download) ou `UP` (upload); na linha do número, o valor com a letra da unidade colada, no mesmo tamanho: K, M, G para bytes (`25K`, `181K`, `2M`; K, M, G = KiB/s, MiB/s, GiB/s) e k, m, g, t para bit/s, em passos decimais de 1000 (`850k`, `12m`, `12t`; k, m, g, t = kbit/s, Mbit/s, Gbit/s, Tbit/s; ver ADR 0015). Seta no vetor: 30% da altura e 26% da largura do ícone, haste fina (18% da largura da seta, mínimo 1 px) e ponta longa (60% da altura), com a base na linha de base do rótulo. Com quatro caracteres (`181K`) o número cai para 50% da altura do ícone. A 16 px no mestre de pixels: seta de 5 × 5 (haste de 1 px, ponta de 5 × 3) mais `DN`/`UP` em 3 × 5; número em dígitos de 4 × 7, ou de 3 × 5 quando tem quatro caracteres. Nunca use o caractere de seta da fonte.
 - Número grande: dois dígitos, ou três quando preciso, sempre tabulares. Porcentagem sem o sinal de %.
 - Fonte igual à do relógio da barra de tarefas: Segoe UI Variable Text (no Windows 10, Segoe UI). O número usa peso regular (400), como a hora e a data; o rótulo usa seminegrito (600) por ser bem menor. As duas linhas do ícone espelham as duas linhas do relógio.
 - Estado: só o número muda de cor, para `status-warn` (≥70) ou `status-crit` (≥90), e a dica escreve o estado em palavra. O rótulo fica sempre em `tray-ink`.
@@ -58,7 +58,7 @@ O tamanho do ícone na bandeja depende da escala da tela. Numa tela 4K a 150% ou
 **Regras.**
 
 - Não redesenhe um glifo ou rótulo para um módulo só.
-- Unidades sempre binárias: KiB, MiB, GiB, KiB/s, MiB/s. Nunca KB, MB ou GB. Exceção: a taxa de rede em bit/s é decimal, com passos de 1000 (kbit/s, Mbit/s, Gbit/s, Tbit/s); ver ADR 0015.
+- Unidades sempre binárias: KiB, MiB, GiB, KiB/s, MiB/s. Nunca KB, MB ou GB. Única exceção: a taxa de rede em bit/s é decimal, com passos de 1000 (kbit/s, Mbit/s, Gbit/s, Tbit/s), também nos painéis de detalhe; ver ADR 0015.
 - Antes de aprovar uma arte nova de bandeja: confira a 16, 20, 24, 32 e 48 px, sobre `taskbar` claro e escuro, ampliada com grade de pixels.
 
 ## Plataformas
@@ -83,9 +83,9 @@ O tamanho do ícone na bandeja depende da escala da tela. Numa tela 4K a 150% ou
 - Itens escondidos: os que não cabem na barra são ocultados pelo sistema.
 - Configurações: janela SwiftUI no estilo dos Ajustes do Sistema do macOS 27 (`MacSettings`).
 
-## Detalhe ao passar o mouse
+## Detalhe ao clicar ou pelo teclado
 
-Todo indicador, no Windows e no Mac, abre o painel do módulo ao passar o mouse ou ao receber foco do teclado (ver `HoverDetail`). O painel traz o valor atual, um histórico com seletor de intervalo (1 hora, 6 horas, 12 horas, 24 horas, 7 dias), números secundários e os processos que mais usam o recurso. Há um painel para CPU, memória, disco e rede (ver `ModuleDetails`) e um popup único para todas as GPUs (ver `GpuPanel`). Gráficos de CPU, GPU e memória usam barras empilhadas; disco e rede usam barras espelhadas. Cada série tem legenda com nome e o valor do instante aparece em texto ao passar o mouse no gráfico.
+Todo indicador, no Windows e no Mac, abre o painel do módulo com um clique ou pelo teclado (ver `HoverDetail`); passar o mouse mostra só a dica. O painel traz o valor atual, um histórico com seletor de intervalo (1 hora, 6 horas, 12 horas, 24 horas, 7 dias), números secundários e os processos que mais usam o recurso. Há um painel para CPU, memória, disco e rede (ver `ModuleDetails`) e um popup único para todas as GPUs (ver `GpuPanel`). Gráficos de CPU, GPU e memória usam barras empilhadas; disco e rede usam barras espelhadas. Cada série tem legenda com nome e o valor do instante aparece em texto ao passar o mouse no gráfico.
 
 ## Originalidade
 

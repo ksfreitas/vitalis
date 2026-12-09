@@ -4,7 +4,9 @@
 #include "pch.h"
 
 #include "App.xaml.h"
+#include "Platform/ForegroundWindow.h"
 #include "Platform/GpuPreference.h"
+#include "Platform/SettingsActivation.h"
 #include "Platform/SettingsIpc.h"
 #include "RenderPageMode.h"
 #include "StringIds.h"
@@ -102,6 +104,35 @@ BOOL CALLBACK findSettingsWindow(HWND window, LPARAM param)
     return FALSE;
 }
 
+// The window operations of a second start over the window that the search found (SettingsActivation.h).
+class SettingsWindowOps final : public vitalis::IWindowOps {
+public:
+    explicit SettingsWindowOps(HWND window) : window_(window) {}
+
+    bool IsMinimized() const override
+    {
+        return IsIconic(window_) != FALSE;
+    }
+
+    void Restore() override
+    {
+        ShowWindow(window_, SW_RESTORE);
+    }
+
+    bool SetForeground() override
+    {
+        return SetForegroundWindow(window_) != FALSE;
+    }
+
+    bool ForceForeground() override
+    {
+        return vitalis::ForceForeground(window_);
+    }
+
+private:
+    HWND window_;
+};
+
 // A second start asks the running settings window to come forward and to show its page: Vitalis.OpenSettings with
 // the page index in wParam. The first instance may still be creating its window, so the search retries for about two
 // seconds before giving up.
@@ -120,11 +151,9 @@ void activateRunningWindow(SettingsPage page)
     if (search.found == nullptr) {
         return;
     }
-    if (IsIconic(search.found)) {
-        ShowWindow(search.found, SW_RESTORE);
-    }
     vitalis::ipc::PostOpenSettings(search.found, page);
-    SetForegroundWindow(search.found);
+    SettingsWindowOps ops(search.found);
+    vitalis::ActivateSettingsWindow(ops);
 }
 
 }  // namespace

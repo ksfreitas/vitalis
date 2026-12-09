@@ -73,6 +73,9 @@
   <data name="panel.number.uptime" xml:space="preserve">
     <value>Tempo de atividade</value>
   </data>
+  <data name="panel.number.temperature" xml:space="preserve">
+    <value>Temperatura</value>
+  </data>
   <data name="panel.number.app" xml:space="preserve">
     <value>Em uso</value>
   </data>
@@ -93,6 +96,9 @@
   </data>
   <data name="panel.number.link_wifi" xml:space="preserve">
     <value>Rede sem fio</value>
+  </data>
+  <data name="panel.number.power" xml:space="preserve">
+    <value>Energia</value>
   </data>
   <data name="panel.state.alert_from" xml:space="preserve">
     <value>alerta a partir de {0}</value>

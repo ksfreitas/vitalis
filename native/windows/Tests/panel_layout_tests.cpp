@@ -10,21 +10,62 @@
 #include <cmath>
 #include <cstddef>
 
-// The panel height does not depend on the number of processes in the data: 0, 1, 3 and 6 give one height.
-TEST(panel_process_card_height_is_the_same_for_any_process_count)
+// The card reserves the rows the process_rows setting asks for, whatever the number of processes: for each count the
+// reserved rows are that count.
+TEST(panel_process_card_reserves_the_setting_rows)
 {
-    const float expected = vitalis::panel::ProcessCardHeight(0);
-    for (std::size_t processes : {std::size_t{0}, std::size_t{1}, std::size_t{3}, std::size_t{6}}) {
-        CHECK(vitalis::panel::ProcessCardHeight(processes) == expected);
-        CHECK_EQ(vitalis::panel::ProcessRowsReserved(processes), vitalis::panel::kProcessRows);
+    for (std::size_t rows : {std::size_t{1}, std::size_t{4}, std::size_t{10}, std::size_t{50}}) {
+        CHECK_EQ(vitalis::panel::ProcessRowsReserved(rows), rows);
     }
 }
 
-// The reserved rows are the rows the card draws, and the card height follows them.
-TEST(panel_process_card_reserves_the_process_rows)
+// Each row adds one row pitch (22 DIP) to the card, from one row up to the largest setting.
+TEST(panel_process_card_height_grows_by_one_row_pitch)
 {
-    CHECK_EQ(vitalis::panel::kProcessRows, std::size_t{4});
-    CHECK(vitalis::panel::ProcessCardHeight(0) > vitalis::panel::kProcessRowPitch * 3.0f);
+    for (std::size_t rows = 1; rows < 50; ++rows) {
+        const float grown = vitalis::panel::ProcessCardHeight(rows + 1) - vitalis::panel::ProcessCardHeight(rows);
+        CHECK(std::fabs(grown - vitalis::panel::kProcessRowPitch) < 1e-4f);
+    }
+}
+
+// Four rows give the height of the earlier fixed layout: padding 12, title 18, padding 12, gap 8 and 4 rows of 22 DIP.
+TEST(panel_process_card_four_rows_is_138_dip)
+{
+    CHECK(vitalis::panel::ProcessCardHeight(4) == 138.0f);
+}
+
+// The rows of a numbers card start below the card's padding; a titled card starts them below its title and the gap too.
+// The untitled zones of the Temperature panel use the first form (PanelGeometry.h, shared by the module and coded panels).
+TEST(panel_card_rows_top_is_below_the_padding_and_the_title)
+{
+    CHECK_EQ(vitalis::panel::RowsTopOf(100.0f, false), 112.0f);  // 100 + 12
+    CHECK_EQ(vitalis::panel::RowsTopOf(100.0f, true), 138.0f);   // 100 + 12 + 18 + 8
+}
+
+// Each numbers row takes one pitch (18 DIP).
+TEST(panel_card_rows_height_is_one_pitch_per_row)
+{
+    CHECK_EQ(vitalis::panel::RowsHeightOf(std::size_t{0}), 0.0f);
+    CHECK_EQ(vitalis::panel::RowsHeightOf(std::size_t{3}), 54.0f);
+}
+
+// The bottom padding of a numbers card is 10 DIP.
+TEST(panel_numbers_card_bottom_pad_is_ten_dip)
+{
+    CHECK_EQ(vitalis::panel::kNumbersBottomPad, 10.0f);
+}
+
+// A dynamic card is its rows top, its rows and its bottom padding: 12 + 2 x 18 + 10 untitled, and 12 + 18 + 8 + 2 x 18 + 10
+// titled. Its height is the rows top below the card's top, less that top, plus the rows and the bottom padding.
+TEST(panel_dynamic_card_height_is_the_rows_top_the_rows_and_the_bottom_pad)
+{
+    CHECK_EQ(vitalis::panel::DynamicCardHeight(std::size_t{2}, false), 58.0f);
+    CHECK_EQ(vitalis::panel::DynamicCardHeight(std::size_t{2}, true), 84.0f);
+    CHECK_EQ(vitalis::panel::DynamicCardHeight(std::size_t{0}, false), 22.0f);
+    const float top = 50.0f;
+    CHECK_EQ(vitalis::panel::DynamicCardHeight(std::size_t{3}, true),
+             vitalis::panel::RowsTopOf(top, true) - top + vitalis::panel::RowsHeightOf(std::size_t{3}) +
+                 vitalis::panel::kNumbersBottomPad);
 }
 
 // The 2 DIP ring is centered on the centerline, which lies 1 DIP outside the control on every side.

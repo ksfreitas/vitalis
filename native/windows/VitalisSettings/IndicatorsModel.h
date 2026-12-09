@@ -8,12 +8,14 @@
 // complete "indicators" array built by CopyArray and IndicatorsPatch.
 
 #include "Platform/CoreJson.h"
+#include "Platform/DiskPreviewUsage.h"
 #include "Platform/IndicatorsRowModel.h"
 #include "Platform/TrayRenderer.h"
 #include "StringIds.h"
 
 #include <winrt/Windows.Data.Json.h>
 
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -55,18 +57,24 @@ IndicatorView ReadIndicator(const winrt::Windows::Data::Json::JsonObject& object
 // indicator is then normal and editable.
 ModuleState AvailabilityOf(const IndicatorPolicy& policy, const std::optional<vitalis::Capabilities>& capabilities);
 
+// The disks of the "disks" array of settings.json, as the disk rule of the preview reads them (slot and volume id).
+std::vector<vitalis::MonitoredDisk> MonitoredDisksOf(const winrt::Windows::Data::Json::JsonArray& disks);
+
 // The icons of the visible indicators, in display order, for TrayRenderer. The specs carry no taskbar theme and no size:
 // the preview sets both. Sample values stand in for the readings. An unavailable indicator is drawn in state 3, the
-// dash of the tray. Unknown and hidden indicators are skipped.
+// dash of the tray. Unknown and hidden indicators are skipped. diskPercent maps a disk slot to its real used percent
+// (DiskUsedPercentFor). A monitored disk without an entry shows 0 percent; a disk slot with no monitored volume keeps its sample.
 std::vector<TrayIconSpec> PreviewSpecs(const winrt::Windows::Data::Json::JsonArray& indicators,
                                        const winrt::Windows::Data::Json::JsonArray& disks,
-                                       const std::optional<vitalis::Capabilities>& capabilities);
+                                       const std::optional<vitalis::Capabilities>& capabilities,
+                                       const std::map<int, int>& diskPercent = {});
 
 // The icon of one indicator with its sample reading, whatever its visibility: the chip of its row draws it. Nullopt for
-// an id the catalog does not know.
+// an id the catalog does not know. diskPercent is as in PreviewSpecs.
 std::optional<TrayIconSpec> IndicatorSpec(const winrt::Windows::Data::Json::JsonObject& entry,
                                           const winrt::Windows::Data::Json::JsonArray& disks,
-                                          const std::optional<vitalis::Capabilities>& capabilities);
+                                          const std::optional<vitalis::Capabilities>& capabilities,
+                                          const std::map<int, int>& diskPercent = {});
 
 // A deep copy of a JSON array, so that an edit never changes the array it was copied from.
 winrt::Windows::Data::Json::JsonArray CopyArray(const winrt::Windows::Data::Json::JsonArray& array);

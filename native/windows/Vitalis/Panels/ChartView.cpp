@@ -68,6 +68,15 @@ void ChartView::SetHistory(const HistoryResult& result, std::uint32_t rangeSecon
     Rebuild();
 }
 
+void ChartView::SetRateUnit(ChartRateUnit unit)
+{
+    if (unit == rateUnit_) {
+        return;
+    }
+    rateUnit_ = unit;
+    Rebuild();
+}
+
 std::wstring ChartView::PeakText() const
 {
     if (!hasData_) {
@@ -110,7 +119,7 @@ std::wstring ChartView::PeakText() const
     if (!found) {
         return L"\u2014";
     }
-    return FormatChartValue(peak, spec_.decimals, vitalis::CurrentNumberStyle(), spec_.unitSuffix);
+    return FormatRateValue(peak, spec_.decimals, vitalis::CurrentNumberStyle(), spec_.unitSuffix, rateUnit_);
 }
 
 void ChartView::Layout(float x, float plotTop, float width)
@@ -282,6 +291,7 @@ void ChartView::Rebuild()
     input.unit = spec_.unitSuffix;
     input.decimals = spec_.decimals;
     input.numbers = vitalis::CurrentNumberStyle();
+    input.rateUnit = rateUnit_;
     geometry_ = ComputeChartGeometry(input);
 }
 

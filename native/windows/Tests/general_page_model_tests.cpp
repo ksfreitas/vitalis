@@ -1,13 +1,17 @@
 // Tests of the pure rules of the General page of the settings window (VitalisSettings GeneralPage): the update interval
 // choices, the GPU tray mode options, the JSON merge patches the page sends, and the result of a request to the elevated
-// mode mapped to what the page shows. No window, no Task Scheduler and no UAC prompt is used: the results are values.
+// mode mapped to what the page shows, and the sensor state line (SensorStateKey, with its text in both languages). No window,
+// no Task Scheduler and no UAC prompt is used: the results are values.
+#include "ReswValues.h"
 #include "TestHarness.h"
 
 #include "Platform/GeneralPageModel.h"
 
 #include <cstddef>
+#include <limits>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -26,10 +30,11 @@ ElevatedResult Result(ElevatedResult::Status status, DWORD exitCode = 0)
 
 }  // namespace
 
-TEST(general_interval_choices_are_1_2_5_and_10_seconds)
+TEST(general_interval_choices_are_1_2_3_5_and_10_seconds)
 {
-    const std::vector<int> expected{1, 2, 5, 10};
+    const std::vector<int> expected{1, 2, 3, 5, 10};
     CHECK(vitalis::general::IntervalChoices(1) == expected);
+    CHECK(vitalis::general::IntervalChoices(3) == expected);
     CHECK(vitalis::general::IntervalChoices(5) == expected);
     CHECK(vitalis::general::IntervalChoices(10) == expected);
 }
@@ -40,32 +45,32 @@ TEST(general_interval_choice_list_has_no_half_second)
     for (const int choice : vitalis::general::kIntervalChoicesS) {
         CHECK(choice >= 1);
     }
-    CHECK(vitalis::general::IntervalChoices(1).size() == 4);
+    CHECK(vitalis::general::IntervalChoices(1).size() == 5);
 }
 
 TEST(general_interval_choice_adds_a_stored_value_outside_the_list_in_order)
 {
-    CHECK(vitalis::general::IntervalChoices(3) == (std::vector<int>{1, 2, 3, 5, 10}));
-    CHECK(vitalis::general::IntervalChoices(7) == (std::vector<int>{1, 2, 5, 7, 10}));
-    CHECK(vitalis::general::IntervalChoices(4) == (std::vector<int>{1, 2, 4, 5, 10}));
+    CHECK(vitalis::general::IntervalChoices(4) == (std::vector<int>{1, 2, 3, 4, 5, 10}));
+    CHECK(vitalis::general::IntervalChoices(7) == (std::vector<int>{1, 2, 3, 5, 7, 10}));
 }
 
 TEST(general_interval_choice_clamps_a_stored_value_to_one_to_ten)
 {
-    CHECK(vitalis::general::IntervalChoices(0) == (std::vector<int>{1, 2, 5, 10}));
-    CHECK(vitalis::general::IntervalChoices(-4) == (std::vector<int>{1, 2, 5, 10}));
-    CHECK(vitalis::general::IntervalChoices(40) == (std::vector<int>{1, 2, 5, 10}));
+    CHECK(vitalis::general::IntervalChoices(0) == (std::vector<int>{1, 2, 3, 5, 10}));
+    CHECK(vitalis::general::IntervalChoices(-4) == (std::vector<int>{1, 2, 3, 5, 10}));
+    CHECK(vitalis::general::IntervalChoices(40) == (std::vector<int>{1, 2, 3, 5, 10}));
 }
 
 TEST(general_selected_interval_index_points_at_the_stored_value)
 {
     CHECK_EQ(vitalis::general::SelectedIntervalIndex(1), 0);
     CHECK_EQ(vitalis::general::SelectedIntervalIndex(2), 1);
-    CHECK_EQ(vitalis::general::SelectedIntervalIndex(5), 2);
-    CHECK_EQ(vitalis::general::SelectedIntervalIndex(10), 3);
-    // An extra value sits in its own place in the list.
     CHECK_EQ(vitalis::general::SelectedIntervalIndex(3), 2);
-    CHECK_EQ(vitalis::general::SelectedIntervalIndex(7), 3);
+    CHECK_EQ(vitalis::general::SelectedIntervalIndex(5), 3);
+    CHECK_EQ(vitalis::general::SelectedIntervalIndex(10), 4);
+    // A stored value outside the fixed list sits in its own place in the list.
+    CHECK_EQ(vitalis::general::SelectedIntervalIndex(4), 3);
+    CHECK_EQ(vitalis::general::SelectedIntervalIndex(7), 4);
 }
 
 TEST(general_interval_at_returns_the_choice_or_minus_one)
@@ -75,6 +80,27 @@ TEST(general_interval_at_returns_the_choice_or_minus_one)
     CHECK_EQ(vitalis::general::IntervalAt(choices, 2), 5);
     CHECK_EQ(vitalis::general::IntervalAt(choices, 4), -1);
     CHECK_EQ(vitalis::general::IntervalAt(choices, -1), -1);
+}
+
+TEST(general_interval_list_needs_no_repopulate_when_it_already_shows_the_stored_value)
+{
+    CHECK(!vitalis::general::NeedsRepopulate(vitalis::general::IntervalChoices(1), 1));
+    CHECK(!vitalis::general::NeedsRepopulate(vitalis::general::IntervalChoices(3), 3));
+    CHECK(!vitalis::general::NeedsRepopulate(vitalis::general::IntervalChoices(5), 5));
+    CHECK(!vitalis::general::NeedsRepopulate(vitalis::general::IntervalChoices(10), 10));
+}
+
+TEST(general_interval_list_needs_repopulate_when_a_stored_value_is_not_listed)
+{
+    // The fixed list has no 4 s, so a stored 4 s needs the list {1, 2, 3, 4, 5, 10} built again.
+    const std::vector<int> fixed{1, 2, 3, 5, 10};
+    CHECK(vitalis::general::NeedsRepopulate(fixed, 4));
+}
+
+TEST(general_interval_list_needs_no_repopulate_when_the_extra_value_is_already_listed)
+{
+    const std::vector<int> withFour{1, 2, 3, 4, 5, 10};
+    CHECK(!vitalis::general::NeedsRepopulate(withFour, 4));
 }
 
 TEST(general_gpu_mode_index_maps_both_ways)
@@ -121,11 +147,45 @@ TEST(general_bool_patch_text)
     CHECK(vitalis::general::BoolPatch("crisp_icon", false) == "{\"crisp_icon\": false}");
 }
 
-TEST(general_reset_patch_sets_the_four_general_members_to_null)
+TEST(general_reset_patch_sets_the_five_general_members_to_null)
 {
-    // null removes each member, so the core restores its default (settings.rs, apply_patch).
+    // null removes each member, so the core restores its default (settings.rs, apply_patch). The listed processes are one of
+    // the five, so the reset sets process_rows to null too.
     CHECK(vitalis::general::ResetGeneralPatch() ==
-          "{\"update_interval_s\": null, \"start_at_login\": null, \"crisp_icon\": null, \"gpu_tray_mode\": null}");
+          "{\"update_interval_s\": null, \"start_at_login\": null, \"crisp_icon\": null, \"gpu_tray_mode\": null, "
+          "\"process_rows\": null}");
+    CHECK(vitalis::general::ResetGeneralPatch().find("\"process_rows\": null") != std::string::npos);
+}
+
+TEST(general_process_rows_patch_text)
+{
+    CHECK(vitalis::general::ProcessRowsPatch(1) == "{\"process_rows\": 1}");
+    CHECK(vitalis::general::ProcessRowsPatch(4) == "{\"process_rows\": 4}");
+    CHECK(vitalis::general::ProcessRowsPatch(50) == "{\"process_rows\": 50}");
+}
+
+TEST(general_process_rows_range_is_one_to_fifty_and_defaults_to_four)
+{
+    CHECK_EQ(vitalis::general::kProcessRowsMin, 1);
+    CHECK_EQ(vitalis::general::kProcessRowsMax, 50);
+    CHECK_EQ(vitalis::general::kProcessRowsDefault, 4);
+}
+
+TEST(general_process_rows_accepts_whole_numbers_from_one_to_fifty)
+{
+    CHECK(vitalis::general::ProcessRowsInRange(1.0));
+    CHECK(vitalis::general::ProcessRowsInRange(4.0));
+    CHECK(vitalis::general::ProcessRowsInRange(50.0));
+}
+
+TEST(general_process_rows_refuses_zero_fractions_out_of_range_and_non_numbers)
+{
+    CHECK(!vitalis::general::ProcessRowsInRange(0.0));
+    CHECK(!vitalis::general::ProcessRowsInRange(-1.0));
+    CHECK(!vitalis::general::ProcessRowsInRange(51.0));
+    CHECK(!vitalis::general::ProcessRowsInRange(2.5));
+    CHECK(!vitalis::general::ProcessRowsInRange(std::numeric_limits<double>::quiet_NaN()));
+    CHECK(!vitalis::general::ProcessRowsInRange(std::numeric_limits<double>::infinity()));
 }
 
 TEST(general_elevated_ok_enable_turns_the_toggle_on_with_a_success_notice)
@@ -195,4 +255,57 @@ TEST(general_elevated_notice_keys_are_the_string_table_ids)
     CHECK(vitalis::general::NoticeKey(ElevatedNotice::Disabled) == "settings.general.elevated.disabled");
     CHECK(vitalis::general::NoticeKey(ElevatedNotice::Cancelled) == "settings.general.elevated.cancelled");
     CHECK(vitalis::general::NoticeKey(ElevatedNotice::Failed) == "settings.general.elevated.failed");
+}
+
+TEST(general_sensor_state_key_maps_each_code_of_the_contract)
+{
+    CHECK(vitalis::general::SensorStateKey(L"ok") == L"settings.general.elevated.sensors.ok");
+    CHECK(vitalis::general::SensorStateKey(L"needs_elevation") == L"settings.general.elevated.sensors.needs_elevation");
+    CHECK(vitalis::general::SensorStateKey(L"driver_missing") == L"settings.general.elevated.sensors.driver_missing");
+    CHECK(vitalis::general::SensorStateKey(L"driver_blocked") == L"settings.general.elevated.sensors.driver_blocked");
+    CHECK(vitalis::general::SensorStateKey(L"unsupported") == L"settings.general.elevated.sensors.unsupported");
+    CHECK(vitalis::general::SensorStateKey(L"no_sensor") == L"settings.general.elevated.sensors.no_sensor");
+}
+
+TEST(general_sensor_state_key_is_empty_for_an_empty_or_unknown_code)
+{
+    // An empty code (the source is not listed) and a code this shell does not know hide the line.
+    CHECK(vitalis::general::SensorStateKey(L"").empty());
+    CHECK(vitalis::general::SensorStateKey(L"future_code").empty());
+    // Codes are compared exactly.
+    CHECK(vitalis::general::SensorStateKey(L"OK").empty());
+}
+
+TEST(general_sensor_state_keys_are_the_six_contract_keys)
+{
+    // One key per code of contracts.md, "Capabilities", in the order of the codes.
+    const std::vector<std::wstring_view> expected{
+        L"settings.general.elevated.sensors.ok",
+        L"settings.general.elevated.sensors.needs_elevation",
+        L"settings.general.elevated.sensors.driver_missing",
+        L"settings.general.elevated.sensors.driver_blocked",
+        L"settings.general.elevated.sensors.unsupported",
+        L"settings.general.elevated.sensors.no_sensor",
+    };
+    CHECK(vitalis::general::SensorStateKeys() == expected);
+}
+
+TEST(general_sensor_state_texts_exist_in_both_languages_without_exclamation)
+{
+    // Every key of the list, so a key added to the list without a text in Settings.General.resw fails here. The shell's
+    // mapping of the keys to string ids (GeneralPage.xaml.cpp) is not reachable from tests.exe.
+    const char* const locales[] = { "pt-BR", "en-US" };
+    for (const char* locale : locales) {
+        for (const std::wstring_view key : vitalis::general::SensorStateKeys()) {
+            // The keys are ASCII, so a narrow copy names the same resource of Settings.General.resw.
+            std::string name;
+            for (const wchar_t ch : key) {
+                name += static_cast<char>(ch);
+            }
+            const std::wstring text = vitalis_test::ReswValue(locale, "Settings.General.resw", name.c_str());
+            CHECK(!text.empty());
+            // The tone rules of the design package: no exclamation marks.
+            CHECK(text.find(L'!') == std::wstring::npos);
+        }
+    }
 }

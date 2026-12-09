@@ -21,7 +21,7 @@
 //! one zone with their highest value.
 
 use super::hid_temps::{self, ReadMode};
-use crate::{Reason, Sampled, ThermalReading};
+use crate::{Reason, Sampled, ThermalReading, ZoneKind};
 
 /// Lowest die temperature accepted, in Celsius, inclusive.
 const MIN_PLAUSIBLE_C: f32 = 20.0;
@@ -121,12 +121,28 @@ fn reading_from(sensors: Option<Vec<(String, f32)>>) -> Sampled<ThermalReading> 
         .map(|(_, celsius)| *celsius)
         .reduce(f32::max)
         .ok_or(Reason::NoSensor)?;
-    let (zone_names, zones) = zones.into_iter().unzip();
+    let (zone_names, zones): (Vec<String>, Vec<f32>) = zones.into_iter().unzip();
+    let zone_kinds: Vec<ZoneKind> = zone_names.iter().map(|name| zone_kind_for(name)).collect();
     Ok(ThermalReading {
         hottest_c,
         zones,
         zone_names,
+        zone_kinds,
+        cpu_c: None,
     })
+}
+
+/// The kind of a zone from its platform name. The names that the die filter accepts are `PMU tdie<n>`, `pACC`
+/// and `eACC`; the match ignores case, as the filter does. Any other name is `Other`.
+fn zone_kind_for(name: &str) -> ZoneKind {
+    let lower = name.to_ascii_lowercase();
+    if lower.starts_with("pmu tdie") {
+        ZoneKind::Cpu
+    } else if lower.starts_with("pacc") || lower.starts_with("eacc") {
+        ZoneKind::CpuDie
+    } else {
+        ZoneKind::Other
+    }
 }
 
 /// True for the names of processor die sensors: `PMU tdie<n>` and the `pACC`/`eACC` sensors of earlier
@@ -307,6 +323,32 @@ mod tests {
             "below the plausible range"
         );
         assert_eq!(storage_temperature_from(&[]), None);
+    }
+
+    #[test]
+    fn zone_kinds_follow_the_sensor_names() {
+        assert_eq!(zone_kind_for("PMU tdie1"), ZoneKind::Cpu);
+        assert_eq!(zone_kind_for("pmu tdie14"), ZoneKind::Cpu);
+        assert_eq!(zone_kind_for("pACC MTR Temp Sensor3"), ZoneKind::CpuDie);
+        assert_eq!(zone_kind_for("eACC MTR Temp Sensor0"), ZoneKind::CpuDie);
+        assert_eq!(zone_kind_for("NAND CH0 temp"), ZoneKind::Other);
+        assert_eq!(zone_kind_for(""), ZoneKind::Other);
+    }
+
+    #[test]
+    fn reading_has_one_kind_per_zone_and_no_processor_temperature() {
+        let list = sensors(&[
+            ("PMU tdie1", 52.6),
+            ("PMU tdie2", 50.8),
+            ("eACC MTR Temp Sensor0", 47.0),
+        ]);
+        let reading = reading_from(Some(list)).unwrap();
+        assert_eq!(
+            reading.zone_kinds,
+            vec![ZoneKind::Cpu, ZoneKind::Cpu, ZoneKind::CpuDie]
+        );
+        assert_eq!(reading.zone_kinds.len(), reading.zones.len());
+        assert_eq!(reading.cpu_c, None);
     }
 
     /// Smoke test: tolerates a machine without sensors (VM, CI): it only accepts `Ok` or `NoSensor`.

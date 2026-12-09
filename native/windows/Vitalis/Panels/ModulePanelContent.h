@@ -10,8 +10,12 @@
 #include "RangeSelector.h"
 #include "Platform/CpuSubtitleText.h"
 #include "Platform/PanelRules.h"
+#include "Platform/ProcessRows.h"
+#include "Platform/ScrollModel.h"
 
+#include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -19,11 +23,30 @@
 namespace vitalis {
 
 // NumberSpec (one number of the numbers card) is in Platform/PanelRules.h.
+
+// One card of dynamic rows (the Temperature panel's zones, fans and power): the numbers whose key starts with prefix, in the
+// order of the data, each drawn as a row of a numbers card. The card shows cap rows at once and scrolls the rest (ADR 0016).
+// label gives the label of a row from its entry (the shell maps a raw sensor name with Platform/SensorNames.h); when it is
+// empty the raw name is the label. The card is drawn only while a number matches its prefix. A card with no titleId has no
+// title, and its rows start under its padding (the zones, as on macOS). summaryRows appends the power summary numbers
+// (power_total, power_system) after the rows. shownWhenUnavailable draws the card below the reason of an unavailable module
+// (CodedPanelContent). detail gives the secondary text of a row from its entry; empty: the raw name.
+struct DynamicCardSpec {
+    unsigned titleId = 0;                                  // card title string id; 0: the card has no title
+    std::string prefix;                                    // key prefix of the numbers, e.g. "zone_"
+    std::size_t cap = 0;                                   // rows shown at once; more rows scroll
+    bool summaryRows = false;                              // the power summary numbers follow the rows
+    bool shownWhenUnavailable = false;                     // also drawn below the reason of an unavailable module
+    std::function<std::wstring(const PanelText&)> label;   // label of a row from its entry; empty: the raw name
+    std::function<std::wstring(const PanelText&)> detail;  // secondary text of a row from its entry; empty: the raw name
+};
+
 struct ModulePanelSpec {
     std::string module;                  // module code, e.g. "cpu"
     unsigned titleId = 0;                // module name string id, e.g. strings::IDS_MODULE_CPU_NAME
     panel::ChartSpec chart;
     std::vector<NumberSpec> numbers;     // display order; a key missing from the data is skipped
+    std::vector<DynamicCardSpec> dynamicCards;  // dynamic cards, after the numbers card in this order; none by default
     bool percentProcessBars = true;      // process bar = value / 100; false = value / largest shown value
     bool hasProcesses = true;            // false: no process card (Temperature and the other modules without one)
 };
@@ -42,6 +65,7 @@ public:
     void OnKeyboardFocus(bool focused) override;
     void Update(const PanelData& data) override;
     void SetModule(const std::string& module) override;
+    void SetProcessRows(int rows) override;
     std::optional<PanelHistoryRequest> HistoryDue(std::uint64_t monoMs) override;
     void SetHistory(const HistoryResult& result) override;
     PanelA11yBuilder AccessibleModel(float widthDip, float heightDip) const override;
@@ -50,6 +74,10 @@ public:
     bool AccessibleSelectRow(std::size_t index) override;
     void AccessibleFocusRow(std::size_t index) override;
     void AccessibleFocusChart() override;
+    // The dynamic card whose rows scroll is the content's inner list (ADR 0016): the panel window shows its bar and takes its
+    // wheel. Without such a card the content has no inner list.
+    bool InnerScroll(InnerScrollInfo* info) const override;
+    void SetInnerOffset(float offset) override;
 
 protected:
     // A layout card with rows of its own, placed between the numbers card and the process card (the disk list, the
@@ -61,6 +89,9 @@ protected:
     {
     }
     virtual bool OnExtraClick(const D2D1_RECT_F&, float, float) { return false; }
+    // The rectangle of the layout card (ExtraCardHeight) in content coordinates, from the current data; empty when there is
+    // no card. A subclass with a list in the card places its inner region with it.
+    D2D1_RECT_F ExtraCardRect() const;
     // The process card. HasProcessCard says whether it is drawn (the spec's hasProcesses by default). ProcessColumnsHeight is
     // the height of a line of column titles between the card's title and its rows (0 by default). DrawProcessRows draws the
     // rows below the card's title, with blockTop the top of that area, and AppendAccessibleProcessRows adds them to the
@@ -102,15 +133,30 @@ protected:
     void SetRowGroup(std::size_t rows, std::size_t selectedRow);
     // The focused row of the list while the keyboard is on it; kNoRow otherwise.
     std::size_t FocusedRow() const;
+    // The rows of the process card: the process_rows setting (kDefaultProcessRows until SetProcessRows gives another).
+    std::size_t ProcessRowCount() const { return processRows_; }
 
     // The text styles and the DirectWrite factory that Measure took for this content. A subclass that draws its own text uses
     // them, so it creates no second set (the styles exist once Measure has run with a factory).
     const panel::TextStyles& Styles() const { return styles_; }
     IDWriteFactory* Factory() const { return dwrite_; }
 
+    // The history chart of the panel. A subclass sets its unit mode here (ChartView::SetRateUnit) and gives the history
+    // through SetHistory, which the subclass may call with values scaled for that unit.
+    panel::ChartView& HistoryChart() { return chart_; }
+
 private:
     // The history is asked again at most this often while the panel is open (GetTickCount64 milliseconds).
     static constexpr std::uint64_t kHistoryPeriodMs = 10000;
+
+    // A dynamic card (DynamicCardSpec) as ComputeGeometry places it: top and height are 0 when the card is not shown.
+    // rowsTop is the top of its rows, below the title when the card has one.
+    struct DynamicCardGeometry {
+        float top = 0.0f;
+        float height = 0.0f;
+        float rowsTop = 0.0f;
+        DynamicRows rows;  // the matching numbers, with the shown count and the scroll flag
+    };
 
     struct Geometry {
         float chartCardBottom = 0.0f;
@@ -118,6 +164,7 @@ private:
         float leadHeight = 0.0f;     // 0 when there is no lead card
         float numbersTop = 0.0f;
         float numbersHeight = 0.0f;  // 0 when there is no numbers card
+        std::vector<DynamicCardGeometry> dynamicCards;  // the spec's dynamic cards, in its order
         float extraTop = 0.0f;       // the layout card of the subclass; its height is 0 when there is none
         float extraHeight = 0.0f;
         float processTop = 0.0f;
@@ -126,16 +173,19 @@ private:
         std::size_t numberRows = 0;
     };
     Geometry ComputeGeometry() const;  // uses the current data
+    // The index of the first dynamic card whose rows scroll, or nullopt when none does.
+    std::optional<std::size_t> ScrollingDynamicCard(const Geometry& geometry) const;
     // The width of a subtitle text in the subtitle style, for the subclass's cut.
     TextWidth SubtitleMeasure() const;
     // The room left of the hero for the subtitle: from the card's left edge to the hero's left edge, less a gap.
     float SubtitleRoom() const;
-    // The width of a text in the state line's style (the caption), for the cut of its limit.
-    TextWidth StateMeasure() const;
     // The state line of the data: the state word and its limit, cut to maxWidth (see ComposeStateLine).
     std::wstring StateLineFor(const PanelData& data, float maxWidth, const TextWidth& measure) const;
 
     ModulePanelSpec spec_;
+    // The scroll of each dynamic card, in the spec's order (ADR 0016). Its sizes follow the data in Update.
+    std::vector<scroll::ScrollState> dynamicScroll_;
+    std::size_t processRows_ = kDefaultProcessRows;  // the process card's rows, from the process_rows setting
     float maxHeight_ = 0.0f;  // the largest height measured by this content
     panel::RangeSelector range_;
     panel::ChartView chart_;

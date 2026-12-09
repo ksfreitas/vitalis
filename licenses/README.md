@@ -163,6 +163,48 @@ The fourteen icons of the settings window (gear, bars, disk, sliders, info, drag
 - **License file**: not copied, because the package files are not redistributed as such.
 - **Open point**: `native/windows/Platform/Platform.vcxproj:12` and `native/windows/Vitalis/Vitalis.vcxproj:12` say the package supplies the `winrt/*.h` headers that `CoreJson` uses. The package has only `bin` and `build` folders and no `winrt` headers, so the headers may come from another source. Whether code from this package reaches `Vitalis.exe` or `VitalisSettings.exe` is not settled. The owner confirms whether its MIT notice must ship in the zip.
 
+## PawnIO driver installer (`native/windows/third_party/pawnio/PawnIO_setup.exe`)
+
+- **Provenance**: https://github.com/namazso/PawnIO.Setup/releases/tag/2.2.0 (asset `PawnIO_setup.exe`), version 2.2.0, released 2026-03-15. SHA-256 `1f519a22e47187f70a1379a48ca604981c4fcf694f4e65b734aaa74a9fba3032`, as listed in `native/windows/third_party/pawnio/SHA256SUMS`.
+- **Signature**: valid Authenticode signature, signer `CN=namazso.eu, O=namazso, L=Debrecen, C=HU`, issuer `GLOBALTRUST 2015 CODESIGNING 1`, with a Microsoft timestamp (`native/windows/third_party/pawnio/README.md`).
+- **License**: GPL-2.0-or-later, with an exception for programs that use only the driver's IOCTL interface. The exception is stated in the license notice of the PawnIO README, copied unchanged to `native/windows/third_party/pawnio/licenses/PawnIO-README-license-notice.txt` (SHA-256 `80ff9b48b780c0d4d116c93707974e960a577d5b71a76a17cafe05b0b2f143c8`, fetched 2026-12-08). It lets a program combine with PawnIO when it communicates with it solely through the device IO control interface, which is the only way Vitalis uses it. `native/windows/third_party/pawnio/licenses/PawnIO-COPYING.txt` holds the plain GPL-2.0 text. Source: https://github.com/namazso/PawnIO.
+- **Use**: installed silently by the elevated helper, step `EnsureSensorDriver` (ADR 0010 amendment of 2026-12-08, ADR 0018), when PawnIO is missing or older than 2.2.0. Vitalis talks to `\Device\PawnIO` with `DeviceIoControl`, links no PawnIO code and ships no PawnIO DLL.
+- **Changes made**: none. The installer is redistributed unchanged.
+- **Status**: shipped under `pawnio\` in the Windows app folder. `packaging/windows/build-app.ps1` copies the installer there after its SHA-256 check against `SHA256SUMS` (its PawnIO step, checked 2026-12-08), and the zip carries that folder once the script runs.
+
+## PawnIO modules (`native/windows/third_party/pawnio/modules/`)
+
+- **Provenance**: https://github.com/namazso/PawnIO.Modules/releases/tag/0.2.12 (asset `release_0_2_12.zip`, SHA-256 `09698897CE19B92F1043A2E322CFCF0B1FE823E0B576971B178A65244FB0AF9D`), version 0.2.12, released 2026-11-17. The five files, with the SHA-256 of each from `native/windows/third_party/pawnio/SHA256SUMS`:
+  - `AMDFamily17.bin`: `dae74615761b78bdf064dfb3e136252ddcc6fc727d88f14738d0e5800d427a91`
+  - `IntelMSR.bin`: `30a5a302283de1e080dfee99e686eca91d7e53e911095cb91a320fb961f1ce12`
+  - `LpcIO.bin`: `b3896a1cab0d808fca31fe2ebcae045d59dac690da87b17c858bb8da357eb45e`
+  - `SmbusPIIX4.bin`: `91f9b4b1c39e3d399ce48477a89d8f6bd3e58a2241064a4daec3a1513dff56e5`
+  - `SmbusI801.bin`: `a0f7d066e7efda28c0e754c1f52dbd8dc280d388ba8575b514a80cb67490530c`
+- **License**: LGPL-2.1-or-later. The copied license file, `native/windows/third_party/pawnio/licenses/PawnIO.Modules-COPYING.txt`, holds the LGPL-2.1 text. Source: https://github.com/namazso/PawnIO.Modules (COPYING from master at download time; the binaries come from release 0.2.12 above).
+- **Use**: loaded into the PawnIO driver by the Tier B sensor tier (ADR 0018), only while the elevated mode (ADR 0010) is on. Vitalis checks each module's SHA-256 again before it loads the module.
+- **Changes made**: none. The binaries are redistributed unchanged.
+- **Redistribution**: under LGPL-2.1-or-later, the route is to ship the license text and to point to the source release. The text is in the repository, and `build-app.ps1` copies it to `pawnio\licenses\` in the app folder (checked 2026-12-08).
+- **Status**: shipped under `pawnio\modules\` in the Windows app folder; the zip carries it once `build-app.ps1` runs (see Redistribution).
+
+## NVML (nvml.dll of the NVIDIA display driver)
+
+- **Provenance**: `nvml.dll` is a component of the NVIDIA display driver, installed on the user's machine by the driver package. Vitalis does not ship it, and the repository holds no copy.
+- **License**: not applicable to Vitalis. The file is not redistributed, so its terms are those of the NVIDIA display driver installed on the user's machine.
+- **Use**: loaded at run time from `System32` with `LoadLibraryExW(LOAD_LIBRARY_SEARCH_SYSTEM32)`, for the NVIDIA board power in milliwatts (ADR 0018, Tier A).
+- **Changes made**: none. The file is not copied.
+- **Status**: loaded, not shipped. Like the operating-system APIs, it is a platform facility and not a dependency, so it is not in the Rust crates table (ADR 0018, AGENTS.md).
+
+## Register knowledge for the Windows sensors
+
+- **Provenance**: formulas and register constants only, taken as facts, from these sources:
+  - LibreHardwareMonitor (MPL-2.0), https://github.com/LibreHardwareMonitor/LibreHardwareMonitor: `Amd17Cpu.cs`, `IT87XX.cs`, `LpcIO.cs` and `PawnIo.cs`.
+  - The Linux kernel hwmon drivers k10temp, it87 and spd5118 (GPL-2.0), https://github.com/torvalds/linux/tree/master/drivers/hwmon.
+  - Microsoft documentation of the Energy Meter Interface and of D3DKMT.
+- **License**: no license text is reused. Only facts are taken (register addresses, bit fields, constants and conversion formulas). No code is copied from these sources, and none is linked.
+- **Use**: the Windows sensor code in `crates/vitalis-sensors/src/windows/` uses those register addresses, bit fields, constants and formulas (ADR 0018).
+- **Changes made**: the formulas are written again in Rust. No file of the sources is copied, linked or redistributed.
+- **Status**: documentation reuse of facts, with no linked or copied code. Each Rust module that applies a formula must name its source in a comment.
+
 ## Build tools (not shipped)
 
 - XcodeGen 2.49.0 (Homebrew) regenerates `native/macos/Vitalis.xcodeproj` from `native/macos/project.yml` (ADR 0012). It is a build tool that is not shipped or redistributed, so the rule above, which covers shipped dependencies and assets, does not need an entry for it.

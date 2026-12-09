@@ -12,6 +12,7 @@
 #include "Platform/CoreJson.h"
 #include "Platform/HistoryResult.h"
 #include "Platform/Log.h"
+#include "Platform/ProcessRows.h"
 #include "vitalis_core.h"
 
 #include <cstddef>
@@ -61,6 +62,8 @@ struct SettingsSummary {
     bool startAtLogin = true;
     // crisp_icon: the 16 px pixel-master drawing of the tray icons (Windows only).
     bool crispIcon = false;
+    // process_rows: the processes each panel's process card lists, 1 to 50 (default 4).
+    std::size_t processRows = kDefaultProcessRows;
 };
 
 // A view over the VtFrame that the core owns. See the lifetime rule in the header comment.

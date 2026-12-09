@@ -921,15 +921,27 @@ namespace winrt::VitalisSettings::implementation
         try {
             std::thread([alive, ui, self, generation, volumes = std::move(volumes)]() {
                 std::vector<std::pair<std::string, vitalis::VolumeUsage>> results;
-                results.reserve(volumes.size());
-                for (const auto& [id, path] : volumes) {
-                    results.emplace_back(id, vitalis::ReadVolumeUsage(path));
-                }
-                ui.TryEnqueue([alive, self, generation, results = std::move(results)]() {
-                    if (*alive) {
-                        self->ApplyUsage(results, generation);
+                try {
+                    results.reserve(volumes.size());
+                    for (const auto& [id, path] : volumes) {
+                        results.emplace_back(id, vitalis::ReadVolumeUsage(path));
                     }
-                });
+                }
+                catch (...) {
+                    // A read that throws ends the worker. The volumes read so far are applied; the others have no entry, as for
+                    // a failed read.
+                }
+                // The apply runs on the UI thread even when the results are partial or empty: ApplyUsage takes them the same way.
+                try {
+                    ui.TryEnqueue([alive, self, generation, results = std::move(results)]() {
+                        if (*alive) {
+                            self->ApplyUsage(results, generation);
+                        }
+                    });
+                }
+                catch (...) {
+                    // The queue refused the apply: the rows keep the usage they had.
+                }
             }).detach();
         }
         catch (const std::system_error&) {
@@ -1052,7 +1064,15 @@ namespace winrt::VitalisSettings::implementation
         }
         DiskEntry* disk = snap->Find(slot);
         if (disk == nullptr) {
-            Render(kNoSlot, false);
+            // Render destroys the ComboBox that raised SelectionChanged. It runs after this handler has returned, and the
+            // alive flag stops it when the page is gone.
+            const std::shared_ptr<bool> alive = alive_;
+            DisksPage* self = this;
+            DispatcherQueue().TryEnqueue([alive, self, slot]() {
+                if (*alive) {
+                    self->Render(slot, false);
+                }
+            });
             return;
         }
 
@@ -1071,8 +1091,15 @@ namespace winrt::VitalisSettings::implementation
         disk->object.SetNamedValue(L"id", json::JsonValue::CreateStringValue(winrt::to_hstring(id)));
         if (Send(*core, L"{\"disks\":" + DisksArray(*snap) + L"}")) {
             // The header, the usage and the names of the row follow the volume, so the rows are built again from the saved
-            // settings and the usage read already held.
-            Render(slot, false);
+            // settings and the usage read already held. Render destroys the ComboBox that raised SelectionChanged, so it runs
+            // after this handler has returned; the alive flag stops it when the page is gone.
+            const std::shared_ptr<bool> alive = alive_;
+            DisksPage* self = this;
+            DispatcherQueue().TryEnqueue([alive, self, slot]() {
+                if (*alive) {
+                    self->Render(slot, false);
+                }
+            });
         } else {
             Reload();
         }

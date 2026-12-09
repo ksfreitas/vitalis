@@ -1,5 +1,5 @@
 // Tests of the pure rules of the About page of the settings window (VitalisSettings: AboutPage): the update card's
-// status and its button rule, the licenses folder action, the composition of the app card text in both languages, and
+// status and its button rule, the composition of the app card text in both languages, and
 // the tone of the texts of the Optional and About pages (no exclamation marks). The rules live in
 // Platform/OptionalPageModel.h, so no window is created here.
 //
@@ -68,12 +68,6 @@ TEST(update_status_is_failed_for_a_failed_check_and_for_unknown_words)
     // A check that gave no outcome is reported as a failure: the shell passes hasOutcome true and an empty word.
     CHECK(vitalis::settings::UpdateStatusOf(true, false, true, "") == UpdateStatus::Failed);
     CHECK(vitalis::settings::UpdateStatusOf(true, false, true, "something_new") == UpdateStatus::Failed);
-}
-
-TEST(licenses_folder_action_is_visible_only_when_the_folder_exists)
-{
-    CHECK(vitalis::settings::LicensesFolderActionVisible(true));
-    CHECK(!vitalis::settings::LicensesFolderActionVisible(false));
 }
 
 TEST(about_description_composes_version_license_and_author_in_pt_br)

@@ -174,6 +174,35 @@ bool HasLatencyLine(const PanelData& data)
     return latency != nullptr && !latency->text.empty();
 }
 
+std::vector<std::string> NetworkNumberKeys()
+{
+    return {"down", "up", "latency", "link_speed", "link_wifi"};
+}
+
+std::string NetworkHeroText(const PanelData& data)
+{
+    const PanelText* total = FindNumber(data, "total");
+    if (total != nullptr && !total->text.empty()) {
+        return total->text;
+    }
+    return data.hero.text;
+}
+
+bool NetworkRatesAreBits(const PanelData& data)
+{
+    const PanelText* total = FindNumber(data, "total");
+    const PanelText* down = FindNumber(data, "down");
+    std::string rate;
+    if (total != nullptr && !total->text.empty()) {
+        rate = total->text;
+    } else if (down != nullptr) {
+        rate = down->text;
+    }
+    // The core writes a bit/s rate with the bit/s unit at the end, e.g. "850 kbit/s"; a byte rate ends with "B/s".
+    constexpr std::string_view kBitSuffix = "bit/s";
+    return rate.size() >= kBitSuffix.size() && rate.compare(rate.size() - kBitSuffix.size(), kBitSuffix.size(), kBitSuffix) == 0;
+}
+
 void ScaleHistory(HistoryResult& history, float factor)
 {
     for (std::vector<ChartSample>& series : history.samples) {

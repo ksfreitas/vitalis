@@ -13,7 +13,9 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use vitalis_sensors::{GpuInfo, GpuKind, ProbeResult, Sampled, VolumeInfo};
+use vitalis_sensors::{
+    GpuInfo, GpuKind, ProbeResult, Sampled, SensorStatus, SensorStatuses, VolumeInfo,
+};
 
 /// File name of the capabilities file inside the data directory.
 pub const CAPABILITIES_FILE: &str = "capabilities.json";
@@ -106,6 +108,9 @@ struct WireFile {
     gpus: Vec<WireGpu>,
     volumes: Vec<WireVolume>,
     fps: WireAvailability,
+    /// The hardware sensor statuses. Left out when no source has a status.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sensors: Option<WireSensors>,
 }
 
 /// The six modules, in the order of contracts.md.
@@ -145,6 +150,22 @@ struct WireVolume {
     system: bool,
     total_bytes: u64,
     connected: bool,
+}
+
+/// The `sensors` object: one member per hardware sensor source that has a status. A member is absent when the
+/// platform has no such source.
+#[derive(Serialize)]
+struct WireSensors {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cpu_temperature: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    board: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    memory_temperature: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    power: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    gpu_power: Option<&'static str>,
 }
 
 /// The reason code as written in `capabilities.json`, for example `"no_sensor"`.
@@ -195,6 +216,7 @@ pub fn probe_to_json(probe: &ProbeResult, written_at_ms: i64) -> String {
         gpus: gpu_rows(probe),
         volumes: volume_rows(probe),
         fps: wire_availability(fps_status(probe)),
+        sensors: wire_sensors(probe),
     };
     // The structs hold only strings, integers and booleans, so serialization cannot fail.
     serde_json::to_string(&file).expect("capabilities serialize")
@@ -238,8 +260,8 @@ pub fn read_file(dir: &Path) -> Option<Capabilities> {
 }
 
 /// True when the availability or the reason of a module or of the frame-rate feature differs
-/// between `a` and `b`, or when the GPU set or the volume set differs. The resident process uses it
-/// to decide whether to rewrite `capabilities.json` and raise `VT_FRAME_CAPABILITIES_CHANGED`.
+/// between `a` and `b`, or when the GPU set, the volume set or a hardware sensor status differs. The resident
+/// process uses it to decide whether to rewrite `capabilities.json` and raise `VT_FRAME_CAPABILITIES_CHANGED`.
 /// This is the Windows rule: a volume's connection alone changes nothing (see [`changed_on`]).
 pub fn changed(a: &ProbeResult, b: &ProbeResult) -> bool {
     changed_on(a, b, true)
@@ -253,6 +275,7 @@ pub fn changed_on(a: &ProbeResult, b: &ProbeResult, os_windows: bool) -> bool {
         || gpu_rows(a) != gpu_rows(b)
         || volume_change_rows(a, os_windows) != volume_change_rows(b, os_windows)
         || fps_status(a) != fps_status(b)
+        || a.sensors != b.sensors
 }
 
 /// Availability of the six modules, in the order of contracts.md.
@@ -282,6 +305,33 @@ fn wire_availability(status: Sampled<()>) -> WireAvailability {
             available: false,
             reason: Some(reason_name(reason)),
         },
+    }
+}
+
+/// The `sensors` object of `probe`, or `None` when no source has a status, so that the object is left out.
+fn wire_sensors(probe: &ProbeResult) -> Option<WireSensors> {
+    let statuses = probe.sensors;
+    if statuses == SensorStatuses::default() {
+        return None;
+    }
+    Some(WireSensors {
+        cpu_temperature: statuses.cpu_temperature.map(sensor_status_name),
+        board: statuses.board.map(sensor_status_name),
+        memory_temperature: statuses.memory_temperature.map(sensor_status_name),
+        power: statuses.power.map(sensor_status_name),
+        gpu_power: statuses.gpu_power.map(sensor_status_name),
+    })
+}
+
+/// The code of a sensor status as written in `capabilities.json`, for example `"driver_missing"`.
+fn sensor_status_name(status: SensorStatus) -> &'static str {
+    match status {
+        SensorStatus::Ok => "ok",
+        SensorStatus::NeedsElevation => "needs_elevation",
+        SensorStatus::DriverMissing => "driver_missing",
+        SensorStatus::DriverBlocked => "driver_blocked",
+        SensorStatus::Unsupported => "unsupported",
+        SensorStatus::NoSensor => "no_sensor",
     }
 }
 
@@ -804,5 +854,131 @@ mod tests {
             ..ProbeResult::default()
         };
         assert!(changed(&needs_users, &needs_elevation));
+    }
+
+    #[test]
+    fn changed_when_only_a_sensor_status_differs() {
+        // The sensors object is left out while no source has a status, so the first status is a change too.
+        let no_status = ProbeResult::default();
+        let ok = ProbeResult {
+            sensors: SensorStatuses {
+                cpu_temperature: Some(SensorStatus::Ok),
+                ..SensorStatuses::default()
+            },
+            ..ProbeResult::default()
+        };
+        let driver_missing = ProbeResult {
+            sensors: SensorStatuses {
+                cpu_temperature: Some(SensorStatus::DriverMissing),
+                ..SensorStatuses::default()
+            },
+            ..ProbeResult::default()
+        };
+        assert!(changed(&no_status, &ok), "None to Some(Ok)");
+        assert!(changed(&ok, &no_status), "Some(Ok) to None");
+        assert!(
+            changed(&driver_missing, &ok),
+            "Some(DriverMissing) to Some(Ok)"
+        );
+        assert!(
+            changed(&ok, &driver_missing),
+            "Some(Ok) to Some(DriverMissing)"
+        );
+        assert!(!changed(&ok, &ok), "the same status is no change");
+    }
+
+    #[test]
+    fn sensors_object_names_each_source_with_its_contract_code() {
+        let probe = ProbeResult {
+            sensors: SensorStatuses {
+                cpu_temperature: Some(SensorStatus::Ok),
+                board: Some(SensorStatus::Unsupported),
+                memory_temperature: Some(SensorStatus::NoSensor),
+                power: Some(SensorStatus::NeedsElevation),
+                gpu_power: Some(SensorStatus::DriverBlocked),
+            },
+            ..ProbeResult::default()
+        };
+        let json = probe_to_json(&probe, 1);
+        let value: serde_json::Value = serde_json::from_str(&json).expect("JSON");
+        assert_eq!(
+            value["sensors"],
+            json!({
+                "cpu_temperature": "ok",
+                "board": "unsupported",
+                "memory_temperature": "no_sensor",
+                "power": "needs_elevation",
+                "gpu_power": "driver_blocked"
+            })
+        );
+        assert!(parse(&json).is_ok(), "the reader accepts the new object");
+    }
+
+    #[test]
+    fn sensors_object_leaves_out_the_sources_without_a_status() {
+        let probe = ProbeResult {
+            sensors: SensorStatuses {
+                cpu_temperature: Some(SensorStatus::DriverMissing),
+                ..SensorStatuses::default()
+            },
+            ..ProbeResult::default()
+        };
+        let value: serde_json::Value =
+            serde_json::from_str(&probe_to_json(&probe, 1)).expect("JSON");
+        assert_eq!(
+            value["sensors"],
+            json!({"cpu_temperature": "driver_missing"})
+        );
+    }
+
+    #[test]
+    fn sensors_object_is_omitted_when_no_source_has_a_status() {
+        let value: serde_json::Value =
+            serde_json::from_str(&probe_to_json(&ProbeResult::default(), 1)).expect("JSON");
+        assert!(value.get("sensors").is_none(), "no status, no object");
+    }
+
+    #[test]
+    fn every_sensor_status_has_its_contract_code() {
+        let codes = [
+            (SensorStatus::Ok, "ok"),
+            (SensorStatus::NeedsElevation, "needs_elevation"),
+            (SensorStatus::DriverMissing, "driver_missing"),
+            (SensorStatus::DriverBlocked, "driver_blocked"),
+            (SensorStatus::Unsupported, "unsupported"),
+            (SensorStatus::NoSensor, "no_sensor"),
+        ];
+        for (status, code) in codes {
+            let probe = ProbeResult {
+                sensors: SensorStatuses {
+                    power: Some(status),
+                    ..SensorStatuses::default()
+                },
+                ..ProbeResult::default()
+            };
+            let value: serde_json::Value =
+                serde_json::from_str(&probe_to_json(&probe, 1)).expect("JSON");
+            assert_eq!(value["sensors"]["power"], json!(code));
+        }
+    }
+
+    #[test]
+    fn thermal_needs_elevation_is_written_as_the_tmp_reason_and_read_back() {
+        // The processor temperature without the elevated mode: tmp is unavailable with needs_elevation (reason 9).
+        let probe = ProbeResult {
+            thermal: Err(Reason::NeedsElevation),
+            ..ProbeResult::default()
+        };
+        let json = probe_to_json(&probe, 1);
+        let value: serde_json::Value = serde_json::from_str(&json).expect("JSON");
+        assert_eq!(
+            value["modules"]["tmp"],
+            json!({"available": false, "reason": "needs_elevation"})
+        );
+        let read = parse(&json).expect("parses");
+        assert_eq!(
+            read.module(Module::Tmp).and_then(|status| status.reason),
+            Some(Reason::NeedsElevation)
+        );
     }
 }

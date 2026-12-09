@@ -134,7 +134,7 @@ The optional elevated mode (ADR 0010) makes Vitalis run elevated only when the u
 - The strings are one `.resw` file per area and language (for example `Settings.Indicators.resw` and `Panels.Gpu.resw`), plus `Resources.resw`, not one file per language.
 - `Host/` holds `App`, `CoreBridge`, `MessageWindow`, `TrayHost`, `PowerEvents`, `TrayMenuWindow` and `TrayMenuAccessibility`, the context menu of ADR 0008 (a Direct2D window since its amendment of 2026-12-06).
 - `Platform/` also holds units the plan does not list, among them `PanelSizing`, `PanelA11yModel`, `GpuPanelModel`, `ChartGeometry`, `ChartReadout`, `RangeSelection`, `ProcessRows`, `WindowSizing`, `Win32Efficiency` and `UpdateChecker`.
-- `crates/vitalis-core/src/` also has `engine.rs` and `panel.rs`. `panel.rs` ranks the processes of a panel and keeps at most four of them on Windows, and `process_rows` of them on macOS (1 to 50, default 10).
+- `crates/vitalis-core/src/` also has `engine.rs` and `panel.rs`. `panel.rs` ranks the processes of a panel and keeps `process_rows` of them on both systems (1 to 50; default 4 on Windows and 10 on macOS).
 
 ### ADR index
 
@@ -152,7 +152,10 @@ The optional elevated mode (ADR 0010) makes Vitalis run elevated only when the u
 - 0012: XcodeGen generates the macOS Xcode project from `native/macos/project.yml`, and the generated project is committed (Accepted, 2026-12-07).
 - 0013: Solid-state disk health from the public NVMe SMART plug-in of IOKit, for the macOS Disk panel (Proposed since 2026-12-08; amended 2026-12-08).
 - 0014: Draw the macOS menu bar items into a layer (Accepted, 2026-12-08).
-- 0015: Network rates in bits per second, a fourth unit with lowercase tray letters (Accepted, 2026-12-08).
+- 0015: Network rates in bits per second, a fourth unit with lowercase tray letters (Accepted, 2026-12-08; amended 2026-12-08).
+- 0016: Panel scrolling (Accepted, 2026-12-08).
+- 0017: Read the health and the temperature of the Windows disks through the storage IOCTL (Accepted, 2026-12-08; amended 2026-12-08).
+- 0018: Windows hardware sensors in two tiers, the second through the bundled read-only PawnIO driver (Accepted, 2026-12-08).
 
 ## CodeAdvisor Conventions
 
@@ -180,3 +183,56 @@ Windows is built. macOS is implemented (phases M1 to M3), and its hands-on valid
 - **macOS.** One Swift and AppKit process is implemented for phases M1 to M3, built on a Mac on 2026-12-07. Its checklist is not run.
 - **Sources.** The archived spec files are in `specs/archived/vitalis-system-monitor/`: `spec.md`, `architecture.md`, `contracts.md`, `plan.md` and `validation/`. The decision record is [ADR 0011](adr/0011-vitalis-system-monitor.md). The review is `specs/codereview/codereview-vitalis-system-monitor.md`.
 - **Count.** There are 15 ADRs, 0001 to 0015. 13 are Accepted, and 2 are Proposed: ADR 0007 and ADR 0013.
+
+## windows-popup-visual-parity — 2026-12-08
+
+Implemented on Windows. Its validation record is pending and the hands-on checks are Not run, so nothing here is Verified. The final shape of the feature:
+
+- **Panel scrolling.** A Windows panel taller than the work area scrolls its body with the native system scroll bar on the panel window (`WS_VSCROLL`), the wheel and the keyboard. The scroll arithmetic is the pure `Platform/ScrollModel`, and UI Automation exposes the scroll state ([ADR 0016](adr/0016-panel-scrolling.md)).
+- **Disk list.** The Disk panel shows three disks at a time in a card of fixed height, and a child scroll bar scrolls the rest.
+- **Listed processes.** A "Listed processes" setting (1 to 50; default 4 on Windows and 10 on macOS) sets the rows that each process panel lists, and the sampler reads them only while a panel is open. Process rows without a known rate are listed last, with `—` as the value.
+- **Disk health.** The Disk panel shows a Health row for an NVMe disk that reports its health log, read through the storage IOCTL with no elevation and no driver. The health is read at most every ten minutes and the system disk temperature on every sample, only while the panel is open ([ADR 0017](adr/0017-windows-disk-health.md)).
+- **Network in bit/s.** The Network panel follows the network unit of the visible download indicator, or of the upload one when download is hidden, so bit/s reads in decimal steps (`kbit/s`, `Mbit/s`) and the byte units keep their binary texts ([ADR 0015](adr/0015-network-rates-in-bits.md), amendment of 2026-12-08).
+- **Header.** The hero value takes the colour of its state, and the state line is no longer drawn under it; the state word stays in the accessible name and in the tray tooltip. The Network hero is the sum of download and upload, with the download as the fallback.
+- **Panel content.** The Temperature panel lists zones hottest first, and the CPU panel shows its temperature as a row of the numbers card, not in the subtitle. Above 32 logical processors the CPU rings shrink so that the block stays within four rows ([ADR 0016](adr/0016-panel-scrolling.md)).
+- **Settings.** A second start of Settings restores a minimized window and brings it to the front through `ForceForeground` (`Platform/SettingsActivation`), and the Indicators preview of a disk uses the real used share of the monitored volume.
+- **Sources.** The archived spec files are in `specs/archived/windows-popup-visual-parity/`: [spec.md](specs/archived/windows-popup-visual-parity/spec.md), [architecture.md](specs/archived/windows-popup-visual-parity/architecture.md), [plan.md](specs/archived/windows-popup-visual-parity/plan.md) and `validation/`. The decision records are [ADR 0015](adr/0015-network-rates-in-bits.md), [ADR 0016](adr/0016-panel-scrolling.md) and [ADR 0017](adr/0017-windows-disk-health.md).
+
+## windows-temperature-fans-power — 2026-12-08
+
+Implemented on Windows. The hardware results are Not run: the sensor spike (plan T006) was not run, and the readings seen in the probe of 2026-12-08 have no validation record yet. The final shape of the feature, in two tiers ([ADR 0018](adr/0018-windows-hardware-sensors.md)):
+
+- **Tier A.** Tier A runs for every user, with no driver and no elevation: processor package and core power from the Energy Meter counters, NVIDIA board power from NVML, GPU fan speed from D3DKMT, the temperature of each NVMe disk, and the battery discharge rate on a laptop. NVML is loaded at run time from `System32` and is never shipped.
+- **Tier B.** Tier B reads the processor temperature, the CCD and memory module temperatures, the board temperatures and fans, and RAPL power where the Energy Meter lists no channel, through the read-only PawnIO driver, but only while the process is elevated and the plan asks for the reading. HVCI and the vulnerable-driver blocklist can refuse PawnIO, which the sensors report as `driver_blocked`, and anti-cheat systems such as FACEIT block it; Tier A is unaffected.
+- **PawnIO.** The PawnIO 2.2.0 installer and its signed modules ship in `native/windows/third_party/pawnio/` and in the app folder `pawnio\`, pinned by SHA-256, and each module's hash is checked again before it loads. Vitalis never ships a driver of its own, never widens the device ACL, and never writes an MSR, a fan-control register or a limit (ADR 0018).
+- **Elevation.** This amends the Elevation bullet above: the elevated mode ([ADR 0010](adr/0010-optional-elevated-mode.md)) now also runs for the Tier B sensors, and turning it on first installs the bundled PawnIO when it is missing or older than 2.2.0. A failed install does not fail the mode and leaves the sensors at `driver_missing`, and turning the mode off keeps the driver.
+- **Installer.** `build-app.ps1` checks the PawnIO hashes and copies the files into `pawnio\`, and `Install-Vitalis.ps1` lists them as required files. The elevated helper checks the installer's SHA-256 and Authenticode signature before it runs it, and `Uninstall-Vitalis.ps1` removes PawnIO only when the marker `PawnIOInstalledByVitalis` says that Vitalis installed it.
+- **Sampler.** `vitalis-sensors` gains `ZoneKind`, the processor temperature `cpu_c`, the per-disk readings `disk_temps`, and the Windows modules `energy`, `nvml`, `battery_rate` and `pawnio/`. The per-tick structs of the C ABI do not change: the new data travels as panel and capabilities JSON.
+- **Core.** `crates/vitalis-core` lists the temperature zones hottest first, each with a kind (`cpu`, `cpu_die`, `board`, `memory`, `acpi` or `other`), and takes `tmp` from the processor temperature when one exists. It adds `power_total`, the sum of the measured package, memory and GPU board power, marked `"sum": true`, a `temp_text` for each disk, and a `sensors` object in `capabilities.json` with a status code for the processor, board and memory temperature sources.
+- **Planner.** The planner bits THERMAL, FANS, MEM_TEMP and ENERGY open each new source on the first tick that asks for it and close it on the first tick that does not, and a failed open stays unavailable until release. The Temperature panel asks for all four, and the tray `tmp` asks for THERMAL only.
+- **Shell panels.** The Windows Temperature panel follows the macOS layout (a hero, a history card, a zone list of 14 rows and then a scroll, a Fans card of 4 rows and a Power card of 8 rows), and the Fans and Power cards appear only when they have data. Its rows come from the panel JSON by key prefix (`zone_`, `fan_`, `power_`), and the CPU, Disk and GPU panels gain their power, temperature and fan rows.
+- **Sensor names.** `Platform/SensorNames` maps raw ids such as `ite:<chip>:temp<i>`, `amd:ccd<i>` and `spd:<addr>` to labels in both languages, and the raw id stays as secondary text.
+- **Settings.** The General page shows the sensor driver state (installed, missing or not supported) near the elevated-mode switch, and the switch text says that turning the mode on also installs the driver. The switch compares the task owner by SID, so it shows on while the mode is on (BUG-001).
+- **Licences.** `licenses/` records PawnIO (GPL-2.0-or-later with its IOCTL-interface exception), the PawnIO modules (LGPL-2.1-or-later) and NVML, which is loaded from the display driver and not shipped.
+- **Sources.** The archived spec files are in `specs/archived/windows-temperature-fans-power/`: [spec.md](specs/archived/windows-temperature-fans-power/spec.md), [architecture.md](specs/archived/windows-temperature-fans-power/architecture.md), [contracts.md](specs/archived/windows-temperature-fans-power/contracts.md), [plan.md](specs/archived/windows-temperature-fans-power/plan.md) and `validation/`. The decision records are [ADR 0018](adr/0018-windows-hardware-sensors.md), the amendment of [ADR 0010](adr/0010-optional-elevated-mode.md) and [ADR 0017](adr/0017-windows-disk-health.md) for the disk temperature.
+
+## network-unit-bit-per-second — 2026-12-08
+
+Implemented in the core, the Windows shell and the macOS shell. The Rust, generator and macOS checks passed on the Mac. The Windows build, the native tests and the hands-on checks are Not run, so nothing here is Verified.
+
+- **Unit.** `bit` is a fourth tray unit of `net.down` and `net.up`, stored as `"unit": "bit"` in `settings.json`. An absent member still means automatic, and an existing `settings.json` keeps its unit ([ADR 0015](adr/0015-network-rates-in-bits.md)).
+- **Default.** A missing `settings.json` and Restore default give bit/s for the two network indicators. There is no schema bump and no migration.
+- **Scale and letters.** bit/s is decimal (`kbit/s`, `Mbit/s`, `Gbit/s`, `Tbit/s`) and its tray letters are lowercase (`k`, `m`, `g`, `t`), so `12m` is 12 Mbit/s and `12M` is 12 MiB/s. Byte units keep their binary steps. The core writes the letter in `unit_letter`, and `tools/gen-assets` generates the lowercase glyphs of the Windows pixel font.
+- **ABI.** No struct, size or field offset changes, so the C ABI is unchanged. The Network panel follows the unit of the visible download indicator, as the windows-popup-visual-parity section above describes.
+- **Sources.** The archived plan is [plan.md](specs/archived/network-unit-bit-per-second/plan.md). The decision record is [ADR 0015](adr/0015-network-rates-in-bits.md).
+
+## optimize-macos-menu-bar-cpu — 2026-12-08
+
+Implemented on the Mac. Its measurements are in the validation runs, not a Pass or Fail record, and the hands-on checks of the layer presentation are Not run, so nothing here is Verified.
+
+- **Drawing.** Each menu bar item is drawn into a `CALayer` sublayer of its `NSStatusBarButton`, and the layer's contents is a `CGImage`. On the tick path `button.image` is never assigned, so AppKit draws no button cell and makes no replicant snapshot. The only image ever assigned is a 10 pt probe that measures the button's padding and is cleared at once ([ADR 0014](adr/0014-macos-menu-bar-layer-presentation.md)).
+- **Ink.** Every item, normal or alert, uses the `tray-ink` palette of its button's effective appearance, so no item is a template image. Each item is drawn at the backing scale of its button and again when that scale changes, and the cache key includes the scale and the appearance. The design package changes its macOS icon rule to match; Windows is unchanged.
+- **Two displays.** When two displays have separate menu bars, the renderer also marks the button as needing display after its layer changes, because AppKit keeps a copy of each item on the other menu bar (ADR 0014, amendment of 2026-12-08).
+- **Disk history.** The disk chart's history is queried at most once per 2 s bar (a 60 s range with 30 bars). The saving applies when the tick is shorter than a bar, such as a 1 s interval.
+- **Die temperature.** While neither the Temperature panel nor the CPU panel is open, the die temperature reads only the three hottest sensor names on each tick, with a full pass at least every 30 s. While either panel is open, every tick is a full pass.
+- **Sources.** The archived plan is [plan.md](specs/archived/optimize-macos-menu-bar-cpu/plan.md). The decision record is [ADR 0014](adr/0014-macos-menu-bar-layer-presentation.md). The hands-on checks are in [macos-checklist.md](specs/archived/vitalis-system-monitor/validation/macos-checklist.md).

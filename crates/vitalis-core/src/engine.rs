@@ -544,13 +544,18 @@ impl Core {
         self.runtime.as_ref()?.last_sample.as_ref()
     }
 
+    /// The last probe of the hardware, for the panel details. `None` for the settings role.
+    pub(crate) fn last_probe(&self) -> Option<&ProbeResult> {
+        self.runtime.as_ref().map(|rt| &rt.probe)
+    }
+
     /// What the panel details keep between ticks. `None` for the settings role.
     pub(crate) fn panel_state(&self) -> Option<&PanelState> {
         self.runtime.as_ref().map(|rt| &rt.panel)
     }
 
     /// The settings in use, for the panel details.
-    /// True when the handle runs on Windows. The panels use it for the lists that Windows keeps at four rows.
+    /// True when the handle runs on Windows. The panels use it where the two systems differ, for example the processor temperature.
     pub(crate) fn os_is_windows(&self) -> bool {
         self.os_windows
     }

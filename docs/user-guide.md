@@ -18,7 +18,7 @@ Vitalis is built to be light. It reads only what a visible indicator or an open 
 
 - Windows 10 version 22H2 or Windows 11, 64-bit.
 - macOS: an Apple Silicon Mac (arm64) with macOS 14 or later.
-- No administrator rights by default. The optional elevated mode, which is off by default, runs Vitalis with administrator rights. See [Elevated mode](#elevated-mode-optional). Vitalis does not install a driver or a service.
+- No administrator rights by default. The optional elevated mode, which is off by default, runs Vitalis with administrator rights. See [Elevated mode](#elevated-mode-optional). Vitalis installs no service. The elevated mode can install one read-only sensor driver, see [Hardware sensors on Windows](#hardware-sensors-on-windows).
 
 ## Install on Windows
 
@@ -57,7 +57,7 @@ From the install folder (by default `%LOCALAPPDATA%\Programs\Vitalis`), run:
 powershell -NoProfile -ExecutionPolicy Bypass -File .\Uninstall-Vitalis.ps1
 ```
 
-The uninstaller stops Vitalis and removes the program files, the Start menu shortcut and the sign-in entry. It keeps your settings, history and log in `%LOCALAPPDATA%\Vitalis`. Add `-RemoveUserData` to delete that folder too.
+The uninstaller stops Vitalis and removes the program files, the Start menu shortcut and the sign-in entry. It keeps your settings, history and log in `%LOCALAPPDATA%\Vitalis`. Add `-RemoveUserData` to delete that folder too. If Vitalis installed the sensor driver for the elevated mode, the uninstaller removes it too. A PawnIO that another program installed stays. See [Hardware sensors on Windows](#hardware-sensors-on-windows).
 
 ## Show the icons on Windows 11
 
@@ -80,7 +80,7 @@ Each indicator has its own icon. The label is at the top and the reading is belo
 | Disk | `SSD`, or your own label | occupied space | yes, for the system disk | 70% / 90% |
 | Network download | `DN` | received rate | yes | none |
 | Network upload | `UP` | sent rate | yes | none |
-| Temperature | `TMP` | hottest sensor | no | 80 °C / 95 °C |
+| Temperature | `TMP` | processor temperature on Windows when it is reported, otherwise the hottest sensor | no | 80 °C / 95 °C |
 
 Vitalis has no battery indicator: the system already has a native one. You can change the thresholds of each indicator in **Settings > Indicators**.
 
@@ -102,39 +102,41 @@ Byte units are binary (KiB, MiB, GiB). Bit units are decimal, in steps of 1000 (
 
 - A value at or above the warning threshold takes the warning color. A value at or above the critical threshold takes the critical color.
 - Only the number changes color. The label does not.
-- The state is also written in words, in the tooltip and in the panel:
+- The state is also written in words, in the tooltip and for screen readers:
   - **Normal**: below the warning threshold.
   - **Warning**: at or above the warning threshold.
   - **Critical**: at or above the critical threshold.
   - **Unavailable**: the reading cannot be taken. The panel gives the reason.
   - **No alert**: the rates (network) have no thresholds.
-- **Color the value on alert** in **Settings > Indicators** turns the color off for one indicator. The state words stay.
+- **Color the value on alert** in **Settings > Indicators** turns the color off for one indicator. The state words stay in the tooltip and for screen readers.
 
 ## Panels
 
-Click an indicator to open its panel, or press Enter or Space on a focused indicator. Hovering over an indicator shows only its tooltip. The panel closes when you click outside it, press Esc, or click the same indicator again. Moving the pointer away from the panel does not close it.
+Click an indicator to open its panel, or press Enter or Space on a focused indicator. Hovering over an indicator shows only its tooltip. The panel closes when you click outside it, press Esc, or click the same indicator again. Moving the pointer away from the panel does not close it. A panel taller than the work area of the screen scrolls. Use its scroll bar, the mouse wheel or the keys listed under [Keyboard](#keyboard).
 
 Every panel has:
 
-- the current value and its state line: the state word and, when the indicator has thresholds, the limit that sets it (for example **Normal · alert from 70%** or **Critical · since 90%**);
+- the current value, in the color of its state: the warning or critical color, or the normal text color when it is normal; an unavailable value is dimmed. The panel draws no state line under the value. Screen readers read the state word, and the tray tooltip shows it;
 - secondary numbers;
 - a history chart with the range buttons **1 hour** (the default), **6 hours**, **12 hours**, **24 hours** and **7 days**. Each start of Vitalis selects 1 hour; a range you choose stays selected while Vitalis runs. Hovering over the chart shows the time and the value of each series at that point;
 - **Period peak**, the highest value in the selected range.
 
-The CPU, graphics, memory and disk panels also list the processes that use the resource most: four on Windows. On macOS the number is set by **Listed processes** (see the macOS section). A process list is collected only while its panel is open. When a list has no process to show, its card keeps its height and shows one line that says so, for example **No process using the GPU**.
+The CPU, graphics, memory and disk panels also list the processes that use the resource most. **Listed processes** in **Settings > General** sets how many, from 1 to 50: four by default on Windows, and 10 by default on macOS (see the macOS section). A process whose rate is not known yet is listed last, with a dash. A process list is collected only while its panel is open. When a list has no process to show, its card keeps its height and shows one line that says so, for example **No process using the GPU**.
 
 | Panel | What it shows | Chart |
 |---|---|---|
-| Processor | Total usage, user and system. **Up time**, the time since Windows started, as days:hours:minutes:seconds (for example 1:22:15:20). The row needs no setting, shows while the panel is open, and is left out when the uptime cannot be read. Efficiency and performance core usage on processors that have both kinds. Frequency and temperature when available. The header shows the processor name and the clock, and a ring card shows one ring per logical processor, with efficiency cores in one color and performance cores in another. Process list. | stacked bars |
+| Processor | Total usage, user and system. **Up time**, the time since Windows started, as days:hours:minutes:seconds (for example 1:22:15:20). The row needs no setting, shows while the panel is open, and is left out when the uptime cannot be read. Efficiency and performance core usage on processors that have both kinds. Frequency when available. On Windows, the processor temperature is a row of the card when the sensor reports it, and the processor power is a **Power** row when Windows reports it. The header shows the processor name and the clock, and a ring card shows one ring per logical processor, with efficiency cores in one color and performance cores in another. Process list. | stacked bars |
 | Graphics | Up to four GPUs in one panel. Each has its name, its kind (Integrated or Discrete), usage, memory used and total, and temperature, clock, power and fan when the driver reports them. The frame rate row appears when that reading is on. Process list. | one line per GPU |
 | Memory | The used percentage, and the numbers **In use**, **Cached**, **Free**, **Committed** and **Page file**. The header shows the installed memory, its type and its configured speed, and the CAS latency is not shown because Windows exposes it only through a driver. Process list. | stacked bars |
-| Disk | Occupied space, free space (**available**), **Read** and **Write** rates. Process list. | mirrored bars: read above the axis, write below |
+| Disk | Occupied space, free space (**available**), **Read** and **Write** rates. Process list. On Windows, three disks are shown at a time and the rest scroll inside the card. Each NVMe disk whose drive reports its health gets a **Health** row, such as `Health 97%`, or **Failing**. Each disk whose drive reports a temperature shows it in its own row, and a RAID array shows none. The per-disk temperature is **not verified yet** on hardware. This is built and **not verified yet** on the panel; the reads were checked on the development machine's NVMe disk only. | mirrored bars: read above the axis, write below |
 | Network | Download and upload rates, the connection type (Wi-Fi, Ethernet, Cellular or Other connection), the connected state, **Today** received and sent totals, and **Latency** when that reading is on. The processes that use the network are listed when the elevated mode is on. While the panel is open, a **Link speed** row shows the link speed of an Ethernet connection, for example `1 Gbps`, and a **Wireless** row shows the Wi-Fi standard, band and channel, for example `Wi-Fi 6E · 6 GHz · channel 37`. A row is left out when Vitalis has nothing to show for it. | mirrored bars: received above, sent below |
-| Temperature | The hottest reading, **Zone 1** to **Zone 8** when they are reported, and the maximum. | stacked bars |
+| Temperature | The hero shows the processor temperature when Windows reports it, otherwise the hottest zone. Below it, the zones are listed from the hottest, with up to 14 rows and then a scroll. A **Fans** card lists the fans, fastest first, when they report a speed. A **Power** card lists the power of each measured component and the total, largest first. A card appears only when it has data, and the Power card appears even when no temperature is reported. See [Hardware sensors on Windows](#hardware-sensors-on-windows). | stacked bars |
 
 The totals on the network panel start at zero at local midnight. They are kept across restarts, which is **not verified yet**.
 
 The network panel lists the processes that use the network, most first, with the rate each one receives and the rate it sends; that card needs the elevated mode, and without it the panel shows the day totals only.
+
+The hero of the Network panel is the sum of the download and upload rates. The rates in the panel (the hero, the download and upload rows, the per-process rates, and the chart peak and readout) follow the network unit of **DN** in **Settings > Indicators**, or of **UP** when DN is hidden and UP is shown. In bit/s they use decimal steps, for example `850 kbit/s`. The day totals stay in bytes.
 
 The disk header shows the free space of all the listed disks, and it reads **at least** before the total when a disk has no known free space.
 
@@ -150,6 +152,44 @@ Process rates are shown in full, such as 1.023,9 MiB/s, and the labels and value
 - **Space** or **Enter** selects the range button that has focus.
 - **Esc** closes the panel.
 - In the Disk panel, the disk list is a keyboard stop too: Tab enters it at the selected disk, Up and Down move between the disks, Home and End go to the first and the last, and Enter or Space selects the focused disk. This is built and **not verified yet**.
+- When the panel is taller than the work area, **Page Up**, **Page Down**, **Home**, **End** and the arrow keys scroll it, unless the focused item uses the key. The mouse wheel scrolls it too. This is built and **not verified yet**.
+
+### Hardware sensors on Windows
+
+Vitalis reads the temperatures, fans and power of the hardware itself. It reads nothing from another program. A reading that the machine does not report is left out of its panel. It is never shown as zero or estimated.
+
+**These readings are not verified on hardware yet.**
+
+Where the readings appear:
+
+- **Temperature panel**: the processor temperature, the motherboard temperatures, the memory module temperatures and the ACPI thermal zones, as zones. The **Fans** card lists the motherboard fans.
+- **CPU panel**: the processor temperature and the processor power.
+- **Disk panel**: the temperature of each disk that reports one.
+- **GPU panel**: the power of an NVIDIA graphics card, and its fan speed when the driver reports it.
+
+Two tiers decide what a reading needs:
+
+- **Without administrator rights**, for every user:
+  - the power of the processor package and cores, and the memory power when the Energy Meter lists it;
+  - the power of NVIDIA graphics cards, read through NVML. NVML comes with the NVIDIA display driver, and Vitalis does not ship it;
+  - the fan speed of a graphics card, when the driver reports it;
+  - the temperature of each disk that reports one;
+  - the system power of a laptop that runs on its battery, from the battery discharge rate.
+- **With the elevated mode** (see [Elevated mode](#elevated-mode-optional)):
+  - the processor temperature;
+  - the motherboard temperatures and fans;
+  - the memory module temperatures;
+  - the processor power by RAPL, where the Energy Meter lists no processor channel.
+
+**Power.** The **Power** card of the Temperature panel lists the power of each measured component, largest first: the processor package, the processor cores, the memory and each NVIDIA graphics card. **Total (measured)** adds up the measured package, memory and graphics parts. The processor cores are inside the package, so they are not added again. The total appears only when two or more of those parts are measured. A component that is not measured is left out.
+
+A **System** row appears only when the machine reports power for the whole system: an Intel platform channel, or the battery discharge rate of a laptop that runs on its battery. Most desktops report no whole-system channel, so the **System** row is usually missing on a desktop. The system power is not added to **Total (measured)**.
+
+**The sensor driver.** The elevated mode reads the processor, motherboard and memory sensors with PawnIO, an open-source signed driver with signed modules. Vitalis carries PawnIO 2.2.0 and its modules in a `pawnio` folder inside the app folder. The checksums are checked, and nothing is downloaded. When you turn on the elevated mode and PawnIO is missing or older than 2.2.0, the same administrator approval installs the bundled copy. You install nothing else. Vitalis uses the driver only for reads, plus the index and select writes that reading needs. It does not change a fan speed or any other setting of the hardware.
+
+**Settings > General** shows the state of the sensor driver under the elevated-mode switch. The states are **Hardware sensors active**, **Hardware sensors: requires the elevated mode**, **Hardware sensors: driver not installed**, **Hardware sensors: driver blocked by Windows**, **Hardware sensors: processor or board not supported** and **Hardware sensors: no reading on this machine**.
+
+**Anti-cheat software.** Some anti-cheat software, FACEIT for example, blocks PawnIO, and it can refuse or flag kernel drivers. Turn the elevated mode off before you play such a game. Turning the mode off stops Vitalis from using the driver, but the driver stays installed. To remove it, uninstall Vitalis, which removes PawnIO only when Vitalis installed it, or remove PawnIO from the installed apps in Windows Settings.
 
 ## Settings
 
@@ -159,10 +199,11 @@ Open Settings from the tray menu: right-click the Vitalis icon and choose **Sett
 
 ### General
 
-The page has three sections: **Startup**, **Tray** and **Administrator mode**. **Restore defaults** (next to the Startup section title) resets the update interval, start with Windows, the GPU tray mode and the crisp icon. It does not change administrator mode.
+The page has three sections: **Startup**, **Tray** and **Administrator mode**. **Restore defaults** (next to the Startup section title) resets the update interval, start with Windows, the GPU tray mode, the crisp icon and the listed processes. It does not change administrator mode.
 
 - **Start with Windows**: start at sign-in. See [Install](#install-on-windows).
-- **Update interval**: 1 s, 2 s, 5 s or 10 s, 1 s by default. The app never samples more often than once per second. A higher interval makes the app lighter, and the tray values refresh at this rate. A value stored by hand outside this list (for example 3 s) stays in the list as an extra choice. While the panel is open, the app updates once per second whatever the setting, and it returns to the setting when the panel closes.
+- **Update interval**: 1 s, 2 s, 3 s, 5 s or 10 s, 1 s by default. The app never samples more often than once per second. A higher interval makes the app lighter, and the tray values refresh at this rate. A value stored by hand outside this list (for example 4 s) stays in the list as an extra choice. While the panel is open, the app updates once per second whatever the setting, and it returns to the setting when the panel closes.
+- **Listed processes**: how many processes each detail panel lists, from 1 to 50, 4 by default on Windows. More rows make the panels taller, and a panel taller than the work area scrolls.
 - **GPU tray mode** (in **Tray**): **One icon, the busiest** (the default), or **One icon per GPU**. The second option needs two or more GPUs.
 - **Crisp icon (100% scale)**: draws the icon numbers with a hand-set pixel font at 100% scale, which is sharper at that size. It applies only at 100% scale. Values with three digits use the vector drawing.
 - **Run as administrator** (in **Administrator mode**): turns the optional elevated mode on or off. Windows asks for confirmation once, and the Vitalis icons restart. The switch shows the state of the Task Scheduler task. While the mode is off, the network process list does not appear. See [Elevated mode](#elevated-mode-optional).
@@ -171,7 +212,7 @@ The window is at least 640 by 560 pixels at 100% scale. Below 780 pixels wide th
 
 ### Indicators
 
-- **Preview**: the tray as it looks on a **Light taskbar** and on a **Dark taskbar**, in the order of the list. Side by side when the page is wide enough, one below the other when it is narrow.
+- **Preview**: the tray as it looks on a **Light taskbar** and on a **Dark taskbar**, in the order of the list. Side by side when the page is wide enough, one below the other when it is narrow. A disk indicator shows the used share of its volume, read when the page opens.
 - **Order and appearance**: one row per indicator. Each row shows its tray icon, its name and a summary such as `Number · warning at 70% · critical at 90%`. The switch in the header is **Show in the tray**. Open the row to change its **Style**, its **Thresholds** (**Warning** and **Critical**), **Color the value on alert** and **Keep history while hidden**. A rate (**DN** and **UP**) has a **Unit** instead of thresholds: Automatic, KiB/s, MiB/s or bit/s.
 - **Move an indicator**: drag the handle at the left of its row to a new place, open the row's menu with the right mouse button or the Menu key to choose **Move up**, **Move down**, **Move to the start** or **Move to the end**, or select the row and press Alt+Up or Alt+Down.
 - **Restore defaults** (beside the list heading): after a confirmation, the order, visibility, styles and thresholds of all indicators go back to the defaults, and the unit of **DN** and **UP** goes back to bit/s.
@@ -198,7 +239,7 @@ The optional readings are described in [Optional readings](#optional-readings).
 - The version and the MIT license of Vitalis.
 - **Keep the indicators visible**: Windows 11 can hide new icons. The card has the steps to pin Vitalis and an **Open taskbar settings** button, which opens the taskbar page of Settings. See [Show the icons on Windows 11](#show-the-icons-on-windows-11). Vitalis reports a newer version and offers the release page. It never downloads or installs anything. See [Privacy and network use](#privacy-and-network-use).
 - In a build with no release repository set, About shows **Updates are not configured** and sends no request. The repository is set to `ksfreitas/vitalis`, so a build from this source checks that repository.
-- **Third-party licenses**: the MIT license line of Vitalis. When the folder exists, **Show licenses folder** opens the folder with the licenses of the third-party components.
+- **Third-party licenses**: the MIT license line of Vitalis, and the **Licenses…** button, which opens a window with the text of the third-party licenses and a **Close** button. The text is read from the `licenses` folder next to `VitalisSettings.exe`. If the notices file is not in the build, the window says so.
 
 ## Optional readings
 
@@ -238,15 +279,16 @@ The numbers are in the validation records, not in this guide.
 
 ## Elevated mode (optional)
 
-Vitalis runs without administrator rights. One list needs them: the per-process network list of the Network panel, because Windows lets only an elevated program read the network events of other programs. The elevated mode is off by default. Turn it on only if you want that list.
+Vitalis runs without administrator rights. Two things need them: the per-process network list of the Network panel, because Windows lets only an elevated program read the network events of other programs, and the processor, motherboard and memory sensor readings described in [Hardware sensors on Windows](#hardware-sensors-on-windows). The elevated mode is off by default. Turn it on only if you want one of them.
 
-- **What it does.** When you turn it on, Windows asks for administrator approval once (the UAC prompt). Vitalis then registers a scheduled task named **Vitalis**. The task starts Vitalis at each sign-in with administrator rights, and Vitalis restarts that way right away. The Network panel then shows the list of the processes that use the most network. Without the mode, that list is not shown.
-- **The task.** Open Task Scheduler and look in the Task Scheduler Library, folder **Vitalis**: the task **Vitalis** is there while the mode is on. The task is the only change: no service, no driver and no other program is installed.
+- **What it does.** When you turn it on, Windows asks for administrator approval once (the UAC prompt). Vitalis then registers a scheduled task named **Vitalis**. The task starts Vitalis at each sign-in with administrator rights, and Vitalis restarts that way right away. The Network panel then shows the list of the processes that use the most network. Without the mode, that list is not shown, and the sensor readings of the elevated mode are not read. The same approval also installs the sensor driver when it is missing or older than 2.2.0, as described in [Hardware sensors on Windows](#hardware-sensors-on-windows).
+- **The switch.** The switch in **Settings > General** shows on while the mode is on, also when Vitalis already runs with administrator rights. This is **not verified yet** on hardware.
+- **The task.** Open Task Scheduler and look in the Task Scheduler Library, folder **Vitalis**: the task **Vitalis** is there while the mode is on. Besides the task, the mode installs only the sensor driver. No service and no other program is installed.
 - **Start at sign-in.** While the task exists, the task starts Vitalis at sign-in and Vitalis does not add its own sign-in entry. **Start with Windows** in Settings still decides whether that sign-in start runs.
-- **The risk.** While the mode is on, Vitalis runs with administrator rights. A program that runs as you could use that to act with the same rights. Turn the mode on only if you accept that.
-- **Turn it off.** Open **Settings > General** and turn the elevated mode off. Turning it off asks for the administrator approval once more, deletes the task and starts Vitalis again without administrator rights. The uninstaller deletes the task too and asks for the approval only when it needs it.
+- **The risk.** While the mode is on, Vitalis runs with administrator rights. A program that runs as you could use that to act with the same rights. Turn the mode on only if you accept that. The sensor driver is a kernel driver. It is read only, and some anti-cheat software blocks it; see [Hardware sensors on Windows](#hardware-sensors-on-windows).
+- **Turn it off.** Open **Settings > General** and turn the elevated mode off. Turning it off asks for the administrator approval once more, deletes the task and starts Vitalis again without administrator rights. The sensor driver stays installed. The uninstaller deletes the task too, removes the sensor driver if Vitalis installed it, and asks for the approval only when it needs it.
 
-This mode is built and covered by tests with fake Windows services. Its flow on a real machine is not verified yet. [ADR 0010](../adr/0010-optional-elevated-mode.md) lists the decision, its alternatives and its consequences.
+This mode is built and covered by tests with fake Windows services. Its flow on a real machine is not verified yet, and neither is the sensor driver install. [ADR 0010](../adr/0010-optional-elevated-mode.md) lists the decision, its alternatives and its consequences.
 
 ## Privacy and network use
 
@@ -274,7 +316,7 @@ On Windows, to remove your data, quit Vitalis and delete the folder, or run the 
 
 ## Accessibility
 
-- Each panel exposes its content to UI Automation, so a screen reader can read its items. The panel header reads the module name, the value and the state word. The charts state their time window. This is implemented.
+- Each panel exposes its content to UI Automation, so a screen reader can read its items. The panel header reads the module name, the value and the state word. The charts state their time window. This is implemented. A panel that scrolls also has the UI Automation scroll pattern, and a screen reader check of it is **not verified yet**.
 - The tray tooltip gives each indicator its name, its value and its state word.
 - The keyboard use of the panels is described in [Keyboard](#keyboard).
 - The Narrator and Accessibility Insights checks are **not verified yet**. They need a run by the owner.
@@ -287,7 +329,9 @@ On Windows, to remove your data, quit Vitalis and delete the folder, or run the 
 
 **GPU temperature is unavailable.** Vitalis reads the GPU temperature through the Windows graphics driver interface. A driver that does not report a temperature leaves the value unavailable.
 
-**Temperature (TMP) is unavailable.** Windows did not expose a thermal zone that Vitalis accepts. Vitalis accepts only readings from 20 to 125 °C.
+**Temperature (TMP) is unavailable.** Windows did not expose a thermal zone that Vitalis accepts. Vitalis accepts only readings from 20 to 125 °C. On Windows, the processor temperature is read only in the elevated mode. While the mode is off, the Temperature panel gives the reason **Requires the elevated mode**.
+
+**A sensor driver state in Settings is not active.** **Settings > General** shows the state under the elevated-mode switch. **Hardware sensors: driver not installed** means the bundled driver could not be installed. The elevated mode still works, without the sensor readings. **Hardware sensors: driver blocked by Windows** means Windows refused the driver. Memory integrity (HVCI) and the Windows vulnerable driver blocklist can do that. **Hardware sensors: processor or board not supported** means Vitalis does not read that processor or board yet. See [Hardware sensors on Windows](#hardware-sensors-on-windows).
 
 **Frame rate is unavailable.** Run the command shown in **Settings > Optional** in an administrator Command Prompt, then sign out of Windows and sign in again.
 

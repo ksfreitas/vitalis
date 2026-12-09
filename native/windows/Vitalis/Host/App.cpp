@@ -41,6 +41,21 @@ constexpr std::size_t kMaxPathChars = 32768;
 // Tick interval when the settings cannot be read: the default of contracts.md (1 s).
 constexpr UINT kDefaultIntervalMs = 1000;
 
+// The process rows of the settings for a panel: the stored count, or the default when the settings cannot be read.
+int ProcessRowsOf(CoreBridge& core)
+{
+    const std::optional<SettingsSummary> settings = core.Settings();
+    return static_cast<int>(settings ? settings->processRows : kDefaultProcessRows);
+}
+
+// The content of a panel module with the process rows of the settings. The count is set before the window measures it.
+std::unique_ptr<IPanelContent> PanelContentWithRows(const std::string& module, int processRows)
+{
+    std::unique_ptr<IPanelContent> content = CreatePanelContent(module);
+    content->SetProcessRows(processRows);
+    return content;
+}
+
 // UTF-16 to UTF-8 for log lines. Empty for empty or invalid input.
 std::string ToUtf8(std::wstring_view text)
 {
@@ -598,6 +613,12 @@ void App::OnSettingsChanged()
     if (tray_) {
         tray_->SetCrispIcon(crispIcon_);
     }
+    // The open panel lists the process rows of the setting: its content is made again with the new count (as a panel switch
+    // makes one) and then refreshed with the current details, so its card has the new height at once.
+    if (panelOpen_ && panelWindow_) {
+        panelWindow_->SetContent(PanelContentWithRows(panelModule_, static_cast<int>(settings->processRows)));
+        RefreshPanel();
+    }
     // start_at_login takes effect now, as at the start: the Run value follows the setting, or stays absent while the
     // elevated mode task starts Vitalis (ADR 0010, PlanStart).
     const elevated::StartInputs inputs{taskInstalled_, settings->startAtLogin, false, false};
@@ -730,7 +751,7 @@ bool App::OpenPanel(const std::string& module, const RECT& anchor)
     controller_.SetPanelOpen(true);
     panelModule_ = module;
 
-    auto content = CreatePanelContent(module);
+    auto content = PanelContentWithRows(module, ProcessRowsOf(*core_));
     panelWindow_ = std::make_unique<PanelWindow>(*this, std::move(content), anchor);
     if (!panelWindow_->IsAlive()) {
         log_.log(LogLevel::Error, "panel: window could not be created");
@@ -752,9 +773,14 @@ void App::SwitchPanel(const std::string& module, const RECT& anchor)
         return;
     }
     log_.log(LogLevel::Notice, "panel switch: " + panelModule_ + " -> " + module);
+    // Another module starts at the top of its details; the same module keeps its scroll offset.
+    const bool otherModule = module != panelModule_;
     core_->SetPanel(module);
     panelModule_ = module;
-    panelWindow_->SetContent(CreatePanelContent(module));
+    panelWindow_->SetContent(PanelContentWithRows(module, ProcessRowsOf(*core_)));
+    if (otherModule) {
+        panelWindow_->ResetScroll();
+    }
     panelWindow_->MoveTo(anchor);
     RefreshPanel();
 }

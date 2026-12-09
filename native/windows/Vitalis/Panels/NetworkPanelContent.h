@@ -1,5 +1,6 @@
 #pragma once
-// Network panel (design ModuleDetails, "Rede"): the hero is the download rate, the subtitle is the connection (for
+// Network panel (design ModuleDetails, "Rede"): the hero is the total (download and upload together) when the core sends it,
+// else the download rate; the subtitle is the connection (for
 // example "Wi-Fi \u00b7 Conectado") and the connected flag, the numbers are the download, the upload, the latency (only
 // when the latency reading is enabled) and the link row (the speed of an ethernet link, or the Wi-Fi parts), and the history chart mirrors the received rate above the axis and the sent
 // rate below it. The day totals card (received and sent since local midnight) sits between the numbers and the process card,
@@ -9,6 +10,7 @@
 
 #include "ModulePanelContent.h"
 
+#include "Platform/HistoryResult.h"
 #include "Platform/NetProcessCard.h"
 #include "Platform/PanelDetailViews.h"
 
@@ -36,9 +38,14 @@ protected:
     void AppendAccessibleProcessRows(PanelA11yBuilder& builder, float blockTop) const override;
 
 private:
+    // The history the chart shows: KiB/s in binary mode, bytes per second in bit mode (FormatBitRate takes bytes).
+    HistoryResult ChartHistory(const HistoryResult& raw) const;
+
     std::optional<DayTotals> totals_;          // the day totals of the last data; absent when the data has none
     bool processCard_ = false;                 // the process card is shown (ShowNetProcessCard)
     std::vector<NetProcessLine> processLines_;  // the rows of the process card, in the core's order
+    std::optional<HistoryResult> history_;     // the last history as the core sent it (bytes per second), kept for a unit change
+    bool bitUnit_ = false;                     // the rates are in bit/s (NetworkRatesAreBits of the last data)
 };
 
 }  // namespace vitalis

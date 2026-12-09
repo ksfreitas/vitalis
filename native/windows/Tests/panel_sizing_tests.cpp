@@ -1,9 +1,12 @@
 // Tests of the hover panel window size and placement (Vitalis.exe, Panels/PanelWindow): the width is 340 DIP at every
 // DPI, the height rounds up to the next pixel, a DIP gap or margin is scaled to pixels, and the panel is centred on its
-// icon inside the work area. The functions are pure, so no window or monitor is needed.
+// icon inside the work area. A scrolling panel is capped to the work area and adds the scroll bar width, and a capped
+// panel stays inside the work area at 100% and 200% scale. The functions are pure, so no window or monitor is needed.
 #include "TestHarness.h"
 
 #include "Platform/PanelSizing.h"
+
+#include <cmath>
 
 namespace {
 
@@ -163,4 +166,100 @@ TEST(panel_taller_than_the_work_area_keeps_the_top_margin)
     const PanelRect placed = vitalis::PlacePanel(icon, PanelSize{425, 2200}, work, PanelEdge::Bottom, 10, 10);
     CHECK_EQ(placed.top, 10);
     CHECK_EQ(placed.bottom, 2210);
+}
+
+namespace {
+
+// The inputs are DIP values, so a tolerance of 1e-4 DIP is far below any visible step.
+bool Near(float actual, float expected)
+{
+    return std::fabs(actual - expected) < 1e-4f;
+}
+
+// A scrolling panel: its content is 3000 DIP high, so it is capped to the work area. The work area is workHeightPx high at
+// dpi, with the taskbar below it. The icon sits in the taskbar, centred horizontally on the bottom taskbar.
+PanelRect PlaceCappedPanel(unsigned dpi, int workHeightPx)
+{
+    const float workHeightDip = static_cast<float>(workHeightPx) * 96.0f / static_cast<float>(dpi);
+    const float viewportDip =
+        vitalis::PanelViewportHeight(3000.0f, workHeightDip, static_cast<float>(vitalis::kPanelMarginDip));
+    const PanelSize size = vitalis::PanelSizeForDpi(viewportDip, dpi, 17.0f);
+    const int gapPx = vitalis::PanelDipsToPixels(vitalis::kPanelGapDip, dpi);
+    const int marginPx = vitalis::PanelDipsToPixels(vitalis::kPanelMarginDip, dpi);
+    const PanelRect work{0, 0, 3840, workHeightPx};
+    const PanelRect icon{1800, workHeightPx + 10, 1840, workHeightPx + 50};
+    return vitalis::PlacePanel(icon, size, work, PanelEdge::Bottom, gapPx, marginPx);
+}
+
+// The capped panel fills the work area less one margin at each end, and no part of it is outside the work area.
+void CheckCappedPanelInsideWorkArea(unsigned dpi, int workHeightPx)
+{
+    const PanelRect placed = PlaceCappedPanel(dpi, workHeightPx);
+    const int marginPx = vitalis::PanelDipsToPixels(vitalis::kPanelMarginDip, dpi);
+    CHECK_EQ(placed.top, marginPx);
+    CHECK_EQ(placed.bottom, workHeightPx - marginPx);
+    CHECK(placed.left >= 0);
+    CHECK(placed.right <= 3840);
+}
+
+}  // namespace
+
+TEST(panel_viewport_height_is_capped_at_work_area_minus_two_margins)
+{
+    // A 1050 DIP work area with an 8 DIP margin at each end leaves 1034 DIP.
+    CHECK(Near(vitalis::PanelViewportHeight(3000.0f, 1050.0f, 8.0f), 1034.0f));
+}
+
+TEST(panel_viewport_height_is_the_content_height_when_it_fits)
+{
+    CHECK(Near(vitalis::PanelViewportHeight(524.0f, 1050.0f, 8.0f), 524.0f));
+    CHECK(Near(vitalis::PanelViewportHeight(1034.0f, 1050.0f, 8.0f), 1034.0f));  // exactly the cap
+}
+
+TEST(panel_viewport_height_is_never_negative)
+{
+    // The margins are larger than the work area: no room, so the viewport is 0.
+    CHECK(Near(vitalis::PanelViewportHeight(524.0f, 10.0f, 8.0f), 0.0f));
+    CHECK(Near(vitalis::PanelViewportHeight(-5.0f, 1050.0f, 8.0f), 0.0f));
+}
+
+TEST(panel_size_without_a_bar_is_unchanged)
+{
+    const PanelSize plain = vitalis::PanelSizeForDpi(524.0f, 96u);
+    CHECK_EQ(plain.width, 340);
+    CHECK_EQ(plain.height, 524);
+}
+
+TEST(panel_size_adds_the_scroll_bar_width_at_96_dpi)
+{
+    // The 17 DIP scroll bar is 17 px at 96 dpi: the width is 340 + 17.
+    const PanelSize scrolling = vitalis::PanelSizeForDpi(524.0f, 96u, 17.0f);
+    CHECK_EQ(scrolling.width, 357);
+    CHECK_EQ(scrolling.height, 524);
+}
+
+TEST(panel_size_adds_the_scroll_bar_width_at_192_dpi)
+{
+    // 340 DIP is 680 px and the 17 DIP bar is 34 px at 192 dpi.
+    const PanelSize scrolling = vitalis::PanelSizeForDpi(524.0f, 192u, 17.0f);
+    CHECK_EQ(scrolling.width, 714);
+    CHECK_EQ(scrolling.height, 1048);
+}
+
+TEST(panel_scroll_bar_width_rounds_up_to_a_pixel)
+{
+    // 17.5 DIP at 96 dpi is 17.5 px, rounded up to 18 so the bar is not narrower than its DIP width.
+    CHECK_EQ(vitalis::PanelSizeForDpi(100.0f, 96u, 17.5f).width, 358);
+}
+
+TEST(capped_panel_stays_inside_the_work_area_at_100_percent)
+{
+    // 2100 px work area at 96 dpi: the viewport is 2084 DIP, so the panel is 2084 px between 8 px margins.
+    CheckCappedPanelInsideWorkArea(96u, 2100);
+}
+
+TEST(capped_panel_stays_inside_the_work_area_at_200_percent)
+{
+    // 2080 px work area at 192 dpi (1040 DIP): the viewport is 1024 DIP, so the panel is 2048 px between 16 px margins.
+    CheckCappedPanelInsideWorkArea(192u, 2080);
 }

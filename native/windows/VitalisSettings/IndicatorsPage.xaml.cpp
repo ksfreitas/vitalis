@@ -6,10 +6,12 @@
 #include "IconGeometry.h"
 #include "IndicatorsPreview.h"
 #include "SettingsControls.h"
+#include "Platform/DiskPreviewUsage.h"
 #include "Platform/IndicatorDragLayout.h"
 #include "Platform/NumberFormat.h"
 #include "Platform/SettingsLayout.h"
 #include "Platform/Tokens.h"
+#include "Platform/VolumeUsageReader.h"
 #include "StringIds.h"
 #include "Strings.h"
 
@@ -28,6 +30,9 @@
 #include <cstdint>
 #include <iterator>
 #include <limits>
+#include <map>
+#include <system_error>
+#include <thread>
 #include <utility>
 
 #if __has_include("IndicatorsPage.g.cpp")
@@ -91,6 +96,13 @@ namespace winrt::VitalisSettings::implementation
         std::wstring Wide(unsigned id)
         {
             return settings::Str(id);
+        }
+
+        // A UTF-8 text as a wide string, e.g. the path of a volume for the file system (as DisksPage does).
+        std::wstring WideUtf8(std::string_view utf8)
+        {
+            const winrt::hstring text = winrt::to_hstring(utf8);
+            return std::wstring(text.c_str(), text.size());
         }
 
         // A string id with its {0} replaced by name, for example the accessible name of a control.
@@ -366,9 +378,11 @@ namespace winrt::VitalisSettings::implementation
     IndicatorsPage::IndicatorsPage()
     {
         InitializeComponent();
+        alive_ = std::make_shared<bool>(true);
 
         texts_.hidden = Wide(vitalis::strings::IDS_SETTINGS_INDICATORS_HIDDEN);
         texts_.unavailable = Wide(vitalis::strings::IDS_SETTINGS_INDICATORS_UNAVAILABLE);
+        texts_.needsElevation = Wide(vitalis::strings::IDS_SETTINGS_INDICATORS_UNAVAILABLE_NEEDS_ELEVATION);
         texts_.thresholds = Wide(vitalis::strings::IDS_SETTINGS_INDICATORS_SUMMARY_THRESHOLDS);
         texts_.rate = Wide(vitalis::strings::IDS_SETTINGS_INDICATORS_SUMMARY_RATE);
         for (std::size_t i = 0; i < std::size(kStyleNames); ++i) {
@@ -419,7 +433,16 @@ namespace winrt::VitalisSettings::implementation
             args.Handled(true);
         });
 
-        preview_ = std::make_unique<settings::IndicatorsPreview>(LightIcons(), DarkIcons()); Reload();
+        preview_ = std::make_unique<settings::IndicatorsPreview>(LightIcons(), DarkIcons());
+        Reload();
+
+        // The used space of the volumes behind the disk indicators is read each time the page is shown (no timer).
+        Loaded([this](auto const&, auto const&) { RefreshDiskUsage(); });
+    }
+
+    IndicatorsPage::~IndicatorsPage()
+    {
+        *alive_ = false;
     }
 
     void IndicatorsPage::OnCapabilitiesChanged()
@@ -465,6 +488,9 @@ namespace winrt::VitalisSettings::implementation
         taskbarLight_ = settings::IndicatorsPreview::SystemUsesLightTaskbar();
         const json::JsonArray indicators = ArrayOf(stored, L"indicators");
         const json::JsonArray disks = ArrayOf(stored, L"disks");
+        // The usage read shows the preview again from these arrays, so it needs no core read.
+        shownIndicators_ = indicators;
+        shownDisks_ = disks;
 
         // Rows are kept by id, so the controls the user is working on remain the same objects.
         std::vector<IndicatorRow> previous = std::move(rows_);
@@ -574,7 +600,7 @@ namespace winrt::VitalisSettings::implementation
         const bool available = !settings::AvailabilityOf(*policy, capabilities_).unavailable();
 
         // The chip is the live tray icon of the indicator, drawn by the renderer on the system taskbar.
-        if (const auto spec = settings::IndicatorSpec(entry, disks, capabilities_)) {
+        if (const auto spec = settings::IndicatorSpec(entry, disks, capabilities_, diskPercent_)) {
             const xc::Image image = preview_->Icon(*spec, taskbarLight_, kChipIconPx);
             if (image) {
                 row.chip.Child(image);
@@ -586,6 +612,7 @@ namespace winrt::VitalisSettings::implementation
         input.style = view.style;
         input.visible = view.visible;
         input.unavailable = !available;
+        input.unavailableReason = settings::AvailabilityOf(*policy, capabilities_).reason;
         input.thresholds = policy->thresholds;
         if (policy->thresholds) {
             const std::wstring unit = Wide(policy->maxThreshold > 100.0 ? vitalis::strings::IDS_SETTINGS_INDICATORS_UNIT_CELSIUS
@@ -1128,9 +1155,119 @@ namespace winrt::VitalisSettings::implementation
 
     void IndicatorsPage::ShowPreview(json::JsonArray const& indicators, json::JsonArray const& disks)
     {
-        const std::vector<vitalis::TrayIconSpec> specs = settings::PreviewSpecs(indicators, disks, capabilities_);
+        const std::vector<vitalis::TrayIconSpec> specs = settings::PreviewSpecs(indicators, disks, capabilities_, diskPercent_);
         preview_->Show(specs);
         PreviewEmpty().Visibility(specs.empty() ? xaml::Visibility::Visible : xaml::Visibility::Collapsed);
+    }
+
+    void IndicatorsPage::RefreshDiskUsage()
+    {
+        // Every call takes a new generation, so a read that started earlier is dropped when it finishes (ApplyDiskUsage).
+        // It is taken before the early returns, so a read still running cannot store a reading after them.
+        const std::uint64_t generation = ++usageGeneration_;
+        // Without the volumes of capabilities.json, or before the first Apply, there is nothing to read: no reading is kept.
+        if (!capabilities_ || !shownIndicators_ || !shownDisks_) {
+            diskPercent_.clear();
+            return;
+        }
+        const std::vector<vitalis::MonitoredDisk> disks = settings::MonitoredDisksOf(shownDisks_);
+
+        // The volumes behind the visible disk indicators, each once, by canonical volume id. A volume is read by its drive
+        // letter, or by its volume path when it has none (as the Disks page reads it).
+        std::map<std::string, std::wstring> volumes;
+        for (std::uint32_t i = 0; i < shownIndicators_.Size(); ++i) {
+            const settings::IndicatorView view = settings::ReadIndicator(shownIndicators_.GetObjectAt(i));
+            const std::optional<int> slot = settings::DiskSlotOf(view.id);
+            if (!view.visible || !slot) {
+                continue;
+            }
+            const auto disk = std::find_if(disks.begin(), disks.end(),
+                                           [slot](vitalis::MonitoredDisk const& entry) { return entry.slot == *slot; });
+            if (disk == disks.end()) {
+                continue;
+            }
+            const std::string id = vitalis::CanonicalVolumeId(disk->id, capabilities_);
+            const auto volume = std::find_if(capabilities_->volumes.begin(), capabilities_->volumes.end(),
+                                             [&id](vitalis::VolumeCapability const& entry) { return !id.empty() && entry.id == id; });
+            if (volume == capabilities_->volumes.end() || volumes.count(id) != 0) {
+                continue;
+            }
+            std::wstring path = WideUtf8(volume->mount);
+            if (path.empty()) {
+                path = WideUtf8(volume->id);
+            }
+            volumes.emplace(id, std::move(path));
+        }
+        if (volumes.empty()) {
+            diskPercent_.clear();
+            return;
+        }
+
+        // The worker thread reads the file system only. Its result goes back to the UI thread, which checks that the page is
+        // still alive first (the destructor clears the flag).
+        const std::shared_ptr<bool> alive = alive_;
+        const winrt::Microsoft::UI::Dispatching::DispatcherQueue ui =
+            winrt::Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread();
+        IndicatorsPage* self = this;
+        try {
+            std::thread([alive, ui, self, generation, volumes = std::move(volumes)]() {
+                std::vector<std::pair<std::string, vitalis::VolumeUsage>> results;
+                try {
+                    results.reserve(volumes.size());
+                    for (const auto& [id, path] : volumes) {
+                        results.emplace_back(id, vitalis::ReadVolumeUsage(path));
+                    }
+                }
+                catch (...) {
+                    // A read that throws ends the worker. The volumes read so far are applied; the others have no entry, as for
+                    // a failed read.
+                }
+                // The apply runs on the UI thread even when the results are partial or empty: ApplyDiskUsage takes them the same way.
+                try {
+                    ui.TryEnqueue([alive, self, generation, results = std::move(results)]() {
+                        if (*alive) {
+                            self->ApplyDiskUsage(results, generation);
+                        }
+                    });
+                }
+                catch (...) {
+                    // The queue refused the apply: the page keeps the readings it has.
+                }
+            }).detach();
+        }
+        catch (const std::system_error&) {
+            // No worker thread: the preview keeps the readings it has.
+        }
+    }
+
+    void IndicatorsPage::ApplyDiskUsage(std::vector<std::pair<std::string, vitalis::VolumeUsage>> const& results,
+                                        std::uint64_t generation)
+    {
+        // A later read has started since this one, and its result is the current one.
+        if (generation != usageGeneration_) {
+            return;
+        }
+        // A volume whose read failed, or that is not listed, has no entry: its disk shows no reading (see SpecOf).
+        const std::map<std::string, vitalis::VolumeUsage> usage(results.begin(), results.end());
+        const std::vector<vitalis::MonitoredDisk> disks = settings::MonitoredDisksOf(shownDisks_);
+        std::map<int, int> percents;
+        for (vitalis::MonitoredDisk const& disk : disks) {
+            if (const std::optional<int> percent = vitalis::DiskUsedPercentFor(disk.slot, disks, capabilities_, usage)) {
+                percents[disk.slot] = *percent;
+            }
+        }
+        diskPercent_ = std::move(percents);
+
+        ShowPreview(shownIndicators_, shownDisks_);
+        // The chips of the disk rows show the same reading as the preview.
+        for (std::uint32_t i = 0; i < shownIndicators_.Size(); ++i) {
+            const json::JsonObject entry = shownIndicators_.GetObjectAt(i);
+            const std::string id = settings::ReadIndicator(entry).id;
+            IndicatorRow* row = settings::DiskSlotOf(id) ? FindRow(id) : nullptr;
+            if (row != nullptr) {
+                UpdateLive(*row, entry, shownDisks_);
+            }
+        }
     }
 
     void IndicatorsPage::ShowError(std::wstring const& message)

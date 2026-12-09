@@ -1,5 +1,6 @@
 // The About page of the settings window. The page is built in code from the factories of SettingsControls.h, and the
-// rules (the update status, the button, the licenses folder, the card text) come from Platform/OptionalPageModel.h.
+// rules (the update status, the button, the card text) come from Platform/OptionalPageModel.h, and the license text of the
+// licenses dialog comes from Platform/LicenseText.h.
 #include "pch.h"
 
 #include "AboutPage.xaml.h"
@@ -7,6 +8,7 @@
 #include "SettingsControls.h"
 #include "StringIds.h"
 #include "Strings.h"
+#include "Platform/LicenseText.h"
 #include "Platform/OptionalPageModel.h"
 #include "Platform/SettingsLayout.h"
 #include "Platform/UpdateChecker.h"
@@ -47,8 +49,6 @@ namespace winrt::VitalisSettings::implementation
         namespace xc = winrt::Microsoft::UI::Xaml::Controls;
         namespace xaml = winrt::Microsoft::UI::Xaml;
         using winrt::Microsoft::UI::Xaml::Automation::AutomationProperties;
-        // Not named Visibility: inside the page, that name is the inherited UIElement.Visibility property.
-        using UiVisibility = winrt::Microsoft::UI::Xaml::Visibility;
 
         // Resource 1 of VitalisSettings.exe is the application icon (VitalisSettings.rc), the same icon as Vitalis.exe. The
         // app card draws it at 40 DIP. The app has no separate logo resource, so the icon is the logo of the card.
@@ -166,6 +166,72 @@ namespace winrt::VitalisSettings::implementation
             }
             if (!launched) {
                 ShellExecuteW(nullptr, L"open", kTaskbarSettingsUri, nullptr, nullptr, SW_SHOWNORMAL);
+            }
+        }
+
+        // The body of the licenses dialog: the MIT line, then the notices in a read-only text box that scrolls, or the
+        // fallback line when there is no text (the file is missing, empty or not UTF-8).
+        xc::StackPanel LicenseDialogBody(std::wstring const& notices)
+        {
+            xc::TextBlock mit;
+            mit.Text(localized(vitalis::strings::IDS_SETTINGS_ABOUT_LICENSES_MIT));
+            mit.TextWrapping(xaml::TextWrapping::Wrap);
+
+            xc::StackPanel body;
+            body.Spacing(vitalis::kCardGapDip);
+            body.Children().Append(mit);
+            if (notices.empty()) {
+                xc::TextBlock missing;
+                missing.Text(localized(vitalis::strings::IDS_SETTINGS_ABOUT_LICENSES_MISSING));
+                missing.TextWrapping(xaml::TextWrapping::Wrap);
+                body.Children().Append(missing);
+                return body;
+            }
+
+            // The notices keep their lines and are not wrapped, so the box scrolls both ways. The text is selectable and
+            // read-only.
+            xc::TextBox text;
+            text.IsReadOnly(true);
+            text.AcceptsReturn(true);
+            text.TextWrapping(xaml::TextWrapping::NoWrap);
+            text.FontFamily(xaml::Media::FontFamily{ L"Consolas" });
+            text.IsSpellCheckEnabled(false);
+            text.Text(winrt::hstring{ notices });
+
+            xc::ScrollViewer scroll;
+            scroll.MaxHeight(360);
+            scroll.VerticalScrollBarVisibility(xc::ScrollBarVisibility::Auto);
+            scroll.HorizontalScrollBarVisibility(xc::ScrollBarVisibility::Auto);
+            scroll.Content(text);
+            body.Children().Append(scroll);
+            return body;
+        }
+
+        // Shows the third-party license text in a dialog with a Close button. The notices are read when the dialog opens and
+        // are not kept after it closes: the text lives only in the dialog's own text box.
+        winrt::fire_and_forget ShowLicensesDialog(xaml::XamlRoot root)
+        {
+            // The whole body is inside the try. No caller waits for this coroutine, so an exception that escapes would end
+            // the process.
+            try {
+                xc::StackPanel body = LicenseDialogBody(
+                    vitalis::settings::ReadLicenseText(vitalis::settings::LicenseFileIn(licensesFolder())));
+
+                xc::ContentDialog dialog;
+                dialog.XamlRoot(root);
+                dialog.Title(winrt::box_value(localized(vitalis::strings::IDS_SETTINGS_ABOUT_LICENSES_TITLE)));
+                dialog.Content(body);
+                dialog.CloseButtonText(localized(vitalis::strings::IDS_SETTINGS_ABOUT_LICENSES_CLOSE));
+                dialog.DefaultButton(xc::ContentDialogButton::Close);
+                // Wide enough for the notices; the default width is narrower than the text area needs.
+                dialog.MaxWidth(640);
+                co_await dialog.ShowAsync();
+            }
+            catch (const winrt::hresult_error&) {
+                // The dialog could not be shown: nothing else is done.
+            }
+            catch (...) {
+                // The license text or the dialog failed for another reason (a file or memory error): the dialog is not shown.
             }
         }
 
@@ -348,20 +414,14 @@ namespace winrt::VitalisSettings::implementation
         updatesHost_.Spacing(vitalis::kCardGapDip);
         RenderUpdates();
 
-        // The licenses: one line for the MIT license, and the licenses folder when it exists beside the executable.
-        licensesFolder_ = xc::Button();
-        licensesFolder_.Content(winrt::box_value(localized(vitalis::strings::IDS_SETTINGS_ABOUT_LICENSES_FOLDER)));
-        licensesFolder_.Click([this](auto const&, auto const&) { OpenLicensesFolder(); });
+        // The licenses: one line for the MIT license, and a button that shows the third-party license text in a dialog.
+        xc::Button licensesButton;
+        licensesButton.Content(winrt::box_value(localized(vitalis::strings::IDS_SETTINGS_ABOUT_LICENSES_OPEN)));
+        licensesButton.Click([this](auto const&, auto const&) { ShowLicensesDialog(XamlRoot()); });
         xc::TextBlock mit;
         mit.Text(localized(vitalis::strings::IDS_SETTINGS_ABOUT_LICENSES_MIT));
         mit.TextWrapping(xaml::TextWrapping::Wrap);
-        std::vector<xaml::UIElement> licenseRows{ mit };
-        std::error_code error;
-        const bool folderPresent = std::filesystem::is_directory(licensesFolder(), error) && !error;
-        if (vitalis::settings::LicensesFolderActionVisible(folderPresent)) {
-            licenseRows.push_back(licensesFolder_);
-        }
-        ShowLicensesFolderState();
+        std::vector<xaml::UIElement> licenseRows{ mit, licensesButton };
 
         ui::SettingsExpanderSpec licenses;
         licenses.headerIcon = UiGlyph(L"UiIcon.ui.license");
@@ -480,25 +540,5 @@ namespace winrt::VitalisSettings::implementation
         }
         status_ = vitalis::settings::UpdateStatusOf(configured_, false, true, word);
         RenderUpdates();
-    }
-
-    void AboutPage::ShowLicensesFolderState()
-    {
-        std::error_code error;
-        const bool present = std::filesystem::is_directory(licensesFolder(), error) && !error;
-        // Without the folder the button is collapsed: no space is left, and it is out of the UI Automation tree and the tab order.
-        licensesFolder_.Visibility(vitalis::settings::LicensesFolderActionVisible(present) ? UiVisibility::Visible
-                                                                                           : UiVisibility::Collapsed);
-        licensesFolder_.IsEnabled(present);
-    }
-
-    void AboutPage::OpenLicensesFolder()
-    {
-        const std::filesystem::path folder = licensesFolder();
-        std::error_code error;
-        if (std::filesystem::is_directory(folder, error) && !error) {
-            ShellExecuteW(nullptr, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-        }
-        ShowLicensesFolderState();
     }
 }

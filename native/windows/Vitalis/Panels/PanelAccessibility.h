@@ -1,7 +1,8 @@
 #pragma once
 // UI Automation provider of a panel (T094, FR-036). The panel window draws with Direct2D and has no controls, so
 // this provider exposes its items: the header, the range buttons and the list rows (Invoke and SelectionItem, with the
-// selected one marked), the chart summary, the numbers, the cards and the process rows. The items come from
+// selected one marked), the chart summary, the numbers, the cards and the process rows. The root also has the scroll
+// pattern of the body (ADR 0016). The items come from
 // Platform/PanelA11yModel, built by the content when a client asks; nothing is kept per tick.
 //
 // Threading: UI Automation calls the provider from its own threads. Every call that needs the panel's data or changes its
@@ -25,6 +26,7 @@
 #include <wrl/client.h>
 
 #include "Platform/PanelA11yModel.h"
+#include "Platform/ScrollModel.h"
 
 #include <atomic>
 #include <cstddef>
@@ -34,22 +36,26 @@
 
 namespace vitalis {
 
-// The panel as the window thread reports it for one request: the items in reading order, the root name, the window
-// rectangle in screen pixels and the DPI of the window.
+// The panel as the window thread reports it for one request: the items in reading order (on screen: clipped to the viewport),
+// the root name, the window rectangle in screen pixels, the DPI of the window and the scroll state of the body (ADR 0016).
 struct PanelA11yCapture {
     std::vector<A11yItem> items;
     std::wstring rootName;
     RECT windowRect{};
     unsigned dpi = 96;
+    scroll::ScrollState scrollState;      // viewport (the visible height), content and offset, in DIP
 };
 
 // One request from the provider to the window thread (F-F05). It lives on the heap and is reference counted: the call holds
 // one reference until it returns, and the window message holds the other until the window thread has finished with it. The
 // last release deletes it, so a call that timed out leaves nothing on its own stack for the window thread to write into.
 struct PanelA11yRequest {
-    enum class Action { Capture, SelectRange, FocusRange, SelectRow, FocusRow, FocusChart };
+    // Scroll: the body of the panel by a step (index is the PanelScrollInput ScrollKey); SetScrollPercent: the vertical
+    // position (percent).
+    enum class Action { Capture, SelectRange, FocusRange, SelectRow, FocusRow, FocusChart, Scroll, SetScrollPercent };
     Action action = Action::Capture;
     std::size_t index = 0;                // SelectRange and FocusRange: the range button; SelectRow and FocusRow: the list row
+    double percent = 0.0;                 // SetScrollPercent: the vertical position, 0 to 100
     PanelA11yCapture capture;             // Capture: the snapshot, filled by the window thread
     bool ok = false;                      // set by the window thread
     std::atomic<bool> cancelled{false};   // set by the call when it stops waiting; the window thread then serves nothing
@@ -65,8 +71,10 @@ private:
 UINT PanelA11yMessage();
 
 // Sends one request to the panel window and waits for the window thread. True when the window served it. For a Capture, the
-// snapshot is moved into snapshot when that is not null. The window thread releases the message's reference.
-bool PanelA11yCall(HWND window, PanelA11yRequest::Action action, std::size_t index, PanelA11yCapture* snapshot = nullptr);
+// snapshot is moved into snapshot when that is not null. percent is the value of SetScrollPercent. The window thread releases
+// the message's reference.
+bool PanelA11yCall(HWND window, PanelA11yRequest::Action action, std::size_t index, PanelA11yCapture* snapshot = nullptr,
+                   double percent = 0.0);
 
 // The root element of one panel window. Created by the window at the first WM_GETOBJECT for UiaRootObjectId. The window
 // owns it; UI Automation may keep its own references, and those only reach the window through PanelA11yCall.

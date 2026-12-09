@@ -16,6 +16,7 @@ App folder layout:
   VitalisSettings.exe    settings app: WinUI 3 on the self-contained Windows App SDK runtime
   Windows App SDK files  the runtime VitalisSettings loads, minus the pruned list below
   licenses\              copy of the repository licenses folder
+  pawnio\                PawnIO files of the optional elevated mode (ADR 0018), see below
   LICENSE                copy of the repository LICENSE
   .vitalis-dist          marker; the app folder is only cleared when the marker is present
 
@@ -25,6 +26,11 @@ changed runtime layout is noticed. -KeepAllComponents skips the step, for diagno
 
 Fonts: AGENTS.md forbids shipping font files. After the copies, the step fails when the app folder holds a font file
 (.ttf, .otf, .ttc, .woff, .woff2, .eot, .fon) and names the files. Nothing is removed silently.
+
+PawnIO: before anything is copied, every file listed in native\windows\third_party\pawnio\SHA256SUMS must exist and match
+its SHA-256 (ADR 0018), and every file under modules and licenses must be listed there. The step fails and names the file
+otherwise. After the copy, the copies in the app folder are hashed against the same list. The pawnio folder of the app holds
+PawnIO_setup.exe, the modules, the licenses, README.md and SHA256SUMS.
 
 Zip: the entries sit at the root: the app folder content, then Install-Vitalis.ps1 and Uninstall-Vitalis.ps1 from
 packaging\windows when they exist. The marker is not shipped. Entries are sorted ordinally, with forward slashes and a
@@ -99,6 +105,51 @@ function Copy-RequiredFile {
     Copy-Item -LiteralPath $Source -Destination $Destination -Force
 }
 
+# Reads SHA256SUMS (ADR 0018) into a table: the path with \ maps to the lower-case SHA-256. Each line is "<sha256>  <path>",
+# with / in the path. The lookup ignores case. A malformed line, a path named twice or an empty list fails the build and names it.
+function Read-PawnIoPins {
+    param([string]$SumsPath)
+    if (-not (Test-Path -LiteralPath $SumsPath -PathType Leaf)) { Fail "PawnIO checksum list is missing: ${SumsPath}" }
+    $pins = @{}
+    foreach ($line in @(Get-Content -LiteralPath $SumsPath)) {
+        $text = $line.Trim()
+        if ($text -eq '') { continue }
+        $parts = [regex]::Match($text, '^([0-9a-fA-F]{64})  (.+)$')
+        if (-not $parts.Success) { Fail "PawnIO checksum list has a malformed line: ${text}" }
+        $relative = $parts.Groups[2].Value.Replace('/', '\')
+        if ($pins.ContainsKey($relative)) { Fail "PawnIO checksum list names a file twice: ${relative}" }
+        $pins[$relative] = $parts.Groups[1].Value.ToLowerInvariant()
+    }
+    if ($pins.Count -eq 0) { Fail "PawnIO checksum list names no file: ${SumsPath}" }
+    return $pins
+}
+
+# Fails on the first file under the modules and licenses folders of the pawnio source that SHA256SUMS does not list (ADR 0018).
+function Test-PawnIoUnlisted {
+    param([string]$Source, [hashtable]$Pins)
+    foreach ($folderName in @('modules', 'licenses')) {
+        $folder = Join-Path $Source $folderName
+        if (-not (Test-Path -LiteralPath $folder -PathType Container)) { Fail "PawnIO folder is missing: ${folder}" }
+        foreach ($file in @(Get-ChildItem -LiteralPath $folder -File -Recurse -Force)) {
+            $relative = $file.FullName.Substring($Source.Length).TrimStart('\')
+            if (-not $Pins.ContainsKey($relative)) { Fail "PawnIO file is not listed in SHA256SUMS: ${relative}" }
+        }
+    }
+}
+
+# Every file that the list names under $Folder must exist and match its SHA-256 (ADR 0018). The first problem fails the build and
+# names the file. It runs on the pawnio source before the copy and on the copies in the app folder after it.
+function Test-PawnIoFiles {
+    param([string]$Folder, [hashtable]$Pins)
+    foreach ($relative in @($Pins.Keys)) {
+        $file = Join-Path $Folder $relative
+        if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { Fail "PawnIO file listed in SHA256SUMS is missing: ${file}" }
+        $expected = $Pins[$relative]
+        $actual = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($actual -ne $expected) { Fail "PawnIO file does not match SHA256SUMS: ${file} (listed ${expected}, found ${actual})" }
+    }
+}
+
 # Returns the files under a folder as objects, skipping build-only files by extension and name.
 function Get-ShippableFiles {
     param([string]$Folder, [switch]$Recurse)
@@ -144,6 +195,14 @@ foreach ($name in @('Vitalis.exe', 'VitalisSettings.exe')) {
     }
 }
 
+# PawnIO (ADR 0018): the pinned driver files are checked before the output folder is touched, so a bad pin never clears a
+# previous package. Every file listed in SHA256SUMS must exist and match its SHA-256.
+$pawnioSource = Join-Path $repoRoot 'native\windows\third_party\pawnio'
+if (-not (Test-Path -LiteralPath $pawnioSource -PathType Container)) { Fail "PawnIO folder is missing: ${pawnioSource}" }
+$pawnioPins = Read-PawnIoPins -SumsPath (Join-Path $pawnioSource 'SHA256SUMS')
+Test-PawnIoUnlisted -Source $pawnioSource -Pins $pawnioPins
+Test-PawnIoFiles -Folder $pawnioSource -Pins $pawnioPins
+
 # Output folders. Only a folder this script created (it has the marker) is cleared.
 if (-not [System.IO.Path]::IsPathRooted($OutputRoot)) { $OutputRoot = Join-Path $repoRoot $OutputRoot }
 $OutputRoot = [System.IO.Path]::GetFullPath($OutputRoot).TrimEnd('\')
@@ -177,6 +236,27 @@ foreach ($file in $appFiles) {
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $destination) | Out-Null
     Copy-Item -LiteralPath $file.FullName -Destination $destination -Force
 }
+
+# Step 1b: PawnIO files (ADR 0018), copied after the hash check in preflight. The installer, the modules, the licenses,
+# README.md and SHA256SUMS all come along, so the shipped pawnio folder is self-describing. Install-Vitalis.ps1 checks
+# the installer and the modules as required files.
+$pawnioDist = Join-Path $distDir 'pawnio'
+Copy-RequiredFile -Source (Join-Path $pawnioSource 'PawnIO_setup.exe') -Destination (Join-Path $pawnioDist 'PawnIO_setup.exe')
+foreach ($name in @('README.md', 'SHA256SUMS')) {
+    Copy-RequiredFile -Source (Join-Path $pawnioSource $name) -Destination (Join-Path $pawnioDist $name)
+}
+foreach ($folderName in @('modules', 'licenses')) {
+    $folderSource = Join-Path $pawnioSource $folderName
+    if (-not (Test-Path -LiteralPath $folderSource -PathType Container)) { Fail "PawnIO folder is missing: ${folderSource}" }
+    foreach ($file in @(Get-ChildItem -LiteralPath $folderSource -File -Recurse -Force)) {
+        $relative = $file.FullName.Substring($folderSource.Length).TrimStart('\')
+        Copy-RequiredFile -Source $file.FullName -Destination (Join-Path (Join-Path $pawnioDist $folderName) $relative)
+    }
+}
+
+# Step 1c: The copies in the app folder are hashed against the same list (ADR 0018), so a copy that differs from the checked
+# source fails the packaging here and names the file.
+Test-PawnIoFiles -Folder $pawnioDist -Pins $pawnioPins
 
 # Step 2: Licenses. LICENSE at the root, and the repository licenses folder as licenses\.
 Copy-RequiredFile -Source (Join-Path $repoRoot 'LICENSE') -Destination (Join-Path $distDir 'LICENSE')

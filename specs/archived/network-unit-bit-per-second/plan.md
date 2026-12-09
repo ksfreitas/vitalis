@@ -1,5 +1,7 @@
 # Chore: Add the bit/s unit to the network indicators and make it the default for new installs
 
+**Status:** Archived 2026-12-08. Decision record: [ADR 0015](../../../adr/0015-network-rates-in-bits.md). Implemented in commit e19b2fe; what remains Not run is listed in [Implementation status](#implementation-status-2026-12-08).
+
 ## Chore Description
 
 The network indicators (`net.down` and `net.up`) offer a tray unit with three choices: automatic (KiB/s, MiB/s or GiB/s by the rate), KiB/s and MiB/s. This chore adds a fourth choice, **bit/s**, and makes it the unit of a new installation.

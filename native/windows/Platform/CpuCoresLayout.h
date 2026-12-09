@@ -7,7 +7,9 @@
 // Geometry (DIP, the text column of the card is 292 wide): the rings sit in rows of at most kCoresPerRow, balanced so that
 // the rows differ by at most one ring (14 rings are 7 + 7, 16 are 8 + 8, 24 are 8 + 8 + 8, 9 are 5 + 4). A ring is as wide
 // as its row allows, at most kCoreRingMaxDiameter. The card reserves the rows of the largest count seen since the panel
-// opened, so its height never changes while the panel is open.
+// opened, so its height never changes while the panel is open. Above kCoreClassicMaxCount rings the grid is dense: at most
+// kCoreDenseRows rows, more rings in a row, and a smaller gap and ring, so the block stays compact on machines with many
+// logical processors (see CoreRingGridFor).
 
 #include "CoreJson.h"
 #include "NumberFormat.h"
@@ -19,12 +21,18 @@
 
 namespace vitalis {
 
-inline constexpr std::size_t kCoresPerRow = 8;             // rings in one row at most
+inline constexpr std::size_t kCoresPerRow = 8;             // rings in one row at most in the classic grid
 inline constexpr float kCoreCardWidth = 292.0f;            // DIP, the text column of a card (24 .. 316)
 inline constexpr float kCoreCardInset = 12.0f;             // DIP from the card edge to the text column
-inline constexpr float kCoreRingGap = 8.0f;                // DIP between rings in a row and between rows
+inline constexpr float kCoreRingGap = 8.0f;                // DIP between rings in a row and between rows (classic grid)
 inline constexpr float kCoreRingMaxDiameter = 36.0f;       // DIP, the widest ring
 inline constexpr float kCoreRingStroke = 4.0f;             // DIP, the width of the arc and of the track
+// The dense grid, above kCoreClassicMaxCount rings: the most rings it keeps in four rows, the smallest ring and gap.
+inline constexpr std::size_t kCoreClassicMaxCount = 32;    // rings up to this count use the classic grid
+inline constexpr std::size_t kCoreDenseRows = 4;           // a dense grid has columns = ceil(count / kCoreDenseRows)
+inline constexpr float kCoreRingMinDiameter = 8.0f;        // DIP, the smallest ring of a dense grid
+inline constexpr float kCoreRingMinGap = 2.0f;             // DIP, the smallest gap of a dense grid
+inline constexpr std::size_t kCoreDenseMinGapColumns = 16; // from this many rings in a row the gap is kCoreRingMinGap
 inline constexpr float kCoreCardTopPad = 12.0f;            // DIP above the rings (the card padding)
 inline constexpr float kCoreCardBottomPad = 10.0f;         // DIP below the legend, as the numbers card
 inline constexpr float kCoreCardGap = 8.0f;                // DIP between the rings and the legend
@@ -36,16 +44,22 @@ inline constexpr float kCoreLegendRowHeight = 16.0f;       // DIP, the height of
 inline constexpr int kCoreSlotPerformance = 0;
 inline constexpr int kCoreSlotEfficiency = 1;
 
-// The rows of a ring grid for one count: rows, the most rings in one row (columns) and the diameter and pitch of a ring.
+// The rows of a ring grid for one count: rows, the columns (the rings one row is sized for), the diameter, the gap between
+// rings and the pitch of a ring.
 struct CoreRingGrid {
     std::size_t rows = 0;
     std::size_t columns = 0;
     float diameter = 0.0f;  // outer diameter of a ring, DIP
-    float pitch = 0.0f;     // diameter plus kCoreRingGap, DIP
+    float gap = 0.0f;       // DIP between rings in a row and between rows: kCoreRingGap, smaller in a dense grid
+    float pitch = 0.0f;     // diameter plus gap, DIP
 };
 
-// The grid of count rings: rows = ceil(count / kCoresPerRow), columns = ceil(count / rows), and the diameter fills the
-// text column with columns rings and gaps, at most kCoreRingMaxDiameter. A count of 0 gives an empty grid.
+// The grid of count rings. Up to kCoreClassicMaxCount: rows = ceil(count / kCoresPerRow), columns = ceil(count / rows) and
+// gap = kCoreRingGap. Above it (dense): columns = min(ceil(count / kCoreDenseRows), the most columns that fit at the minimum
+// diameter and gap, 29 for 292 DIP), rows = ceil(count / columns), and the gap eases from kCoreRingGap at kCoresPerRow
+// columns down to kCoreRingMinGap at kCoreDenseMinGapColumns columns. In both, the diameter fills the text column with
+// columns rings and gaps: min(kCoreRingMaxDiameter, (292 - (columns - 1) * gap) / columns), at least kCoreRingMinDiameter.
+// A count of 0 gives an empty grid.
 CoreRingGrid CoreRingGridFor(std::size_t count);
 
 // The height of the rings block of a grid: its rows and the gaps between them. 0 for an empty grid.

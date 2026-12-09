@@ -12,10 +12,11 @@ use vitalis_core::panel::details_json;
 use vitalis_core::{Core, CoreOptions, Os};
 use vitalis_sensors::{
     ConnectionKind, CoreClass, CoreReading, CoreTimes, CpuReading, DiskHealth, DiskHealthStatus,
-    DiskIoCounters, DiskReading, FanReading, FpsReading, GpuInfo, GpuKind, GpuReading,
+    DiskIoCounters, DiskReading, DiskTemp, FanReading, FpsReading, GpuInfo, GpuKind, GpuReading,
     InterfaceCounters, LatencyReading, MemoryInfo, MemoryKind, MemoryPressure, MemoryReading,
     NetLink, NetProcessRow, NetworkReading, ProcessReading, ProcessUsage, Reason, Sampled,
-    SourceSet, ThermalReading, VolumeInfo, WifiBand, WifiStandard,
+    SensorStatus, SensorStatuses, SourceSet, ThermalReading, VolumeInfo, WifiBand, WifiStandard,
+    ZoneKind,
 };
 
 const MIB: u64 = 1 << 20;
@@ -85,6 +86,29 @@ fn set_visible(core: &mut Core, id: &str, visible: bool) {
     {
         if item["id"] == id {
             item["visible"] = json!(visible);
+        }
+    }
+    patch(core, json!({ "indicators": settings["indicators"] }));
+}
+
+/// Sets the `unit` member of `net.down` and `net.up`, or removes it for `None`, which is the automatic unit. The
+/// indicators array is replaced whole, as in [`set_visible`].
+fn set_net_units(core: &mut Core, down: Option<&str>, up: Option<&str>) {
+    let mut settings: Value = serde_json::from_str(&core.settings_json()).expect("settings JSON");
+    for item in settings["indicators"]
+        .as_array_mut()
+        .expect("indicators array")
+    {
+        let unit = match item["id"].as_str() {
+            Some("net.down") => down,
+            Some("net.up") => up,
+            _ => continue,
+        };
+        match unit {
+            Some(unit) => item["unit"] = json!(unit),
+            None => {
+                item.as_object_mut().expect("an indicator").remove("unit");
+            }
         }
     }
     patch(core, json!({ "indicators": settings["indicators"] }));
@@ -189,6 +213,8 @@ fn script_cpu(fake: &SharedFake) {
             hottest_c: 79.0,
             zones: vec![70.0, 79.0],
             zone_names: Vec::new(),
+            zone_kinds: Vec::new(),
+            cpu_c: None,
         })]);
         f.script_processes(vec![Ok(ProcessReading {
             top: vec![
@@ -217,7 +243,7 @@ fn cpu_panel_has_the_contract_envelope_in_pt_br() {
     let fake = SharedFake::new();
     script_cpu(&fake);
     let mut core = core_in(&dir, &fake, ",", ".");
-    // The temperature subtitle needs the thermal source, which the Temperature indicator requests.
+    // The temperature needs the thermal source, which the Tmp indicator also requests.
     set_visible(&mut core, "tmp", true);
     let details = details_after(&mut core, Module::Cpu, 2);
 
@@ -226,21 +252,25 @@ fn cpu_panel_has_the_contract_envelope_in_pt_br() {
     assert_eq!(details["hero"]["unit"], json!(1));
     assert_eq!(details["hero"]["text"], json!("53%"));
     assert_eq!(details["hero"]["state"], json!(0));
-    assert_eq!(
-        keys_of(&details["subtitle"]),
-        vec!["frequency", "temperature"]
-    );
+    // On Windows the temperature is a number, not a subtitle entry.
+    assert_eq!(keys_of(&details["subtitle"]), vec!["frequency"]);
     assert_eq!(
         text_of(&details["subtitle"], "frequency").as_deref(),
         Some("3,82 GHz")
     );
     assert_eq!(
-        text_of(&details["subtitle"], "temperature").as_deref(),
-        Some("79°")
+        keys_of(&details["numbers"]),
+        vec![
+            "user",
+            "system",
+            "efficiency_cores",
+            "performance_cores",
+            "temperature",
+        ]
     );
     assert_eq!(
-        keys_of(&details["numbers"]),
-        vec!["user", "system", "efficiency_cores", "performance_cores"]
+        text_of(&details["numbers"], "temperature").as_deref(),
+        Some("79°")
     );
     assert_eq!(text_of(&details["numbers"], "user").as_deref(), Some("16%"));
     assert_eq!(
@@ -259,8 +289,8 @@ fn cpu_panel_has_the_contract_envelope_in_pt_br() {
 
 #[test]
 fn cpu_panel_shows_the_temperature_with_the_tmp_indicator_hidden() {
-    // FR-002: the panel requests the thermal source itself, so the temperature subtitle needs no
-    // visible Tmp indicator. The Tmp indicator is hidden here, as it is by default.
+    // FR-002: the panel requests the thermal source itself, so the temperature needs no visible Tmp
+    // indicator. The Tmp indicator is hidden here, as it is by default.
     let dir = TempDir::new("panel-cpu-tmp-hidden");
     let fake = SharedFake::new();
     script_cpu(&fake);
@@ -276,6 +306,86 @@ fn cpu_panel_shows_the_temperature_with_the_tmp_indicator_hidden() {
 
     let details = details_after(&mut core, Module::Cpu, 2);
 
+    // On Windows the temperature is the last number and the subtitle keeps only the frequency.
+    assert_eq!(keys_of(&details["subtitle"]), vec!["frequency"]);
+    assert_eq!(
+        keys_of(&details["numbers"]).last().map(String::as_str),
+        Some("temperature")
+    );
+    assert_eq!(
+        text_of(&details["numbers"], "temperature").as_deref(),
+        Some("79°")
+    );
+}
+
+#[test]
+fn windows_cpu_temperature_is_the_last_number_after_the_uptime() {
+    let dir = TempDir::new("panel-cpu-temp-last");
+    let fake = SharedFake::new();
+    script_cpu(&fake);
+    script_uptime(&fake, Ok(166_520));
+    let mut core = core_in(&dir, &fake, ",", ".");
+    let details = details_after(&mut core, Module::Cpu, 2);
+
+    assert_eq!(
+        keys_of(&details["numbers"]),
+        vec![
+            "user",
+            "system",
+            "efficiency_cores",
+            "performance_cores",
+            "uptime",
+            "temperature",
+        ]
+    );
+}
+
+#[test]
+fn windows_cpu_panel_has_no_temperature_without_a_thermal_reading() {
+    // A thermal reading that is an error, or whose hottest value is not a number, gives no temperature number on
+    // Windows. The other numbers and the frequency stay.
+    let cases = [
+        ("error", Err(Reason::NoSensor)),
+        (
+            "nan",
+            Ok(ThermalReading {
+                hottest_c: f32::NAN,
+                zones: Vec::new(),
+                zone_names: Vec::new(),
+                zone_kinds: Vec::new(),
+                cpu_c: None,
+            }),
+        ),
+    ];
+    for (name, thermal) in cases {
+        let dir = TempDir::new(&format!("panel-cpu-no-temp-{name}"));
+        let fake = SharedFake::new();
+        script_cpu(&fake);
+        // The thermal script replaces the one of `script_cpu`, which gives a valid temperature.
+        fake.with(|f| {
+            f.script_thermal(vec![thermal]);
+        });
+        let mut core = core_in(&dir, &fake, ",", ".");
+        let details = details_after(&mut core, Module::Cpu, 2);
+
+        assert_eq!(
+            keys_of(&details["numbers"]),
+            vec!["user", "system", "efficiency_cores", "performance_cores"],
+            "{name}"
+        );
+        assert_eq!(keys_of(&details["subtitle"]), vec!["frequency"], "{name}");
+    }
+}
+
+#[test]
+fn cpu_panel_keeps_the_temperature_in_the_subtitle_on_macos() {
+    // macOS keeps its wire format: the temperature is a subtitle entry and no number.
+    let dir = TempDir::new("panel-cpu-temp-macos");
+    let fake = SharedFake::new();
+    script_cpu(&fake);
+    let mut core = macos_core_in(&dir, &fake);
+    let details = details_after(&mut core, Module::Cpu, 2);
+
     assert_eq!(
         keys_of(&details["subtitle"]),
         vec!["frequency", "temperature"]
@@ -283,6 +393,10 @@ fn cpu_panel_shows_the_temperature_with_the_tmp_indicator_hidden() {
     assert_eq!(
         text_of(&details["subtitle"], "temperature").as_deref(),
         Some("79°")
+    );
+    assert_eq!(
+        keys_of(&details["numbers"]),
+        vec!["user", "system", "efficiency_cores", "performance_cores"]
     );
 }
 
@@ -314,6 +428,8 @@ fn cpu_processes_are_the_top_four_by_cpu_and_sorted() {
     let fake = SharedFake::new();
     script_cpu(&fake);
     let mut core = core_in(&dir, &fake, ",", ".");
+    // Pinned, so that the test does not depend on the default of the host.
+    patch(&mut core, json!({ "process_rows": 4 }));
     let details = details_after(&mut core, Module::Cpu, 2);
 
     let processes = details["processes"].as_array().expect("a list");
@@ -826,6 +942,8 @@ fn memory_panel_commit_swap_and_top_four_processes_by_memory() {
         })]);
     });
     let mut core = core_in(&dir, &fake, ",", ".");
+    // Pinned, so that the test does not depend on the default of the host.
+    patch(&mut core, json!({ "process_rows": 4 }));
     let details = details_after(&mut core, Module::Mem, 1);
 
     assert_eq!(
@@ -1068,6 +1186,8 @@ fn disk_panel_hero_subtitle_rates_processes_and_every_monitored_disk() {
         })]);
     });
     let mut core = core_in(&dir, &fake, ",", ".");
+    // Pinned, so that the test does not depend on the default of the host.
+    patch(&mut core, json!({ "process_rows": 4 }));
     patch(
         &mut core,
         json!({"disks": [
@@ -1325,6 +1445,8 @@ fn gpu_processes_are_the_top_four_across_gpus_with_their_slot() {
         })]);
     });
     let mut core = core_in(&dir, &fake, ",", ".");
+    // Pinned, so that the test does not depend on the default of the host.
+    patch(&mut core, json!({ "process_rows": 4 }));
     let details = details_after(&mut core, Module::Gpu, 1);
 
     let processes = details["processes"].as_array().expect("a list");
@@ -1463,6 +1585,8 @@ fn network_panel_has_day_totals_and_connection() {
         f.script_net_processes(vec![Ok(Vec::new())]);
     });
     let mut core = core_in(&dir, &fake, ",", ".");
+    // The automatic unit, so that the rate texts are the byte texts (a fresh file reads bit/s).
+    set_net_units(&mut core, None, None);
     let details = details_after(&mut core, Module::Net, 3);
 
     // Day totals are the sums of the deltas: 1 MiB + 2 MiB received, 512 KiB + 512 KiB sent.
@@ -1504,11 +1628,9 @@ fn network_panel_has_day_totals_and_connection() {
     );
 }
 
-/// The Network panel of a Wi-Fi link after three ticks: the download is 2 MiB/s and the upload 512 KiB/s at the third
-/// tick. `decimal` and `group` are the separators of the locale.
-fn network_rates(name: &str, decimal: &str, group: &str) -> Value {
-    let dir = TempDir::new(name);
-    let fake = SharedFake::new();
+/// Scripts a Wi-Fi link for three ticks: the download is 2 MiB/s and the upload 512 KiB/s at the third tick, and no
+/// process uses the network.
+fn script_wifi_rates(fake: &SharedFake) {
     let network = |rx_bytes: u64, tx_bytes: u64| {
         Ok(NetworkReading {
             interfaces: vec![InterfaceCounters {
@@ -1529,13 +1651,22 @@ fn network_rates(name: &str, decimal: &str, group: &str) -> Value {
         ]);
         f.script_net_processes(vec![Ok(Vec::new())]);
     });
+}
+
+/// The Network panel of [`script_wifi_rates`] after three ticks. `decimal` and `group` are the separators of the locale,
+/// and `unit` is the network unit of `net.down` and `net.up` (`None` removes the member, the automatic unit).
+fn network_rates(name: &str, decimal: &str, group: &str, unit: Option<&str>) -> Value {
+    let dir = TempDir::new(name);
+    let fake = SharedFake::new();
+    script_wifi_rates(&fake);
     let mut core = core_in(&dir, &fake, decimal, group);
+    set_net_units(&mut core, unit, unit);
     details_after(&mut core, Module::Net, 3)
 }
 
 #[test]
 fn network_panel_total_is_the_sum_of_the_download_and_the_upload() {
-    let pt = network_rates("panel-net-total-pt", ",", ".");
+    let pt = network_rates("panel-net-total-pt", ",", ".", None);
     assert_eq!(text_of(&pt["numbers"], "down").as_deref(), Some("2 MiB/s"));
     assert_eq!(text_of(&pt["numbers"], "up").as_deref(), Some("512 KiB/s"));
     assert_eq!(
@@ -1557,7 +1688,7 @@ fn network_panel_total_is_the_sum_of_the_download_and_the_upload() {
         "the total follows the two rates"
     );
 
-    let en = network_rates("panel-net-total-en", ".", ",");
+    let en = network_rates("panel-net-total-en", ".", ",", None);
     assert_eq!(
         text_of(&en["numbers"], "total").as_deref(),
         Some("2.5 MiB/s"),
@@ -1595,6 +1726,174 @@ fn network_total_is_absent_when_neither_rate_is_known() {
     assert_eq!(network_total(Some(f64::INFINITY), Some(f64::NAN)), None);
 }
 
+#[test]
+fn network_panel_reads_in_bit_per_second_when_the_unit_is_bit() {
+    // 2 MiB/s is 16,8 Mbit/s, 512 KiB/s is 4,2 Mbit/s and their sum, 2,5 MiB/s, is 21 Mbit/s. The hero keeps the
+    // download in bytes per second, and the day volumes stay in bytes.
+    let pt = network_rates("panel-net-bit-pt", ",", ".", Some("bit"));
+    assert_eq!(pt["hero"]["value"].as_f64(), Some((2 * MIB) as f64));
+    assert_eq!(pt["hero"]["text"], json!("16,8 Mbit/s"));
+    assert_eq!(
+        text_of(&pt["numbers"], "down").as_deref(),
+        Some("16,8 Mbit/s")
+    );
+    assert_eq!(text_of(&pt["numbers"], "up").as_deref(), Some("4,2 Mbit/s"));
+    assert_eq!(
+        text_of(&pt["numbers"], "total").as_deref(),
+        Some("21 Mbit/s")
+    );
+    assert_eq!(
+        text_of(&pt["numbers"], "today_down").as_deref(),
+        Some("3 MiB")
+    );
+    assert_eq!(
+        text_of(&pt["numbers"], "today_up").as_deref(),
+        Some("1 MiB")
+    );
+
+    let en = network_rates("panel-net-bit-en", ".", ",", Some("bit"));
+    assert_eq!(en["hero"]["text"], json!("16.8 Mbit/s"));
+    assert_eq!(
+        text_of(&en["numbers"], "total").as_deref(),
+        Some("21 Mbit/s")
+    );
+}
+
+#[test]
+fn network_process_rates_read_in_kbit_and_mbit_per_second_when_the_unit_is_bit() {
+    // Navegador moves 2 MiB/s down and 1 MiB/s up; Cache moves 106 250 bytes per second down, which is 850 kbit/s.
+    let rows = vec![
+        net_row(10, "Navegador", 2 * MIB, MIB),
+        net_row(3, "Cache", 106_250, 0),
+    ];
+    let details = net_details_in("panel-net-bit-rows", Ok(rows), Some("bit"));
+    let processes = &details["processes"];
+    assert_eq!(names_of(processes), vec!["Navegador", "Cache"]);
+    assert_eq!(processes[0]["text"], json!("25,2 Mbit/s"));
+    assert_eq!(processes[0]["down_text"], json!("16,8 Mbit/s"));
+    assert_eq!(processes[0]["up_text"], json!("8,4 Mbit/s"));
+    assert_eq!(processes[1]["text"], json!("850 kbit/s"));
+    assert_eq!(processes[1]["down_text"], json!("850 kbit/s"));
+    assert_eq!(processes[1]["up_text"], json!("0 bit/s"));
+    assert_eq!(
+        processes[1]["value"].as_f64(),
+        Some(106_250.0),
+        "the value that ranks a row stays in bytes per second"
+    );
+}
+
+#[test]
+fn network_texts_keep_the_byte_rates_for_the_automatic_kib_and_mib_units() {
+    for unit in [None, Some("kib"), Some("mib")] {
+        let name = format!("panel-net-units-{}", unit.unwrap_or("auto"));
+        let details = network_rates(&name, ",", ".", unit);
+        assert_eq!(details["hero"]["text"], json!("2 MiB/s"), "{name}");
+        assert_eq!(
+            text_of(&details["numbers"], "down").as_deref(),
+            Some("2 MiB/s"),
+            "{name}"
+        );
+        assert_eq!(
+            text_of(&details["numbers"], "up").as_deref(),
+            Some("512 KiB/s"),
+            "{name}"
+        );
+        assert_eq!(
+            text_of(&details["numbers"], "total").as_deref(),
+            Some("2,5 MiB/s"),
+            "{name}"
+        );
+        assert_eq!(
+            text_of(&details["numbers"], "today_down").as_deref(),
+            Some("3 MiB"),
+            "{name}"
+        );
+    }
+    for unit in [None, Some("kib"), Some("mib")] {
+        let name = format!("panel-net-rows-{}", unit.unwrap_or("auto"));
+        let rows = vec![net_row(10, "Navegador", 2 * MIB, MIB)];
+        let details = net_details_in(&name, Ok(rows), unit);
+        let entry = &details["processes"][0];
+        assert_eq!(entry["text"], json!("3 MiB/s"), "{name}");
+        assert_eq!(entry["down_text"], json!("2 MiB/s"), "{name}");
+        assert_eq!(entry["up_text"], json!("1 MiB/s"), "{name}");
+    }
+}
+
+#[test]
+fn network_panel_unit_is_the_visible_net_down_unit_and_falls_back_to_net_up() {
+    // The unit comes from the visible net.down. When net.down is hidden, the visible net.up decides. The one unit
+    // reads the hero and the rates alike.
+    let cases = [
+        (true, "16,8 Mbit/s", "4,2 Mbit/s"),
+        (false, "2 MiB/s", "512 KiB/s"),
+    ];
+    for (hide_down, hero, up) in cases {
+        let name = format!("panel-net-fallback-{hide_down}");
+        let dir = TempDir::new(&name);
+        let fake = SharedFake::new();
+        script_wifi_rates(&fake);
+        let mut core = core_in(&dir, &fake, ",", ".");
+        // net.down is in KiB/s and net.up in bit/s.
+        set_net_units(&mut core, Some("kib"), Some("bit"));
+        if hide_down {
+            set_visible(&mut core, "net.down", false);
+        }
+        let details = details_after(&mut core, Module::Net, 3);
+
+        assert_eq!(details["hero"]["text"], json!(hero), "{name}");
+        assert_eq!(
+            text_of(&details["numbers"], "up").as_deref(),
+            Some(up),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn network_unit_with_both_net_indicators_hidden_uses_the_net_down_unit() {
+    // With net.down and net.up both hidden, the unit is the stored unit of net.down. Each case stores the other unit
+    // on net.up, so a panel that read net.up would show the wrong unit.
+    let cases = [
+        ("bit", "kib", "16,8 Mbit/s", "4,2 Mbit/s"),
+        ("kib", "bit", "2 MiB/s", "512 KiB/s"),
+    ];
+    for (down, up, hero, up_text) in cases {
+        let name = format!("panel-net-both-hidden-{down}");
+        let dir = TempDir::new(&name);
+        let fake = SharedFake::new();
+        script_wifi_rates(&fake);
+        let mut core = core_in(&dir, &fake, ",", ".");
+        set_net_units(&mut core, Some(down), Some(up));
+        set_visible(&mut core, "net.down", false);
+        set_visible(&mut core, "net.up", false);
+        let details = details_after(&mut core, Module::Net, 3);
+
+        assert_eq!(details["hero"]["text"], json!(hero), "{name}");
+        assert_eq!(
+            text_of(&details["numbers"], "up").as_deref(),
+            Some(up_text),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_fresh_settings_file_reads_the_network_panel_in_bit_per_second() {
+    // The defaults read both network indicators in bit/s, so the panel does too without any unit setting.
+    let dir = TempDir::new("panel-net-fresh");
+    let fake = SharedFake::new();
+    script_wifi_rates(&fake);
+    let mut core = core_in(&dir, &fake, ",", ".");
+    let details = details_after(&mut core, Module::Net, 3);
+
+    assert_eq!(details["hero"]["text"], json!("16,8 Mbit/s"));
+    assert_eq!(
+        text_of(&details["numbers"], "down").as_deref(),
+        Some("16,8 Mbit/s")
+    );
+}
+
 /// A per-process network row with the given down and up rates, in bytes per second.
 fn net_row(pid: u32, name: &str, down: u64, up: u64) -> NetProcessRow {
     NetProcessRow {
@@ -1614,9 +1913,10 @@ fn names_of(list: &Value) -> Vec<String> {
         .collect()
 }
 
-/// The details of the Network panel, open at second 1, when the per-process reading gives `rows`. The
-/// network counters are scripted with one interface, so the rest of the panel is present.
-fn net_details(name: &str, rows: Sampled<Vec<NetProcessRow>>) -> Value {
+/// The details of the Network panel, open at second 1, when the per-process reading gives `rows`, with the network
+/// unit `unit` (`None` is the automatic unit). The network counters are scripted with one interface, so the rest of
+/// the panel is present.
+fn net_details_in(name: &str, rows: Sampled<Vec<NetProcessRow>>, unit: Option<&str>) -> Value {
     let dir = TempDir::new(name);
     let fake = SharedFake::new();
     fake.with(|f| {
@@ -1633,7 +1933,15 @@ fn net_details(name: &str, rows: Sampled<Vec<NetProcessRow>>) -> Value {
         f.script_net_processes(vec![rows]);
     });
     let mut core = core_in(&dir, &fake, ",", ".");
+    // Pinned, so that the rows of the list do not depend on the default of the host.
+    patch(&mut core, json!({ "process_rows": 4 }));
+    set_net_units(&mut core, unit, unit);
     details_after(&mut core, Module::Net, 1)
+}
+
+/// [`net_details_in`] in the automatic unit, the unit of the byte texts.
+fn net_details(name: &str, rows: Sampled<Vec<NetProcessRow>>) -> Value {
+    net_details_in(name, rows, None)
 }
 
 #[test]
@@ -2080,6 +2388,8 @@ fn temperature_panel_hero_is_the_hottest_zone_and_lists_each_zone() {
             hottest_c: 61.0,
             zones: vec![52.0, 61.0],
             zone_names: Vec::new(),
+            zone_kinds: Vec::new(),
+            cpu_c: None,
         })]);
     });
     let mut core = macos_core_in(&dir, &fake);
@@ -2111,6 +2421,8 @@ fn temperature_panel_zone_entries_carry_the_sensor_name_as_label_when_known() {
             hottest_c: 61.0,
             zones: vec![52.0, 61.0],
             zone_names: vec!["PMU tdie1".to_string(), "PMU tdie2".to_string()],
+            zone_kinds: Vec::new(),
+            cpu_c: None,
         })]);
     });
     let mut core = macos_core_in(&dir, &fake);
@@ -2132,6 +2444,8 @@ fn temperature_panel_zone_entries_have_no_label_without_names() {
             hottest_c: 61.0,
             zones: vec![52.0, 61.0],
             zone_names: Vec::new(),
+            zone_kinds: Vec::new(),
+            cpu_c: None,
         })]);
     });
     let mut core = core_in(&dir, &fake, ",", ".");
@@ -2139,6 +2453,30 @@ fn temperature_panel_zone_entries_have_no_label_without_names() {
     for entry in details["numbers"].as_array().expect("a list") {
         assert!(entry.get("label").is_none(), "{entry}");
     }
+}
+
+#[test]
+fn temperature_panel_zone_with_an_empty_name_has_no_label() {
+    // Windows names the thermal zones, and a zone with an empty name must not get a `label` key. The zone that
+    // is hottest is zone_0 and has the empty name; zone_1 keeps its name.
+    let dir = TempDir::new("panel-tmp-empty-name");
+    let fake = SharedFake::new();
+    fake.with(|f| {
+        f.script_thermal(vec![Ok(ThermalReading {
+            hottest_c: 61.0,
+            zones: vec![61.0, 52.0],
+            zone_names: vec![String::new(), "TZ01".to_string()],
+            zone_kinds: Vec::new(),
+            cpu_c: None,
+        })]);
+    });
+    let mut core = core_in(&dir, &fake, ",", ".");
+    let details = details_after(&mut core, Module::Tmp, 1);
+    let numbers = details["numbers"].as_array().expect("a list");
+
+    assert_eq!(keys_of(&details["numbers"]), vec!["zone_0", "zone_1"]);
+    assert!(numbers[0].get("label").is_none(), "{}", numbers[0]);
+    assert_eq!(numbers[1]["label"], json!("TZ01"));
 }
 
 /// The temperature panel of a core that lists two processor zones and reads the Wi-Fi module temperature `wifi`.
@@ -2150,6 +2488,8 @@ fn temperature_details_with_wifi(wifi: Sampled<f32>) -> Value {
             hottest_c: 61.0,
             zones: vec![52.0, 61.0],
             zone_names: vec!["PMU tdie1".to_string(), "PMU tdie2".to_string()],
+            zone_kinds: Vec::new(),
+            cpu_c: None,
         })]);
         f.script_wifi_temp(vec![wifi]);
     });
@@ -2220,6 +2560,8 @@ fn two_zones() -> Sampled<ThermalReading> {
         hottest_c: 61.0,
         zones: vec![52.0, 61.0],
         zone_names: Vec::new(),
+        zone_kinds: Vec::new(),
+        cpu_c: None,
     })
 }
 
@@ -2655,6 +2997,8 @@ fn gpu_and_temperature_heroes_carry_their_indicator_thresholds() {
             hottest_c: 61.0,
             zones: vec![61.0],
             zone_names: Vec::new(),
+            zone_kinds: Vec::new(),
+            cpu_c: None,
         })]);
     });
     let mut core = core_in(&dir, &fake, ",", ".");
@@ -2690,6 +3034,87 @@ fn network_hero_has_no_thresholds_because_the_rates_have_none() {
     );
     assert!(details["hero"].get("warn").is_none());
     assert!(details["hero"].get("crit").is_none());
+}
+
+/// `count` processes with long names, for the size bound at 50 rows. Each one has a CPU, memory, I/O and GPU value,
+/// so that every process panel ranks it.
+fn long_processes(count: u32) -> Vec<ProcessUsage> {
+    (0..count)
+        .map(|index| {
+            let rank = f64::from(count - index);
+            ProcessUsage {
+                pid: index,
+                name: format!("Processo longo número {index:02}"),
+                cpu_pct: (rank / 2.0) as f32,
+                memory_bytes: rank as u64 * MIB,
+                io_bytes_per_s: rank * 1_000.0,
+                gpu_pct: Some((rank / 2.0) as f32),
+                gpu_slot: Some((index % 4) as u8),
+            }
+        })
+        .collect()
+}
+
+/// `count` network rows with long names, for the size bound at 50 rows.
+fn long_net_rows(count: u32) -> Vec<NetProcessRow> {
+    (0..count)
+        .map(|index| {
+            let rank = f64::from(count - index);
+            NetProcessRow {
+                pid: index,
+                name: format!("Processo longo número {index:02}"),
+                down_bytes_per_s: rank * 1_000.0,
+                up_bytes_per_s: rank * 500.0,
+            }
+        })
+        .collect()
+}
+
+/// The process-heavy panels at 50 rows, with sixty long process names scripted for each. Every panel lists fifty
+/// rows, and its JSON stays under 16 KiB. The bound is a chosen limit for this check, not a measured size.
+#[test]
+fn process_heavy_panels_at_fifty_rows_stay_under_16_kib() {
+    const BOUND: usize = 16 * 1024;
+    for module in [
+        Module::Cpu,
+        Module::Mem,
+        Module::Disk,
+        Module::Gpu,
+        Module::Net,
+    ] {
+        let dir = TempDir::new(&format!("panel-size-rows-50-{module:?}"));
+        let fake = SharedFake::new();
+        fake.with(|f| {
+            f.script_processes(vec![Ok(ProcessReading {
+                top: long_processes(60),
+            })]);
+            f.script_network(vec![Ok(NetworkReading {
+                interfaces: vec![InterfaceCounters {
+                    id: 1,
+                    rx_bytes: 0,
+                    tx_bytes: 0,
+                }],
+                connection: ConnectionKind::Ethernet,
+                connected: true,
+                interface_changed: false,
+            })]);
+            f.script_net_processes(vec![Ok(long_net_rows(60))]);
+        });
+        let mut core = core_in(&dir, &fake, ",", ".");
+        patch(&mut core, json!({ "process_rows": 50 }));
+        let details = details_after(&mut core, module, 2);
+        let text = details_json(&core);
+        assert!(
+            text.len() < BOUND,
+            "{module:?} panel is {} bytes",
+            text.len()
+        );
+        let rows = details["processes"]
+            .as_array()
+            .expect("a process list")
+            .len();
+        assert_eq!(rows, 50, "{module:?} lists fifty rows");
+    }
 }
 
 #[test]
@@ -2771,6 +3196,8 @@ fn largest_panels_stay_under_8_kib() {
             hottest_c: 90.0,
             zones: (0..64).map(|zone| 40.0 + zone as f32 / 10.0).collect(),
             zone_names: Vec::new(),
+            zone_kinds: Vec::new(),
+            cpu_c: None,
         })]);
     });
     let mut core = core_in(&dir, &fake, ",", ".");
@@ -2938,6 +3365,161 @@ fn the_disk_health_is_requested_only_while_the_disk_panel_is_open() {
             .is_some_and(|sources| !sources.contains(SourceSet::DISK_HEALTH)),
         "the panel is closed again"
     );
+}
+
+/// The disk panel of a Windows core whose sampler lists `volumes` and reports `health`, with the monitored `disks`.
+fn windows_disk_details_with_health(
+    volumes: Vec<VolumeInfo>,
+    disks: Value,
+    health: Sampled<Vec<DiskHealth>>,
+) -> Value {
+    let dir = TempDir::new("panel-windows-disk-health");
+    let fake = SharedFake::new();
+    fake.with(|f| {
+        f.script_disk(vec![Ok(DiskReading {
+            volumes,
+            io: Vec::new(),
+        })]);
+        f.script_disk_health(vec![health]);
+    });
+    let mut core = core_in(&dir, &fake, ",", ".");
+    patch(&mut core, json!({ "disks": disks }));
+    details_after(&mut core, Module::Disk, 1)
+}
+
+/// The disk panel of a Windows core whose sampler lists `volumes` and reads the disk temperature `temperature`.
+fn windows_disk_details_with_temperature(
+    volumes: Vec<VolumeInfo>,
+    disks: Value,
+    temperature: Sampled<f32>,
+) -> Value {
+    let dir = TempDir::new("panel-windows-disk-temp");
+    let fake = SharedFake::new();
+    fake.with(|f| {
+        f.script_disk(vec![Ok(DiskReading {
+            volumes,
+            io: Vec::new(),
+        })]);
+        f.script_disk_temp(vec![temperature]);
+    });
+    let mut core = core_in(&dir, &fake, ",", ".");
+    patch(&mut core, json!({ "disks": disks }));
+    details_after(&mut core, Module::Disk, 1)
+}
+
+#[test]
+fn windows_disk_panel_sends_the_health_and_the_wear_of_each_disk_that_reports_them() {
+    let two_disks = json!([
+        {"slot": 0, "id": "", "label": "SSD"},
+        {"slot": 1, "id": "vol-d", "label": "HD"}
+    ]);
+    let details = windows_disk_details_with_health(
+        vec![
+            volume_on("vol-sys", true, true, 0),
+            volume_on("vol-d", false, true, 1),
+        ],
+        two_disks,
+        Ok(vec![
+            health_of(0, DiskHealthStatus::Verified, Some(11)),
+            health_of(1, DiskHealthStatus::Failing, None),
+        ]),
+    );
+    let disks = details["disks"].as_array().expect("a list");
+    assert_eq!(disks[0]["health"], json!(1));
+    assert_eq!(disks[0]["health_pct_used"], json!(11));
+    assert_eq!(disks[1]["health"], json!(2));
+    assert!(
+        disks[1].get("health_pct_used").is_none(),
+        "an unknown wear is absent, never zero"
+    );
+}
+
+#[test]
+fn windows_disk_panel_leaves_the_health_out_when_the_disk_reports_none_or_is_disconnected() {
+    let two_disks = json!([
+        {"slot": 0, "id": "", "label": "SSD"},
+        {"slot": 1, "id": "vol-d", "label": "HD"}
+    ]);
+    // Disk 0 has no entry. Disk 1 has one, but its volume is disconnected. Entry 7 names no listed disk.
+    let details = windows_disk_details_with_health(
+        vec![
+            volume_on("vol-sys", true, true, 0),
+            volume_on("vol-d", false, false, 1),
+        ],
+        two_disks.clone(),
+        Ok(vec![
+            health_of(1, DiskHealthStatus::Verified, Some(1)),
+            health_of(7, DiskHealthStatus::Verified, Some(1)),
+        ]),
+    );
+    let disks = details["disks"].as_array().expect("a list");
+    assert!(disks[0].get("health").is_none(), "no entry for disk 0");
+    assert!(
+        disks[1].get("health").is_none(),
+        "a disconnected disk shows no health"
+    );
+
+    // A source that cannot be read, and a machine whose disks report nothing, send no member at all.
+    for health in [Err(Reason::NoSensor), Ok(Vec::new())] {
+        let details = windows_disk_details_with_health(
+            vec![volume_on("vol-sys", true, true, 0)],
+            two_disks.clone(),
+            health,
+        );
+        let disks = details["disks"].as_array().expect("a list");
+        assert!(disks[0].get("health").is_none());
+        assert!(disks[0].get("health_pct_used").is_none());
+    }
+}
+
+#[test]
+fn windows_disk_panel_leaves_the_health_out_of_a_volume_with_no_known_physical_disk() {
+    let details = windows_disk_details_with_health(
+        vec![VolumeInfo {
+            physical_disk: None,
+            ..volume_free("vol-sys", true, true, Some(60 * GIB))
+        }],
+        json!([{"slot": 0, "id": "", "label": "SSD"}]),
+        Ok(vec![health_of(0, DiskHealthStatus::Verified, Some(1))]),
+    );
+    assert!(details["disks"][0].get("health").is_none());
+}
+
+#[test]
+fn windows_disk_panel_shows_the_temperature_of_the_system_volume_only() {
+    let volumes = vec![
+        volume_free("vol-sys", true, true, Some(60 * GIB)),
+        volume_free("vol-usb", false, true, Some(10 * GIB)),
+    ];
+    let disks = json!([
+        {"slot": 0, "id": "", "label": "SSD"},
+        {"slot": 1, "id": "vol-usb", "label": "USB"}
+    ]);
+    let details = windows_disk_details_with_temperature(volumes, disks, Ok(41.4));
+    let entries = details["disks"].as_array().expect("a list");
+    assert_eq!(entries[0]["temp_text"], json!("41°"));
+    assert!(
+        entries[1].get("temp_text").is_none(),
+        "an external volume has no temperature"
+    );
+    assert_eq!(
+        text_of(&details["numbers"], "temperature").as_deref(),
+        Some("41°"),
+        "the hero disk is the internal one"
+    );
+}
+
+#[test]
+fn windows_disk_panel_has_no_temperature_without_a_reading() {
+    for reading in [Err(Reason::NoSensor), Ok(f32::NAN)] {
+        let details = windows_disk_details_with_temperature(
+            vec![volume_free("vol-sys", true, true, Some(60 * GIB))],
+            json!([{"slot": 0, "id": "", "label": "SSD"}]),
+            reading,
+        );
+        assert!(details["disks"][0].get("temp_text").is_none());
+        assert_eq!(text_of(&details["numbers"], "temperature"), None);
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -3295,7 +3877,7 @@ fn memory_panel_has_no_temperature_when_the_machine_gives_none() {
 }
 
 #[test]
-fn the_memory_temperature_is_requested_only_while_the_memory_panel_is_open() {
+fn the_memory_temperature_is_requested_only_by_the_memory_and_temperature_panels() {
     let dir = TempDir::new("panel-mem-temp-requests");
     let fake = SharedFake::new();
     script_memory_reading(&fake);
@@ -3306,7 +3888,7 @@ fn the_memory_temperature_is_requested_only_while_the_memory_panel_is_open() {
     for (module, wanted) in [
         (Module::Cpu, false),
         (Module::Disk, false),
-        (Module::Tmp, false),
+        (Module::Tmp, true),
         (Module::Mem, true),
     ] {
         core.set_panel(Some(module));
@@ -3416,6 +3998,431 @@ fn the_disk_temperature_is_requested_only_while_the_disk_panel_is_open() {
         .last()
         .expect("a tick ran")
         .contains(SourceSet::DISK_TEMP));
+}
+
+// The processor temperature, the zone kinds, the Windows power and the physical disk temperatures.
+
+#[test]
+fn temperature_panel_hero_is_the_processor_temperature_when_the_platform_gives_one() {
+    let dir = TempDir::new("panel-tmp-cpu-hero");
+    let fake = SharedFake::new();
+    fake.with(|f| {
+        f.script_thermal(vec![Ok(ThermalReading {
+            hottest_c: 70.0,
+            zones: vec![70.0, 52.0],
+            zone_names: Vec::new(),
+            zone_kinds: Vec::new(),
+            cpu_c: Some(61.0),
+        })]);
+    });
+    let mut core = core_in(&dir, &fake, ",", ".");
+    let details = details_after(&mut core, Module::Tmp, 1);
+
+    assert_eq!(details["hero"]["value"].as_f64(), Some(61.0));
+    assert_eq!(details["hero"]["text"], json!("61°"));
+    // The zones are still listed hottest first: the 70 degree zone is zone_0.
+    assert_eq!(
+        text_of(&details["numbers"], "zone_0").as_deref(),
+        Some("70°")
+    );
+    assert_eq!(
+        text_of(&details["numbers"], "zone_1").as_deref(),
+        Some("52°")
+    );
+}
+
+#[test]
+fn temperature_panel_zones_carry_their_kind_and_are_other_without_kinds() {
+    let dir = TempDir::new("panel-tmp-kinds");
+    let fake = SharedFake::new();
+    fake.with(|f| {
+        f.script_thermal(vec![Ok(ThermalReading {
+            hottest_c: 80.0,
+            zones: vec![50.0, 80.0, 60.0, 40.0, 55.0, 45.0],
+            zone_names: Vec::new(),
+            zone_kinds: vec![
+                ZoneKind::Board,
+                ZoneKind::Cpu,
+                ZoneKind::CpuDie,
+                ZoneKind::Memory,
+                ZoneKind::Acpi,
+                ZoneKind::Other,
+            ],
+            cpu_c: None,
+        })]);
+    });
+    let mut core = core_in(&dir, &fake, ",", ".");
+    let details = details_after(&mut core, Module::Tmp, 1);
+    // Hottest first: 80 (cpu), 60 (cpu_die), 55 (acpi), 50 (board), 45 (other), 40 (memory).
+    let kinds: Vec<&str> = details["numbers"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .filter(|entry| {
+            entry["key"]
+                .as_str()
+                .is_some_and(|key| key.starts_with("zone_"))
+        })
+        .map(|entry| entry["kind"].as_str().expect("a zone kind"))
+        .collect();
+    assert_eq!(
+        kinds,
+        ["cpu", "cpu_die", "acpi", "board", "other", "memory"]
+    );
+
+    // Without zone kinds every zone is `other`.
+    let dir = TempDir::new("panel-tmp-no-kinds");
+    let fake = SharedFake::new();
+    fake.with(|f| {
+        f.script_thermal(vec![two_zones()]);
+    });
+    let mut core = core_in(&dir, &fake, ",", ".");
+    let details = details_after(&mut core, Module::Tmp, 1);
+    let kinds: Vec<&str> = details["numbers"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .filter(|entry| {
+            entry["key"]
+                .as_str()
+                .is_some_and(|key| key.starts_with("zone_"))
+        })
+        .map(|entry| entry["kind"].as_str().expect("a zone kind"))
+        .collect();
+    assert_eq!(kinds, ["other", "other"]);
+}
+
+#[test]
+fn temperature_panel_drops_a_thermal_reading_whose_lists_do_not_match_the_zones() {
+    // The zones are 52 and 61 degrees. A list of kinds or of names of another length makes the reading unusable.
+    let cases = [
+        ("kinds", Vec::new(), vec![ZoneKind::Cpu]),
+        ("names", vec!["PMU tdie1".to_string()], Vec::new()),
+    ];
+    for (name, zone_names, zone_kinds) in cases {
+        let dir = TempDir::new(&format!("panel-tmp-mismatch-{name}"));
+        let fake = SharedFake::new();
+        fake.with(|f| {
+            f.script_thermal(vec![Ok(ThermalReading {
+                hottest_c: 61.0,
+                zones: vec![52.0, 61.0],
+                zone_names,
+                zone_kinds,
+                cpu_c: None,
+            })]);
+        });
+        script_fans(&fake, Ok(vec![fan(None, 2150.0)]));
+        let mut core = core_in(&dir, &fake, ",", ".");
+        let details = details_after(&mut core, Module::Tmp, 1);
+
+        assert!(details["hero"]["value"].is_null(), "{name}");
+        assert_eq!(
+            details["hero"]["reason"],
+            json!(Reason::NoSensor.code()),
+            "{name}"
+        );
+        // The fans do not depend on the zones, so they are still listed.
+        assert_eq!(keys_of(&details["numbers"]), vec!["fan_0"], "{name}");
+    }
+}
+
+#[test]
+fn temperature_panel_hero_reason_is_needs_elevation_when_the_probe_says_the_sensor_needs_it() {
+    // The zones cannot be read and the probe reports that the processor temperature needs an elevated
+    // process (ADR 0010): the hero gives that reason, code 9, instead of no sensor.
+    let dir = TempDir::new("panel-tmp-needs-elevation");
+    let fake = SharedFake::new();
+    fake.with(|f| {
+        f.script_thermal(vec![Err(Reason::NoSensor)]);
+        f.script_sensor_statuses(SensorStatuses {
+            cpu_temperature: Some(SensorStatus::NeedsElevation),
+            ..SensorStatuses::default()
+        });
+    });
+    let mut core = core_in(&dir, &fake, ",", ".");
+    let details = details_after(&mut core, Module::Tmp, 1);
+
+    assert!(details["hero"]["value"].is_null());
+    assert_eq!(details["hero"]["reason"], json!(9));
+}
+
+#[test]
+fn temperature_panel_hero_reason_stays_no_sensor_for_every_other_sensor_status() {
+    // Only `needs elevation` changes the reason: a missing or blocked driver, an unsupported source or no
+    // probe status keeps `no sensor` (code 2).
+    let statuses = [
+        None,
+        Some(SensorStatus::Ok),
+        Some(SensorStatus::DriverMissing),
+        Some(SensorStatus::DriverBlocked),
+        Some(SensorStatus::Unsupported),
+        Some(SensorStatus::NoSensor),
+    ];
+    for (index, status) in statuses.into_iter().enumerate() {
+        let dir = TempDir::new(&format!("panel-tmp-status-{index}"));
+        let fake = SharedFake::new();
+        fake.with(|f| {
+            f.script_thermal(vec![Err(Reason::NoSensor)]);
+            f.script_sensor_statuses(SensorStatuses {
+                cpu_temperature: status,
+                ..SensorStatuses::default()
+            });
+        });
+        let mut core = core_in(&dir, &fake, ",", ".");
+        let details = details_after(&mut core, Module::Tmp, 1);
+
+        assert!(details["hero"]["value"].is_null(), "{status:?}");
+        assert_eq!(
+            details["hero"]["reason"],
+            json!(Reason::NoSensor.code()),
+            "{status:?}"
+        );
+    }
+}
+
+#[test]
+fn temperature_panel_on_windows_sums_the_package_dram_and_gpus_and_keeps_the_cores_out() {
+    let dir = TempDir::new("panel-tmp-power-windows");
+    let fake = SharedFake::new();
+    fake.with(|f| {
+        f.script_thermal(vec![two_zones()]);
+    });
+    script_energy(
+        &fake,
+        energy(
+            vec![
+                component("cpu:package", 60.6),
+                component("cpu:cores", 38.2),
+                component("cpu:dram", 5.0),
+                component("gpu:1", 212.0),
+            ],
+            None,
+        ),
+    );
+    let mut core = core_in(&dir, &fake, ",", ".");
+    let details = details_after(&mut core, Module::Tmp, 1);
+
+    // Largest first: the total (60.6 + 5.0 + 212.0), then the GPU, the package, the cores and the DRAM.
+    assert_eq!(
+        keys_of(&details["numbers"]),
+        vec![
+            "zone_0",
+            "zone_1",
+            "power_total",
+            "power_0",
+            "power_1",
+            "power_2",
+            "power_3"
+        ]
+    );
+    let numbers = details["numbers"].as_array().expect("a list");
+    assert_eq!(numbers[2]["text"], json!("277,6 W"));
+    assert_eq!(numbers[2]["sum"], json!(true));
+    assert_eq!(numbers[3]["label"], json!("gpu:1"));
+    assert_eq!(numbers[3]["text"], json!("212 W"));
+    assert_eq!(numbers[4]["label"], json!("cpu:package"));
+    assert_eq!(numbers[4]["text"], json!("60,6 W"));
+    assert_eq!(numbers[5]["label"], json!("cpu:cores"));
+    assert_eq!(numbers[6]["label"], json!("cpu:dram"));
+    assert!(
+        numbers[3].get("sum").is_none(),
+        "only the total carries sum"
+    );
+}
+
+#[test]
+fn temperature_panel_leaves_out_the_windows_total_with_fewer_than_two_parts() {
+    let cases = [
+        (
+            "a gpu and the cores",
+            vec![component("gpu:0", 30.0), component("cpu:cores", 20.0)],
+        ),
+        (
+            "the package and the cores",
+            vec![component("cpu:package", 10.0), component("cpu:cores", 8.0)],
+        ),
+    ];
+    for (index, (name, components)) in cases.into_iter().enumerate() {
+        let dir = TempDir::new(&format!("panel-tmp-total-{index}"));
+        let fake = SharedFake::new();
+        fake.with(|f| {
+            f.script_thermal(vec![two_zones()]);
+        });
+        script_energy(&fake, energy(components, None));
+        let mut core = core_in(&dir, &fake, ",", ".");
+        let details = details_after(&mut core, Module::Tmp, 1);
+
+        assert!(
+            text_of(&details["numbers"], "power_total").is_none(),
+            "{name}"
+        );
+        assert!(
+            text_of(&details["numbers"], "power_0").is_some(),
+            "{name}: the parts are still listed"
+        );
+    }
+}
+
+#[test]
+fn temperature_panel_power_total_on_macos_keeps_the_rule_and_has_no_sum_flag() {
+    let dir = TempDir::new("panel-tmp-power-macos-sum");
+    let fake = SharedFake::new();
+    fake.with(|f| {
+        f.script_thermal(vec![two_zones()]);
+    });
+    script_energy(
+        &fake,
+        energy(
+            vec![component("CPU Energy", 4.5), component("GPU Energy", 0.9)],
+            None,
+        ),
+    );
+    let mut core = macos_core_in(&dir, &fake);
+    let details = details_after(&mut core, Module::Tmp, 1);
+
+    let numbers = details["numbers"].as_array().expect("a list");
+    let total = numbers
+        .iter()
+        .find(|entry| entry["key"] == json!("power_total"))
+        .expect("the macOS total with the processor");
+    assert_eq!(total["text"], json!("5,4 W"));
+    assert!(total.get("sum").is_none(), "no sum flag on macOS");
+}
+
+#[test]
+fn cpu_panel_shows_the_windows_package_power_as_its_power_number() {
+    let dir = TempDir::new("panel-cpu-power-windows");
+    let fake = SharedFake::new();
+    script_cpu(&fake);
+    script_energy(
+        &fake,
+        energy(
+            vec![component("cpu:package", 60.6), component("cpu:cores", 38.2)],
+            None,
+        ),
+    );
+    let mut core = core_in(&dir, &fake, ",", ".");
+    let details = details_after(&mut core, Module::Cpu, 1);
+    assert_eq!(
+        text_of(&details["numbers"], "power").as_deref(),
+        Some("60,6 W")
+    );
+}
+
+#[test]
+fn windows_cpu_temperature_is_the_processor_reading_when_the_platform_gives_one() {
+    let dir = TempDir::new("panel-cpu-temp-cpu-c");
+    let fake = SharedFake::new();
+    script_cpu(&fake);
+    fake.with(|f| {
+        f.script_thermal(vec![Ok(ThermalReading {
+            hottest_c: 70.0,
+            zones: vec![70.0, 52.0],
+            zone_names: Vec::new(),
+            zone_kinds: Vec::new(),
+            cpu_c: Some(61.0),
+        })]);
+    });
+    let mut core = core_in(&dir, &fake, ",", ".");
+    let details = details_after(&mut core, Module::Cpu, 1);
+    assert_eq!(
+        text_of(&details["numbers"], "temperature").as_deref(),
+        Some("61°")
+    );
+}
+
+/// The disk panel of a Windows core whose sampler lists `volumes`, reads the temperatures `temps` of the physical
+/// disks and the system disk temperature `system`.
+fn windows_disk_details_with_temps(
+    volumes: Vec<VolumeInfo>,
+    disks: Value,
+    temps: Vec<DiskTemp>,
+    system: Sampled<f32>,
+) -> Value {
+    let dir = TempDir::new("panel-windows-disk-temps");
+    let fake = SharedFake::new();
+    fake.with(|f| {
+        f.script_disk(vec![Ok(DiskReading {
+            volumes,
+            io: Vec::new(),
+        })]);
+        f.script_disk_temp(vec![system]);
+        f.script_disk_temps(temps);
+    });
+    let mut core = core_in(&dir, &fake, ",", ".");
+    patch(&mut core, json!({ "disks": disks }));
+    details_after(&mut core, Module::Disk, 1)
+}
+
+#[test]
+fn windows_disk_panel_takes_each_disks_temperature_from_its_own_physical_disk() {
+    let disks = json!([
+        {"slot": 0, "id": "", "label": "SSD"},
+        {"slot": 1, "id": "vol-d", "label": "HD"}
+    ]);
+    let details = windows_disk_details_with_temps(
+        vec![
+            volume_on("vol-sys", true, true, 0),
+            volume_on("vol-d", false, true, 1),
+        ],
+        disks,
+        vec![
+            DiskTemp {
+                physical_disk: 0,
+                celsius: 41.0,
+            },
+            DiskTemp {
+                physical_disk: 1,
+                celsius: 47.0,
+            },
+        ],
+        Err(Reason::NoSensor),
+    );
+    let entries = details["disks"].as_array().expect("a list");
+    assert_eq!(entries[0]["temp_text"], json!("41°"));
+    assert_eq!(entries[1]["temp_text"], json!("47°"));
+}
+
+#[test]
+fn windows_disk_panel_has_no_temperature_for_a_disk_without_an_entry_except_the_system_disk() {
+    let disks = json!([
+        {"slot": 0, "id": "", "label": "SSD"},
+        {"slot": 1, "id": "vol-d", "label": "HD"}
+    ]);
+    // The system volume is on disk 3 and the other volume on disk 1. Neither has an entry, and the entry of
+    // disk 0 belongs to no listed disk. The system volume keeps its own sensor value; the other has no temperature.
+    let details = windows_disk_details_with_temps(
+        vec![
+            volume_on("vol-sys", true, true, 3),
+            volume_on("vol-d", false, true, 1),
+        ],
+        disks,
+        vec![DiskTemp {
+            physical_disk: 0,
+            celsius: 90.0,
+        }],
+        Ok(38.0),
+    );
+    let entries = details["disks"].as_array().expect("a list");
+    assert_eq!(entries[0]["temp_text"], json!("38°"));
+    assert!(
+        entries[1].get("temp_text").is_none(),
+        "no entry and not the system volume"
+    );
+}
+
+#[test]
+fn windows_disk_panel_prefers_the_physical_disk_entry_over_the_system_sensor() {
+    let details = windows_disk_details_with_temps(
+        vec![volume_on("vol-sys", true, true, 0)],
+        json!([{"slot": 0, "id": "", "label": "SSD"}]),
+        vec![DiskTemp {
+            physical_disk: 0,
+            celsius: 41.0,
+        }],
+        Ok(38.0),
+    );
+    assert_eq!(details["disks"][0]["temp_text"], json!("41°"));
 }
 
 // The process lists and the temperature rows
@@ -3546,6 +4553,8 @@ fn macos_process_rows_without_a_rate_come_after_every_number_with_no_value() {
         f.script_processes(vec![Ok(ProcessReading { top: processes })]);
     });
     let mut core = macos_core_in(&dir, &fake);
+    // The macOS default, set here so that the test does not depend on the default of the host.
+    patch(&mut core, json!({ "process_rows": 10 }));
     let details = details_after(&mut core, Module::Cpu, 1);
 
     let list = details["processes"].as_array().expect("a process list");
@@ -3562,8 +4571,10 @@ fn macos_process_rows_without_a_rate_come_after_every_number_with_no_value() {
 }
 
 #[test]
-fn a_fresh_core_lists_the_default_process_rows_on_macos_and_four_on_windows() {
-    // Nothing is patched: the macOS list keeps the default of 10 rows, and the Windows list stays at four.
+fn a_fresh_core_lists_the_default_process_rows() {
+    // Nothing is patched. The default comes from the compile target (4 on Windows, 10 on macOS), not from the OS
+    // of the core, so both fixtures list the same number of rows.
+    let expected = vitalis_core::settings::DEFAULT_PROCESS_ROWS as usize;
     for macos in [true, false] {
         let name = if macos {
             "fresh-rows-macos"
@@ -3583,18 +4594,13 @@ fn a_fresh_core_lists_the_default_process_rows_on_macos_and_four_on_windows() {
             core_in(&dir, &fake, ",", ".")
         };
         let details = details_after(&mut core, Module::Cpu, 1);
-        let expected = if macos {
-            vitalis_core::settings::DEFAULT_PROCESS_ROWS as usize
-        } else {
-            4
-        };
         assert_eq!(
             details["processes"]
                 .as_array()
                 .expect("a process list")
                 .len(),
             expected,
-            "{name}: thirty processes, the list keeps {expected}"
+            "{name}: thirty processes, the list keeps the default of {expected}"
         );
     }
 }
@@ -3609,8 +4615,9 @@ fn the_process_rows_limit_is_the_sampler_limit() {
 }
 
 #[test]
-fn windows_process_lists_stay_at_four_rows_whatever_process_rows_says() {
-    let dir = TempDir::new("win-lists-four");
+fn windows_process_lists_follow_process_rows() {
+    // The Windows list holds `process_rows` rows, the largest by CPU first: ten rows at 10, then one row at 1.
+    let dir = TempDir::new("win-lists-follow");
     let fake = SharedFake::new();
     fake.with(|f| {
         f.script_processes(vec![Ok(ProcessReading {
@@ -3618,34 +4625,50 @@ fn windows_process_lists_stay_at_four_rows_whatever_process_rows_says() {
         })]);
     });
     let mut core = core_in(&dir, &fake, ",", ".");
-    patch(&mut core, json!({ "process_rows": 25 }));
-    let details = details_after(&mut core, Module::Cpu, 1);
-    let expected = largest_first(
-        scrambled_processes(),
-        |process: &ProcessUsage| f64::from(process.cpu_pct),
-        4,
+    let by_cpu: ModuleSortKey = |process: &ProcessUsage| f64::from(process.cpu_pct);
+    patch(&mut core, json!({ "process_rows": 10 }));
+    let ten = details_after(&mut core, Module::Cpu, 1);
+    assert_eq!(
+        names_of(&ten["processes"]),
+        largest_first(scrambled_processes(), by_cpu, 10)
     );
-    assert_eq!(names_of(&details["processes"]), expected);
+    patch(&mut core, json!({ "process_rows": 1 }));
+    tick_at(&mut core, 2);
+    let one = details(&core);
+    assert_eq!(
+        names_of(&one["processes"]),
+        largest_first(scrambled_processes(), by_cpu, 1)
+    );
 }
 
 #[test]
-fn windows_process_lists_leave_out_a_row_without_a_rate_as_before() {
+fn windows_process_lists_list_a_row_without_a_rate_last_with_a_null_value() {
+    // Six rows: pid 0, 2 and 4 have a rate of 1, 15 and 29 per cent, and pid 1, 3 and 5 have no rate yet. The rated
+    // rows come first, largest first, and the first row without a rate takes the fourth place of the four-row limit.
     let dir = TempDir::new("win-lists-nan");
     let fake = SharedFake::new();
     let mut processes = scrambled_processes();
     processes.truncate(6);
-    processes[1].cpu_pct = f32::NAN;
+    for pid in [1, 3, 5] {
+        processes[pid].cpu_pct = f32::NAN;
+    }
     fake.with(|f| {
         f.script_processes(vec![Ok(ProcessReading { top: processes })]);
     });
     let mut core = core_in(&dir, &fake, ",", ".");
+    // Pinned, so that the test does not depend on the default of the host.
+    patch(&mut core, json!({ "process_rows": 4 }));
     let details = details_after(&mut core, Module::Cpu, 1);
+
     let list = details["processes"].as_array().expect("a process list");
-    assert_eq!(list.len(), 4, "five rows have a rate, and four are shown");
-    assert!(
-        list.iter().all(|entry| !entry["value"].is_null()),
-        "{list:?}"
+    assert_eq!(list.len(), 4, "the limit of four rows holds");
+    assert_eq!(names_of(&details["processes"]), ["p4", "p2", "p0", "p1"]);
+    assert_eq!(
+        values_of(&details["processes"]),
+        [Some(29.0), Some(15.0), Some(1.0), None]
     );
+    assert_eq!(list[3]["value"], json!(null));
+    assert_eq!(list[3]["text"], json!("\u{2014}"));
 }
 
 #[test]
@@ -3657,6 +4680,8 @@ fn temperature_zones_are_listed_hottest_first_and_fans_fastest_first() {
             hottest_c: 70.0,
             zones: vec![48.0, 70.0, 55.0],
             zone_names: vec!["A".to_string(), "B".to_string(), "C".to_string()],
+            zone_kinds: Vec::new(),
+            cpu_c: None,
         })]);
     });
     script_fans(
@@ -3698,6 +4723,8 @@ fn temperature_zones_with_equal_readings_keep_the_sensor_order() {
             hottest_c: 50.0,
             zones: vec![50.0, 50.0],
             zone_names: vec!["first".to_string(), "second".to_string()],
+            zone_kinds: Vec::new(),
+            cpu_c: None,
         })]);
     });
     let mut core = macos_core_in(&dir, &fake);
@@ -3722,6 +4749,8 @@ fn macos_temperature_panel_sorts_the_wifi_zone_among_the_processor_zones() {
                 "C".to_string(),
                 "D".to_string(),
             ],
+            zone_kinds: Vec::new(),
+            cpu_c: None,
         })]);
         f.script_wifi_temp(vec![Ok(66.0)]);
     });
@@ -3757,11 +4786,12 @@ fn macos_temperature_panel_sorts_the_wifi_zone_among_the_processor_zones() {
 }
 
 #[test]
-fn windows_temperature_panel_keeps_the_sensor_order_and_the_sensor_indices() {
+fn windows_temperature_zones_are_listed_hottest_first_with_their_names_and_the_hottest_hero() {
+    // The zone B gave no number, so it is left out. Zones 48 (A), 70 (C) and 55 (D) list as 70, 55 and 48 degrees,
+    // and each label follows its zone. The fans list fastest first, and the fan without a reading is left out.
     let dir = TempDir::new("panel-tmp-windows-order");
     let fake = SharedFake::new();
     fake.with(|f| {
-        // The second zone and the second fan gave no number, so the numbering keeps the gap they leave.
         f.script_thermal(vec![Ok(ThermalReading {
             hottest_c: 70.0,
             zones: vec![48.0, f32::NAN, 70.0, 55.0],
@@ -3771,6 +4801,8 @@ fn windows_temperature_panel_keeps_the_sensor_order_and_the_sensor_indices() {
                 "C".to_string(),
                 "D".to_string(),
             ],
+            zone_kinds: Vec::new(),
+            cpu_c: None,
         })]);
     });
     script_fans(
@@ -3785,30 +4817,31 @@ fn windows_temperature_panel_keeps_the_sensor_order_and_the_sensor_indices() {
     let mut core = core_in(&dir, &fake, ",", ".");
     let details = details_after(&mut core, Module::Tmp, 1);
 
-    // The processor zones keep their sensor indices, and the fans follow the zones. The Wi-Fi module temperature is
-    // not in this list: Windows has no source for it (the macOS test below covers it).
+    assert_eq!(details["hero"]["value"].as_f64(), Some(70.0));
+    assert_eq!(details["hero"]["text"], json!("70°"));
     assert_eq!(
         keys_of(&details["numbers"]),
-        vec!["zone_0", "zone_2", "zone_3", "fan_0", "fan_2"]
+        vec!["zone_0", "zone_1", "zone_2", "fan_0", "fan_1"]
     );
     let numbers = details["numbers"].as_array().expect("a list");
-    assert_eq!(numbers[0]["text"], json!("48°"));
-    assert_eq!(numbers[0]["label"], json!("A"));
-    assert_eq!(numbers[1]["text"], json!("70°"));
-    assert_eq!(numbers[1]["label"], json!("C"));
-    assert_eq!(numbers[2]["text"], json!("55°"));
-    assert_eq!(numbers[2]["label"], json!("D"));
-    assert_eq!(numbers[3]["text"], json!("1.500 rpm"));
-    assert_eq!(numbers[3]["label"], json!("Left"));
-    assert_eq!(numbers[4]["text"], json!("2.600 rpm"));
-    assert_eq!(numbers[4]["label"], json!("Right"));
+    assert_eq!(numbers[0]["text"], json!("70°"));
+    assert_eq!(numbers[0]["label"], json!("C"));
+    assert_eq!(numbers[1]["text"], json!("55°"));
+    assert_eq!(numbers[1]["label"], json!("D"));
+    assert_eq!(numbers[2]["text"], json!("48°"));
+    assert_eq!(numbers[2]["label"], json!("A"));
+    assert_eq!(numbers[3]["text"], json!("2.600 rpm"));
+    assert_eq!(numbers[3]["label"], json!("Right"));
+    assert_eq!(numbers[4]["text"], json!("1.500 rpm"));
+    assert_eq!(numbers[4]["label"], json!("Left"));
 }
 
 #[test]
 fn a_windows_core_lists_no_power_fan_health_or_component_temperature() {
-    // Windows has no source for the processor and system power, the fans, the disk health, or the memory and disk
-    // temperatures (crates/vitalis-sensors/src/lib.rs), so its sampler never fills them. The fake leaves them
-    // unscripted, which has the same outcome: the panels leave those entries out.
+    // Windows has no source for the processor and system power, the fans or the memory temperature
+    // (crates/vitalis-sensors/src/lib.rs), so its sampler never fills them. The disk health and the disk temperature
+    // are read on Windows (ADR 0017), but this test scripts neither, so the fake leaves them unscripted and the
+    // panels leave those entries out, as they do for a disk that reports nothing.
     for module in [Module::Cpu, Module::Tmp, Module::Mem, Module::Disk] {
         let dir = TempDir::new(&format!("panel-windows-no-mac-{module:?}"));
         let fake = SharedFake::new();
@@ -3831,11 +4864,13 @@ fn a_windows_core_lists_no_power_fan_health_or_component_temperature() {
                 );
             }
         } else {
+            // The CPU panel lists its own processor temperature on Windows (see the CPU tests), so only the memory
+            // panel is checked for a `temperature` number.
             assert!(
                 keys_of(&details["numbers"]).iter().all(|key| {
                     !key.starts_with("power")
                         && !key.starts_with("fan_")
-                        && key.as_str() != "temperature"
+                        && (module == Module::Cpu || key.as_str() != "temperature")
                 }),
                 "{module:?}: {details}"
             );

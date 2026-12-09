@@ -44,8 +44,9 @@ const DEFAULT_TARGET: &str = "gateway";
 /// it, because [`load`], [`apply_patch`] and [`Settings::default`] take no platform argument.
 pub const DEFAULT_UPDATE_INTERVAL_S: u32 = if cfg!(target_os = "macos") { 3 } else { 1 };
 
-/// Processes that each detail panel lists on macOS when the setting is absent or invalid.
-pub const DEFAULT_PROCESS_ROWS: u32 = 10;
+/// Processes that each detail panel lists when the setting is absent, invalid or reset: 4 on Windows and 10 on macOS.
+/// The compile target picks it, the same as [`DEFAULT_UPDATE_INTERVAL_S`].
+pub const DEFAULT_PROCESS_ROWS: u32 = if cfg!(target_os = "macos") { 10 } else { 4 };
 
 /// The largest `process_rows`: the range of the setting is 1 to this value. The sensors keep at most this many rows
 /// per ranking (`MAX_PROCESS_ROWS` in `vitalis-sensors`).
@@ -90,8 +91,8 @@ pub struct Settings {
     /// Sampling interval in seconds, 1 to 10. The default is [`DEFAULT_UPDATE_INTERVAL_S`]: 3 on macOS, 1 on Windows.
     #[serde(deserialize_with = "saturating_u32")]
     pub update_interval_s: u32,
-    /// Processes that each detail panel lists on macOS, 1 to 50. The rest of the list scrolls. Windows lists four
-    /// whatever the value.
+    /// Processes that each detail panel lists, 1 to 50. The rest of the list scrolls. The default is
+    /// [`DEFAULT_PROCESS_ROWS`]: 4 on Windows, 10 on macOS. The value applies on both systems.
     #[serde(deserialize_with = "lenient_process_rows")]
     pub process_rows: u32,
     /// Start the app when the user signs in.

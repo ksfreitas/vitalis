@@ -21,7 +21,11 @@ use windows_sys::Win32::System::Performance::{
     PDH_FMT_DOUBLE, PDH_HCOUNTER, PDH_HQUERY, PDH_MORE_DATA,
 };
 
-use crate::{Reason, Sampled, ThermalReading};
+use super::hw_sensors::CpuHw;
+use super::pawnio::spd5118::zone_name;
+use super::pawnio::superio_ite::IteReading;
+
+use crate::{Reason, Sampled, ThermalReading, ZoneKind};
 
 /// The PDH counter that lists every ACPI thermal zone, in Kelvin.
 const ZONE_COUNTER: &str = r"\Thermal Zone Information(*)\Temperature";
@@ -51,8 +55,8 @@ impl ThermalSampler {
     pub fn probe(&mut self) -> Sampled<()> {
         // A local query: it is closed when it goes out of scope at the end of this function.
         let query = ZoneQuery::open().map_err(|_| Reason::NoSensor)?;
-        let kelvin = query.read().map_err(|_| Reason::NoSensor)?;
-        reading_from_zones(&accept_zones(&kelvin)).map(|_| ())
+        let named_kelvin = query.read().map_err(|_| Reason::NoSensor)?;
+        reading_from_zones(&named_kelvin).map(|_| ())
     }
 
     /// Reads the hottest accepted zone. The query stays open for the next call. A failed collection
@@ -107,12 +111,12 @@ fn sample_from<Q: ZoneReader>(
             Err(_) => ZoneState::Unavailable,
         };
     }
-    let kelvin = match state {
+    let named_kelvin = match state {
         ZoneState::Open(query) => query.read(),
         ZoneState::Closed | ZoneState::Unavailable => return Err(Reason::NoSensor),
     };
-    match kelvin {
-        Ok(kelvin) => reading_from_zones(&accept_zones(&kelvin)),
+    match named_kelvin {
+        Ok(named_kelvin) => reading_from_zones(&named_kelvin),
         Err(_) => {
             *state = ZoneState::Closed;
             Err(Reason::NoSensor)
@@ -120,34 +124,152 @@ fn sample_from<Q: ZoneReader>(
     }
 }
 
-/// The zones that are plausible for a processor or system sensor, in Celsius.
+/// The zones that are plausible for a processor or system sensor, in Celsius, each with its name.
 ///
 /// Each Kelvin value is converted to Celsius, then kept only when it lies between 20.0 and 125.0
-/// inclusive. A NaN value fails the range test and is dropped.
-pub fn accept_zones(kelvin: &[f64]) -> Vec<f64> {
-    kelvin
-        .iter()
-        .map(|&value| value - KELVIN_OFFSET)
-        .filter(|&celsius| {
-            (MIN_PLAUSIBLE_C - LIMIT_TOLERANCE_C..=MAX_PLAUSIBLE_C + LIMIT_TOLERANCE_C)
-                .contains(&celsius)
-        })
-        .collect()
+/// inclusive. A NaN value fails the range test and is dropped. The names of the kept zones keep the
+/// order of the zones, so the two vectors stay parallel. When every kept name is empty, the names
+/// come back empty, which tells the core that the platform gives no names.
+pub fn accept_zones(named_kelvin: &[(String, f64)]) -> (Vec<f64>, Vec<String>) {
+    let plausible = MIN_PLAUSIBLE_C - LIMIT_TOLERANCE_C..=MAX_PLAUSIBLE_C + LIMIT_TOLERANCE_C;
+    let mut zones = Vec::new();
+    let mut names = Vec::new();
+    for (name, kelvin) in named_kelvin {
+        let celsius = *kelvin - KELVIN_OFFSET;
+        if plausible.contains(&celsius) {
+            zones.push(celsius);
+            names.push(name.clone());
+        }
+    }
+    if names.iter().all(String::is_empty) {
+        names.clear();
+    }
+    (zones, names)
 }
 
-/// The reading from zones already accepted, in Celsius: the hottest and every zone. No zone means
-/// `NoSensor`.
-fn reading_from_zones(accepted_c: &[f64]) -> Sampled<ThermalReading> {
+/// The reading from the named zones, in Kelvin: the hottest plausible zone and every plausible zone,
+/// each with its name. No plausible zone means `NoSensor`.
+fn reading_from_zones(named_kelvin: &[(String, f64)]) -> Sampled<ThermalReading> {
+    let (accepted_c, zone_names) = accept_zones(named_kelvin);
     let zones: Vec<f32> = accepted_c.iter().map(|&celsius| celsius as f32).collect();
     let hottest_c = zones
         .iter()
         .copied()
         .reduce(f32::max)
         .ok_or(Reason::NoSensor)?;
+    // The thermal zone counter gives ACPI zones only, so every zone is an ACPI zone.
+    let zone_kinds = vec![ZoneKind::Acpi; zones.len()];
     Ok(ThermalReading {
         hottest_c,
         zones,
-        zone_names: Vec::new(),
+        zone_names,
+        zone_kinds,
+        cpu_c: None,
+    })
+}
+
+/// One zone of a Tier B source, before it joins the ACPI zones of a reading (architecture Decision 1).
+#[derive(Clone, Debug, PartialEq)]
+pub struct HwZone {
+    /// The sensor id of contracts.md "Sensor ids", such as `amd:tctl`, `amd:ccd1`, `ite:8689:temp2` or `spd:51`.
+    pub name: String,
+    /// The kind of the zone: `ZoneKind::Cpu`, `CpuDie`, `Board` or `Memory`.
+    pub kind: ZoneKind,
+    /// The temperature in degrees Celsius.
+    pub celsius: f32,
+}
+
+/// The Tier B zones of one tick, in reading order, and the processor temperature that becomes `cpu_c`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TierBZones {
+    /// The processor temperature in degrees Celsius, when the processor source reads one.
+    pub cpu_c: Option<f32>,
+    /// The processor, then the CCDs, the board zones and the memory modules.
+    pub zones: Vec<HwZone>,
+}
+
+/// The Tier B zones of one tick from the readings of the sources. `board` is passed only while FANS asks for it and
+/// `memory` only while MEM_TEMP asks for it, so that the zones follow the plan bits (architecture Decision 17).
+pub fn tier_b_zones(cpu: &CpuHw, board: Option<&IteReading>, memory: &[(u8, f32)]) -> TierBZones {
+    let mut zones = Vec::new();
+    if let Some(celsius) = cpu.tctl_or_package_c {
+        zones.push(HwZone {
+            name: cpu.temperature_name.to_owned(),
+            kind: ZoneKind::Cpu,
+            celsius,
+        });
+    }
+    for &(index, celsius) in &cpu.ccds {
+        zones.push(HwZone {
+            name: format!("amd:ccd{index}"),
+            kind: ZoneKind::CpuDie,
+            celsius,
+        });
+    }
+    if let Some(reading) = board {
+        let chip = reading.chip_id;
+        for &(index, celsius) in &reading.temps_c {
+            zones.push(HwZone {
+                name: format!("ite:{chip:x}:temp{index}"),
+                kind: ZoneKind::Board,
+                celsius,
+            });
+        }
+    }
+    for &(addr, celsius) in memory {
+        zones.push(HwZone {
+            name: zone_name(addr),
+            kind: ZoneKind::Memory,
+            celsius,
+        });
+    }
+    TierBZones {
+        cpu_c: cpu.tctl_or_package_c,
+        zones,
+    }
+}
+
+/// The reading of one tick: the Tier B zones first, then the ACPI zones of the thermal query, with `cpu_c` from the
+/// processor source. A Tier B zone is a reading even when ACPI gives none. With no zone from either side the reading is
+/// `NoSensor`, as before (architecture Decision 12).
+pub fn merge_zones(acpi: Sampled<ThermalReading>, tier_b: TierBZones) -> Sampled<ThermalReading> {
+    let acpi = acpi.ok();
+    if tier_b.zones.is_empty() && acpi.is_none() {
+        return Err(Reason::NoSensor);
+    }
+    let mut zones = Vec::new();
+    let mut names = Vec::new();
+    let mut kinds = Vec::new();
+    for zone in tier_b.zones {
+        zones.push(zone.celsius);
+        names.push(zone.name);
+        kinds.push(zone.kind);
+    }
+    if let Some(acpi) = acpi {
+        // An ACPI reading without names gets an empty name per zone, so that the three vectors keep one length.
+        let acpi_names = if acpi.zone_names.len() == acpi.zones.len() {
+            acpi.zone_names
+        } else {
+            vec![String::new(); acpi.zones.len()]
+        };
+        zones.extend(acpi.zones);
+        names.extend(acpi_names);
+        kinds.extend(acpi.zone_kinds);
+    }
+    let hottest_c = zones
+        .iter()
+        .copied()
+        .reduce(f32::max)
+        .ok_or(Reason::NoSensor)?;
+    if names.iter().all(String::is_empty) {
+        names.clear();
+    }
+    Ok(ThermalReading {
+        hottest_c,
+        zones,
+        zone_names: names,
+        zone_kinds: kinds,
+        cpu_c: tier_b.cpu_c,
     })
 }
 
@@ -175,15 +297,15 @@ impl ZoneQuery {
     }
 }
 
-/// A query that yields the Kelvin value of each zone. The sampler's state machine is written against
-/// this trait, so that its tests need no PDH.
+/// A query that yields the name and Kelvin value of each zone. The sampler's state machine is
+/// written against this trait, so that its tests need no PDH.
 trait ZoneReader {
-    /// Collects once and returns the Kelvin value of every zone that holds valid data.
-    fn read(&self) -> Result<Vec<f64>, u32>;
+    /// Collects once and returns the name and the Kelvin value of every zone that holds valid data.
+    fn read(&self) -> Result<Vec<(String, f64)>, u32>;
 }
 
 impl ZoneReader for ZoneQuery {
-    fn read(&self) -> Result<Vec<f64>, u32> {
+    fn read(&self) -> Result<Vec<(String, f64)>, u32> {
         collect_query(self.query)?;
         read_kelvin(self.counter)
     }
@@ -237,8 +359,9 @@ fn close_query(query: PDH_HQUERY) {
     unsafe { PdhCloseQuery(query) };
 }
 
-/// The Kelvin value of every instance of a counter that holds valid data, after the last collection.
-fn read_kelvin(counter: PDH_HCOUNTER) -> Result<Vec<f64>, u32> {
+/// The name and Kelvin value of every instance of a counter that holds valid data, after the last
+/// collection. The names come from the same buffer as the values, so no PDH call is added.
+fn read_kelvin(counter: PDH_HCOUNTER) -> Result<Vec<(String, f64)>, u32> {
     let mut size = 0u32;
     let mut count = 0u32;
     // SAFETY: a null buffer asks PDH for the size it needs, which it reports in `size`.
@@ -269,17 +392,42 @@ fn read_kelvin(counter: PDH_HCOUNTER) -> Result<Vec<f64>, u32> {
     let item_size = size_of::<PDH_FMT_COUNTERVALUE_ITEM_W>();
     let items = (count as usize).min((buffer.len() * size_of::<u64>()) / item_size);
     let base = buffer.as_ptr().cast::<PDH_FMT_COUNTERVALUE_ITEM_W>();
-    let mut kelvin = Vec::with_capacity(items);
+    let mut zones = Vec::with_capacity(items);
     for index in 0..items {
         // SAFETY: `index` is below `items`, so the item lies inside the buffer that PDH filled.
         let item = unsafe { base.add(index).read_unaligned() };
         let state = item.FmtValue.CStatus;
         if state == PDH_CSTATUS_VALID_DATA || state == PDH_CSTATUS_NEW_DATA {
             // SAFETY: the format is PDH_FMT_DOUBLE, so the double member is the one PDH set.
-            kelvin.push(unsafe { item.FmtValue.Anonymous.doubleValue });
+            let kelvin = unsafe { item.FmtValue.Anonymous.doubleValue };
+            zones.push((item_name(item.szName, &buffer), kelvin));
         }
     }
-    Ok(kelvin)
+    Ok(zones)
+}
+
+/// The text of the zero-terminated UTF-16 name that PDH wrote into `buffer` at `name`. The scan
+/// stops at the terminator or at the end of the buffer, whichever comes first. A null pointer, or
+/// one that does not point into the buffer, gives an empty name.
+fn item_name(name: *const u16, buffer: &[u64]) -> String {
+    let start = buffer.as_ptr() as usize;
+    let end = start + std::mem::size_of_val(buffer);
+    let address = name as usize;
+    if name.is_null() || !(start..end).contains(&address) {
+        return String::new();
+    }
+    let max_units = (end - address) / size_of::<u16>();
+    let mut units: Vec<u16> = Vec::new();
+    while units.len() < max_units {
+        // SAFETY: `name` lies inside `buffer` and `units.len()` is below `max_units`, so this unit
+        // is inside the buffer that PDH filled.
+        let unit = unsafe { name.add(units.len()).read_unaligned() };
+        if unit == 0 {
+            break;
+        }
+        units.push(unit);
+    }
+    String::from_utf16_lossy(&units)
 }
 
 #[cfg(test)]
@@ -290,13 +438,31 @@ mod tests {
 
     /// A query that returns a fixed read result, so that the state machine runs without PDH.
     struct FakeZones {
-        read: Result<Vec<f64>, u32>,
+        read: Result<Vec<(String, f64)>, u32>,
     }
 
     impl ZoneReader for FakeZones {
-        fn read(&self) -> Result<Vec<f64>, u32> {
+        fn read(&self) -> Result<Vec<(String, f64)>, u32> {
             self.read.clone()
         }
+    }
+
+    /// Zones without names, for the tests that look only at the Kelvin values.
+    fn unnamed(kelvin: &[f64]) -> Vec<(String, f64)> {
+        kelvin.iter().map(|&value| (String::new(), value)).collect()
+    }
+
+    /// Zones with the given names and Kelvin values, for the tests of the pairing.
+    fn named(pairs: &[(&str, f64)]) -> Vec<(String, f64)> {
+        pairs
+            .iter()
+            .map(|&(name, kelvin)| (name.to_string(), kelvin))
+            .collect()
+    }
+
+    /// The Celsius values of the plausible zones, for the tests of the range.
+    fn plausible(kelvin: &[f64]) -> Vec<f64> {
+        accept_zones(&unnamed(kelvin)).0
     }
 
     #[test]
@@ -340,7 +506,7 @@ mod tests {
     #[test]
     fn an_open_query_reads_the_hottest_accepted_zone() {
         let mut state = ZoneState::Open(FakeZones {
-            read: Ok(vec![318.15, 290.0]),
+            read: Ok(unnamed(&[318.15, 290.0])),
         });
         let reading = sample_from(&mut state, || Err(0)).map(|reading| reading.hottest_c.round());
         assert_eq!(reading, Ok(45.0), "the 16.9 C zone is not a reading");
@@ -348,7 +514,7 @@ mod tests {
 
     #[test]
     fn kelvin_zones_convert_to_celsius() {
-        let accepted = accept_zones(&[318.15, 303.15]);
+        let accepted = plausible(&[318.15, 303.15]);
         assert_eq!(accepted.len(), 2);
         assert!((accepted[0] - 45.0).abs() < 1e-9, "got {}", accepted[0]);
         assert!((accepted[1] - 30.0).abs() < 1e-9, "got {}", accepted[1]);
@@ -357,41 +523,41 @@ mod tests {
     #[test]
     fn zone_at_16_9_celsius_is_rejected() {
         // The only zone on the spike machine: 290.00 K, which is about 16.9 C. Not a CPU reading.
-        assert!(accept_zones(&[290.0]).is_empty());
+        assert!(plausible(&[290.0]).is_empty());
     }
 
     #[test]
     fn plausible_zone_of_45_celsius_is_accepted() {
-        assert_eq!(accept_zones(&[318.15]).len(), 1);
+        assert_eq!(plausible(&[318.15]).len(), 1);
     }
 
     #[test]
     fn limits_of_20_and_125_celsius_are_inclusive() {
-        assert_eq!(accept_zones(&[293.15]).len(), 1, "20.0 C must pass");
-        assert_eq!(accept_zones(&[398.15]).len(), 1, "125.0 C must pass");
+        assert_eq!(plausible(&[293.15]).len(), 1, "20.0 C must pass");
+        assert_eq!(plausible(&[398.15]).len(), 1, "125.0 C must pass");
     }
 
     #[test]
     fn values_just_outside_the_limits_are_rejected() {
-        assert!(accept_zones(&[398.25]).is_empty(), "125.1 C must fail");
-        assert!(accept_zones(&[293.05]).is_empty(), "19.9 C must fail");
+        assert!(plausible(&[398.25]).is_empty(), "125.1 C must fail");
+        assert!(plausible(&[293.05]).is_empty(), "19.9 C must fail");
     }
 
     #[test]
     fn nan_zone_is_rejected() {
-        assert!(accept_zones(&[f64::NAN]).is_empty());
+        assert!(plausible(&[f64::NAN]).is_empty());
     }
 
     #[test]
     fn only_plausible_zones_are_kept_from_a_mixed_list() {
-        let accepted = accept_zones(&[290.0, 318.15, f64::NAN, 398.25]);
+        let accepted = plausible(&[290.0, 318.15, f64::NAN, 398.25]);
         assert_eq!(accepted.len(), 1);
         assert!((accepted[0] - 45.0).abs() < 1e-9);
     }
 
     #[test]
     fn hottest_is_the_maximum_of_the_accepted_zones() {
-        let reading = reading_from_zones(&[30.5, 45.0, 38.0]).unwrap();
+        let reading = reading_from_zones(&unnamed(&[303.65, 318.15, 311.15])).unwrap();
         assert!((reading.hottest_c - 45.0).abs() < 1e-6);
         assert_eq!(reading.zones.len(), 3);
     }
@@ -399,6 +565,95 @@ mod tests {
     #[test]
     fn no_accepted_zone_is_no_sensor() {
         assert_eq!(reading_from_zones(&[]), Err(Reason::NoSensor));
+    }
+
+    #[test]
+    fn filtered_zones_drop_their_names() {
+        let input = named(&[("TZ00", 318.15), ("TZ01", 290.0), ("TZ02", 303.15)]);
+        let (zones, names) = accept_zones(&input);
+        assert_eq!(
+            names,
+            vec!["TZ00", "TZ02"],
+            "the 16.9 C zone takes its name with it"
+        );
+        assert_eq!(zones.len(), names.len());
+        assert!((zones[0] - 45.0).abs() < 1e-9);
+        assert!((zones[1] - 30.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn no_plausible_zone_gives_no_names() {
+        let (zones, names) = accept_zones(&named(&[("TZ00", 290.0)]));
+        assert!(zones.is_empty());
+        assert!(names.is_empty());
+    }
+
+    #[test]
+    fn all_empty_names_give_an_empty_names_vec() {
+        let (zones, names) = accept_zones(&named(&[("", 318.15), ("", 303.15)]));
+        assert_eq!(zones.len(), 2);
+        assert!(
+            names.is_empty(),
+            "no label is sent when the platform gives no names"
+        );
+    }
+
+    #[test]
+    fn names_keep_the_order_of_the_zones() {
+        let input = named(&[("TZ02", 333.15), ("TZ00", 318.15), ("TZ01", 303.15)]);
+        let (zones, names) = accept_zones(&input);
+        assert_eq!(names, vec!["TZ02", "TZ00", "TZ01"]);
+        assert!((zones[0] - 60.0).abs() < 1e-9, "got {}", zones[0]);
+        assert!((zones[1] - 45.0).abs() < 1e-9, "got {}", zones[1]);
+        assert!((zones[2] - 30.0).abs() < 1e-9, "got {}", zones[2]);
+    }
+
+    #[test]
+    fn an_empty_name_keeps_its_place_among_named_zones() {
+        let (_, names) = accept_zones(&named(&[("", 318.15), ("TZ01", 303.15)]));
+        assert_eq!(names, vec!["", "TZ01"]);
+    }
+
+    #[test]
+    fn reading_carries_the_names_of_the_accepted_zones() {
+        let named_zones = named(&[("TZ00", 318.15), ("TZ01", 303.15)]);
+        let reading = reading_from_zones(&named_zones).unwrap();
+        assert_eq!(reading.zone_names, vec!["TZ00", "TZ01"]);
+        assert_eq!(reading.zones.len(), 2);
+    }
+
+    #[test]
+    fn every_zone_is_an_acpi_zone_and_no_processor_temperature_is_read() {
+        let reading = reading_from_zones(&unnamed(&[303.65, 318.15, 311.15])).unwrap();
+        assert_eq!(reading.zone_kinds, vec![ZoneKind::Acpi; 3]);
+        assert_eq!(reading.zone_kinds.len(), reading.zones.len());
+        assert_eq!(reading.cpu_c, None);
+    }
+
+    #[test]
+    fn item_name_reads_to_the_terminator_and_no_further() {
+        // Eight UTF-16 units in a buffer of two words, all zero to begin with.
+        let mut buffer = vec![0u64; 2];
+        let units: *mut u16 = buffer.as_mut_ptr().cast();
+        // SAFETY: the eight units lie inside the buffer, so each write is in bounds.
+        unsafe {
+            for (index, unit) in "TZ0".encode_utf16().enumerate() {
+                units.add(index).write(unit);
+            }
+        }
+        assert_eq!(item_name(units, &buffer), "TZ0");
+        // SAFETY: the eight units lie inside the buffer, so each write is in bounds.
+        unsafe {
+            for index in 0..8 {
+                units.add(index).write(u16::from(b'A'));
+            }
+        }
+        assert_eq!(
+            item_name(units, &buffer),
+            "AAAAAAAA",
+            "no terminator: the name stops at the end of the buffer"
+        );
+        assert_eq!(item_name(std::ptr::null(), &buffer), "");
     }
 
     #[test]
@@ -415,6 +670,120 @@ mod tests {
         // A second sample reuses the open query.
         let _ = sampler.sample();
         sampler.close();
+    }
+
+    /// A processor with Tctl at 60 C and one CCD at 70 C, the Tier B input of the zone tests.
+    fn amd_cpu() -> CpuHw {
+        CpuHw {
+            tctl_or_package_c: Some(60.0),
+            temperature_name: "amd:tctl",
+            ccds: vec![(1, 70.0)],
+            ..CpuHw::default()
+        }
+    }
+
+    /// The Tier B zones come first in reading order, each with its name and kind, and `cpu_c` is Tctl.
+    #[test]
+    fn tier_b_zones_come_first_in_reading_order_with_their_kinds() {
+        let board = IteReading {
+            chip_id: 0x8689,
+            temps_c: vec![(2, 45.0)],
+            fans_rpm: Vec::new(),
+        };
+        let zones = tier_b_zones(&amd_cpu(), Some(&board), &[(0x51, 41.0)]);
+        let reading =
+            merge_zones(Err(Reason::NoSensor), zones).expect("the Tier B zones are a reading");
+        assert_eq!(
+            reading.zone_names,
+            ["amd:tctl", "amd:ccd1", "ite:8689:temp2", "spd:51"]
+        );
+        assert_eq!(reading.zones, [60.0, 70.0, 45.0, 41.0]);
+        assert_eq!(
+            reading.zone_kinds,
+            [
+                ZoneKind::Cpu,
+                ZoneKind::CpuDie,
+                ZoneKind::Board,
+                ZoneKind::Memory
+            ]
+        );
+        assert_eq!(reading.cpu_c, Some(60.0));
+        assert_eq!(
+            reading.hottest_c, 70.0,
+            "hottest is the maximum of all zones"
+        );
+    }
+
+    /// The ACPI zones follow the processor zones and keep their names and their Acpi kind.
+    #[test]
+    fn acpi_zones_follow_the_processor_and_keep_their_names_and_kind() {
+        let acpi = Ok(ThermalReading {
+            hottest_c: 45.0,
+            zones: vec![45.0],
+            zone_names: vec!["\\_TZ.TZ10".to_owned()],
+            zone_kinds: vec![ZoneKind::Acpi],
+            cpu_c: None,
+        });
+        let reading = merge_zones(acpi, tier_b_zones(&amd_cpu(), None, &[])).expect("a reading");
+        assert_eq!(reading.zone_names, ["amd:tctl", "amd:ccd1", "\\_TZ.TZ10"]);
+        assert_eq!(
+            reading.zone_kinds,
+            [ZoneKind::Cpu, ZoneKind::CpuDie, ZoneKind::Acpi]
+        );
+        assert_eq!(reading.zones, [60.0, 70.0, 45.0]);
+        assert_eq!(reading.cpu_c, Some(60.0));
+    }
+
+    /// Without Tier B zones the ACPI reading stays as it was: its zones, and no processor temperature.
+    #[test]
+    fn acpi_alone_is_unchanged_and_has_no_processor_temperature() {
+        let acpi = Ok(ThermalReading {
+            hottest_c: 45.0,
+            zones: vec![45.0],
+            zone_names: Vec::new(),
+            zone_kinds: vec![ZoneKind::Acpi],
+            cpu_c: None,
+        });
+        let reading = merge_zones(acpi, TierBZones::default()).expect("a reading");
+        assert_eq!(reading.zones, [45.0]);
+        assert!(
+            reading.zone_names.is_empty(),
+            "no name is invented for an ACPI zone without one"
+        );
+        assert_eq!(reading.zone_kinds, [ZoneKind::Acpi]);
+        assert_eq!(reading.cpu_c, None);
+    }
+
+    /// A Tier B zone is a reading even when the ACPI thermal query gives none.
+    #[test]
+    fn tier_b_is_a_reading_when_acpi_has_none() {
+        let reading = merge_zones(Err(Reason::NoSensor), tier_b_zones(&amd_cpu(), None, &[]))
+            .expect("the processor zones are a reading");
+        assert_eq!(reading.zones.len(), 2);
+        assert_eq!(reading.cpu_c, Some(60.0));
+    }
+
+    /// With no zone from either side the reading is `NoSensor`, as it was before Tier B.
+    #[test]
+    fn no_zone_from_either_side_is_no_sensor() {
+        assert_eq!(
+            merge_zones(Err(Reason::NoSensor), TierBZones::default()),
+            Err(Reason::NoSensor)
+        );
+    }
+
+    /// The board zones are listed only when the caller passes the board reading (FANS), so a THERMAL-only tick has none.
+    #[test]
+    fn board_zones_are_listed_only_when_the_board_is_passed() {
+        let board = IteReading {
+            chip_id: 0x8689,
+            temps_c: vec![(1, 30.0)],
+            fans_rpm: Vec::new(),
+        };
+        assert!(tier_b_zones(&CpuHw::default(), None, &[]).zones.is_empty());
+        let with_board = tier_b_zones(&CpuHw::default(), Some(&board), &[]);
+        assert_eq!(with_board.zones.len(), 1);
+        assert_eq!(with_board.zones[0].kind, ZoneKind::Board);
     }
 
     #[test]

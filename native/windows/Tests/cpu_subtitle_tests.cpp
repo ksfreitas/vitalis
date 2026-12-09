@@ -1,5 +1,5 @@
-// Tests for the CPU header subtitle (Platform/CpuSubtitleText): "<model> \u00B7 <clock>", the temperature after the clock when
-// there is one, the model cut with an ellipsis when the line is too wide, and the clock kept whole. The width callback is
+// Tests for the CPU header subtitle (Platform/CpuSubtitleText): "<model> \u00B7 <clock>", an optional tail after the clock (the CPU
+// panel passes none: its temperature is a numbers row), the model cut with an ellipsis when the line is too wide, and the clock kept whole. The width callback is
 // fake: seven DIP per character, so the cuts are exact.
 #include "TestHarness.h"
 

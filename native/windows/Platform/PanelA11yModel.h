@@ -10,10 +10,20 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <vector>
 
 namespace vitalis {
+
+// The visible part of a panel (ADR 0016). The content is moved up by offsetDip, and only the first heightDip of the panel
+// is seen. heightDip is capped to the panel height by ViewItems. The default is the whole panel at offset 0.
+inline constexpr float kUnlimitedViewportDip = std::numeric_limits<float>::max();
+
+struct A11yViewport {
+    float offsetDip = 0.0f;
+    float heightDip = kUnlimitedViewportDip;
+};
 
 // A rectangle in DIP, relative to the top-left corner of the panel content (right and bottom exclusive).
 struct A11yRect {
@@ -39,6 +49,7 @@ struct A11yItem {
     bool focused = false;        // the keyboard focus is on this stop now (the panel holds the keyboard and the stop has it)
     std::size_t rangeIndex = 0;  // RadioButton: the range it selects (Invoke and Select)
     std::size_t rowIndex = 0;    // ListItem: the row it selects (Invoke, Select) and focuses.
+    bool offscreen = false;      // ViewItems: the item has no visible part in the viewport. Items() leaves it false.
 };
 
 // The parts of the chart summary, e.g. "Time window: 12 h. Latest value: User 16%. Peak in period: 69%.". The words are
@@ -93,8 +104,15 @@ public:
     void AddRow(const std::wstring& label, const std::wstring& value, const std::wstring& state, bool selected,
                 std::size_t rowIndex, const A11yRect& rect, bool focused = false);
 
+    // The items with their rectangles in content coordinates, as they were added.
     const std::vector<A11yItem>& Items() const { return items_; }
     const std::wstring& RootName() const { return rootName_; }
+
+    // The visible part of the panel for ViewItems. The default is the whole panel at offset 0.
+    void SetViewport(const A11yViewport& viewport) { viewport_ = viewport; }
+    // The items as they are on screen: each rectangle is moved up by the offset of the viewport and clipped to its height
+    // (0 .. the viewport height, at most the panel height). An item with no visible part is kept and marked offscreen.
+    std::vector<A11yItem> ViewItems() const;
 
 private:
     A11yRect Clamp(const A11yRect& rect) const;
@@ -103,17 +121,20 @@ private:
     float height_ = 0.0f;
     std::wstring rootName_;
     std::vector<A11yItem> items_;
+    A11yViewport viewport_;
 };
 
 // The change fingerprint of the accessible items (T094). structure covers the number of items and their roles in reading
-// order. text covers the root name and, per item, its name and its selection. Both are 64-bit FNV-1a hashes: the same in
-// every run, and one pass over the names.
+// order, and the viewport (its offset and its height), so a scroll is a structure change (ADR 0016). text covers the root
+// name and, per item, its name and its selection. Both are 64-bit FNV-1a hashes: the same in every run, and one pass over
+// the names.
 struct A11yFingerprint {
     std::uint64_t structure = 0;
     std::uint64_t text = 0;
     bool operator==(const A11yFingerprint& other) const = default;
 };
-A11yFingerprint FingerprintOf(const std::wstring& rootName, const std::vector<A11yItem>& items);
+A11yFingerprint FingerprintOf(const std::wstring& rootName, const std::vector<A11yItem>& items,
+                              const A11yViewport& viewport = A11yViewport{});
 
 // What a change of the accessible items raises: nothing, a structure-changed event or a text-changed event.
 enum class A11yEventKind { None, Structure, Text };

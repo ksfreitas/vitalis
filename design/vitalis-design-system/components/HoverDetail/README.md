@@ -1,8 +1,8 @@
-Painel de detalhe que abre ao passar o mouse (ou ao focar com o teclado) sobre um indicador da bandeja do Windows ou da barra de menus do Mac.
+Painel de detalhe que abre com um clique ou pelo teclado sobre um indicador da bandeja do Windows ou da barra de menus do Mac. Passar o mouse mostra só a dica.
 
 O consumidor fornece a posição do indicador e o painel do módulo; o sistema decide o limite da tela.
 
-- Abra ao entrar com o mouse ou ao receber foco; feche 200 ms depois de sair do indicador e do painel, para dar tempo de alcançá-lo.
+- Abra com um clique ou pelo teclado; feche quando o painel perder o foco. Passar o mouse mostra só a dica, sem abrir o painel.
 - No Mac o painel desce da barra de menus; no Windows sobe da barra de tarefas. Centralize no indicador e mantenha 8 px de margem da tela.
 - O painel tem 340 px de largura e mostra o mesmo conteúdo de `ModuleDetails`.
 - Todo indicador tem `aria-label` com o nome do módulo e o valor.

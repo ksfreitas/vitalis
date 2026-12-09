@@ -127,6 +127,9 @@
   <data name="reason.driver_missing_field" xml:space="preserve">
     <value>Driver não informa este valor</value>
   </data>
+  <data name="reason.needs_elevation" xml:space="preserve">
+    <value>Requer o modo elevado</value>
+  </data>
   <data name="tooltip.format" xml:space="preserve">
     <value>{0}: {1} — {2}</value>
   </data>

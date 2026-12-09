@@ -84,6 +84,7 @@ settings::RowTexts TextsOf(const Entries& entries)
     settings::RowTexts texts;
     texts.hidden = Text(entries, "settings.indicators.hidden");
     texts.unavailable = Text(entries, "settings.indicators.unavailable");
+    texts.needsElevation = Text(entries, "settings.indicators.unavailable.needs_elevation");
     texts.thresholds = Text(entries, "settings.indicators.summary.thresholds");
     texts.rate = Text(entries, "settings.indicators.summary.rate");
     texts.styleNames[0] = Text(entries, "settings.indicators.style.number");
@@ -369,6 +370,56 @@ TEST(indicators_row_module_state_explicit_unavailable_dims_the_row)
     CHECK(gpu.status == settings::ModuleStatus::Unavailable);
     CHECK(gpu.unavailable());
     CHECK_EQ(gpu.reason, std::string("no_hardware"));
+}
+
+TEST(indicators_row_tmp_row_is_not_dimmed_when_the_thermal_probe_succeeds)
+{
+    // When probe.thermal succeeds (the Tier B processor temperature works), the core writes tmp as available, so the Settings
+    // tmp row is not dimmed (FR-016). The sensors object of the same document is read alongside it.
+    const std::optional<vitalis::Capabilities> caps = vitalis::ParseCapabilities(
+        R"json({"schema": 1, "written_at_ms": 5, "modules": {"tmp": {"available": true}}, "gpus": [], "volumes": [], "fps": {"available": false}, "sensors": {"cpu_temperature": "ok"}})json");
+    CHECK(caps.has_value());
+    const settings::ModuleState tmp = settings::ModuleStateOf("tmp", caps);
+    CHECK(tmp.status == settings::ModuleStatus::Available);
+    CHECK(!tmp.unavailable());
+    CHECK(tmp.reason.empty());
+}
+
+TEST(indicators_row_summary_needs_elevation_both_languages)
+{
+    const Entries pt = ReadIndicatorStrings("pt-BR");
+    const Entries en = ReadIndicatorStrings("en-US");
+    CHECK(!pt.empty());
+    CHECK(!en.empty());
+
+    // A row unavailable for needs_elevation says what to turn on, in both languages.
+    settings::RowSummaryInput dimmed = Thresholds("number", true, L"70%", L"90%");
+    dimmed.unavailable = true;
+    dimmed.unavailableReason = "needs_elevation";
+    CHECK_EQ(settings::RowSummary(dimmed, TextsOf(pt)), std::wstring(L"Requer o modo elevado"));
+    CHECK_EQ(settings::RowSummary(dimmed, TextsOf(en)), std::wstring(L"Requires the elevated mode"));
+
+    // Any other unavailable reason keeps the generic text.
+    dimmed.unavailableReason = "no_sensor";
+    CHECK_EQ(settings::RowSummary(dimmed, TextsOf(pt)), Text(pt, "settings.indicators.unavailable"));
+    CHECK_EQ(settings::RowSummary(dimmed, TextsOf(en)), std::wstring(L"Not available on this computer"));
+
+    // Without the elevated-mode text the generic text stays, so a row is never blank.
+    settings::RowTexts withoutElevation = TextsOf(pt);
+    withoutElevation.needsElevation.clear();
+    dimmed.unavailableReason = "needs_elevation";
+    CHECK_EQ(settings::RowSummary(dimmed, withoutElevation), Text(pt, "settings.indicators.unavailable"));
+}
+
+TEST(indicators_row_tmp_needs_elevation_is_unavailable_with_its_reason)
+{
+    // Without elevation the processor temperature is unavailable with needs_elevation: the row is dimmed and keeps the reason.
+    const std::optional<vitalis::Capabilities> caps = vitalis::ParseCapabilities(
+        R"json({"schema": 1, "written_at_ms": 5, "modules": {"tmp": {"available": false, "reason": "needs_elevation"}}, "gpus": [], "volumes": [], "fps": {"available": false}})json");
+    CHECK(caps.has_value());
+    const settings::ModuleState tmp = settings::ModuleStateOf("tmp", caps);
+    CHECK(tmp.unavailable());
+    CHECK_EQ(tmp.reason, std::string("needs_elevation"));
 }
 
 TEST(indicators_row_field_path_of_validation_error)

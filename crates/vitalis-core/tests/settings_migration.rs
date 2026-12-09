@@ -2053,28 +2053,36 @@ fn a_null_temperature_scale_bound_takes_the_default_on_update() {
 // The process rows of the detail panels
 
 #[test]
-fn process_rows_is_a_global_member_that_defaults_to_ten() {
+fn process_rows_is_a_global_member_with_a_per_system_default() {
+    // 4 on Windows and 10 on macOS, the value the compile target picks.
+    let expected = if cfg!(target_os = "macos") { 10 } else { 4 };
     let defaults = Settings::default();
-    assert_eq!(defaults.process_rows, 10);
+    assert_eq!(defaults.process_rows, expected);
+    assert_eq!(settings::DEFAULT_PROCESS_ROWS, expected);
     let stored: Value = serde_json::to_value(&defaults).expect("settings as JSON");
-    assert_eq!(stored["process_rows"], json!(10), "a top-level member");
+    assert_eq!(
+        stored["process_rows"],
+        json!(expected),
+        "a top-level member"
+    );
 }
 
 #[test]
-fn process_rows_on_load_keeps_one_to_fifty_and_falls_back_to_ten() {
+fn process_rows_on_load_keeps_one_to_fifty_and_falls_back_to_the_default() {
+    let default_rows = settings::DEFAULT_PROCESS_ROWS;
     let scratch = Scratch::new("process-rows-load");
     let cases = [
         (json!(1), 1),
         (json!(25), 25),
         (json!(50), 50),
-        (json!(0), 10),
-        (json!(51), 10),
-        (json!(-4), 10),
-        (json!(5_000_000_000u64), 10),
-        (json!(2.5), 10),
-        (json!("twenty"), 10),
-        (json!(true), 10),
-        (json!(null), 10),
+        (json!(0), default_rows),
+        (json!(51), default_rows),
+        (json!(-4), default_rows),
+        (json!(5_000_000_000u64), default_rows),
+        (json!(2.5), default_rows),
+        (json!("twenty"), default_rows),
+        (json!(true), default_rows),
+        (json!(null), default_rows),
     ];
     for (stored, expected) in cases {
         let mut value = default_value();
@@ -2089,7 +2097,7 @@ fn process_rows_on_load_keeps_one_to_fifty_and_falls_back_to_ten() {
         .remove("process_rows");
     assert_eq!(
         load_value(&scratch, &value).process_rows,
-        10,
+        default_rows,
         "a missing member"
     );
 }
@@ -2129,6 +2137,6 @@ fn process_rows_reset_to_null_takes_the_default() {
     let raised = accepted(&defaults, &json!({"process_rows": 25}));
     assert_eq!(
         accepted(&raised, &json!({"process_rows": null})).process_rows,
-        10
+        settings::DEFAULT_PROCESS_ROWS
     );
 }

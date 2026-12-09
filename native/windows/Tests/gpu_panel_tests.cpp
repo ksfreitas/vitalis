@@ -251,8 +251,8 @@ TEST(gpu_badge_text_is_gpu_slot_in_both_languages)
     }
 }
 
-// The card reserves kGpuProcessRows rows whatever the number of processes, so its height is the same at 0, 1, 3 and
-// 6 processes. A height that followed the processes made the window jump from tick to tick.
+// The card reserves the rows of the setting (kDefaultProcessRows here) whatever the number of processes, so its height is
+// the same at 0, 1, 3 and 6 processes. A height that followed the processes made the window jump from tick to tick.
 TEST(gpu_process_card_height_is_the_same_for_any_process_count)
 {
     const vitalis::GpuProcessCardMetrics metrics{12.0f, 18.0f, 8.0f, 22.0f};
@@ -263,7 +263,7 @@ TEST(gpu_process_card_height_is_the_same_for_any_process_count)
             processes.push_back(vitalis::PanelProcess{"App" + std::to_string(i), 10.0 + static_cast<double>(i), "x"});
         }
         const std::vector<std::optional<vitalis::PanelProcess>> rows = vitalis::GpuProcessRows(processes);
-        CHECK_EQ(rows.size(), vitalis::kGpuProcessRows);
+        CHECK_EQ(rows.size(), vitalis::kDefaultProcessRows);
         CHECK(vitalis::GpuProcessCardHeight(rows.size(), metrics) == expected);
         // The rows after the last process are empty and keep their place.
         for (std::size_t i = 0; i < rows.size(); ++i) {
@@ -306,7 +306,7 @@ TEST(gpu_process_rows_tie_break_is_stable)
         vitalis::PanelProcess{"Jogo", 0.0, "0,0%", std::optional<std::uint8_t>(std::uint8_t{0})},
     };
     const std::vector<std::optional<vitalis::PanelProcess>> rows = vitalis::GpuProcessRows(slots);
-    CHECK(rows.size() == vitalis::kGpuProcessRows);
+    CHECK(rows.size() == vitalis::kDefaultProcessRows);
     CHECK(rows[0].has_value() && !rows[0]->gpuSlot.has_value());
     CHECK(rows[1].has_value() && rows[1]->gpuSlot.value_or(9) == 0);
     CHECK(rows[2].has_value() && rows[2]->gpuSlot.value_or(9) == 2);
@@ -365,7 +365,7 @@ TEST(gpu_fps_note_strings_exist_in_both_languages)
     }
 }
 
-// The rows are the highest values first, at most kGpuProcessRows of them.
+// The rows are the highest values first, at most the rows of the setting (four by default).
 TEST(gpu_process_rows_highest_first_and_at_most_four)
 {
     const std::vector<vitalis::PanelProcess> processes = {
@@ -374,9 +374,32 @@ TEST(gpu_process_rows_highest_first_and_at_most_four)
         vitalis::PanelProcess{"P5", 2.0, "2%"}, vitalis::PanelProcess{"P6", 7.0, "7%"},
     };
     const std::vector<std::optional<vitalis::PanelProcess>> rows = vitalis::GpuProcessRows(processes);
-    CHECK_EQ(rows.size(), vitalis::kGpuProcessRows);
+    CHECK_EQ(rows.size(), vitalis::kDefaultProcessRows);
     CHECK(rows.size() == 4 && rows[0] && rows[0]->name == "P4");
     CHECK(rows.size() == 4 && rows[1] && rows[1]->name == "P6");
     CHECK(rows.size() == 4 && rows[2] && rows[2]->name == "P2");
     CHECK(rows.size() == 4 && rows[3] && rows[3]->name == "P3");
+}
+
+// The GPU card has the rows of the setting: one row keeps the largest process, ten rows keep six processes and four empty
+// rows, and the card height grows by one row pitch (22 DIP) per row.
+TEST(gpu_process_rows_follow_the_setting)
+{
+    const std::vector<vitalis::PanelProcess> processes = {
+        vitalis::PanelProcess{"P1", 1.0, "1%"}, vitalis::PanelProcess{"P2", 5.0, "5%"},
+        vitalis::PanelProcess{"P3", 3.0, "3%"}, vitalis::PanelProcess{"P4", 9.0, "9%"},
+        vitalis::PanelProcess{"P5", 2.0, "2%"}, vitalis::PanelProcess{"P6", 7.0, "7%"},
+    };
+    const std::vector<std::optional<vitalis::PanelProcess>> one = vitalis::GpuProcessRows(processes, 1);
+    CHECK_EQ(one.size(), std::size_t{1});
+    CHECK(one.size() == 1 && one[0] && one[0]->name == "P4");
+
+    const std::vector<std::optional<vitalis::PanelProcess>> ten = vitalis::GpuProcessRows(processes, 10);
+    CHECK_EQ(ten.size(), std::size_t{10});
+    CHECK(ten.size() == 10 && ten[5] && ten[5]->name == "P1");
+    CHECK(ten.size() == 10 && !ten[6].has_value());
+
+    const vitalis::GpuProcessCardMetrics metrics{12.0f, 18.0f, 8.0f, 22.0f};
+    const float four = vitalis::GpuProcessCardHeight(4, metrics);
+    CHECK(vitalis::GpuProcessCardHeight(10, metrics) - four == 6.0f * 22.0f);
 }

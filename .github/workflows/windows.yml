@@ -120,9 +120,23 @@ jobs:
       - name: Build, package and run tests.exe
         shell: powershell
         run: |
+          # The output is kept in a log, and a failure copies the first error lines and the last lines into annotations, which
+          # the Actions API serves without a sign-in, so that a failure can be read from outside the browser.
+          $ErrorActionPreference = 'Continue'
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\build-windows.ps1 -Configuration Release 2>&1 | ForEach-Object { "$_" } | Tee-Object -FilePath build-windows.log
+          $buildExit = $LASTEXITCODE
           $ErrorActionPreference = 'Stop'
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\build-windows.ps1 -Configuration Release
-          if ($LASTEXITCODE -ne 0) { throw "build-windows.ps1 failed with exit code $LASTEXITCODE" }
+          if ($buildExit -ne 0) {
+              $all = @(Get-Content -LiteralPath build-windows.log)
+              $errors = @($all | Where-Object { $_ -match 'error|FAIL|failed|fatal' } | Select-Object -First 6)
+              $tail = @($all | Select-Object -Last 4)
+              foreach ($line in ($errors + $tail)) {
+                  $text = ($line.Trim() -replace '%', '%25' -replace "`r", '' -replace "`n", ' ')
+                  if ($text.Length -gt 450) { $text = $text.Substring(0, 450) }
+                  Write-Host "::error title=build-windows::$text"
+              }
+              throw "build-windows.ps1 failed with exit code $buildExit"
+          }
 
       # The round trips below run on the folder, so the release zip itself is checked here: the required entries, the files
       # that must not ship (markers, .sha256 files and font files) and the SHA-256 against the .sha256 file. Entry names use

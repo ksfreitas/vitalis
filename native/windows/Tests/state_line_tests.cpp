@@ -1,7 +1,8 @@
-// Tests for the state line under the hero value (Platform/StateLineText): the state word, then the limit of the state in the
-// words of the string table. Both languages' templates are checked, the limit is a whole or a one-decimal number in the
-// locale's style with the unit of the hero, and the limit is left out when the line is too wide. The width callback is fake:
-// seven DIP per character, so the cuts are exact.
+// Tests for the state line of the hero value (Platform/StateLineText). The header speaks this line in its accessible name;
+// it is not drawn. The line is the state word, then the limit of the state in the words of the string table. Both
+// languages' templates are checked, the limit is a whole or a one-decimal number in the locale's style with the unit of the
+// hero, and the limit is left out when the line is too wide. The width callback is fake: seven DIP per character, so the
+// cuts are exact.
 #include "TestHarness.h"
 
 #include "Platform/NumberFormat.h"

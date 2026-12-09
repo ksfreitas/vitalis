@@ -31,6 +31,14 @@ struct PanelHistoryRequest {
     std::uint32_t bars = 0;
 };
 
+// A list inside the content that scrolls on its own (the disk list, ADR 0016). rect is the visible area of the list in
+// content DIP, contentHeight the height of the whole list and offset how far the list is scrolled, in DIP.
+struct InnerScrollInfo {
+    D2D1_RECT_F rect{};
+    float contentHeight = 0.0f;
+    float offset = 0.0f;
+};
+
 class IPanelContent {
 public:
     virtual ~IPanelContent() = default;
@@ -67,6 +75,10 @@ public:
     // The module code the content shows (the module field of the layout slot, e.g. "cpu").
     virtual void SetModule(const std::string& module) = 0;
 
+    // The rows of the process card (the process_rows setting, 1 to 50). Called before Measure when the panel opens and
+    // when the setting changes. The default does nothing: a content without a process card has no rows.
+    virtual void SetProcessRows(int) {}
+
     // UI Automation (T094, FR-036): the accessible items of the panel, built from the current data and layout. It is
     // pulled when a client asks, so nothing is kept per tick. The default has no items and no name.
     virtual PanelA11yBuilder AccessibleModel(float widthDip, float heightDip) const
@@ -85,6 +97,12 @@ public:
     virtual void AccessibleFocusRow(std::size_t) {}
     // The keyboard focus moved to the history chart through UI Automation (SetFocus on the chart item).
     virtual void AccessibleFocusChart() {}
+
+    // The list of the content that scrolls inside the panel (ADR 0016). Returns true and fills info when the content has
+    // such a list now (the window then shows a scroll bar over info->rect and sends the wheel there first); false otherwise.
+    virtual bool InnerScroll(InnerScrollInfo*) const { return false; }
+    // Moves the inner list to offset, in DIP. The content keeps it in range.
+    virtual void SetInnerOffset(float) {}
 };
 
 }  // namespace vitalis

@@ -94,6 +94,18 @@ std::optional<DayTotals> DayTotalsOf(const PanelData& data);
 // latency reading is enabled.
 bool HasLatencyLine(const PanelData& data);
 
+// The keys of the numbers card of the network panel, in the card's order: download, upload, latency, the link speed and the
+// Wi-Fi link row. The total is not one of them; it is the hero (NetworkHeroText).
+std::vector<std::string> NetworkNumberKeys();
+
+// The hero text of the network panel: the text of the "total" number (the download and upload together) when it has text,
+// else the hero text of the data.
+std::string NetworkHeroText(const PanelData& data);
+
+// True when the network rates of the data are in bit/s: the text of the "total" number when it has text, else the text of
+// the "down" number, ends with "bit/s". False when neither has text.
+bool NetworkRatesAreBits(const PanelData& data);
+
 // Multiplies every value of a history (averages, maxima and peaks) by factor. Gaps (NaN) stay gaps.
 void ScaleHistory(HistoryResult& history, float factor);
 

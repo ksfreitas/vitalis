@@ -1,6 +1,6 @@
 # Third-party notices
 
-This file gives the copyright notices and the full license texts of the third-party Rust crates that are linked into the Vitalis app. `README.md` in this folder lists the crates and their licenses. The release zip carries this folder under `licenses\`, so this file ships with the Windows build.
+This file gives the copyright notices and the license texts of the shipped crates and binaries: the third-party Rust crates linked into the Vitalis app, with their full texts below, and the PawnIO binaries of the Windows zip, with pointers to their license files. `README.md` in this folder lists the crates and their licenses. The release zip carries this folder under `licenses\`, so this file ships with the Windows build.
 
 Checked against `cargo metadata --format-version 1 --locked` on 2026-12-07. The license texts are copied unchanged from the license files of the crates in the local cargo registry (`%USERPROFILE%\.cargo\registry\src`), which hold the crates.io packages named in `Cargo.lock`.
 
@@ -36,6 +36,25 @@ Checked against `cargo metadata --format-version 1 --locked` on 2026-12-07. The 
 - Apache License 2.0: itoa, libc, mach2, serde, serde_core, serde_json, windows-link, windows-sys.
 - BSD 2-Clause License: mach2.
 - The Unlicense: memchr.
+
+## PawnIO binaries
+
+The PawnIO driver installer and the PawnIO modules are third-party binaries that the Windows zip carries under `pawnio\`. Their license texts are GPL-2.0 and LGPL-2.1. They are not copied into this file: each block points to the license file in the repository, and `licenses/README.md` records the provenance and hashes.
+
+### PawnIO driver and installer
+
+- **Copyright notice**: copyright namazso. The copied file holds only the GPL-2.0 text, which carries no PawnIO copyright line, so the notice comes from the PawnIO project.
+- **License**: GPL-2.0-or-later, with an exception for programs that use only the driver's IOCTL interface. The license file, `native/windows/third_party/pawnio/licenses/PawnIO-COPYING.txt`, holds the GPL-2.0 text and does not contain the exception. The exception text is in `native/windows/third_party/pawnio/licenses/PawnIO-README-license-notice.txt`, copied unchanged from the PawnIO README at https://github.com/namazso/PawnIO (see `licenses/README.md`).
+- **Source**: https://github.com/namazso/PawnIO (driver) and https://github.com/namazso/PawnIO.Setup, release 2.2.0 (installer).
+- **Status**: shipped under `pawnio\` in the Windows app folder. `packaging/windows/build-app.ps1` copies it (its PawnIO step, checked 2026-12-08), and the zip carries it once the script runs.
+
+### PawnIO modules
+
+- **Copyright notice**: open item. The copyright line of the module binaries is not read yet. It is to be taken from the release 0.2.12 of https://github.com/namazso/PawnIO.Modules, and stays open until then.
+- **License**: LGPL-2.1-or-later. The license file, `native/windows/third_party/pawnio/licenses/PawnIO.Modules-COPYING.txt`, holds the LGPL-2.1 text.
+- **Source**: https://github.com/namazso/PawnIO.Modules, release 0.2.12 (asset `release_0_2_12.zip`). The five module files and their SHA-256 values are in `README.md` of this folder.
+- **Redistribution**: the route is to ship the license text with the binaries and to point to the source release above. The binaries are unchanged. `packaging/windows/build-app.ps1` copies the license texts to `pawnio\licenses\` in the app folder (checked 2026-12-08).
+- **Status**: shipped under `pawnio\modules\` in the Windows app folder; the zip carries it once `build-app.ps1` runs (see Redistribution).
 
 ## License texts
 

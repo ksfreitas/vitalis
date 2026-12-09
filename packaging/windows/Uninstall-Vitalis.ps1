@@ -9,7 +9,14 @@ shortcut Vitalis.lnk and the install folder. The GPU preference key itself and i
 When the optional elevated mode task exists (\Vitalis\Vitalis, ADR 0010), it deletes that task too. Deleting
 a task that needs elevation asks for it once (UAC), only when the script runs interactively.
 The settings and logs folder, %LOCALAPPDATA%\Vitalis, is kept unless -RemoveUserData is given.
-Nothing else is changed.
+When Vitalis installed the PawnIO driver for the optional elevated mode (ADR 0018), the marker value
+PawnIOInstalledByVitalis = 1 in HKLM\SOFTWARE\Vitalis says so. Then this script runs the PawnIO uninstaller,
+C:\Program Files\PawnIO\uninstall.exe -uninstall -silent, after Vitalis has quit, removes the marker value, and deletes
+the marker key only when no other value or subkey is left in it. Exit code 3010 (restart needed) counts as removed. Without
+the marker, PawnIO is left alone. The uninstaller needs administrator rights: when this uninstall is not elevated, the
+uninstaller is not started (no UAC prompt), a warning says that PawnIO was left in place, the marker is kept, and the rest
+of the uninstall goes on.
+Nothing else is changed except this PawnIO step.
 
 The install folder is removed only when it holds the install marker .vitalis-installed, which
 Install-Vitalis.ps1 writes. Any other folder is refused before a step runs, so a folder of the user's own, or the
@@ -48,9 +55,21 @@ HKCU\Software\Microsoft\DirectX\UserGpuPreferences. The tests use a scratch key.
 Do not ask for elevation to delete the task. Without it, an access-denied delete is repeated by one elevated step
 (UAC), only when the script runs interactively. The tests pass this switch.
 
+.PARAMETER PawnIoUninstallerPath
+PawnIO uninstaller that runs when the PawnIO marker is 1. Default: C:\Program Files\PawnIO\uninstall.exe (ADR 0018). The
+tests use a harmless fake exe, never the default.
+
+.PARAMETER PawnIoMarkerKey
+Registry key of the PawnIO marker value PawnIOInstalledByVitalis. Default: HKLM\SOFTWARE\Vitalis (ADR 0018). The tests use
+a scratch key, never the default.
+
+.PARAMETER AssumeElevation
+Tests only. Elevated or NotElevated replaces the check of the process token in the PawnIO step; Actual (the default) asks
+Windows. The tests use it so that the PawnIO branches do not depend on the account that runs them.
+
 .NOTES
 Exit codes: 0 when every step succeeded, 1 when a step failed or the install folder was refused.
-Each failed step is named on stderr.
+Each failed step is named on stderr. The PawnIO step is a warning and does not change the exit code.
 #>
 [CmdletBinding()]
 param(
@@ -68,7 +87,17 @@ param(
 
     [string]$GpuPreferenceKeyPath = 'HKCU:\Software\Microsoft\DirectX\UserGpuPreferences',
 
-    [switch]$NoElevationPrompt
+    [switch]$NoElevationPrompt,
+
+    # PawnIO (ADR 0018). The tests point these at a harmless fake exe and a scratch key. The defaults are the real PawnIO
+    # uninstaller and the real marker key.
+    [string]$PawnIoUninstallerPath = 'C:\Program Files\PawnIO\uninstall.exe',
+
+    [string]$PawnIoMarkerKey = 'HKLM:\SOFTWARE\Vitalis',
+
+    # Tests only. Elevated or NotElevated replaces the check of the process token in the PawnIO step; Actual asks Windows.
+    [ValidateSet('Actual', 'Elevated', 'NotElevated')]
+    [string]$AssumeElevation = 'Actual'
 )
 
 Set-StrictMode -Version Latest
@@ -81,6 +110,8 @@ $settingsExeName = 'VitalisSettings.exe'
 $markerName = '.vitalis-installed'
 $processNames = @('Vitalis', 'VitalisSettings')
 $shortcutName = 'Vitalis.lnk'
+# PawnIO marker (ADR 0018), written by the elevated helper in HKLM\SOFTWARE\Vitalis after Vitalis installed PawnIO.
+$pawnIoMarkerValueName = 'PawnIOInstalledByVitalis'
 
 # Removal steps keep going after a failure, so one run reports every step that failed.
 $failures = New-Object System.Collections.Generic.List[string]
@@ -176,9 +207,9 @@ function Remove-ElevatedTask {
     if (-not (Test-ElevatedTask -Name $Name)) { return $true }
     if (-not $AllowElevationPrompt) { return $false }
     try {
-        # The name is quoted inside the elevated command; the task names used here contain no quote characters.
-        $command = "schtasks.exe /Delete /TN '$Name' /F"
-        Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', $command) -Verb RunAs -Wait
+        # Each argument is one element of the array, so $Name is never parsed as script text. The name is quoted, so a space in
+        # it does not split the argument.
+        Start-Process -FilePath 'schtasks.exe' -ArgumentList @('/Delete', '/TN', ('"{0}"' -f $Name), '/F') -Verb RunAs -Wait
     }
     catch {
         # The UAC prompt was declined or failed. The task check below decides.
@@ -223,6 +254,38 @@ function Remove-GpuPreference {
     # Read back: the value must be gone under this exact name.
     if ($null -ne (Get-GpuPreference -KeyPath $KeyPath -Name $Name)) { throw "The GPU preference value $Name is still present after the removal." }
     return $true
+}
+
+# Returns the value of PawnIOInstalledByVitalis in the marker key (1 when Vitalis installed PawnIO), or $null when the key or
+# the value is absent. Reading HKLM needs no elevation.
+function Get-PawnIoMarker {
+    param([string]$KeyPath)
+    if (-not (Test-Path -LiteralPath $KeyPath)) { return $null }
+    $item = Get-ItemProperty -LiteralPath $KeyPath -ErrorAction SilentlyContinue
+    if (($null -eq $item) -or ($item.PSObject.Properties.Name -notcontains $pawnIoMarkerValueName)) { return $null }
+    return $item.$pawnIoMarkerValueName
+}
+
+# Removes the PawnIO marker value, then deletes the marker key only when no other value and no subkey is left in it. Returns
+# $true when the key was deleted. Writing HKLM needs administrator rights.
+function Remove-PawnIoMarker {
+    param([string]$KeyPath)
+    Remove-ItemProperty -Path $KeyPath -Name $pawnIoMarkerValueName -ErrorAction Stop
+    $key = Get-Item -LiteralPath $KeyPath -ErrorAction Stop
+    if (($key.ValueCount -eq 0) -and ($key.SubKeyCount -eq 0)) {
+        Remove-Item -LiteralPath $KeyPath -ErrorAction Stop
+        return $true
+    }
+    return $false
+}
+
+# True when the process runs with administrator rights (its token is elevated). -AssumeElevation replaces the check for the tests.
+function Test-IsElevated {
+    if ($AssumeElevation -eq 'Elevated') { return $true }
+    if ($AssumeElevation -eq 'NotElevated') { return $false }
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal = New-Object Security.Principal.WindowsPrincipal $identity
+    return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
 try {
@@ -323,6 +386,62 @@ try {
     }
     catch {
         Add-Failure 'Remove the Start menu shortcut' $_.Exception.Message
+    }
+
+    # PawnIO (ADR 0018). The elevated helper writes the marker only after Vitalis installed PawnIO, so only that case removes
+    # it. Without the marker, PawnIO belongs to someone else and is left alone. Running the PawnIO uninstaller and deleting
+    # the marker need administrator rights; without them this step is a warning, and nothing else fails because of it.
+    try {
+        $pawnIoMarker = Get-PawnIoMarker -KeyPath $PawnIoMarkerKey
+        if ($pawnIoMarker -ne 1) {
+            Write-Host 'PawnIO: not installed by Vitalis (no marker), so it is left as it is.'
+        }
+        elseif (-not (Test-IsElevated)) {
+            # The PawnIO uninstaller needs administrator rights. Without them it is not started, so no UAC prompt is shown. The marker
+            # is kept, and a later uninstall from an elevated PowerShell removes PawnIO.
+            Write-Warning 'PawnIO was left in place: this uninstall is not elevated, so the PawnIO uninstaller was not started and the PawnIO marker is kept. Run the uninstaller from an elevated PowerShell, or remove PawnIO in Apps & features.'
+        }
+        elseif (-not (Test-Path -LiteralPath $PawnIoUninstallerPath -PathType Leaf)) {
+            Write-Warning "PawnIO uninstaller not found: $PawnIoUninstallerPath. PawnIO is not removed and the marker is kept."
+        }
+        else {
+            # The uninstaller runs silently and is waited for. A failure is only a warning, and the marker key is kept so that
+            # PawnIO does not stay installed with no record that Vitalis put it there.
+            $pawnIoExit = $null
+            try {
+                $pawnIoProcess = Start-Process -FilePath $PawnIoUninstallerPath -ArgumentList '-uninstall -silent' -Wait -PassThru -WindowStyle Hidden
+                $pawnIoExit = $pawnIoProcess.ExitCode
+            }
+            catch {
+                Write-Warning "The PawnIO uninstaller could not be run ($($_.Exception.Message)). PawnIO was not removed by this uninstall."
+            }
+            # 0 and 3010 (ERROR_SUCCESS_REBOOT_REQUIRED) both mean that PawnIO is removed; 3010 needs a restart to finish.
+            $pawnIoRemoved = (($pawnIoExit -eq 0) -or ($pawnIoExit -eq 3010))
+            if ($pawnIoRemoved) {
+                Write-Host 'PawnIO: uninstalled.'
+                if ($pawnIoExit -eq 3010) { Write-Host 'PawnIO: a restart is needed to finish the removal.' }
+            }
+            elseif ($null -ne $pawnIoExit) {
+                Write-Warning "The PawnIO uninstaller exited with code $pawnIoExit. PawnIO may still be installed; check Apps & features."
+            }
+            if ($pawnIoRemoved) {
+                try {
+                    $markerKeyDeleted = Remove-PawnIoMarker -KeyPath $PawnIoMarkerKey
+                    Write-Host "Removed: marker value $pawnIoMarkerValueName in $PawnIoMarkerKey"
+                    if ($markerKeyDeleted) { Write-Host "Removed: marker key $PawnIoMarkerKey (it held no other values)" }
+                    else { Write-Host "Kept: marker key $PawnIoMarkerKey (it holds other values or subkeys)" }
+                }
+                catch {
+                    Write-Warning "Could not remove the PawnIO marker in $PawnIoMarkerKey ($($_.Exception.Message)). Deleting it needs administrator rights."
+                }
+            }
+            else {
+                Write-Warning "The marker key $PawnIoMarkerKey is kept because PawnIO was not removed."
+            }
+        }
+    }
+    catch {
+        Write-Warning "Could not read the marker key $PawnIoMarkerKey ($($_.Exception.Message)). PawnIO was left as it is."
     }
 
     if ($installExists) {

@@ -18,7 +18,9 @@ It writes only these: the install folder, a temporary sibling folder while the f
 the Start menu shortcut, the HKCU Run value named Vitalis and the GPU preference values of the two apps
 (see below). It stops only Vitalis.exe and
 VitalisSettings.exe that run from the install folder. It never touches the settings and logs
-folder, %LOCALAPPDATA%\Vitalis. No elevation, driver or service is involved.
+folder, %LOCALAPPDATA%\Vitalis. No elevation or service is involved. Vitalis installs no driver: the optional elevated
+mode installs the bundled PawnIO driver (ADR 0018) from the pawnio folder of the package. This script only copies those
+files.
 
 When the optional elevated mode task exists (\Vitalis\Vitalis, ADR 0010), the task starts Vitalis at
 sign-in, so the Run value is not written (a stale one is removed). The task itself is left as it is.
@@ -90,7 +92,14 @@ $settingsExeName = 'VitalisSettings.exe'
 $processNames = @('Vitalis', 'VitalisSettings')
 $shortcutName = 'Vitalis.lnk'
 $shortcutDescription = 'Vitalis'
-$requiredFiles = @($exeName, $settingsExeName, 'Install-Vitalis.ps1', 'Uninstall-Vitalis.ps1')
+# The PawnIO files (ADR 0018) are part of the package. The optional elevated mode installs PawnIO from them; this script
+# only copies them.
+$requiredFiles = @(
+    $exeName, $settingsExeName, 'Install-Vitalis.ps1', 'Uninstall-Vitalis.ps1',
+    'pawnio\PawnIO_setup.exe',
+    'pawnio\modules\AMDFamily17.bin', 'pawnio\modules\IntelMSR.bin', 'pawnio\modules\LpcIO.bin',
+    'pawnio\modules\SmbusPIIX4.bin', 'pawnio\modules\SmbusI801.bin'
+)
 $requiredFolders = @('licenses')
 # Written after the copy into the install folder. The uninstaller removes only a folder that holds it (see the header).
 $markerName = '.vitalis-installed'

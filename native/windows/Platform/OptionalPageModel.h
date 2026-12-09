@@ -81,9 +81,6 @@ bool UpdateCheckEnabled(bool configured, bool checking);
 // passes hasOutcome true and an empty outcomeStatus, which is Failed.
 UpdateStatus UpdateStatusOf(bool configured, bool checking, bool hasOutcome, std::string_view outcomeStatus);
 
-// The button that opens the licenses folder is shown only while the folder exists beside VitalisSettings.exe.
-bool LicensesFolderActionVisible(bool folderExists);
-
 // ---- Texts ------------------------------------------------------------------------------------------------------
 
 // Replaces the first "{0}" of text with value. A text without the placeholder is returned unchanged.

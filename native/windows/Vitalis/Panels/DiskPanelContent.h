@@ -1,16 +1,19 @@
 #pragma once
 // Disk panel (design ModuleDetails, "Disco principal"): the hero is the occupied percentage of the selected disk, the
 // subtitle is the free space of all the listed disks (with the reason of the selected disk when it is unavailable), the
-// numbers are the read and write rates of the selected disk, and the
+// numbers are the read and write rates, the temperature and the health of the selected disk, and the
 // history chart mirrors the read rate above the axis and the write rate below it, from the history of its volume. The
-// disk list shows every monitored disk; a click on a row selects that disk, and the hero, the numbers and the chart
-// follow it. The disk rows are keyboard focus stops: Tab enters the list at the selected row, Up and Down move between
-// rows, Home and End go to the first and last, and Enter and Space select the focused row. The processes are ranked
-// by I/O. The layout is ModulePanelContent; this class adds the disk list.
+// disk list shows three disks at a time in a fixed card; the other disks scroll inside it with the list's own scroll state
+// (ADR 0016), and the panel window shows a scroll bar over the list. A click on a row selects that disk, and the hero, the
+// numbers and the chart follow it. The disk rows are keyboard focus stops: Tab enters the list at the selected row, Up and
+// Down move between rows, Home and End go to the first and last, and Enter and Space select the focused row. The focused
+// row is scrolled into the list. The processes are ranked by I/O. The layout is ModulePanelContent; this class adds the
+// disk list.
 
 #include "ModulePanelContent.h"
 
 #include "Platform/CoreJson.h"
+#include "Platform/ScrollModel.h"
 
 #include <cstddef>
 #include <string>
@@ -23,6 +26,11 @@ public:
 
     void Update(const PanelData& data) override;
     void SetHistory(const HistoryResult& result) override;
+    bool OnKey(unsigned int virtualKey) override;
+    void AccessibleFocusRow(std::size_t index) override;
+    // The disk list scrolls when there are more than three disks (ADR 0016).
+    bool InnerScroll(InnerScrollInfo* info) const override;
+    void SetInnerOffset(float offset) override;
 
 protected:
     float ExtraCardHeight() const override;
@@ -39,9 +47,13 @@ private:
     void Refresh();
     void Select(std::size_t index);
     std::size_t SelectedIndex() const;
+    // Scrolls the list so that row index is wholly in its viewport (the smallest move; ADR 0016).
+    void RevealRow(std::size_t index);
 
     PanelData raw_;             // the data as the core sent it
     std::string selectedId_;    // id of the selected disk; the empty id is the system disk, the first one by default
+    // The scroll of the disk list: the viewport holds three rows, the content every row (Platform/DiskRowsLayout.h).
+    scroll::ScrollState scroll_;
 };
 
 }  // namespace vitalis

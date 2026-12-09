@@ -108,7 +108,8 @@ fn expected_panel(module: Module) -> SourceSet {
         Module::Tmp => SourceSet::THERMAL
             .union(SourceSet::FANS)
             .union(SourceSet::ENERGY)
-            .union(SourceSet::WIFI_TEMP),
+            .union(SourceSet::WIFI_TEMP)
+            .union(SourceSet::MEM_TEMP),
     }
 }
 
@@ -446,8 +447,8 @@ fn open_then_closed(module: Module) -> (SourceSet, SourceSet) {
 
 #[test]
 fn energy_is_requested_only_by_the_cpu_and_temperature_panels() {
-    // One flag serves both panels, so one IOReport subscription and one SMC connection are shared. Neither
-    // exists for another panel, for a visible indicator or with no panel.
+    // One flag serves the two panels, so one reading is shared by them. None of the other panels, the GPU panel
+    // (its power comes from GPU_DETAIL), no visible indicator and no open panel asks for it.
     for module in ALL_MODULES {
         let (open, closed) = open_then_closed(module);
         let wants = matches!(module, Module::Cpu | Module::Tmp);
@@ -464,7 +465,7 @@ fn energy_is_requested_only_by_the_cpu_and_temperature_panels() {
 }
 
 #[test]
-fn the_disk_and_memory_temperatures_are_requested_only_by_their_own_panel() {
+fn the_disk_and_memory_temperatures_are_requested_only_by_their_panels() {
     for module in ALL_MODULES {
         let (open, closed) = open_then_closed(module);
         assert_eq!(
@@ -474,7 +475,7 @@ fn the_disk_and_memory_temperatures_are_requested_only_by_their_own_panel() {
         );
         assert_eq!(
             open.contains(SourceSet::MEM_TEMP),
-            module == Module::Mem,
+            matches!(module, Module::Mem | Module::Tmp),
             "{module:?} panel"
         );
         assert!(
@@ -1068,4 +1069,32 @@ fn cpu_cores_is_not_requested_by_other_panels_or_by_a_visible_cpu_indicator() {
         "a visible cpu indicator needs the totals only"
     );
     assert!(!sources_for_indicator("cpu", false).contains(SourceSet::CPU_CORES));
+}
+
+#[test]
+fn the_tmp_indicator_alone_requests_the_thermal_source_only() {
+    // The memory temperature and the power belong to the Temperature panel, not to the visible Tmp indicator.
+    let visible = settings_with(&["tmp"], &[]);
+    assert_eq!(first_tick(&visible, None), SourceSet::THERMAL);
+    assert_eq!(sources_for_indicator("tmp", false), SourceSet::THERMAL);
+}
+
+#[test]
+fn the_gpu_panel_skips_energy_and_the_temperature_panel_requests_the_memory_temperature() {
+    // The GPU panel reads its power from GPU_DETAIL, so it adds no ENERGY. The Temperature panel adds the memory
+    // temperature (MEM_TEMP). Neither comes from the visible indicators alone.
+    let hidden = settings_with(&[], &[]);
+    let mut planner = Planner::new();
+    let gpu = planner.plan(&hidden, Some(Module::Gpu), 0);
+    assert!(!gpu.contains(SourceSet::ENERGY), "GPU panel");
+    assert!(!gpu.contains(SourceSet::MEM_TEMP), "GPU panel");
+    let temperature = planner.plan(&hidden, Some(Module::Tmp), 1_000);
+    assert!(
+        temperature.contains(SourceSet::MEM_TEMP),
+        "Temperature panel"
+    );
+    let visible = settings_with(&["gtp", "cpu", "tmp"], &[]);
+    let plan = first_tick(&visible, None);
+    assert!(!plan.contains(SourceSet::ENERGY), "visible indicators");
+    assert!(!plan.contains(SourceSet::MEM_TEMP), "visible indicators");
 }

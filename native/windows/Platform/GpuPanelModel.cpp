@@ -100,12 +100,12 @@ FpsNote FpsNoteOf(std::uint8_t reason)
     }
 }
 
-std::vector<std::optional<PanelProcess>> GpuProcessRows(const std::vector<PanelProcess>& processes)
+std::vector<std::optional<PanelProcess>> GpuProcessRows(const std::vector<PanelProcess>& processes, std::size_t rowCount)
 {
     std::vector<PanelProcess> ranked = processes;
     std::stable_sort(ranked.begin(), ranked.end(), RanksBefore);
-    std::vector<std::optional<PanelProcess>> rows(kGpuProcessRows);
-    for (std::size_t i = 0; i < ranked.size() && i < kGpuProcessRows; ++i) {
+    std::vector<std::optional<PanelProcess>> rows(rowCount);
+    for (std::size_t i = 0; i < ranked.size() && i < rowCount; ++i) {
         rows[i] = ranked[i];
     }
     return rows;

@@ -207,8 +207,8 @@ bool IsSameIdentity(const std::wstring& owner, const std::wstring& identity)
 
 }  // namespace
 
-ElevationState QueryElevationState(ITaskStore& tasks, bool processElevated, const std::wstring& userName,
-                                   const std::wstring& userSid)
+ElevationState QueryElevationState(ITaskStore& tasks, IAccountResolver& resolver, bool processElevated,
+                                   const std::wstring& userName, const std::wstring& userSid)
 {
     ElevationState state;
     state.processElevated = processElevated;
@@ -216,17 +216,29 @@ ElevationState QueryElevationState(ITaskStore& tasks, bool processElevated, cons
     if ((userName.empty() && userSid.empty()) || !tasks.TaskOwner(kTaskFolder, kTaskName, owner)) {
         return state;
     }
-    // The task service reports the owner as an account name or as the SID of the account. Either one that is not empty
-    // identifies this user. An empty identity never matches, so an empty owner matches no empty name or SID.
+    // The task service may report the owner as a SID, an account name (DOMAIN\user) or a bare user name. The owner is
+    // resolved to a SID first, and the two SIDs are compared. When it does not resolve, the owner is compared with the
+    // account name, the SID and, for a bare owner, the user part of the account name. Empty identities never match.
+    std::wstring ownerSid;
+    if (!userSid.empty() && resolver.SidOf(owner, ownerSid)) {
+        state.taskInstalled = IsSameIdentity(ownerSid, userSid);
+        return state;
+    }
+    // The user part of "DOMAIN\user" is the text after its last backslash; a name without one is its own user part.
+    const std::size_t slash = userName.rfind(L'\\');
+    const std::wstring userPart = slash == std::wstring::npos ? userName : userName.substr(slash + 1);
+    const bool bareOwner = owner.find(L'\\') == std::wstring::npos;
     state.taskInstalled = (!userName.empty() && IsSameIdentity(owner, userName)) ||
-                          (!userSid.empty() && IsSameIdentity(owner, userSid));
+                          (!userSid.empty() && IsSameIdentity(owner, userSid)) ||
+                          (bareOwner && !userPart.empty() && IsSameIdentity(owner, userPart));
     return state;
 }
 
 ElevationState QueryElevationState()
 {
     TaskSchedulerStore store;
-    return QueryElevationState(store, IsProcessElevated(), CurrentUserSamName(), CurrentUserSidString());
+    LookupAccountResolver resolver;
+    return QueryElevationState(store, resolver, IsProcessElevated(), CurrentUserSamName(), CurrentUserSidString());
 }
 
 bool IsProcessElevated()
@@ -286,6 +298,38 @@ std::wstring CurrentUserSidString()
     }
     CloseHandle(token);
     return sid;
+}
+
+bool LookupAccountResolver::SidOf(const std::wstring& account, std::wstring& sidString)
+{
+    // An identity that already is a SID needs no lookup.
+    if (account.starts_with(L"S-1-")) {
+        sidString = account;
+        return true;
+    }
+    if (account.empty()) {
+        return false;
+    }
+    DWORD sidSize = 0;
+    DWORD domainSize = 0;
+    SID_NAME_USE use = SidTypeUnknown;
+    // The first call only reports the sizes; it fails with ERROR_INSUFFICIENT_BUFFER by design.
+    LookupAccountNameW(nullptr, account.c_str(), nullptr, &sidSize, nullptr, &domainSize, &use);
+    if (sidSize == 0) {
+        return false;
+    }
+    std::vector<BYTE> sid(sidSize);
+    std::wstring domain(domainSize, L'\0');
+    if (!LookupAccountNameW(nullptr, account.c_str(), sid.data(), &sidSize, domain.data(), &domainSize, &use)) {
+        return false;
+    }
+    LPWSTR text = nullptr;
+    if (!ConvertSidToStringSidW(sid.data(), &text)) {
+        return false;
+    }
+    sidString = text;
+    LocalFree(text);
+    return true;
 }
 
 std::optional<ElevatedTaskVerb> ParseElevatedTaskVerb(std::wstring_view text)

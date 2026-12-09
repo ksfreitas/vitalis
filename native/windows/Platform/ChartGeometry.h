@@ -13,6 +13,7 @@
 // Charts never animate, so the system reduced motion setting (SPI_GETCLIENTAREAANIMATION) has
 // nothing to switch off.
 
+#include "ChartReadout.h"
 #include "NumberFormat.h"
 
 #include <cstddef>
@@ -68,6 +69,7 @@ struct ChartInput {
     std::wstring unit;                 // appended to each value, with its space: L"%", L" GiB"
     int decimals = 0;                  // digits after the decimal mark in the readout
     NumberStyle numbers;               // decimal mark and thousands separator of the readout (the user's regional format)
+    ChartRateUnit rateUnit = ChartRateUnit::Binary;  // Bits: the values are bytes per second, read as bit/s (unit and decimals unused)
 };
 
 // A bar: one series in one bucket, from the value below it to the value above it.

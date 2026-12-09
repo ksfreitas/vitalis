@@ -16,28 +16,49 @@
   <data name="panel.tmp.max" xml:space="preserve">
     <value>Máxima</value>
   </data>
-  <data name="panel.tmp.zone_1" xml:space="preserve">
-    <value>Zona 1</value>
+  <data name="panel.tmp.fans" xml:space="preserve">
+    <value>Ventoinhas</value>
   </data>
-  <data name="panel.tmp.zone_2" xml:space="preserve">
-    <value>Zona 2</value>
+  <data name="panel.tmp.fan" xml:space="preserve">
+    <value>Ventoinha {0}</value>
   </data>
-  <data name="panel.tmp.zone_3" xml:space="preserve">
-    <value>Zona 3</value>
+  <data name="panel.tmp.power" xml:space="preserve">
+    <value>Energia</value>
   </data>
-  <data name="panel.tmp.zone_4" xml:space="preserve">
-    <value>Zona 4</value>
+  <data name="panel.tmp.zone.cpu" xml:space="preserve">
+    <value>Processador</value>
   </data>
-  <data name="panel.tmp.zone_5" xml:space="preserve">
-    <value>Zona 5</value>
+  <data name="panel.tmp.zone.ccd" xml:space="preserve">
+    <value>Processador, CCD {0}</value>
   </data>
-  <data name="panel.tmp.zone_6" xml:space="preserve">
-    <value>Zona 6</value>
+  <data name="panel.tmp.zone.board" xml:space="preserve">
+    <value>Placa-mãe, sensor {0}</value>
   </data>
-  <data name="panel.tmp.zone_7" xml:space="preserve">
-    <value>Zona 7</value>
+  <data name="panel.tmp.zone.memory" xml:space="preserve">
+    <value>Memória, módulo {0}</value>
   </data>
-  <data name="panel.tmp.zone_8" xml:space="preserve">
-    <value>Zona 8</value>
+  <data name="panel.tmp.zone.unnamed" xml:space="preserve">
+    <value>Sensor</value>
+  </data>
+  <data name="panel.tmp.power.package" xml:space="preserve">
+    <value>Processador</value>
+  </data>
+  <data name="panel.tmp.power.cores" xml:space="preserve">
+    <value>Núcleos do processador</value>
+  </data>
+  <data name="panel.tmp.power.dram" xml:space="preserve">
+    <value>Memória</value>
+  </data>
+  <data name="panel.tmp.power.gpu" xml:space="preserve">
+    <value>GPU {0}</value>
+  </data>
+  <data name="panel.tmp.power.total" xml:space="preserve">
+    <value>Total</value>
+  </data>
+  <data name="panel.tmp.power.total_measured" xml:space="preserve">
+    <value>Total (medido)</value>
+  </data>
+  <data name="panel.tmp.power.system" xml:space="preserve">
+    <value>Sistema</value>
   </data>
 </root>

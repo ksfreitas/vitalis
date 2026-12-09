@@ -38,8 +38,6 @@ inline constexpr float kProcessColumnGap = 8.0f;
 inline constexpr float kProcessBarWidth = 48.0f;
 inline constexpr float kProcessBarHeight = 6.0f;
 inline constexpr float kProcessValueWidth = 96.0f;
-// Room of the state line under the hero: the header width (316 DIP) less the state dot (8 DIP) and its gap (4 DIP).
-inline constexpr float kStateLineRoom = 304.0f;
 
 using Microsoft::WRL::ComPtr;
 
@@ -83,7 +81,6 @@ tokens::Rgba SeriesColor(const tokens::ThemeColors& theme, int slot);
 // Rectangle fill and outline; radius 0 gives square corners. StrokeRect centers the outline on the edge.
 void FillRect(ID2D1RenderTarget* rt, const D2D1_RECT_F& rect, const tokens::Rgba& color, float radius = 0.0f);
 void StrokeRect(ID2D1RenderTarget* rt, const D2D1_RECT_F& rect, const tokens::Rgba& color, float radius, float width);
-void FillDot(ID2D1RenderTarget* rt, float cx, float cy, float radius, const tokens::Rgba& color);
 // Ring gauge inside box (a square, DIP). The track is a full circle in track; the arc is percent (0 to 100, clamped; a
 // value that is not a number draws no arc) from 12 o'clock clockwise in arc. stroke is the width of both, centered on the
 // circle, with flat ends (design PopoverPanel).
@@ -112,19 +109,19 @@ float LineBaseline(IDWriteFactory* dwrite, IDWriteTextFormat* format);
 void DrawSectionTitle(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const TextStyles& styles,
                       const tokens::ThemeColors& theme, const std::wstring& text, float left, float top);
 
-// Hero value: metric-hero, right aligned to right, top at top (32 high). Below it, at top + 34, the state line: a state dot
-// (8 px diameter, color from StateColor), a 4 px gap, and stateLine (caption, ink-muted; the word and the limit, from
-// ComposeStateLine), right aligned.
+// Hero value: metric-hero, right aligned to right, top at top (32 high), in the color of its state role (HeroValueRole and
+// HeroValueColorField, Platform/PanelRules.h). No state line is drawn: the state word and its limit are only in the
+// accessible name of the header (ComposeStateLine, Platform/StateLineText.h).
 void DrawHero(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const TextStyles& styles, const tokens::ThemeColors& theme,
-              const std::wstring& text, std::uint8_t state, const std::wstring& stateLine, float right, float top);
+              const std::wstring& text, std::uint8_t state, float right, float top);
 
 // Subtitle line (captionMono, ink-muted), trimmed to maxWidth.
 void DrawSubtitle(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const TextStyles& styles,
                   const tokens::ThemeColors& theme, const std::wstring& text, float left, float top, float maxWidth);
 
 // Numbers grid: one row per item (panel::NumberRow, Platform/PanelRules.h), row i at top + i * kNumberRowPitch. The label
-// (label style, ink-muted) starts at left; the value (readout style, ink) is right aligned to right. The label is trimmed
-// before the value.
+// (label style, ink-muted) starts at left, and the detail (the same style, ink-muted) follows it on the same baseline, cut
+// where the value starts. The value (readout style, ink) is right aligned to right. The label is trimmed before the value.
 void DrawNumbersGrid(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const TextStyles& styles,
                      const tokens::ThemeColors& theme, const std::vector<NumberRow>& rows, float left, float right,
                      float top);

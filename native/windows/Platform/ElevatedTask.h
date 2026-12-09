@@ -5,6 +5,7 @@
 // with fakes.
 #include "ElevatedMode.h"
 #include "Log.h"
+#include "SensorDriverInstall.h"
 
 #include <windows.h>
 
@@ -61,6 +62,13 @@ public:
     // The Description of the logon task in the language of the system (a shell string).
     virtual std::wstring TaskDescription() = 0;
     virtual ITaskStore& Tasks() = 0;
+    // The PawnIO registry and installer runner of the sensor driver step (SensorDriverInstall.h). Production
+    // implementations are in Host/ElevatedTaskCli.cpp.
+    virtual ISensorDriverRegistry& SensorDriverRegistry() = 0;
+    virtual IInstallerRunner& InstallerRunner() = 0;
+    // The installer check of the sensor driver step. The production check is the default, so the production host
+    // needs no override; the tests override it with a fake.
+    virtual IInstallerVerifier& InstallerVerifier() { return ProductionInstallerVerifier(); }
     // Quits the running resident, if any, and waits up to timeoutMs. True when none runs or it exited.
     virtual bool QuitResident(DWORD timeoutMs) = 0;
     // The start-at-login setting; nullopt when the settings cannot be read.
@@ -76,7 +84,8 @@ public:
 };
 
 // Runs the helper for enable or disable and returns its exit code (the kExit values of ElevatedMode.h).
-//   enable:  not elevated -> 10. Register the task (11). Remove the Run value. Quit the running resident (13). Run the
+//   enable:  not elevated -> 10. Ensure the PawnIO sensor driver first (EnsureSensorDriver; logged only, it never changes
+//            the code). Register the task (11). Remove the Run value. Quit the running resident (13). Run the
 //            task when start at login is on, else start Vitalis directly (14). On 13 or 14 the registration is rolled
 //            back, and on 14 Vitalis is started without elevation. Otherwise 0.
 //   disable: not elevated -> 10. Quit the running resident (13). Delete the task (12). An empty folder that cannot be

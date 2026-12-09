@@ -118,8 +118,9 @@ impl SourceSet {
     /// standard, band and channel of a Wi-Fi one. The WLAN handle is open only while this flag is requested.
     pub const NET_LINK: SourceSet = SourceSet(1 << 20);
     /// The speed of every fan (Temperature panel only). On macOS it is the System Management Controller, whose
-    /// connection is open only while this flag is requested (ADR 0007, amendment of 2026-12-07). Windows has no
-    /// source for it and never fills `fans`.
+    /// connection is open only while this flag is requested (ADR 0007, amendment of 2026-12-07). On Windows it is
+    /// the board fans of the Super I/O chip, read through the PawnIO module (Tier B) in elevated mode only (ADR 0018).
+    /// Without elevation the reading is `Err`.
     pub const FANS: SourceSet = SourceSet(1 << 21);
     /// The memory pressure (Memory panel only): the pressure level and the free share of the memory. macOS
     /// reads two sysctl values per request and keeps nothing. Windows has no source for it and never fills
@@ -127,19 +128,25 @@ impl SourceSet {
     pub const MEMORY_PRESSURE: SourceSet = SourceSet(1 << 22);
     /// The power of each energy component and of the whole system (CPU and Temperature panels only). On macOS the
     /// components come from the IOReport `Energy Model` group and the system total from the SMC key `PSTR`; both
-    /// are open only while this flag is requested (ADR 0007, amendment of 2026-12-07). Windows has no source for
-    /// it and never fills `energy`.
+    /// are open only while this flag is requested (ADR 0007, amendment of 2026-12-07). On Windows the components
+    /// come from the PDH Energy Meter counter, with the NVIDIA board power as `gpu:<slot>`. The system total is the
+    /// meter's platform channel, else the RAPL PSYS, else the battery discharge rate. The RAPL counters fill the parts
+    /// that the meter does not list, in elevated mode only (ADR 0018).
     pub const ENERGY: SourceSet = SourceSet(1 << 23);
     /// The health of the solid-state disks (Disk panel only): the NVMe SMART status and the percentage of the
     /// rated endurance used. On macOS it is the public NVMe SMART plug-in of IOKit (ADR 0013), read once when the
-    /// panel opens and then at most every ten minutes, with nothing kept open between reads. Windows has no
-    /// source for it and never fills `disk_health`.
+    /// panel opens and then at most every ten minutes, with nothing kept open between reads. On Windows it is the
+    /// NVMe health log through the storage IOCTL of the physical disk, opened with access 0 (ADR 0017); a disk that
+    /// does not answer has no entry.
     pub const DISK_HEALTH: SourceSet = SourceSet(1 << 24);
     /// The temperature of the memory (Memory panel only). On macOS it is read from the SMC, whose connection is
-    /// open only while this flag is requested. Windows has no source for it and never fills `memory_temp_c`.
+    /// open only while this flag is requested. On Windows it is the hottest DDR5 module, read from the SPD5118 hubs
+    /// through the PawnIO module (Tier B) in elevated mode only (ADR 0018). Without elevation, or when no module
+    /// reads, the reading is `Err`.
     pub const MEM_TEMP: SourceSet = SourceSet(1 << 25);
-    /// The temperature of the internal disk (Disk panel only). On macOS it is the HID sensor `NAND CH<n> temp`.
-    /// Windows has no source for it and never fills `disk_temp_c`.
+    /// The temperature of the internal disk (Disk panel only). On macOS it is the HID sensor `NAND CH<n> temp`. On
+    /// Windows it is the temperature property of every connected physical disk, read on every sample while the Disk
+    /// panel is open. The readings fill `disk_temps`, and `disk_temp_c` keeps the system disk (ADR 0017, amendment).
     pub const DISK_TEMP: SourceSet = SourceSet(1 << 26);
     /// The temperature of the Wi-Fi module (Temperature and Network panels only). On macOS it is the SMC key `TW0P`,
     /// whose connection is open only while this flag is requested. The key's meaning comes from the community SMC key
@@ -449,6 +456,25 @@ pub enum GpuKind {
     Discrete,
 }
 
+/// What a thermal zone measures. The core uses it to pick the processor temperature and the shells to name rows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ZoneKind {
+    /// The processor temperature: on Apple silicon a die sensor named `PMU tdie<n>`; on Windows the AMD Tctl
+    /// (`amd:tctl`) or the Intel package (`intel:package`), read by the PawnIO modules in elevated mode (ADR 0018).
+    Cpu,
+    /// A processor die sensor of an earlier Apple chip, named `pACC` or `eACC`.
+    CpuDie,
+    /// A sensor on the board.
+    Board,
+    /// A memory sensor.
+    Memory,
+    /// An ACPI thermal zone, as the Windows thermal counter lists it.
+    Acpi,
+    /// Any other zone. The default.
+    #[default]
+    Other,
+}
+
 /// Temperature sensors.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ThermalReading {
@@ -459,6 +485,11 @@ pub struct ThermalReading {
     /// The platform's own name of each zone, parallel to `zones` (same length and order). Empty when the
     /// platform gives no names. The core passes a name through as a code; it never translates it.
     pub zone_names: Vec<String>,
+    /// The kind of each zone, parallel to `zones` (same length and order).
+    pub zone_kinds: Vec<ZoneKind>,
+    /// The processor temperature in degrees Celsius, AMD Tctl or Intel package, when a driver source reads it.
+    /// `None` otherwise.
+    pub cpu_c: Option<f32>,
 }
 
 /// One fan of the machine (`FANS`). The speeds are in revolutions per minute. A value that the platform does
@@ -527,7 +558,9 @@ pub const MAX_PROCESS_ROWS: usize = 50;
 /// four times that many entries in total, and each resource has its candidates.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProcessReading {
-    /// The processes: up to four times `process_rows`, and at most four times [`MAX_PROCESS_ROWS`].
+    /// The processes. The Windows sampler keeps `process_rows` rows from each of three rankings (eight at least), and at
+    /// most 200 in total, or 16 when `process_rows` is eight or fewer (`ranking_caps` in `windows/processes.rs`). The
+    /// macOS sampler keeps up to four times `process_rows`, and at most four times [`MAX_PROCESS_ROWS`].
     pub top: Vec<ProcessUsage>,
 }
 
@@ -601,6 +634,15 @@ pub struct FpsReading {
     pub fps: f32,
 }
 
+/// The temperature of one physical disk in degrees Celsius (`DISK_TEMP`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DiskTemp {
+    /// Number of the physical disk, the same numbering as [`VolumeInfo::physical_disk`].
+    pub physical_disk: u32,
+    /// Temperature in degrees Celsius.
+    pub celsius: f32,
+}
+
 /// One tick's readings. Each field is `Some` exactly when its source was requested in that tick, and
 /// then holds the reading or the reason it is unavailable. `CPU` and `CPU_DETAIL` both fill `cpu`,
 /// `DISK_SPACE` and `DISK_IO` both fill `disk`, and `GPU`, `GPU_VRAM`, `GPU_TEMP` and `GPU_DETAIL`
@@ -642,6 +684,9 @@ pub struct Sample {
     pub energy: Option<Sampled<EnergyReading>>,
     /// The temperature of the internal disk in Celsius (`DISK_TEMP`). `Some` exactly when `DISK_TEMP` was requested.
     pub disk_temp_c: Option<Sampled<f32>>,
+    /// One entry per physical disk that reported a temperature this tick (`DISK_TEMP`). `disk_temp_c` keeps the
+    /// system-disk value.
+    pub disk_temps: Vec<DiskTemp>,
     /// The temperature of the memory in Celsius (`MEM_TEMP`). `Some` exactly when `MEM_TEMP` was requested.
     pub memory_temp_c: Option<Sampled<f32>>,
     /// The temperature of the Wi-Fi module in Celsius (`WIFI_TEMP`). `Some` exactly when `WIFI_TEMP` was requested.
@@ -649,6 +694,39 @@ pub struct Sample {
     pub wifi_temp_c: Option<Sampled<f32>>,
     pub latency: Option<Sampled<LatencyReading>>,
     pub fps: Option<Sampled<FpsReading>>,
+}
+
+/// The state of one hardware sensor source. The core returns codes, and the shells own the words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SensorStatus {
+    /// The source can be read.
+    Ok,
+    /// The source needs an elevated process.
+    NeedsElevation,
+    /// The source needs a driver that is not installed.
+    DriverMissing,
+    /// The source needs a driver that the system blocks.
+    DriverBlocked,
+    /// The operating system does not provide the source.
+    Unsupported,
+    /// The source is present but reports no sensor.
+    NoSensor,
+}
+
+/// The status of each hardware sensor source (`ProbeResult::sensors`). `None` means the platform has no such
+/// source, and the key is omitted.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SensorStatuses {
+    /// The processor temperature.
+    pub cpu_temperature: Option<SensorStatus>,
+    /// The temperature of the board.
+    pub board: Option<SensorStatus>,
+    /// The temperature of the memory.
+    pub memory_temperature: Option<SensorStatus>,
+    /// The power of the whole system.
+    pub power: Option<SensorStatus>,
+    /// The power of the GPU.
+    pub gpu_power: Option<SensorStatus>,
 }
 
 /// What the hardware offers, mirroring `capabilities.json`. Each status is `Ok(())` when the source
@@ -670,10 +748,12 @@ pub struct ProbeResult {
     pub volumes: Vec<VolumeInfo>,
     /// Whether the frame-rate source is permitted (the "Performance Log Users" group).
     pub frame_rate_permission: Sampled<()>,
+    /// The hardware sensor sources present now (`SensorStatuses`).
+    pub sensors: SensorStatuses,
 }
 
 impl Default for ProbeResult {
-    /// Every source available, with no GPUs and no volumes.
+    /// Every source available, with no GPUs, no volumes and no sensor source.
     fn default() -> Self {
         ProbeResult {
             cpu: Ok(()),
@@ -688,6 +768,7 @@ impl Default for ProbeResult {
             gpus: Vec::new(),
             volumes: Vec::new(),
             frame_rate_permission: Ok(()),
+            sensors: SensorStatuses::default(),
         }
     }
 }
@@ -893,5 +974,27 @@ mod tests {
         assert_eq!(sample.disk_temp_c, None);
         assert_eq!(sample.memory_temp_c, None);
         assert_eq!(sample.wifi_temp_c, None);
+    }
+
+    #[test]
+    fn zone_kind_defaults_to_other() {
+        assert_eq!(ZoneKind::default(), ZoneKind::Other);
+    }
+
+    #[test]
+    fn default_sample_has_no_disk_temps() {
+        let sample = Sample::default();
+        assert!(sample.disk_temps.is_empty());
+    }
+
+    #[test]
+    fn default_probe_reports_no_sensor_source() {
+        let probe = ProbeResult::default();
+        assert_eq!(probe.sensors, SensorStatuses::default());
+        assert_eq!(probe.sensors.cpu_temperature, None);
+        assert_eq!(probe.sensors.board, None);
+        assert_eq!(probe.sensors.memory_temperature, None);
+        assert_eq!(probe.sensors.power, None);
+        assert_eq!(probe.sensors.gpu_power, None);
     }
 }

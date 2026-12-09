@@ -16,6 +16,28 @@ constexpr wchar_t kEmDash = L'\u2014';
 
 constexpr double kTwoPi = 6.283185307179586476925286766559;
 
+// The most columns a dense grid fits: columns rings of the minimum diameter and gap take
+// columns * (kCoreRingMinDiameter + kCoreRingMinGap) - kCoreRingMinGap DIP, so (292 + 2) / (8 + 2) = 29.4 gives 29.
+std::size_t DenseMaxColumns()
+{
+    return static_cast<std::size_t>((kCoreCardWidth + kCoreRingMinGap) / (kCoreRingMinDiameter + kCoreRingMinGap));
+}
+
+// The gap of a dense grid with columns rings in a row: kCoreRingGap up to kCoresPerRow columns, a straight line down to
+// kCoreRingMinGap at kCoreDenseMinGapColumns columns (8 - 0.75 * (columns - 8) from 9 to 15), and kCoreRingMinGap from there.
+float DenseGapFor(std::size_t columns)
+{
+    if (columns <= kCoresPerRow) {
+        return kCoreRingGap;
+    }
+    if (columns >= kCoreDenseMinGapColumns) {
+        return kCoreRingMinGap;
+    }
+    const float t = static_cast<float>(columns - kCoresPerRow) /
+                    static_cast<float>(kCoreDenseMinGapColumns - kCoresPerRow);
+    return kCoreRingGap + (kCoreRingMinGap - kCoreRingGap) * t;
+}
+
 }  // namespace
 
 CoreRingGrid CoreRingGridFor(std::size_t count)
@@ -24,12 +46,22 @@ CoreRingGrid CoreRingGridFor(std::size_t count)
     if (count == 0) {
         return grid;
     }
-    grid.rows = (count + kCoresPerRow - 1) / kCoresPerRow;
-    grid.columns = (count + grid.rows - 1) / grid.rows;
-    const float fitted = (kCoreCardWidth - static_cast<float>(grid.columns - 1) * kCoreRingGap) /
+    if (count <= kCoreClassicMaxCount) {
+        // The classic grid: rows of at most kCoresPerRow rings, balanced, with the classic gap.
+        grid.rows = (count + kCoresPerRow - 1) / kCoresPerRow;
+        grid.columns = (count + grid.rows - 1) / grid.rows;
+        grid.gap = kCoreRingGap;
+    } else {
+        // The dense grid: about kCoreDenseRows rows, with as many columns as the minimum geometry fits. Above
+        // DenseMaxColumns() * kCoreDenseRows rings the rows are as many as the columns need.
+        grid.columns = std::min((count + kCoreDenseRows - 1) / kCoreDenseRows, DenseMaxColumns());
+        grid.rows = (count + grid.columns - 1) / grid.columns;
+        grid.gap = DenseGapFor(grid.columns);
+    }
+    const float fitted = (kCoreCardWidth - static_cast<float>(grid.columns - 1) * grid.gap) /
                          static_cast<float>(grid.columns);
-    grid.diameter = std::min(kCoreRingMaxDiameter, fitted);
-    grid.pitch = grid.diameter + kCoreRingGap;
+    grid.diameter = std::max(kCoreRingMinDiameter, std::min(kCoreRingMaxDiameter, fitted));
+    grid.pitch = grid.diameter + grid.gap;
     return grid;
 }
 
@@ -38,7 +70,7 @@ float CoreRingsHeight(const CoreRingGrid& grid)
     if (grid.rows == 0) {
         return 0.0f;
     }
-    return static_cast<float>(grid.rows) * grid.diameter + static_cast<float>(grid.rows - 1) * kCoreRingGap;
+    return static_cast<float>(grid.rows) * grid.diameter + static_cast<float>(grid.rows - 1) * grid.gap;
 }
 
 std::size_t CoreRingsInRow(const CoreRingGrid& grid, std::size_t count, std::size_t row)
@@ -71,7 +103,7 @@ A11yRect CoreRingRect(const CoreRingGrid& grid, std::size_t count, std::size_t i
         column = (index - extra * wide) % base;
     }
     const std::size_t inRow = CoreRingsInRow(grid, count, row);
-    const float rowWidth = static_cast<float>(inRow) * grid.diameter + static_cast<float>(inRow - 1) * kCoreRingGap;
+    const float rowWidth = static_cast<float>(inRow) * grid.diameter + static_cast<float>(inRow - 1) * grid.gap;
     const float x = left + (right - left - rowWidth) / 2.0f + static_cast<float>(column) * grid.pitch;
     const float y = top + static_cast<float>(row) * grid.pitch;
     return A11yRect{x, y, x + grid.diameter, y + grid.diameter};
