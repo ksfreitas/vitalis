@@ -1,0 +1,3 @@
+Ícone do aplicativo: `vitalis-app.svg` (mestre, 48 px ou mais), `vitalis-app-small.svg` (16 a 32 px, traço mais grosso e menos picos), `vitalis-app-macos.svg` (placa escura arredondada na grade de 1024 px) e `vitalis-app-1024.png`. Cores fixas no arquivo: gradiente diagonal `#2fe0b0` → `#12a9b8` → `#2563d9` e pulso branco. Ver `AppIcon`.
+
+Marca do Vitalis: anel de 16 px com uma linha de pulso. Tinta única preta `#000000`; troque a tinta por `brand` no ícone do app, por `ink` sobre `surface`, ou use como imagem template no Mac. Não coloque a marca dentro de outra forma e não a use como medidor.

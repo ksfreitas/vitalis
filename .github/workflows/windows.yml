@@ -23,10 +23,12 @@ on:
 permissions:
   contents: read
 
-# A newer push or pull request on the same ref cancels the older run.
+# A newer pull request update cancels the older run. A push to a branch does not: the native build takes longer than the
+# gap between pushes, so cancelling it would leave the branch without a finished result. A run that is only waiting
+# is still replaced by the newest one.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   rust:

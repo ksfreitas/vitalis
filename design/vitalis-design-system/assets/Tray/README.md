@@ -1,0 +1,1 @@
+Dados de apoio dos ícones de bandeja. `digits-3x5.json` guarda os bitmaps dos dígitos 0–9 em grade 3 × 5 (`1` = pixel aceso, 15 caracteres por dígito, linha a linha). No ícone `número` desenhe cada pixel como quadrado de 2 × 2 px, com 1 px de intervalo entre dígitos.
