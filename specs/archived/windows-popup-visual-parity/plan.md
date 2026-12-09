@@ -1,6 +1,6 @@
 ﻿# Tasks: Windows popup and Settings visual parity with macOS
 
-**Branch**: `windows-popup-visual-parity` **Specs**: [spec.md](spec.md) **Architecture**: [architecture.md](architecture.md) **Status**: Implemented, code review and validation record pending ⏰
+**Branch**: `windows-popup-visual-parity` **Specs**: [spec.md](spec.md) **Architecture**: [architecture.md](architecture.md) **Status**: Implemented and archived 2026-12-08; hands-on Windows checks are Not run (see validation/windows-checklist.md if present)
 
 Conventions for every task (AGENTS.md): write the test first and see it fail; comments and docs in en-US; every user-visible string in pt-BR and en-US from the `.resw` files; no emoji and no exclamation marks; generated files are not edited by hand. Quality gates before each commit: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --all-targets --locked`; native: `scripts/build-windows.ps1` (MSBuild level 4 with warnings as errors in `native/windows/Platform`, then `tests.exe`). Task commits use `type(scope): Subject`.
 
@@ -11,7 +11,7 @@ Story map: US-001 process rows, US-002 panel scroll and CPU rings, US-003 Disk l
 - [x] T001 Edit `design/vitalis-design-system/README.md` (pt-BR): line 88 says a click or the keyboard opens the panel (no hover), line 23 allows the state colour on the hero value as well as the meter fill and the dot, line 5 says a panel taller than its area uses the system scroll bar, line 35 drops `BAT`. Not the `api/` folder, `tokens.*` or `bundle.js`.
 - [x] T002 [P] Edit the component READMEs: `components/HoverDetail/README.md` (click, not hover), `components/PopoverPanel/README.md` (hero colour, scroll, three disk rows), `components/ModuleDetails/README.md` (listed processes, CPU temperature row, hottest-first zones, Network hero is the total, rows without a rate last as `—`), `components/WindowsSettings/README.md` ("Processos listados" row in General, the Disks list scrolls so "nada é cortado" holds).
 - [x] T003 [P] Write `adr/0016-panel-scrolling.md` in the format of `adr/0015` (native `WS_VSCROLL`, window grows by the bar width, pure `ScrollModel`, inner Disk scroll, header scrolls with the body, compact CPU rings, hands-on items Not run).
-- [x] T004 [P] Create `specs/windows-popup-visual-parity/validation/README.md` listing the hands-on items of SC-009, each "Not run".
+- [x] T004 [P] Create `specs/archived/windows-popup-visual-parity/validation/README.md` listing the hands-on items of SC-009, each "Not run".
 **Checkpoint**: ✋ Design files agree with the spec before code.
 
 ## Phase 2: Foundational ⏳ (~3h)
@@ -92,7 +92,7 @@ Story map: US-001 process rows, US-002 panel scroll and CPU rings, US-003 Disk l
 
 ## Phase 9: US-008 Disk health (P3) ⏳ (~4h, the code half only if the spike passes)
 
-- [x] T035 [US8] Spike on this machine (read-only): a PowerShell or small Rust test that opens each physical drive with access 0 and sends `IOCTL_STORAGE_QUERY_PROPERTY` for the temperature and the NVMe health log, then queries `MSFT_StorageReliabilityCounter` without elevation. Record per disk: type, source, Pass or Fail, whether elevation was needed, in `specs/windows-popup-visual-parity/validation/disk-health-spike.md`. Other machines and disk types: Not run.
+- [x] T035 [US8] Spike on this machine (read-only): a PowerShell or small Rust test that opens each physical drive with access 0 and sends `IOCTL_STORAGE_QUERY_PROPERTY` for the temperature and the NVMe health log, then queries `MSFT_StorageReliabilityCounter` without elevation. Record per disk: type, source, Pass or Fail, whether elevation was needed, in `specs/archived/windows-popup-visual-parity/validation/disk-health-spike.md`. Other machines and disk types: Not run.
 - [x] T036 [US8] Write `adr/0017-windows-disk-health.md` with the outcome (Accepted source, or Rejected with the reason), either way.
 - [x] T037 [US8] Only if T035 passed without elevation: tests first for the parser in `crates/vitalis-sensors/src/windows/disk_health.rs`; the reader (cached, at most every ten minutes, only while the Disk panel is open) fills `DISK_HEALTH` and `DISK_TEMP`; core wiring to the existing `disks[i].health`, `health_pct_used`, `temp_text` members; `Vitalis/Panels/DiskPanelContent.cpp` "Health" row ("Saúde" and "Health", "Failing" in the critical colour without a percentage, no row when absent) with tests in `panel_disk_network_tests.cpp` and `panel_wording_tests.cpp`; strings in both languages. Note: only the health is kept for at most ten minutes; the system disk temperature is read on every sample while the Disk panel is open (ADR 0017, Amendment).
 **Checkpoint**: ✋ Either the row ships with a spike record, or the spike record says why not.
@@ -101,8 +101,8 @@ Story map: US-001 process rows, US-002 panel scroll and CPU rings, US-003 Disk l
 
 - [x] T038 [P] Update `docs/user-guide.md` (panels, Listed processes, scroll, Settings), `README.md:27`, `ARCHITECTURE.md:137`, `api.md` (lines 330, 374 and the `numbers.temperature`, `label` and null-row notes), `CHANGELOG.md` `## Unreleased` (Added and Changed; no measured values, hands-on items "Not run").
 - [x] T039 Run the quality gates in full: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --all-targets --locked`, `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-windows.ps1` (delete the `obj` files if string ids changed). Fix what fails.
-- [ ] T040 Write `specs/windows-popup-visual-parity/validation/windows-checklist.md` with Pass, Fail or Not run per item (build and unit results from T039 as Pass or Fail with the output; every hands-on item Not run).
-- [ ] T041 Run `/ks-codereview` on the branch and fix its findings (owner request), re-run T039.
+- [x] T040 Write `specs/archived/windows-popup-visual-parity/validation/windows-checklist.md` with Pass, Fail or Not run per item (build and unit results from T039 as Pass or Fail with the output; every hands-on item Not run).
+- [x] T041 Run `/ks-codereview` on the branch and fix its findings (owner request), re-run T039.
 
 ## Dependencies & Execution Order
 

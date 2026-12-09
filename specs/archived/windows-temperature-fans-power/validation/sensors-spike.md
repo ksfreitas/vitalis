@@ -30,7 +30,7 @@ The owner runs it, because UAC needs the owner's consent.
 1. Open PowerShell as administrator on the target machine.
 2. From the repository root, run `powershell -NoProfile -ExecutionPolicy Bypass -File tools\windows\validate\Run-SensorSpike.ps1`.
 3. The script stops unless the shell is elevated. It builds `crates\vitalis-sensors\examples\sensors_spike.rs` in Release, and runs the commands of `tools\windows\validate\Sensors-Spike.txt` with the modules in `native\windows\third_party\pawnio\modules`.
-4. The output is appended to `specs\windows-temperature-fans-power\validation\sensors-spike-output.txt`. The `-OutFile` parameter sets another path.
+4. The output is appended to `specs\archived\windows-temperature-fans-power\validation\sensors-spike-output.txt`. The `-OutFile` parameter sets another path.
 5. Paste the output under "Run output" below, and fill in the Result column of the results table.
 
 PawnIO 2.2.0 must be installed and running, because the spike opens its device.

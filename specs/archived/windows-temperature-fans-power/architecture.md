@@ -310,7 +310,7 @@ These changes are pinned in `planner_matrix.rs`.
 - `native/windows/Platform/SensorNames.h/.cpp`: raw sensor id to string key and number.
 - `native/windows/Platform/SensorDriverInstall.h/.cpp`: registry check, installer run and marker for the helper.
 - `adr/0018-windows-hardware-sensors.md`.
-- `specs/windows-temperature-fans-power/validation/sensors-spike.md` (S-1) and `validation/windows-checklist.md`.
+- `specs/archived/windows-temperature-fans-power/validation/sensors-spike.md` (S-1) and `validation/windows-checklist.md`.
 
 **Modified Files:**
 

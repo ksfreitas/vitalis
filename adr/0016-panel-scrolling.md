@@ -3,7 +3,7 @@
 **Status:** Accepted
 **Date:** 2026-12-08
 **Feature:** windows-popup-visual-parity
-**Spec:** [Spec](../specs/windows-popup-visual-parity/spec.md)
+**Spec:** [Spec](../specs/archived/windows-popup-visual-parity/spec.md)
 **Related:** [ADR 0001](0001-two-process-windows-shell.md) (panel frame), [ADR 0011](0011-vitalis-system-monitor.md) (lightness first).
 
 ## Context
@@ -26,7 +26,7 @@ The panels use the system's own scroll bar. The owner rejected a drawn thumb. Th
 
 - **Spec text.** The title and the header scroll with the body, so no header stays in place. Spec FR-003 is amended to say that the body scrolls. Spec FR-006 is amended from "scroll its rings" to "compact rings".
 - **Cost.** The scroll path adds no timer, no thread, no request and no sampling source. It runs on input and on relayout. The native bar and the Disk list scroll exist only while their content is taller than the viewport. These are costs by construction; nothing was measured.
-- **Unverified, hands-on.** These checks stay Not run until someone runs them on a named machine (see `specs/windows-popup-visual-parity/validation/README.md`):
+- **Unverified, hands-on.** These checks stay Not run until someone runs them on a named machine (see `specs/archived/windows-popup-visual-parity/validation/README.md`):
   - A click on the native bar keeps the panel open. The close rule keys on `WM_ACTIVATE(WA_INACTIVE)`, and a click on the non-client bar of the active window should not send it. If the check fails, the fix is decided then. The candidates are handling `WM_NCACTIVATE` or `WM_MOUSEACTIVATE`.
   - How DWM rounds the corners at the ends of the bar.
   - Wheel and keyboard scrolling on a real monitor.

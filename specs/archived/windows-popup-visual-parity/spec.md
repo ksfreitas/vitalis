@@ -1,7 +1,7 @@
 # Feature Specification: Windows popup and Settings visual parity with macOS
 
 **Feature Branch**: `windows-popup-visual-parity`
-**Input**: owner request of 2026-12-08 (this session), cross-checked with `specs/vitalis-windows-parity-from-macos/spec.md`, `CHANGELOG.md` (0.1.0), `specs/network-unit-bit-per-second.md` and the macOS commits of 2026-12-08. In short: bring to Windows every visual and interface improvement made on macOS that applies there, for the detail panels (popups) and Settings. Tray and taskbar items are out.
+**Input**: owner request of 2026-12-08 (this session), cross-checked with `specs/archived/vitalis-windows-parity-from-macos/spec.md`, `CHANGELOG.md` (0.1.0), `specs/archived/network-unit-bit-per-second/plan.md` and the macOS commits of 2026-12-08. In short: bring to Windows every visual and interface improvement made on macOS that applies there, for the detail panels (popups) and Settings. Tray and taskbar items are out.
 
 ## Context and Understanding
 

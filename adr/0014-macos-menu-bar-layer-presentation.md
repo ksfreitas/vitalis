@@ -4,11 +4,12 @@
 **Date:** 2026-12-08
 **Feature:** vitalis-system-monitor
 **Spec:** [Archived spec](../specs/archived/vitalis-system-monitor/spec.md)
+**Spec:** [Archived plan](../specs/archived/optimize-macos-menu-bar-cpu/plan.md)
 **Related:** [ADR 0011](0011-vitalis-system-monitor.md) (lightness first), [ADR 0007](0007-macos-private-sensor-apis.md) (the HID temperature services that the die temperature reads; this decision adds none)
 
 ## Context
 
-The owner reported that the macOS app uses far more CPU than the Windows tray app while its menu bar items update every second. The Windows tray app stays near 1%: 1.42% of one core with six indicators at a 1 s tick (`specs/archived/vitalis-system-monitor/validation/resource-baseline.md`, table 1). The owner's rule is lightness first: minimum CPU and memory come before convenience (ADR 0011). The goal is 1% of one core or less with seven indicators (the two network ones share one item) at a 1 s interval, without losing anything the menu bar shows. The working plan is `specs/optimize-macos-menu-bar-cpu.md`.
+The owner reported that the macOS app uses far more CPU than the Windows tray app while its menu bar items update every second. The Windows tray app stays near 1%: 1.42% of one core with six indicators at a 1 s tick (`specs/archived/vitalis-system-monitor/validation/resource-baseline.md`, table 1). The owner's rule is lightness first: minimum CPU and memory come before convenience (ADR 0011). The goal is 1% of one core or less with seven indicators (the two network ones share one item) at a 1 s interval, without losing anything the menu bar shows. The working plan is `specs/archived/optimize-macos-menu-bar-cpu/plan.md`.
 
 **What was measured** (2026-12-08, the owner's Mac, Apple Silicon, macOS 27.2.1, two displays). The figures are in the validation records, not repeated here:
 

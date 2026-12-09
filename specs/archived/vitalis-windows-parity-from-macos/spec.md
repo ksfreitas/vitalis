@@ -1,6 +1,6 @@
 # Feature Specification: Windows parity with the macOS improvements of 2026-12
 
-**Status**: Draft for owner review (2026-12-08). Nothing here is implemented.
+**Status**: Archived 2026-12-08. This analysis fed the work of `specs/archived/windows-popup-visual-parity` and `specs/archived/windows-temperature-fans-power`; read their plans for what was built.
 **Feature Branch**: `vitalis-windows-parity-from-macos` (suggested; not created)
 **Input**: the macOS work of this session, read from `CHANGELOG.md` (`## Unreleased`), `api.md`, ADR 0007 and ADR 0013, and checked against the Windows code of the same working tree.
 

@@ -3,7 +3,7 @@
 **Status:** Accepted
 **Date:** 2026-12-08
 **Feature:** windows-popup-visual-parity
-**Spec:** [Feature spec](../specs/windows-popup-visual-parity/spec.md)
+**Spec:** [Feature spec](../specs/archived/windows-popup-visual-parity/spec.md)
 **Related:** [ADR 0013](0013-ssd-health-source.md) (the macOS source and the verdict rule that this decision follows), [ADR 0011](0011-vitalis-system-monitor.md) (lightness first). The feature's source choice is architecture Decision 16.
 
 ## Context
@@ -13,7 +13,7 @@ The Disk panel shows the health of the solid-state disk on macOS (ADR 0013). The
 - (a) `IOCTL_STORAGE_QUERY_PROPERTY` on the physical drive, opened with desired access 0 as `disk.rs` opens its volumes. The queries are the temperature property and the NVMe health log.
 - (b) the WMI class `MSFT_StorageReliabilityCounter`.
 
-The spike ran on 2026-12-08 on one machine, unelevated. Its record is `specs/windows-popup-visual-parity/validation/disk-health-spike.md`.
+The spike ran on 2026-12-08 on one machine, unelevated. Its record is `specs/archived/windows-popup-visual-parity/validation/disk-health-spike.md`.
 
 - (a) works on the NVMe disk (GIGABYTE AG4732TB): the temperature property and the health log both answer. The two sources of the spike agree with each other on that disk.
 - (a) fails on the RAID virtual disk (AMD-RAID Array 1): the temperature and the health log return error 1 or 87. The first failing call took about 1.5 s, and later calls failed in about 0.01 to 0.04 ms.

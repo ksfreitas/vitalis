@@ -4,6 +4,7 @@
 **Date:** 2026-12-08
 **Feature:** vitalis-system-monitor
 **Spec:** [Archived spec](../specs/archived/vitalis-system-monitor/spec.md)
+**Spec:** [Archived plan](../specs/archived/network-unit-bit-per-second/plan.md)
 **Related:** [ADR 0011](0011-vitalis-system-monitor.md) (lightness first). The design package rule that this decision excepts is "Unidades sempre binárias" in `design/vitalis-design-system/README.md`.
 
 ## Context

@@ -101,7 +101,7 @@ Bring the macOS panel and Settings improvements to the Windows shell. Most of th
 
 ### Decision 16: Disk health is a spike first, with the IOCTL as the preferred source
 
-**What**: A task runs the feasibility check on this Windows machine before any code: (a) `IOCTL_STORAGE_QUERY_PROPERTY` with `StorageDeviceTemperatureProperty` and the NVMe health-log protocol query on a handle opened with access 0, as `disk.rs` opens volumes; (b) the WMI class `MSFT_StorageReliabilityCounter`. Rule: take (a) if it works without elevation, since it needs no COM start-up in a resident app; take (b) only if (a) fails and its cost is acceptable; if neither works, the row is not built. The result goes to `specs/windows-popup-visual-parity/validation/disk-health-spike.md` (this machine only, Pass or Fail per disk, other disks Not run) and ADR 0017 records the outcome in either case. If it passes: `DISK_HEALTH` and `DISK_TEMP` filled by a new `windows/disk_health.rs` only while the Disk panel is open, at most every ten minutes, and a "Health" row in `DiskPanelContent` with the macOS rules (ADR 0013). Note: only the health keeps the ten-minute cadence; the temperature is read on every sample while the Disk panel is open (see the Amendment of ADR 0017).
+**What**: A task runs the feasibility check on this Windows machine before any code: (a) `IOCTL_STORAGE_QUERY_PROPERTY` with `StorageDeviceTemperatureProperty` and the NVMe health-log protocol query on a handle opened with access 0, as `disk.rs` opens volumes; (b) the WMI class `MSFT_StorageReliabilityCounter`. Rule: take (a) if it works without elevation, since it needs no COM start-up in a resident app; take (b) only if (a) fails and its cost is acceptable; if neither works, the row is not built. The result goes to `specs/archived/windows-popup-visual-parity/validation/disk-health-spike.md` (this machine only, Pass or Fail per disk, other disks Not run) and ADR 0017 records the outcome in either case. If it passes: `DISK_HEALTH` and `DISK_TEMP` filled by a new `windows/disk_health.rs` only while the Disk panel is open, at most every ten minutes, and a "Health" row in `DiskPanelContent` with the macOS rules (ADR 0013). Note: only the health keeps the ten-minute cadence; the temperature is read on every sample while the Disk panel is open (see the Amendment of ADR 0017).
 
 ### Decision 17: Design package first, generated files untouched
 
@@ -122,7 +122,7 @@ After: the content reports its natural height; the window caps it to the work ar
 - `native/windows/Tests/scroll_model_tests.cpp`, `settings_activation_tests.cpp`, `disk_preview_usage_tests.cpp`, `panel_scroll_tests.cpp` - native tests
 - `crates/vitalis-sensors/src/windows/disk_health.rs` - only if the spike passes
 - `adr/0016-panel-scrolling.md`, `adr/0017-windows-disk-health.md`
-- `specs/windows-popup-visual-parity/validation/` - spike and hands-on records
+- `specs/archived/windows-popup-visual-parity/validation/` - spike and hands-on records
 
 **Modified Files:**
 - `crates/vitalis-core/src/settings.rs` - per-system `DEFAULT_PROCESS_ROWS`

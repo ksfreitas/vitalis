@@ -1,6 +1,6 @@
 # Tasks: Windows temperature, fans and power
 
-**Branch**: `windows-popup-visual-parity` **Specs**: [spec.md](spec.md) **Architecture**: [architecture.md](architecture.md) **Contracts**: [contracts.md](contracts.md) **Status**: Implemented, hardware validation Not run
+**Branch**: `windows-popup-visual-parity` **Specs**: [spec.md](spec.md) **Architecture**: [architecture.md](architecture.md) **Contracts**: [contracts.md](contracts.md) **Status**: Implemented and archived 2026-12-08; hardware validation Not run (T006, T023, T049, T063 stay open)
 
 Rules for every task:
 
@@ -38,7 +38,7 @@ Records required before any driver or vendor-library code (AGENTS.md, FR-005a), 
   - prints the SPD5118 word 0x31 at 0x50 to 0x57 through SmbusPIIX4;
   - prints `IPrincipal::get_UserId` for `\Vitalis\Vitalis`.
 - [x] T005 Download into a new empty temp folder the PawnIO.Modules signed release that contains `AMDFamily17`, `IntelMSR`, `LpcIO`, `SmbusPIIX4` and `SmbusI801`, and the `PawnIO_setup.exe` 2.2.0 release. Record URLs and SHA-256. Copy the files into `native/windows/third_party/pawnio/`, with `SHA256SUMS`, `COPYING` texts (GPL-2.0 with the exception, LGPL-2.1) and a `README.md` with provenance.
-- [ ] T006 Run the spike elevated on KSDESK (`Start-Process -Verb RunAs`; the owner accepts UAC). Record every answer of the architecture's Open Questions 1 to 7 in `specs/windows-temperature-fans-power/validation/sensors-spike.md`. Correct `contracts.md` where a value differs. If LpcIO lacks environment-base port I/O, mark Phase 9's board tasks as dropped and tell the owner. Not run: the UAC prompt of the spike was cancelled on 2026-12-08; the owner runs `tools\windows\validate\Run-SensorSpike.ps1` elevated.
+- [ ] T006 Run the spike elevated on KSDESK (`Start-Process -Verb RunAs`; the owner accepts UAC). Record every answer of the architecture's Open Questions 1 to 7 in `specs/archived/windows-temperature-fans-power/validation/sensors-spike.md`. Correct `contracts.md` where a value differs. If LpcIO lacks environment-base port I/O, mark Phase 9's board tasks as dropped and tell the owner. Not run: the UAC prompt of the spike was cancelled on 2026-12-08; the owner runs `tools\windows\validate\Run-SensorSpike.ps1` elevated.
 - [x] T007 [P] Add the licence and provenance entries to `licenses/README.md` (PawnIO driver and installer, PawnIO.Modules, NVML not shipped, the register knowledge from LibreHardwareMonitor MPL-2.0 and Linux k10temp, it87 and spd5118), and the shipped notices to `THIRD-PARTY-NOTICES.md`.
 
 **Checkpoint**: ✋ Policy recorded, spike answered, vendored files pinned.
@@ -259,7 +259,7 @@ Records required before any driver or vendor-library code (AGENTS.md, FR-005a), 
   - the absence of "System" on desktops;
   - the elevated switch fix.
 - [x] T065 [P] Add entries to the `## Unreleased` section of `CHANGELOG.md`.
-- [x] T066 [P] Write `specs/windows-temperature-fans-power/validation/windows-checklist.md`: one item per SC-001 to SC-007, each Pass, Fail or Not run with machine and date. The resource-use item (SC-005) stays Not run until measured.
+- [x] T066 [P] Write `specs/archived/windows-temperature-fans-power/validation/windows-checklist.md`: one item per SC-001 to SC-007, each Pass, Fail or Not run with machine and date. The resource-use item (SC-005) stays Not run until measured.
 - [x] T067 Run the quality gates and fix what fails:
   - `cargo fmt --all -- --check`;
   - `cargo clippy --workspace --all-targets --locked -- -D warnings`;
