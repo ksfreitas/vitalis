@@ -141,7 +141,7 @@ fn value_sources(id: &str, module: Module) -> SourceSet {
 /// number (`UPTIME`). The network panel also lists the processes that use the network (`NET_PROCESSES`,
 /// ADR 0009), the link of the active interface (`NET_LINK`) and the Wi-Fi module temperature (`WIFI_TEMP`). The
 /// temperature panel also lists the fan speeds (`FANS`) and the power of the components and of the system
-/// (`ENERGY`), which the CPU panel lists too (its processor power). The memory panel lists the memory temperature (`MEM_TEMP`) and the disk panel the
+/// (`ENERGY`), which the CPU panel lists too (it reads its processor power from it). The memory and temperature panels list the memory temperature (`MEM_TEMP`), and the disk panel the
 /// temperature of the internal disk (`DISK_TEMP`). Each of those readings is open only while its panel is.
 /// The disk panel also lists the health of the solid-state disks (`DISK_HEALTH`).
 fn panel_sources(module: Module) -> SourceSet {
@@ -153,6 +153,7 @@ fn panel_sources(module: Module) -> SourceSet {
             .union(SourceSet::PROCESSES)
             .union(SourceSet::THERMAL)
             .union(SourceSet::ENERGY),
+        // The GPU panel reads its power from `GpuInfo.power_w`, which GPU_DETAIL fills, so it does not ask for ENERGY.
         Module::Gpu => SourceSet::GPU
             .union(SourceSet::GPU_VRAM)
             .union(SourceSet::GPU_TEMP)
@@ -175,12 +176,14 @@ fn panel_sources(module: Module) -> SourceSet {
             .union(SourceSet::NET_LINK)
             .union(SourceSet::WIFI_TEMP),
         // The temperature panel also lists the fans (`FANS`), whose connection is open only while it is open.
-        // The power of the components and of the system (`ENERGY`) is shared with the CPU panel. The Wi-Fi module
-        // temperature (`WIFI_TEMP`) is its own source, read only while this panel or the Network panel is open.
+        // The power of the components and of the system (`ENERGY`) is shared with the CPU panel. The Wi-Fi
+        // module temperature (`WIFI_TEMP`) is its own source, read only while this panel or the Network panel is open.
+        // The memory temperature (`MEM_TEMP`) is listed by the Memory panel and by this one.
         Module::Tmp => SourceSet::THERMAL
             .union(SourceSet::FANS)
             .union(SourceSet::ENERGY)
-            .union(SourceSet::WIFI_TEMP),
+            .union(SourceSet::WIFI_TEMP)
+            .union(SourceSet::MEM_TEMP),
     }
 }
 

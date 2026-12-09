@@ -21,7 +21,11 @@ use windows_sys::Win32::System::Performance::{
     PDH_FMT_DOUBLE, PDH_HCOUNTER, PDH_HQUERY, PDH_MORE_DATA,
 };
 
-use crate::{Reason, Sampled, ThermalReading};
+use super::hw_sensors::CpuHw;
+use super::pawnio::spd5118::zone_name;
+use super::pawnio::superio_ite::IteReading;
+
+use crate::{Reason, Sampled, ThermalReading, ZoneKind};
 
 /// The PDH counter that lists every ACPI thermal zone, in Kelvin.
 const ZONE_COUNTER: &str = r"\Thermal Zone Information(*)\Temperature";
@@ -153,10 +157,119 @@ fn reading_from_zones(named_kelvin: &[(String, f64)]) -> Sampled<ThermalReading>
         .copied()
         .reduce(f32::max)
         .ok_or(Reason::NoSensor)?;
+    // The thermal zone counter gives ACPI zones only, so every zone is an ACPI zone.
+    let zone_kinds = vec![ZoneKind::Acpi; zones.len()];
     Ok(ThermalReading {
         hottest_c,
         zones,
         zone_names,
+        zone_kinds,
+        cpu_c: None,
+    })
+}
+
+/// One zone of a Tier B source, before it joins the ACPI zones of a reading (architecture Decision 1).
+#[derive(Clone, Debug, PartialEq)]
+pub struct HwZone {
+    /// The sensor id of contracts.md "Sensor ids", such as `amd:tctl`, `amd:ccd1`, `ite:8689:temp2` or `spd:51`.
+    pub name: String,
+    /// The kind of the zone: `ZoneKind::Cpu`, `CpuDie`, `Board` or `Memory`.
+    pub kind: ZoneKind,
+    /// The temperature in degrees Celsius.
+    pub celsius: f32,
+}
+
+/// The Tier B zones of one tick, in reading order, and the processor temperature that becomes `cpu_c`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TierBZones {
+    /// The processor temperature in degrees Celsius, when the processor source reads one.
+    pub cpu_c: Option<f32>,
+    /// The processor, then the CCDs, the board zones and the memory modules.
+    pub zones: Vec<HwZone>,
+}
+
+/// The Tier B zones of one tick from the readings of the sources. `board` is passed only while FANS asks for it and
+/// `memory` only while MEM_TEMP asks for it, so that the zones follow the plan bits (architecture Decision 17).
+pub fn tier_b_zones(cpu: &CpuHw, board: Option<&IteReading>, memory: &[(u8, f32)]) -> TierBZones {
+    let mut zones = Vec::new();
+    if let Some(celsius) = cpu.tctl_or_package_c {
+        zones.push(HwZone {
+            name: cpu.temperature_name.to_owned(),
+            kind: ZoneKind::Cpu,
+            celsius,
+        });
+    }
+    for &(index, celsius) in &cpu.ccds {
+        zones.push(HwZone {
+            name: format!("amd:ccd{index}"),
+            kind: ZoneKind::CpuDie,
+            celsius,
+        });
+    }
+    if let Some(reading) = board {
+        let chip = reading.chip_id;
+        for &(index, celsius) in &reading.temps_c {
+            zones.push(HwZone {
+                name: format!("ite:{chip:x}:temp{index}"),
+                kind: ZoneKind::Board,
+                celsius,
+            });
+        }
+    }
+    for &(addr, celsius) in memory {
+        zones.push(HwZone {
+            name: zone_name(addr),
+            kind: ZoneKind::Memory,
+            celsius,
+        });
+    }
+    TierBZones {
+        cpu_c: cpu.tctl_or_package_c,
+        zones,
+    }
+}
+
+/// The reading of one tick: the Tier B zones first, then the ACPI zones of the thermal query, with `cpu_c` from the
+/// processor source. A Tier B zone is a reading even when ACPI gives none. With no zone from either side the reading is
+/// `NoSensor`, as before (architecture Decision 12).
+pub fn merge_zones(acpi: Sampled<ThermalReading>, tier_b: TierBZones) -> Sampled<ThermalReading> {
+    let acpi = acpi.ok();
+    if tier_b.zones.is_empty() && acpi.is_none() {
+        return Err(Reason::NoSensor);
+    }
+    let mut zones = Vec::new();
+    let mut names = Vec::new();
+    let mut kinds = Vec::new();
+    for zone in tier_b.zones {
+        zones.push(zone.celsius);
+        names.push(zone.name);
+        kinds.push(zone.kind);
+    }
+    if let Some(acpi) = acpi {
+        // An ACPI reading without names gets an empty name per zone, so that the three vectors keep one length.
+        let acpi_names = if acpi.zone_names.len() == acpi.zones.len() {
+            acpi.zone_names
+        } else {
+            vec![String::new(); acpi.zones.len()]
+        };
+        zones.extend(acpi.zones);
+        names.extend(acpi_names);
+        kinds.extend(acpi.zone_kinds);
+    }
+    let hottest_c = zones
+        .iter()
+        .copied()
+        .reduce(f32::max)
+        .ok_or(Reason::NoSensor)?;
+    if names.iter().all(String::is_empty) {
+        names.clear();
+    }
+    Ok(ThermalReading {
+        hottest_c,
+        zones,
+        zone_names: names,
+        zone_kinds: kinds,
+        cpu_c: tier_b.cpu_c,
     })
 }
 
@@ -510,6 +623,14 @@ mod tests {
     }
 
     #[test]
+    fn every_zone_is_an_acpi_zone_and_no_processor_temperature_is_read() {
+        let reading = reading_from_zones(&unnamed(&[303.65, 318.15, 311.15])).unwrap();
+        assert_eq!(reading.zone_kinds, vec![ZoneKind::Acpi; 3]);
+        assert_eq!(reading.zone_kinds.len(), reading.zones.len());
+        assert_eq!(reading.cpu_c, None);
+    }
+
+    #[test]
     fn item_name_reads_to_the_terminator_and_no_further() {
         // Eight UTF-16 units in a buffer of two words, all zero to begin with.
         let mut buffer = vec![0u64; 2];
@@ -549,6 +670,120 @@ mod tests {
         // A second sample reuses the open query.
         let _ = sampler.sample();
         sampler.close();
+    }
+
+    /// A processor with Tctl at 60 C and one CCD at 70 C, the Tier B input of the zone tests.
+    fn amd_cpu() -> CpuHw {
+        CpuHw {
+            tctl_or_package_c: Some(60.0),
+            temperature_name: "amd:tctl",
+            ccds: vec![(1, 70.0)],
+            ..CpuHw::default()
+        }
+    }
+
+    /// The Tier B zones come first in reading order, each with its name and kind, and `cpu_c` is Tctl.
+    #[test]
+    fn tier_b_zones_come_first_in_reading_order_with_their_kinds() {
+        let board = IteReading {
+            chip_id: 0x8689,
+            temps_c: vec![(2, 45.0)],
+            fans_rpm: Vec::new(),
+        };
+        let zones = tier_b_zones(&amd_cpu(), Some(&board), &[(0x51, 41.0)]);
+        let reading =
+            merge_zones(Err(Reason::NoSensor), zones).expect("the Tier B zones are a reading");
+        assert_eq!(
+            reading.zone_names,
+            ["amd:tctl", "amd:ccd1", "ite:8689:temp2", "spd:51"]
+        );
+        assert_eq!(reading.zones, [60.0, 70.0, 45.0, 41.0]);
+        assert_eq!(
+            reading.zone_kinds,
+            [
+                ZoneKind::Cpu,
+                ZoneKind::CpuDie,
+                ZoneKind::Board,
+                ZoneKind::Memory
+            ]
+        );
+        assert_eq!(reading.cpu_c, Some(60.0));
+        assert_eq!(
+            reading.hottest_c, 70.0,
+            "hottest is the maximum of all zones"
+        );
+    }
+
+    /// The ACPI zones follow the processor zones and keep their names and their Acpi kind.
+    #[test]
+    fn acpi_zones_follow_the_processor_and_keep_their_names_and_kind() {
+        let acpi = Ok(ThermalReading {
+            hottest_c: 45.0,
+            zones: vec![45.0],
+            zone_names: vec!["\\_TZ.TZ10".to_owned()],
+            zone_kinds: vec![ZoneKind::Acpi],
+            cpu_c: None,
+        });
+        let reading = merge_zones(acpi, tier_b_zones(&amd_cpu(), None, &[])).expect("a reading");
+        assert_eq!(reading.zone_names, ["amd:tctl", "amd:ccd1", "\\_TZ.TZ10"]);
+        assert_eq!(
+            reading.zone_kinds,
+            [ZoneKind::Cpu, ZoneKind::CpuDie, ZoneKind::Acpi]
+        );
+        assert_eq!(reading.zones, [60.0, 70.0, 45.0]);
+        assert_eq!(reading.cpu_c, Some(60.0));
+    }
+
+    /// Without Tier B zones the ACPI reading stays as it was: its zones, and no processor temperature.
+    #[test]
+    fn acpi_alone_is_unchanged_and_has_no_processor_temperature() {
+        let acpi = Ok(ThermalReading {
+            hottest_c: 45.0,
+            zones: vec![45.0],
+            zone_names: Vec::new(),
+            zone_kinds: vec![ZoneKind::Acpi],
+            cpu_c: None,
+        });
+        let reading = merge_zones(acpi, TierBZones::default()).expect("a reading");
+        assert_eq!(reading.zones, [45.0]);
+        assert!(
+            reading.zone_names.is_empty(),
+            "no name is invented for an ACPI zone without one"
+        );
+        assert_eq!(reading.zone_kinds, [ZoneKind::Acpi]);
+        assert_eq!(reading.cpu_c, None);
+    }
+
+    /// A Tier B zone is a reading even when the ACPI thermal query gives none.
+    #[test]
+    fn tier_b_is_a_reading_when_acpi_has_none() {
+        let reading = merge_zones(Err(Reason::NoSensor), tier_b_zones(&amd_cpu(), None, &[]))
+            .expect("the processor zones are a reading");
+        assert_eq!(reading.zones.len(), 2);
+        assert_eq!(reading.cpu_c, Some(60.0));
+    }
+
+    /// With no zone from either side the reading is `NoSensor`, as it was before Tier B.
+    #[test]
+    fn no_zone_from_either_side_is_no_sensor() {
+        assert_eq!(
+            merge_zones(Err(Reason::NoSensor), TierBZones::default()),
+            Err(Reason::NoSensor)
+        );
+    }
+
+    /// The board zones are listed only when the caller passes the board reading (FANS), so a THERMAL-only tick has none.
+    #[test]
+    fn board_zones_are_listed_only_when_the_board_is_passed() {
+        let board = IteReading {
+            chip_id: 0x8689,
+            temps_c: vec![(1, 30.0)],
+            fans_rpm: Vec::new(),
+        };
+        assert!(tier_b_zones(&CpuHw::default(), None, &[]).zones.is_empty());
+        let with_board = tier_b_zones(&CpuHw::default(), Some(&board), &[]);
+        assert_eq!(with_board.zones.len(), 1);
+        assert_eq!(with_board.zones[0].kind, ZoneKind::Board);
     }
 
     #[test]

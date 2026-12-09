@@ -33,29 +33,24 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::c_void;
-use std::mem::size_of;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-use std::ptr::{null, null_mut};
+use std::ptr::null;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 
 use windows_sys::core::GUID;
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
-use windows_sys::Win32::Security::{
-    GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY,
-};
 use windows_sys::Win32::System::Diagnostics::Etw::{
     CloseTrace, EnableTraceEx2, OpenTraceW, ProcessTrace, StartTraceW, TdhGetProperty,
     TdhGetPropertySize, CONTROLTRACE_HANDLE, EVENT_CONTROL_CODE_ENABLE_PROVIDER, EVENT_RECORD,
     EVENT_TRACE_LOGFILEW, EVENT_TRACE_LOGFILEW_0, EVENT_TRACE_LOGFILEW_1, PROCESSTRACE_HANDLE,
     PROCESS_TRACE_MODE_EVENT_RECORD, PROCESS_TRACE_MODE_REAL_TIME, PROPERTY_DATA_DESCRIPTOR,
 };
-use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
 use super::fps_etw::{
     file_name, image_path, stop_by_name, stop_controller, wide_name, SessionProperties,
 };
+use super::pawnio::is_process_elevated;
 use crate::{net_process_order, NetProcessRow, Reason, Sampled, MAX_PROCESS_ROWS};
 
 /// Name of the real-time session. A session with this name left by an earlier crash is stopped at start.
@@ -341,37 +336,11 @@ pub(crate) fn display_name(pid: u32, image: Option<&str>) -> String {
         .map_or_else(|| pid.to_string(), str::to_owned)
 }
 
-/// True when the calling process is elevated: its token has `TokenIsElevated` set. A failed query counts as not
-/// elevated, so the list then reports `NeedsElevation`.
-pub(crate) fn is_elevated() -> bool {
-    let mut token: HANDLE = null_mut();
-    // SAFETY: GetCurrentProcess returns a pseudo handle that needs no closing. `token` receives a handle that is
-    // closed below when the call succeeds.
-    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
-        return false;
-    }
-    let mut elevation = TOKEN_ELEVATION { TokenIsElevated: 0 };
-    let mut returned: u32 = 0;
-    // SAFETY: `elevation` is a TOKEN_ELEVATION of the size given, and `returned` is a valid out pointer.
-    let ok = unsafe {
-        GetTokenInformation(
-            token,
-            TokenElevation,
-            (&mut elevation as *mut TOKEN_ELEVATION).cast::<c_void>(),
-            size_of::<TOKEN_ELEVATION>() as u32,
-            &mut returned,
-        )
-    };
-    // SAFETY: `token` came from OpenProcessToken above and is closed once.
-    unsafe { CloseHandle(token) };
-    ok != 0 && elevation.TokenIsElevated != 0
-}
-
 /// Stops a `Vitalis-NET` session that an earlier crash left running, so that no provider stays enabled. The
 /// resident app calls it once at its start. An unelevated process makes no ETW call (see the module
 /// documentation), so without elevation this does nothing.
 pub fn stop_stale_session() {
-    if is_elevated() {
+    if is_process_elevated() {
         stop_by_name(&wide_name(SESSION_NAME));
     }
 }
@@ -729,7 +698,7 @@ impl NetProcessSampler {
     /// Creates the sampler with the session named `name`. The application uses [`NetProcessSampler::new`]; a
     /// test or the self-check uses another name, because starting a session stops any session with the same name.
     pub fn with_session_name(name: &str) -> Self {
-        Self::with_elevation_check(name, is_elevated)
+        Self::with_elevation_check(name, is_process_elevated)
     }
 
     /// Creates the sampler with the session named `name` and `elevation_check` in place of the token check.
@@ -1361,7 +1330,7 @@ mod tests {
     #[test]
     #[ignore = "starts a real ETW session; needs an elevated process; run with --test-threads=1"]
     fn live_session_runs_only_while_requested() {
-        if !is_elevated() {
+        if !is_process_elevated() {
             eprintln!("skipped: the process is not elevated");
             return;
         }

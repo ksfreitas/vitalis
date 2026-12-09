@@ -25,13 +25,20 @@ only compared before and after. The task handling of Install and Uninstall runs 
 registered with a least-privilege copy of the logon task XML. If the account may not register that task without
 elevation, those checks are skipped and the run says so.
 
+The PawnIO step of Uninstall (ADR 0018) is tested with three fake uninstallers in the temporary folder and a scratch marker
+key under HKCU: a copy of ping.exe, which exits 1 (the marker is kept), an uninstall-ok.cmd file, which exits 0 (the
+marker is removed), and an uninstall-restart.cmd file, which exits 3010 (the marker is removed and a restart is noted).
+The runs of those checks pass -AssumeElevation Elevated, so the result does not depend on the account that runs the test.
+A run with -AssumeElevation NotElevated checks that the uninstaller is not started and the marker is kept. The fake package holds fake PawnIO files. The real PawnIO and the real HKLM key are never named by
+this test; the real HKLM marker is only compared before and after.
+
 The refusals are checked on stderr, where the scripts write their ERROR lines. A folder that holds Vitalis.exe but no
 install marker (.vitalis-installed) is refused by both scripts, and its files stay. Uninstall 1 also stops a stand-in
 copy of ping.exe that runs from the install folder, and the test asserts that it exited.
 
 .PARAMETER PackageDir
 Package folder to install and uninstall instead of the fake package, for example dist\Vitalis. It must
-contain Vitalis.exe, VitalisSettings.exe and licenses\. A relative path resolves from the current folder.
+contain Vitalis.exe, VitalisSettings.exe, licenses\ and pawnio\. A relative path resolves from the current folder.
 
 .PARAMETER RequireTaskChecks
 Count a skipped elevated mode task check as a failed check. The CI workflow passes it, so the task checks cannot be
@@ -67,6 +74,19 @@ $scratchTaskFolderName = 'Vitalis-Test'
 $buildMarkerName = '.vitalis-dist'
 # Written by Install-Vitalis.ps1 into the install folder after the copy; it is not part of the package.
 $installMarkerName = '.vitalis-installed'
+# PawnIO (ADR 0018). The install must copy these files. The marker branch of Uninstall runs against a fake uninstaller and the
+# scratch key below, never against the real PawnIO or the real HKLM key.
+$pawnioFiles = @(
+    'pawnio\PawnIO_setup.exe',
+    'pawnio\modules\AMDFamily17.bin',
+    'pawnio\modules\IntelMSR.bin',
+    'pawnio\modules\LpcIO.bin',
+    'pawnio\modules\SmbusPIIX4.bin',
+    'pawnio\modules\SmbusI801.bin'
+)
+$realPawnIoKey = 'HKLM:\SOFTWARE\Vitalis'
+$scratchPawnIoKey = 'HKCU:\Software\Vitalis-Test\Vitalis'
+$pawnIoMarkerValueName = 'PawnIOInstalledByVitalis'
 
 $passedCount = 0
 $failedCount = 0
@@ -256,6 +276,23 @@ function Get-TreeMismatches {
     $problems
 }
 
+# Returns one text line per PawnIO file in $pawnioFiles that is missing from the copy or differs from the package. Empty when all match.
+function Get-PawnIoMismatches {
+    param([string]$Source, [string]$Copy)
+    $problems = @()
+    foreach ($relative in $pawnioFiles) {
+        $sourceFile = Join-Path $Source $relative
+        $copyFile = Join-Path $Copy $relative
+        if (-not (Test-Path -LiteralPath $sourceFile -PathType Leaf)) { $problems += "not in the package: $relative"; continue }
+        if (-not (Test-Path -LiteralPath $copyFile -PathType Leaf)) { $problems += "missing $relative"; continue }
+        $sourceHash = (Get-FileHash -LiteralPath $sourceFile -Algorithm SHA256).Hash
+        $copyHash = (Get-FileHash -LiteralPath $copyFile -Algorithm SHA256).Hash
+        if ($sourceHash -ne $copyHash) { $problems += "hash differs: $relative" }
+    }
+    # The lines are written to the pipeline one by one; the caller collects them with @().
+    $problems
+}
+
 function Get-ShortcutInfo {
     param([string]$Path)
     $shell = New-Object -ComObject WScript.Shell
@@ -306,7 +343,7 @@ if (-not [string]::IsNullOrWhiteSpace($PackageDir)) {
         exit 1
     }
     $packageSource = (Resolve-Path -LiteralPath $PackageDir).ProviderPath
-    $missingParts = @(@('Vitalis.exe', 'VitalisSettings.exe', 'licenses') | Where-Object {
+    $missingParts = @(@('Vitalis.exe', 'VitalisSettings.exe', 'licenses', 'pawnio') | Where-Object {
         -not (Test-Path -LiteralPath (Join-Path $packageSource $_))
     })
     if ($missingParts.Count -gt 0) {
@@ -335,7 +372,12 @@ $uninstallScript = Join-Path $pkg 'Uninstall-Vitalis.ps1'
 # Every override points at a temporary folder or the scratch key. The defaults are never used here.
 $installArgs = @('-InstallDir', (Quote-Arg $installDir), '-StartMenuDir', (Quote-Arg $startMenu), '-RunKeyPath', (Quote-Arg $scratchRunKey), '-TaskName', (Quote-Arg $scratchTaskName), '-GpuPreferenceKeyPath', (Quote-Arg $scratchGpuKey))
 # -NoElevationPrompt keeps any UAC prompt out of the test.
-$uninstallArgs = @('-InstallDir', (Quote-Arg $installDir), '-DataDir', (Quote-Arg $dataDir), '-StartMenuDir', (Quote-Arg $startMenu), '-RunKeyPath', (Quote-Arg $scratchRunKey), '-TaskName', (Quote-Arg $scratchTaskName), '-GpuPreferenceKeyPath', (Quote-Arg $scratchGpuKey), '-NoElevationPrompt')
+# The PawnIO switches of Uninstall point at a fake uninstaller and a scratch key in every uninstall run of this test, so the
+# real PawnIO and the real HKLM key are never used. The fake is created by the PawnIO checks below.
+$fakePawnIoExe = Join-Path $root 'PawnIO\uninstall.exe'
+$pawnIoArgs = @('-PawnIoUninstallerPath', (Quote-Arg $fakePawnIoExe), '-PawnIoMarkerKey', (Quote-Arg $scratchPawnIoKey), '-AssumeElevation', 'Elevated')
+$baseUninstallArgs = @('-InstallDir', (Quote-Arg $installDir), '-DataDir', (Quote-Arg $dataDir), '-StartMenuDir', (Quote-Arg $startMenu), '-RunKeyPath', (Quote-Arg $scratchRunKey), '-TaskName', (Quote-Arg $scratchTaskName), '-GpuPreferenceKeyPath', (Quote-Arg $scratchGpuKey), '-NoElevationPrompt')
+$uninstallArgs = $baseUninstallArgs + $pawnIoArgs
 $pingProcess = $null
 $standInProcess = $null
 
@@ -345,6 +387,7 @@ $realDataExisted = Test-Path -LiteralPath $realDataDir
 $realInstallExisted = Test-Path -LiteralPath $realInstallDir
 $realTaskExisted = Test-TaskPresent -Name $realTaskName
 $realGpuBefore = Get-RealGpuSnapshot
+$realPawnIoBefore = Get-NamedValueData -KeyPath $realPawnIoKey -Name $pawnIoMarkerValueName
 Write-Host ('Before: real Run value present: ' + ($null -ne $realRunBefore) + '; real data folder exists: ' + $realDataExisted + '; real install folder exists: ' + $realInstallExisted + '; real elevated mode task present: ' + $realTaskExisted)
 
 try {
@@ -357,6 +400,12 @@ try {
         Set-Content -LiteralPath (Join-Path $pkg 'VitalisSettings.exe') -Value 'fake settings app' -Encoding ascii
         Set-Content -LiteralPath (Join-Path $pkg 'licenses\LICENSE-TEST.txt') -Value 'fake license' -Encoding ascii
         Set-Content -LiteralPath (Join-Path $pkg 'runtime\sub\payload.bin') -Value 'fake runtime file' -Encoding ascii
+        # One fake file per name in $pawnioFiles, so the install's required-file check and the hash checks run on them.
+        foreach ($relative in $pawnioFiles) {
+            $pawnioTarget = Join-Path $pkg $relative
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $pawnioTarget) | Out-Null
+            Set-Content -LiteralPath $pawnioTarget -Value ('fake ' + $relative) -Encoding ascii
+        }
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Install-Vitalis.ps1') -Destination $installScript
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Uninstall-Vitalis.ps1') -Destination $uninstallScript
     }
@@ -382,6 +431,8 @@ try {
     Assert-Check 'install 1: exit code 0' ($r.ExitCode -eq 0) ("exit code $($r.ExitCode): " + ($r.Output -join ' | '))
     $diff = @(Get-TreeMismatches -Source $pkg -Copy $installDir)
     Assert-Check 'install 1: installed files match the package by SHA-256' ($diff.Count -eq 0) ($diff -join '; ')
+    $pawnioDiff = @(Get-PawnIoMismatches -Source $pkg -Copy $installDir)
+    Assert-Check 'install 1: pawnio folder holds PawnIO_setup.exe and the five modules, matching the package by SHA-256' ($pawnioDiff.Count -eq 0) ($pawnioDiff -join '; ')
     Assert-Check 'install 1: Start menu shortcut exists' (Test-Path -LiteralPath $shortcutPath -PathType Leaf)
     $shortcut = Get-ShortcutInfo -Path $shortcutPath
     Assert-Check 'install 1: shortcut targets the installed Vitalis.exe' ($shortcut.Target -eq $installedExe) ("target '" + $shortcut.Target + "'")
@@ -480,13 +531,85 @@ try {
     Assert-Check 'uninstall 3: GPU preference values of both apps removed' (($null -eq (Get-NamedValueData -KeyPath $scratchGpuKey -Name $installedExe)) -and ($null -eq (Get-NamedValueData -KeyPath $scratchGpuKey -Name $installedSettingsExe)))
     Assert-Check 'uninstall 3: unrelated GPU value kept' ((Get-NamedValueData -KeyPath $scratchGpuKey -Name $unrelatedGpuExe) -ceq $gpuHighValue)
 
+    # PawnIO marker branch of Uninstall (ADR 0018). The failing fake is a copy of ping.exe. It does not take -uninstall, so it
+    # exits 1: the uninstaller reports that as a warning, keeps the marker and goes on. The succeeding fake is a .cmd file
+    # that exits 0 for any arguments. The marker is a DWORD in the scratch key. The install folder is gone here, so these
+    # runs remove nothing but the PawnIO step. The package copy of the script is used.
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $fakePawnIoExe) | Out-Null
+    Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\ping.exe') -Destination $fakePawnIoExe
+    # Marker absent: PawnIO is left alone, and the run says so in one line.
+    Remove-Item -LiteralPath $scratchPawnIoKey -Recurse -Force -ErrorAction SilentlyContinue
+    $r = Invoke-Script -ScriptPath $uninstallScript -Arguments $uninstallArgs
+    Assert-Check 'uninstall without the PawnIO marker: exit code 0' ($r.ExitCode -eq 0) ("exit code $($r.ExitCode): " + ($r.Output -join ' | ') + ' ' + ($r.Error -join ' | '))
+    Assert-Check 'uninstall without the PawnIO marker: PawnIO is left alone and the run says so' (($r.Output -join ' ') -match 'left as it is')
+
+    # (a) Marker present and the failing fake (the copy of ping.exe) runs: its failure is only a warning, the exit code stays 0,
+    # and the marker key is kept, because PawnIO was not removed.
+    New-Item -Path $scratchPawnIoKey -Force | Out-Null
+    New-ItemProperty -Path $scratchPawnIoKey -Name $pawnIoMarkerValueName -Value 1 -PropertyType DWord -Force | Out-Null
+    $r = Invoke-Script -ScriptPath $uninstallScript -Arguments $uninstallArgs
+    $pawnIoText = (($r.Output + $r.Error) -join ' ')
+    Assert-Check 'uninstall with a failing PawnIO uninstaller: exit code 0' ($r.ExitCode -eq 0) ("exit code $($r.ExitCode): " + ($r.Output -join ' | ') + ' ' + ($r.Error -join ' | '))
+    Assert-Check 'uninstall with a failing PawnIO uninstaller: the marker key is kept' ($null -ne (Get-NamedValueData -KeyPath $scratchPawnIoKey -Name $pawnIoMarkerValueName))
+    Assert-Check 'uninstall with a failing PawnIO uninstaller: the output names PawnIO, the failed exit code and the kept marker' (($pawnIoText -match 'PawnIO uninstaller exited with code [1-9]') -and ($pawnIoText -match 'is kept because PawnIO was not removed')) $pawnIoText
+
+    # (b) Marker present and the succeeding fake (uninstall-ok.cmd, exits 0) runs: PawnIO is reported as uninstalled and the
+    # marker key is removed. Uninstall starts the .cmd file with Start-Process, which runs it through cmd.exe.
+    $okPawnIoExe = Join-Path $root 'PawnIO\uninstall-ok.cmd'
+    Set-Content -LiteralPath $okPawnIoExe -Value '@exit /b 0' -Encoding ascii
+    New-Item -Path $scratchPawnIoKey -Force | Out-Null
+    New-ItemProperty -Path $scratchPawnIoKey -Name $pawnIoMarkerValueName -Value 1 -PropertyType DWord -Force | Out-Null
+    $okPawnIoArgs = $baseUninstallArgs + @('-PawnIoUninstallerPath', (Quote-Arg $okPawnIoExe), '-PawnIoMarkerKey', (Quote-Arg $scratchPawnIoKey), '-AssumeElevation', 'Elevated')
+    $r = Invoke-Script -ScriptPath $uninstallScript -Arguments $okPawnIoArgs
+    $pawnIoText = (($r.Output + $r.Error) -join ' ')
+    Assert-Check 'uninstall with a succeeding PawnIO uninstaller: exit code 0' ($r.ExitCode -eq 0) ("exit code $($r.ExitCode): " + ($r.Output -join ' | ') + ' ' + ($r.Error -join ' | '))
+    Assert-Check 'uninstall with a succeeding PawnIO uninstaller: the marker key is removed' (-not (Test-Path -LiteralPath $scratchPawnIoKey))
+    Assert-Check 'uninstall with a succeeding PawnIO uninstaller: the output reports PawnIO as uninstalled' ($pawnIoText -match 'PawnIO: uninstalled') $pawnIoText
+
+    # (c) Exit code 3010 (a restart is needed): the removal counts as done, so the marker value is removed and the output notes
+    # the restart. The marker key holds one more value here, so the key stays, with that value.
+    $restartPawnIoExe = Join-Path $root 'PawnIO\uninstall-restart.cmd'
+    Set-Content -LiteralPath $restartPawnIoExe -Value '@exit /b 3010' -Encoding ascii
+    New-Item -Path $scratchPawnIoKey -Force | Out-Null
+    New-ItemProperty -Path $scratchPawnIoKey -Name $pawnIoMarkerValueName -Value 1 -PropertyType DWord -Force | Out-Null
+    New-ItemProperty -Path $scratchPawnIoKey -Name 'OtherValue' -Value 'keep' -PropertyType String -Force | Out-Null
+    $restartPawnIoArgs = $baseUninstallArgs + @('-PawnIoUninstallerPath', (Quote-Arg $restartPawnIoExe), '-PawnIoMarkerKey', (Quote-Arg $scratchPawnIoKey), '-AssumeElevation', 'Elevated')
+    $r = Invoke-Script -ScriptPath $uninstallScript -Arguments $restartPawnIoArgs
+    $pawnIoText = (($r.Output + $r.Error) -join ' ')
+    Assert-Check 'uninstall with exit code 3010: exit code 0' ($r.ExitCode -eq 0) ("exit code $($r.ExitCode): " + ($r.Output -join ' | ') + ' ' + ($r.Error -join ' | '))
+    Assert-Check 'uninstall with exit code 3010: the marker value is removed' ($null -eq (Get-NamedValueData -KeyPath $scratchPawnIoKey -Name $pawnIoMarkerValueName))
+    Assert-Check 'uninstall with exit code 3010: the other value of the marker key is kept' ((Get-NamedValueData -KeyPath $scratchPawnIoKey -Name 'OtherValue') -ceq 'keep')
+    Assert-Check 'uninstall with exit code 3010: PawnIO is reported as uninstalled and a restart is noted' (($pawnIoText -match 'PawnIO: uninstalled') -and ($pawnIoText -match 'restart')) $pawnIoText
+
+    # (d) Not elevated (-AssumeElevation NotElevated): the uninstaller is not started, so the one that would succeed (uninstall-ok.cmd)
+    # does not run. The marker value stays, and the warning says that PawnIO was left in place.
+    New-Item -Path $scratchPawnIoKey -Force | Out-Null
+    New-ItemProperty -Path $scratchPawnIoKey -Name $pawnIoMarkerValueName -Value 1 -PropertyType DWord -Force | Out-Null
+    $notElevatedPawnIoArgs = $baseUninstallArgs + @('-PawnIoUninstallerPath', (Quote-Arg $okPawnIoExe), '-PawnIoMarkerKey', (Quote-Arg $scratchPawnIoKey), '-AssumeElevation', 'NotElevated')
+    $r = Invoke-Script -ScriptPath $uninstallScript -Arguments $notElevatedPawnIoArgs
+    $pawnIoText = (($r.Output + $r.Error) -join ' ')
+    Assert-Check 'uninstall not elevated: exit code 0' ($r.ExitCode -eq 0) ("exit code $($r.ExitCode): " + ($r.Output -join ' | ') + ' ' + ($r.Error -join ' | '))
+    Assert-Check 'uninstall not elevated: the uninstaller is not started, so the marker value is kept' ($null -ne (Get-NamedValueData -KeyPath $scratchPawnIoKey -Name $pawnIoMarkerValueName))
+    Assert-Check 'uninstall not elevated: the output says PawnIO was left in place' ($pawnIoText -match 'PawnIO was left in place') $pawnIoText
+    Assert-Check 'uninstall not elevated: PawnIO is not reported as uninstalled' ($pawnIoText -notmatch 'PawnIO: uninstalled') $pawnIoText
+    Remove-Item -LiteralPath $scratchPawnIoKey -Recurse -Force -ErrorAction SilentlyContinue
+
+    # Marker present and the uninstaller is missing: PawnIO is not touched, the marker is kept, and the exit code stays 0.
+    New-Item -Path $scratchPawnIoKey -Force | Out-Null
+    New-ItemProperty -Path $scratchPawnIoKey -Name $pawnIoMarkerValueName -Value 1 -PropertyType DWord -Force | Out-Null
+    $missingPawnIoArgs = $baseUninstallArgs + @('-PawnIoUninstallerPath', (Quote-Arg (Join-Path $root 'PawnIO\missing.exe')), '-PawnIoMarkerKey', (Quote-Arg $scratchPawnIoKey), '-AssumeElevation', 'Elevated')
+    $r = Invoke-Script -ScriptPath $uninstallScript -Arguments $missingPawnIoArgs
+    Assert-Check 'uninstall with the PawnIO marker and no uninstaller: exit code 0' ($r.ExitCode -eq 0) ("exit code $($r.ExitCode): " + ($r.Output -join ' | ') + ' ' + ($r.Error -join ' | '))
+    Assert-Check 'uninstall with the PawnIO marker and no uninstaller: the marker is kept' ($null -ne (Get-NamedValueData -KeyPath $scratchPawnIoKey -Name $pawnIoMarkerValueName))
+    Remove-Item -LiteralPath $scratchPawnIoKey -Recurse -Force -ErrorAction SilentlyContinue
+
     # Refusals: a folder that Install-Vitalis.ps1 did not make is neither installed into nor removed. Each refusal must exit
     # with 1 and name the cause on stderr, so a crash with another exit code cannot pass as a refusal.
     New-Item -ItemType Directory -Force -Path $declineDir | Out-Null
     Set-Content -LiteralPath (Join-Path $declineDir 'keep.txt') -Value 'keep' -Encoding ascii
     $r = Invoke-Script -ScriptPath $installScript -Arguments @('-InstallDir', (Quote-Arg $declineDir), '-StartMenuDir', (Quote-Arg $startMenu), '-RunKeyPath', (Quote-Arg $scratchRunKey), '-TaskName', (Quote-Arg $scratchTaskName), '-GpuPreferenceKeyPath', (Quote-Arg $scratchGpuKey))
     Assert-Check 'install refuses a non-empty folder without an install marker and keeps its files' (($r.ExitCode -eq 1) -and (($r.Error -join ' ') -match 'no install marker') -and (Test-Path -LiteralPath (Join-Path $declineDir 'keep.txt') -PathType Leaf)) ("exit code $($r.ExitCode), stderr: " + ($r.Error -join ' | '))
-    $declineUninstallArgs = @('-InstallDir', (Quote-Arg $declineDir), '-DataDir', (Quote-Arg $dataDir), '-StartMenuDir', (Quote-Arg $startMenu), '-RunKeyPath', (Quote-Arg $scratchRunKey), '-TaskName', (Quote-Arg $scratchTaskName), '-GpuPreferenceKeyPath', (Quote-Arg $scratchGpuKey), '-NoElevationPrompt')
+    $declineUninstallArgs = @('-InstallDir', (Quote-Arg $declineDir), '-DataDir', (Quote-Arg $dataDir), '-StartMenuDir', (Quote-Arg $startMenu), '-RunKeyPath', (Quote-Arg $scratchRunKey), '-TaskName', (Quote-Arg $scratchTaskName), '-GpuPreferenceKeyPath', (Quote-Arg $scratchGpuKey), '-NoElevationPrompt') + $pawnIoArgs
     $r = Invoke-Script -ScriptPath $uninstallScript -Arguments $declineUninstallArgs
     Assert-Check 'uninstall refuses a folder without an install marker and keeps its files' (($r.ExitCode -eq 1) -and (($r.Error -join ' ') -match 'no install marker') -and (Test-Path -LiteralPath (Join-Path $declineDir 'keep.txt') -PathType Leaf)) ("exit code $($r.ExitCode), stderr: " + ($r.Error -join ' | '))
 
@@ -499,14 +622,14 @@ try {
     $r = Invoke-Script -ScriptPath $installScript -Arguments @('-InstallDir', (Quote-Arg $foreignDir), '-StartMenuDir', (Quote-Arg $startMenu), '-RunKeyPath', (Quote-Arg $scratchRunKey), '-TaskName', (Quote-Arg $scratchTaskName), '-GpuPreferenceKeyPath', (Quote-Arg $scratchGpuKey))
     $foreignKept = (Test-Path -LiteralPath (Join-Path $foreignDir 'keep.txt') -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path $foreignDir 'Vitalis.exe') -PathType Leaf)
     Assert-Check 'install refuses a folder with Vitalis.exe and no install marker, and keeps its files' (($r.ExitCode -eq 1) -and (($r.Error -join ' ') -match 'no install marker') -and $foreignKept) ("exit code $($r.ExitCode), stderr: " + ($r.Error -join ' | '))
-    $foreignUninstallArgs = @('-InstallDir', (Quote-Arg $foreignDir), '-DataDir', (Quote-Arg $dataDir), '-StartMenuDir', (Quote-Arg $startMenu), '-RunKeyPath', (Quote-Arg $scratchRunKey), '-TaskName', (Quote-Arg $scratchTaskName), '-GpuPreferenceKeyPath', (Quote-Arg $scratchGpuKey), '-NoElevationPrompt')
+    $foreignUninstallArgs = @('-InstallDir', (Quote-Arg $foreignDir), '-DataDir', (Quote-Arg $dataDir), '-StartMenuDir', (Quote-Arg $startMenu), '-RunKeyPath', (Quote-Arg $scratchRunKey), '-TaskName', (Quote-Arg $scratchTaskName), '-GpuPreferenceKeyPath', (Quote-Arg $scratchGpuKey), '-NoElevationPrompt') + $pawnIoArgs
     $r = Invoke-Script -ScriptPath $uninstallScript -Arguments $foreignUninstallArgs
     $foreignKept = (Test-Path -LiteralPath (Join-Path $foreignDir 'keep.txt') -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path $foreignDir 'Vitalis.exe') -PathType Leaf)
     Assert-Check 'uninstall refuses a folder with Vitalis.exe and no install marker, and keeps its files' (($r.ExitCode -eq 1) -and (($r.Error -join ' ') -match 'no install marker') -and $foreignKept) ("exit code $($r.ExitCode), stderr: " + ($r.Error -join ' | '))
 
     # Run from its own folder without -InstallDir: the package folder holds Vitalis.exe and no marker, so the uninstaller
     # refuses, names -InstallDir on stderr and removes nothing.
-    $ownFolderArgs = @('-DataDir', (Quote-Arg $dataDir), '-StartMenuDir', (Quote-Arg $startMenu), '-RunKeyPath', (Quote-Arg $scratchRunKey), '-TaskName', (Quote-Arg $scratchTaskName), '-GpuPreferenceKeyPath', (Quote-Arg $scratchGpuKey), '-NoElevationPrompt')
+    $ownFolderArgs = @('-DataDir', (Quote-Arg $dataDir), '-StartMenuDir', (Quote-Arg $startMenu), '-RunKeyPath', (Quote-Arg $scratchRunKey), '-TaskName', (Quote-Arg $scratchTaskName), '-GpuPreferenceKeyPath', (Quote-Arg $scratchGpuKey), '-NoElevationPrompt') + $pawnIoArgs
     $r = Invoke-Script -ScriptPath $uninstallScript -Arguments $ownFolderArgs
     $packageKept = (Test-Path -LiteralPath (Join-Path $pkg 'Vitalis.exe') -PathType Leaf) -and (Test-Path -LiteralPath $uninstallScript -PathType Leaf)
     Assert-Check 'uninstall run from its own folder refuses, names -InstallDir and keeps the folder' (($r.ExitCode -eq 1) -and (($r.Error -join ' ') -match '-InstallDir') -and $packageKept) ("exit code $($r.ExitCode), stderr: " + ($r.Error -join ' | '))
@@ -562,6 +685,9 @@ finally {
     Assert-Check 'real %LOCALAPPDATA%\Vitalis is unchanged by the test' ($realDataNow -eq $realDataExisted) ("existed before: $realDataExisted, after: $realDataNow")
     $realInstallNow = Test-Path -LiteralPath $realInstallDir
     Assert-Check 'real %LOCALAPPDATA%\Programs\Vitalis is unchanged by the test' ($realInstallNow -eq $realInstallExisted) ("existed before: $realInstallExisted, after: $realInstallNow")
+    $realPawnIoNow = Get-NamedValueData -KeyPath $realPawnIoKey -Name $pawnIoMarkerValueName
+    $realPawnIoUnchanged = (($null -eq $realPawnIoBefore) -and ($null -eq $realPawnIoNow)) -or ($realPawnIoBefore -ceq $realPawnIoNow)
+    Assert-Check 'real HKLM:\SOFTWARE\Vitalis PawnIO marker is unchanged by the test' $realPawnIoUnchanged ("before: $realPawnIoBefore, after: $realPawnIoNow")
     $realTaskNow = Test-TaskPresent -Name $realTaskName
     Assert-Check 'real elevated mode task (\Vitalis\Vitalis) is unchanged by the test' ($realTaskNow -eq $realTaskExisted) ("present before: $realTaskExisted, after: $realTaskNow")
 

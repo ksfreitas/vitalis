@@ -13,8 +13,8 @@ use serde_json::{json, Value};
 use vitalis_sensors::{
     net_process_order, ConnectionKind, CoreClass, CoreReading, CoreReadings, CoreTimes, DiskHealth,
     DiskHealthStatus, EnergyReading, GpuInfo, GpuKind, MemoryInfo, MemoryKind, MemoryPressure,
-    NetLink, NetProcessRow, PowerComponent, ProcessUsage, Reason, Sample, Sampled, VolumeInfo,
-    WifiBand, WifiStandard,
+    NetLink, NetProcessRow, PowerComponent, ProcessUsage, Reason, Sample, Sampled, SensorStatus,
+    ThermalReading, VolumeInfo, WifiBand, WifiStandard, ZoneKind,
 };
 
 use crate::catalog::{
@@ -327,14 +327,15 @@ fn cpu_panel(core: &Core) -> Value {
             ));
         }
     }
-    // The hottest processor temperature, when it is a number. macOS shows it in the subtitle; Windows lists it below.
+    // The processor temperature, when it is a number: the processor reading, else the hottest zone. macOS shows it in
+    // the subtitle; Windows lists it below.
     let windows = core.os_is_windows();
-    let hottest = sample
+    let temperature = sample
         .and_then(|sample| sample.thermal.as_ref())
         .and_then(|thermal| thermal.as_ref().ok())
-        .map(|thermal| thermal.hottest_c)
+        .map(|thermal| thermal.cpu_c.unwrap_or(thermal.hottest_c))
         .filter(|celsius| celsius.is_finite());
-    if let Some(celsius) = hottest.filter(|_| !windows) {
+    if let Some(celsius) = temperature.filter(|_| !windows) {
         subtitle.push(text_entry(
             "temperature",
             format::format_celsius(celsius, locale),
@@ -373,7 +374,7 @@ fn cpu_panel(core: &Core) -> Value {
         numbers.push(text_entry("uptime", format::format_uptime(*seconds)));
     }
     // Windows lists the hottest processor temperature as the last number.
-    if let Some(celsius) = hottest.filter(|_| windows) {
+    if let Some(celsius) = temperature.filter(|_| windows) {
         numbers.push(text_entry(
             "temperature",
             format::format_celsius(celsius, locale),
@@ -868,6 +869,25 @@ fn disk_temperature_text(core: &Core, volume: &VolumeInfo) -> Option<String> {
     }
 }
 
+/// The temperature text of a connected volume of the `disks` list. The reading of its own physical disk in
+/// `disk_temps` is used when the list has an entry for that disk. A disk without an entry keeps the rule of the system
+/// volume (`disk_temperature_text`), so only the system volume can show its sensor value. An entry that is not a number
+/// gives no text.
+fn disk_temp_text_of(core: &Core, volume: &VolumeInfo) -> Option<String> {
+    let listed = volume.physical_disk.and_then(|disk| {
+        core.last_sample()?
+            .disk_temps
+            .iter()
+            .find(|temp| temp.physical_disk == disk)
+    });
+    let Some(temp) = listed else {
+        return disk_temperature_text(core, volume);
+    };
+    temp.celsius
+        .is_finite()
+        .then(|| format::format_celsius(temp.celsius, core.current_locale()))
+}
+
 /// One monitored disk of the `disks` list. A disk whose volume is missing or disconnected is
 /// unavailable, and keeps its id and label so that it comes back with its settings.
 ///
@@ -921,7 +941,7 @@ fn disk_entry(core: &Core, setting: &DiskSetting, volumes: &[VolumeInfo]) -> Val
             if let Some(write) = write {
                 entry["write_text"] = json!(format::format_rate(f64::from(write), locale));
             }
-            if let Some(text) = disk_temperature_text(core, volume) {
+            if let Some(text) = disk_temp_text_of(core, volume) {
                 entry["temp_text"] = json!(text);
             }
         }
@@ -1229,11 +1249,32 @@ fn wifi_temp_in_range(celsius: f32) -> bool {
     celsius.is_finite() && celsius > WIFI_TEMP_ABOVE_C && celsius < WIFI_TEMP_BELOW_C
 }
 
-/// One reading of a kind of sensor before its row is numbered: the value and the name the platform gave the sensor,
-/// when it gave one.
+/// True when the per-zone lists of a thermal reading agree with its zones: the kinds and the names are either absent
+/// or as many as the zones. A reading that breaks this rule is not shown.
+fn thermal_lists_agree(thermal: &ThermalReading) -> bool {
+    let count = thermal.zones.len();
+    (thermal.zone_kinds.is_empty() || thermal.zone_kinds.len() == count)
+        && (thermal.zone_names.is_empty() || thermal.zone_names.len() == count)
+}
+
+/// The code of a zone kind, which the shell maps to a word.
+fn zone_kind_code(kind: ZoneKind) -> &'static str {
+    match kind {
+        ZoneKind::Cpu => "cpu",
+        ZoneKind::CpuDie => "cpu_die",
+        ZoneKind::Board => "board",
+        ZoneKind::Memory => "memory",
+        ZoneKind::Acpi => "acpi",
+        ZoneKind::Other => "other",
+    }
+}
+
+/// One reading of a kind of sensor before its row is numbered: the value, the name the platform gave the sensor when
+/// it gave one, and the code of its kind when the row has one (the zones have one, the fans have none).
 struct SensorReading {
     value: f32,
     label: Option<String>,
+    kind: Option<&'static str>,
 }
 
 /// The rows of one kind of sensor, numbered `<prefix>_<n>`. The readings are ordered largest first, the zones from the
@@ -1253,12 +1294,29 @@ fn sensor_entries(
             if let Some(label) = reading.label {
                 entry["label"] = Value::String(label);
             }
+            if let Some(kind) = reading.kind {
+                entry["kind"] = json!(kind);
+            }
             entry
         })
         .collect()
 }
 
-/// The temperature panel: the hottest zone as the hero, one number per zone (`zone_<n>`), the Wi-Fi module temperature
+/// The reason of a temperature hero that cannot be read. `NoSensor` becomes `NeedsElevation` when the probe reports
+/// that the processor temperature needs an elevated process (ADR 0010). Every other reason stays as it is.
+fn temperature_reason(core: &Core, reason: Reason) -> Reason {
+    let needs_elevation = core
+        .last_probe()
+        .is_some_and(|probe| probe.sensors.cpu_temperature == Some(SensorStatus::NeedsElevation));
+    if reason == Reason::NoSensor && needs_elevation {
+        Reason::NeedsElevation
+    } else {
+        reason
+    }
+}
+
+/// The temperature panel: the processor temperature as the hero when the platform gives one, else the hottest zone; one
+/// number per zone (`zone_<n>`, with its `kind`), the Wi-Fi module temperature
 /// as one more zone (labelled `TW0P`), one per fan (`fan_<n>`) and the power numbers (`power_<n>`, `power_total` and
 /// `power_system`, after the fans). The zones are listed hottest first (the Wi-Fi zone sorted with them) and the fans
 /// fastest first, on macOS and on Windows alike. It has no processes.
@@ -1268,19 +1326,28 @@ fn temperature_panel(core: &Core) -> Value {
     let sample = core.last_sample();
     let (hero, mut zones) = match sample.and_then(|sample| sample.thermal.as_ref()) {
         None => (
-            hero_unavailable(Unit::Celsius, Reason::NoSensor),
+            hero_unavailable(Unit::Celsius, temperature_reason(core, Reason::NoSensor)),
             Vec::new(),
         ),
-        Some(Err(reason)) => (hero_unavailable(Unit::Celsius, *reason), Vec::new()),
+        Some(Err(reason)) => (
+            hero_unavailable(Unit::Celsius, temperature_reason(core, *reason)),
+            Vec::new(),
+        ),
+        // A reading whose per-zone lists do not match the zones is not shown: it counts as unavailable.
+        Some(Ok(thermal)) if !thermal_lists_agree(thermal) => (
+            hero_unavailable(Unit::Celsius, temperature_reason(core, Reason::NoSensor)),
+            Vec::new(),
+        ),
         Some(Ok(thermal)) => {
-            let hottest = thermal.hottest_c;
-            let hero = if hottest.is_finite() {
+            // The hero is the processor temperature when the platform gives one, else the hottest zone.
+            let temperature = thermal.cpu_c.unwrap_or(thermal.hottest_c);
+            let hero = if temperature.is_finite() {
                 indicator_hero(
                     settings,
                     "tmp",
                     Unit::Celsius,
-                    hottest,
-                    format::format_celsius(hottest, locale),
+                    temperature,
+                    format::format_celsius(temperature, locale),
                 )
             } else {
                 hero_unavailable(Unit::Celsius, Reason::DriverMissingField)
@@ -1299,6 +1366,14 @@ fn temperature_panel(core: &Core) -> Value {
                         .get(position)
                         .filter(|name| !name.trim().is_empty())
                         .cloned(),
+                    // The kind of the zone. Without zone kinds every zone is `other`.
+                    kind: Some(zone_kind_code(
+                        thermal
+                            .zone_kinds
+                            .get(position)
+                            .copied()
+                            .unwrap_or(ZoneKind::Other),
+                    )),
                 })
                 .collect();
             (hero, zones)
@@ -1312,6 +1387,8 @@ fn temperature_panel(core: &Core) -> Value {
             zones.push(SensorReading {
                 value: *celsius,
                 label: Some(WIFI_TEMP_NAME.to_owned()),
+                // The Wi-Fi module is neither a processor, a board nor a memory sensor, so it is `other`.
+                kind: Some("other"),
             });
         }
     }
@@ -1328,6 +1405,7 @@ fn temperature_panel(core: &Core) -> Value {
             .map(|fan| SensorReading {
                 value: fan.rpm,
                 label: fan.name.clone(),
+                kind: None,
             })
             .collect();
         numbers.extend(sensor_entries("fan", readings, |rpm| {
@@ -1342,24 +1420,46 @@ fn temperature_panel(core: &Core) -> Value {
     envelope(Module::Tmp, hero, Vec::new(), numbers, Vec::new())
 }
 
-/// The component of the processor in an energy reading.
+/// The component of the processor in an energy reading on macOS.
 const PROCESSOR_COMPONENT: &str = "CPU Energy";
+/// The Windows component of the processor package, which is the processor power.
+const WINDOWS_PACKAGE: &str = "cpu:package";
+/// The Windows component of the DRAM power.
+const WINDOWS_DRAM: &str = "cpu:dram";
+/// The prefix of the Windows processor component ids (`cpu:package`, `cpu:cores` and `cpu:dram`).
+const WINDOWS_CPU_PREFIX: &str = "cpu:";
+/// The prefix of the Windows GPU component ids (`gpu:<n>`).
+const WINDOWS_GPU_PREFIX: &str = "gpu:";
 
-/// The processor power in watts: the `CPU Energy` component, when it is a number.
+/// The processor power in watts: the `CPU Energy` component on macOS or the `cpu:package` component on Windows,
+/// when it is a number.
 fn processor_watts(energy: &EnergyReading) -> Option<f32> {
     energy
         .components
         .iter()
-        .find(|component| component.name == PROCESSOR_COMPONENT)
+        .find(|component| {
+            component.name == PROCESSOR_COMPONENT || component.name == WINDOWS_PACKAGE
+        })
         .map(|component| component.watts)
         .filter(|watts| watts.is_finite())
 }
 
+/// True for a Windows component id: a processor (`cpu:`) or a GPU (`gpu:`) id.
+fn is_windows_id(name: &str) -> bool {
+    name.starts_with(WINDOWS_CPU_PREFIX) || name.starts_with(WINDOWS_GPU_PREFIX)
+}
+
+/// True for a component that adds to the Windows machine total: the package, the DRAM and each GPU. The cores are
+/// inside the package, so they are not one of them.
+fn is_total_part(name: &str) -> bool {
+    name == WINDOWS_PACKAGE || name == WINDOWS_DRAM || name.starts_with(WINDOWS_GPU_PREFIX)
+}
+
 /// One power number of the Temperature panel before its key is assigned: the system power, the total of the
-/// components, or one component.
+/// components, or one component. `windows` marks the total of Windows, which is a sum of parts and carries `sum`.
 enum PowerNumber<'a> {
     System(f32),
-    Total(f32),
+    Total { watts: f32, windows: bool },
     Component(&'a PowerComponent),
 }
 
@@ -1367,7 +1467,7 @@ impl PowerNumber<'_> {
     /// The watts of the number, the value it is ordered by.
     fn watts(&self) -> f32 {
         match *self {
-            Self::System(watts) | Self::Total(watts) => watts,
+            Self::System(watts) | Self::Total { watts, .. } => watts,
             Self::Component(component) => component.watts,
         }
     }
@@ -1378,20 +1478,42 @@ impl PowerNumber<'_> {
 /// one that uses the most power and each carries its own name as `label` (the shell maps it to a word). The system
 /// power and the total keep their names, `power_system` and `power_total`, wherever they fall in the list.
 ///
-/// The total is the sum of the components and is sent only when the processor is among them, because a sum that
-/// leaves out the processor is not the power of the machine. The system power is the platform's own figure for the
-/// whole machine, and is sent when it is a positive number. On equal watts the system power comes first, then the
-/// total, then the components in the sampler's order.
+/// The total is the machine's power and is sent only when it is a sum that the platform can give. On Windows (component
+/// ids `cpu:` or `gpu:`) it is the sum of the package, the DRAM and the GPUs, and it needs two of those parts: the cores
+/// are inside the package and are not added. On macOS it is the sum of every component, and it is sent only when the
+/// processor is among them, because a sum that leaves out the processor is not the power of the machine. The system
+/// power is the platform's own figure for the whole machine, and is sent when it is a positive number. On equal watts
+/// the system power comes first, then the total, then the components in the sampler's order.
 fn power_entries(energy: &EnergyReading, locale: &Locale) -> Vec<Value> {
     let components: Vec<&PowerComponent> = energy
         .components
         .iter()
         .filter(|component| component.watts.is_finite())
         .collect();
-    let total: f64 = components
+    let windows = components
         .iter()
-        .map(|component| f64::from(component.watts))
-        .sum();
+        .any(|component| is_windows_id(&component.name));
+    let total: Option<PowerNumber<'_>> = if windows {
+        let parts: Vec<f64> = components
+            .iter()
+            .filter(|component| is_total_part(&component.name))
+            .map(|component| f64::from(component.watts))
+            .collect();
+        (parts.len() >= 2).then(|| PowerNumber::Total {
+            watts: parts.iter().sum::<f64>() as f32,
+            windows: true,
+        })
+    } else {
+        processor_watts(energy)
+            .is_some()
+            .then(|| PowerNumber::Total {
+                watts: components
+                    .iter()
+                    .map(|component| f64::from(component.watts))
+                    .sum::<f64>() as f32,
+                windows: false,
+            })
+    };
     // The order that breaks ties. The sort below is stable, so equal watts keep it.
     let mut numbers: Vec<PowerNumber> = Vec::new();
     if let Some(system) = energy
@@ -1400,9 +1522,7 @@ fn power_entries(energy: &EnergyReading, locale: &Locale) -> Vec<Value> {
     {
         numbers.push(PowerNumber::System(system));
     }
-    if processor_watts(energy).is_some() {
-        numbers.push(PowerNumber::Total(total as f32));
-    }
+    numbers.extend(total);
     numbers.extend(components.into_iter().map(PowerNumber::Component));
     numbers.sort_by(|a, b| b.watts().total_cmp(&a.watts()));
     // The keys are assigned after the sort, so the components are numbered in their sorted order.
@@ -1413,8 +1533,12 @@ fn power_entries(energy: &EnergyReading, locale: &Locale) -> Vec<Value> {
             PowerNumber::System(watts) => {
                 text_entry("power_system", format::format_watts(watts, locale))
             }
-            PowerNumber::Total(watts) => {
-                text_entry("power_total", format::format_watts(watts, locale))
+            PowerNumber::Total { watts, windows } => {
+                let mut entry = text_entry("power_total", format::format_watts(watts, locale));
+                if windows {
+                    entry["sum"] = json!(true);
+                }
+                entry
             }
             PowerNumber::Component(component) => {
                 let mut entry = text_entry(

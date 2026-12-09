@@ -12,7 +12,9 @@ use vitalis_core::catalog::Module;
 use vitalis_core::frame::VT_FRAME_CAPABILITIES_CHANGED;
 use vitalis_core::settings::{self, Settings};
 use vitalis_core::{Activity, Core, CoreError};
-use vitalis_sensors::{FpsReading, LatencyReading, Reason, SourceSet};
+use vitalis_sensors::{
+    FpsReading, LatencyReading, ProbeResult, Reason, SensorStatus, SensorStatuses, SourceSet,
+};
 
 /// Monotonic milliseconds of test second `second`.
 fn mono(second: u64) -> u64 {
@@ -364,6 +366,41 @@ fn capabilities_are_written_on_start_and_rewritten_with_a_flag_when_a_gpu_appear
         0,
         "the flag is for one frame"
     );
+}
+
+#[test]
+fn a_new_sensor_status_rewrites_capabilities_on_the_next_probe() {
+    // An elevated process can learn its sensor statuses after the start: the new status alone must rewrite the file.
+    let dir = TempDir::new("capabilities-sensors");
+    let fake = SharedFake::new();
+    let mut core = resident(&dir, &fake);
+    // The first tick only starts the probe interval.
+    tick(&mut core, 0);
+    let path = dir.path().join("capabilities.json");
+    let before: Value =
+        serde_json::from_str(&fs::read_to_string(&path).expect("file")).expect("JSON");
+    assert!(before.get("sensors").is_none(), "no status yet, no object");
+
+    fake.with(|sampler| {
+        sampler.set_probe(ProbeResult {
+            sensors: SensorStatuses {
+                cpu_temperature: Some(SensorStatus::DriverMissing),
+                ..SensorStatuses::default()
+            },
+            ..ProbeResult::default()
+        });
+    });
+    // The hardware is probed again once a minute of monotonic time.
+    let (flags, _) = tick(&mut core, 60);
+    assert_ne!(
+        flags & VT_FRAME_CAPABILITIES_CHANGED,
+        0,
+        "the sensor status is new"
+    );
+    let after: Value =
+        serde_json::from_str(&fs::read_to_string(&path).expect("file")).expect("JSON");
+    let status = &after["sensors"]["cpu_temperature"];
+    assert_eq!(status, &json!("driver_missing"));
 }
 
 #[test]

@@ -92,6 +92,10 @@ public:
 
     elevated::ITaskStore& Tasks() override { return tasks_; }
 
+    elevated::ISensorDriverRegistry& SensorDriverRegistry() override { return sensorRegistry_; }
+
+    elevated::IInstallerRunner& InstallerRunner() override { return installerRunner_; }
+
     bool QuitResident(DWORD timeoutMs) override
     {
         return elevated::QuitResidentProcess(ipc::SystemTransport(), timeoutMs);
@@ -145,6 +149,8 @@ private:
     AppPaths& paths_;
     Log& log_;
     elevated::TaskSchedulerStore tasks_;
+    elevated::RegistrySensorDriver sensorRegistry_;
+    elevated::ProcessInstallerRunner installerRunner_;
 };
 
 }  // namespace

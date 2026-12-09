@@ -371,6 +371,19 @@ TEST(indicators_row_module_state_explicit_unavailable_dims_the_row)
     CHECK_EQ(gpu.reason, std::string("no_hardware"));
 }
 
+TEST(indicators_row_tmp_row_is_not_dimmed_when_the_thermal_probe_succeeds)
+{
+    // When probe.thermal succeeds (the Tier B processor temperature works), the core writes tmp as available, so the Settings
+    // tmp row is not dimmed (FR-016). The sensors object of the same document is read alongside it.
+    const std::optional<vitalis::Capabilities> caps = vitalis::ParseCapabilities(
+        R"json({"schema": 1, "written_at_ms": 5, "modules": {"tmp": {"available": true}}, "gpus": [], "volumes": [], "fps": {"available": false}, "sensors": {"cpu_temperature": "ok"}})json");
+    CHECK(caps.has_value());
+    const settings::ModuleState tmp = settings::ModuleStateOf("tmp", caps);
+    CHECK(tmp.status == settings::ModuleStatus::Available);
+    CHECK(!tmp.unavailable());
+    CHECK(tmp.reason.empty());
+}
+
 TEST(indicators_row_field_path_of_validation_error)
 {
     // The core names the first invalid field as indicators[n].member (contracts.md, validation errors).

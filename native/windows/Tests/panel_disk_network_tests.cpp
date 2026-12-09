@@ -534,6 +534,26 @@ TEST(network_numbers_card_has_no_total_row)
     CHECK_EQ(rows.size(), std::size_t{2});
 }
 
+// FR-006: the Windows Network panel has no temperature row, because no source exists for it. Its numbers card holds only its
+// own keys, so no key has "temp" in it, and a wifi_temp entry of the data is not drawn.
+TEST(network_numbers_card_has_no_temperature_row_on_windows)
+{
+    const std::vector<std::string> keys = vitalis::NetworkNumberKeys();
+    std::vector<vitalis::NumberSpec> specs;
+    for (std::size_t i = 0; i < keys.size(); ++i) {
+        CHECK(keys[i].find("temp") == std::string::npos);
+        specs.push_back(vitalis::NumberSpec{keys[i], static_cast<unsigned>(i + 1)});
+    }
+    PanelData data;
+    data.numbers = {PanelText{"down", "850 kbit/s"}, PanelText{"wifi_temp", "41 C"}, PanelText{"temperature", "41 C"}};
+    const std::vector<vitalis::panel::NumberRow> rows =
+        vitalis::BuildNumberRows(specs, data.numbers, [](unsigned) { return std::wstring(); });
+    CHECK_EQ(rows.size(), std::size_t{1});
+    if (rows.size() == 1) {
+        CHECK(rows[0].value == L"850 kbit/s");
+    }
+}
+
 // The unit of the network chart: bit/s when the total text, else the download text, ends with bit/s.
 TEST(network_rates_are_bits_by_the_total_or_the_download_text)
 {
@@ -571,7 +591,7 @@ TEST(link_row_text_of_other_kinds_is_empty)
     CHECK(vitalis::LinkRowText(cellular, WifiWords()).empty());
 }
 
-// The numbers of the selected disk: the rates, then the temperature of the system volume and the health row, in that order.
+// The numbers of the selected disk: the rates, then the temperature of that disk and the health row, in that order.
 // The verified disk shows its endurance left (100 minus the used percent) and no code.
 TEST(disk_numbers_are_the_rates_then_temperature_then_health)
 {
@@ -631,7 +651,7 @@ TEST(disk_numbers_have_no_health_row_when_absent)
     CHECK(vitalis::DiskNumberEntries(none, vitalis::PortugueseBrazilStyle(), "Failing").empty());
 }
 
-// The temperature row only when the core sends the text of the system volume.
+// The temperature row only when the core sends the text of the disk.
 TEST(disk_numbers_temperature_row_only_with_text)
 {
     PanelDisk withText;
@@ -646,4 +666,62 @@ TEST(disk_numbers_temperature_row_only_with_text)
 
     PanelDisk withoutText;
     CHECK(vitalis::DiskNumberEntries(withoutText, vitalis::PortugueseBrazilStyle(), "Failing").empty());
+}
+
+// Each disk of the list shows its own temperature: the numbers of a disk carry the temp_text of that disk, not the text of
+// the system volume.
+TEST(disk_numbers_temperature_is_the_selected_disks_own_text)
+{
+    const std::optional<PanelData> data = vitalis::ParsePanelDetails(
+        R"json({"module": "disk", "hero": {"text": "40%"},
+ "disks": [
+   {"id": "", "label": "SSD", "used_pct": 40, "state": 0, "temp_text": "41 C"},
+   {"id": "vol-d", "label": "D", "used_pct": 20, "state": 0, "temp_text": "38 C"}
+ ]})json");
+    CHECK(data.has_value());
+    if (!data) {
+        return;
+    }
+    CHECK_EQ(data->disks.size(), std::size_t{2});
+    if (data->disks.size() != 2) {
+        return;
+    }
+
+    const std::vector<PanelText> first =
+        vitalis::DiskNumberEntries(data->disks[0], vitalis::PortugueseBrazilStyle(), "Failing");
+    CHECK_EQ(first.size(), std::size_t{1});
+    if (first.size() == 1) {
+        CHECK(first[0].key == "temperature" && first[0].text == "41 C");
+    }
+
+    const std::vector<PanelText> second =
+        vitalis::DiskNumberEntries(data->disks[1], vitalis::PortugueseBrazilStyle(), "Failing");
+    CHECK_EQ(second.size(), std::size_t{1});
+    if (second.size() == 1) {
+        CHECK(second[0].key == "temperature" && second[0].text == "38 C");
+    }
+}
+
+// A disk without temp_text has no temperature row, not a dash, even when another disk of the list has a reading.
+TEST(disk_numbers_disk_without_temperature_text_has_no_temperature_row)
+{
+    const std::optional<PanelData> data = vitalis::ParsePanelDetails(
+        R"json({"module": "disk", "hero": {"text": "40%"},
+ "disks": [
+   {"id": "", "label": "SSD", "used_pct": 40, "state": 0, "temp_text": "41 C"},
+   {"id": "vol-d", "label": "D", "used_pct": 20, "state": 0}
+ ]})json");
+    CHECK(data.has_value());
+    if (!data) {
+        return;
+    }
+    CHECK_EQ(data->disks.size(), std::size_t{2});
+    if (data->disks.size() != 2) {
+        return;
+    }
+    CHECK(data->disks[1].tempText.empty());
+    const std::vector<PanelText> entries =
+        vitalis::DiskNumberEntries(data->disks[1], vitalis::PortugueseBrazilStyle(), "Failing");
+    CHECK(vitalis::FindText(entries, "temperature") == nullptr);
+    CHECK(entries.empty());
 }

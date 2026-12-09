@@ -37,7 +37,9 @@ inline constexpr DWORD kExitNotStarted = 20;       // caller side: the helper fi
 inline constexpr DWORD kExitTimedOut = 21;         // caller side: the helper did not exit within kHelperTimeoutMs
 
 // How long a Request function waits for the helper, and how long the helper waits for a running resident to quit.
-inline constexpr DWORD kHelperTimeoutMs = 60000;
+// The enable path may first run the bundled sensor driver installer, which has its own 60 s limit (ADR 0018), so the
+// helper gets 150 s: the installer limit plus the task registration and the resident restart.
+inline constexpr DWORD kHelperTimeoutMs = 150000;
 inline constexpr DWORD kResidentQuitTimeoutMs = 5000;
 
 // The verb of --elevated-task.
@@ -108,13 +110,31 @@ public:
     bool RunTask(const std::wstring& folder, const std::wstring& name, std::wstring& error) override;
 };
 
+// Resolves an account name to its string SID. Production uses LookupAccountResolver; tests use a fake.
+// The task service may report the owner as a bare user name, so the owner is resolved before it is compared.
+class IAccountResolver {
+public:
+    virtual ~IAccountResolver() = default;
+
+    // The string SID ("S-1-5-...") of account: an account name such as "DOMAIN\user" or "user", or a SID, which is
+    // returned as it is. True only when the SID is known. False on any failure.
+    virtual bool SidOf(const std::wstring& account, std::wstring& sidString) = 0;
+};
+
+// IAccountResolver over LookupAccountNameW and ConvertSidToStringSidW. Nothing is kept between calls.
+class LookupAccountResolver final : public IAccountResolver {
+public:
+    bool SidOf(const std::wstring& account, std::wstring& sidString) override;
+};
+
 // The state of the elevated mode: the token of this process and the task. The test overload takes the facts as inputs:
 // userName is the account of this process ("DOMAIN\user") and userSid its string SID ("S-1-5-..."). The task counts as
-// installed when the current user owns it: the task service reports the owner as an account name or as a SID, and
-// either one matches (compared without case). An empty userName or userSid matches no owner; with both empty
+// installed when the current user owns it. The owner is resolved to a SID through resolver and compared with userSid.
+// When it does not resolve, the owner is compared with userName, with userSid and, for a bare owner, with the
+// user part of userName (all without case). An empty userName or userSid matches no owner; with both empty
 // taskInstalled is false. The production overload reads the facts. A failing task service gives taskInstalled false.
-ElevationState QueryElevationState(ITaskStore& tasks, bool processElevated, const std::wstring& userName,
-                                   const std::wstring& userSid);
+ElevationState QueryElevationState(ITaskStore& tasks, IAccountResolver& resolver, bool processElevated,
+                                   const std::wstring& userName, const std::wstring& userSid);
 ElevationState QueryElevationState();
 
 // True when the token of this process is elevated (TokenElevation).

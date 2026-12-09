@@ -230,8 +230,8 @@ TEST(panel_snapshot_fixture_names)
     CHECK_EQ(std::size(vitalis::snapshot::kBuiltInFixtures), std::size_t{13});
 }
 
-// Each fixture's state line follows its thresholds: the states of the renders are Normal, Warning, Critical, no alert and
-// unavailable, and a hero with a limit carries it (the core sends warn and crit with a value and thresholds only).
+// Each fixture's state line follows its thresholds: the states of the renders are Normal, Warning, Critical and no alert,
+// and a hero with a limit carries it (the core sends warn and crit with a value and thresholds only).
 TEST(panel_snapshot_hero_states_cover_the_state_line)
 {
     const std::optional<PanelData> cpu = Fixture("cpu");
@@ -249,11 +249,11 @@ TEST(panel_snapshot_hero_states_cover_the_state_line)
     CHECK_EQ(gpu->hero.state, std::uint8_t{2});
     CHECK_EQ(disk->hero.state, std::uint8_t{1});
     CHECK_EQ(net->hero.state, std::uint8_t{4});
-    CHECK_EQ(tmp->hero.state, std::uint8_t{3});
+    CHECK_EQ(tmp->hero.state, std::uint8_t{0});
     CHECK(cpu->hero.warn.has_value());
     CHECK(cpu->hero.crit.has_value());
     CHECK(!net->hero.warn.has_value());
-    CHECK(!tmp->hero.crit.has_value());
+    CHECK(tmp->hero.crit.has_value());
 }
 
 // The disk fixture carries the free space of both disks, and the memory fixture the physical total.
@@ -469,19 +469,23 @@ TEST(panel_snapshot_gpu_fixture_has_two_gpus)
     }
 }
 
-// The disk fixture: two monitored disks, the system disk with the empty setting id.
-TEST(panel_snapshot_disk_fixture_has_two_disks)
+// The disk fixture: three monitored disks, the system disk with the empty setting id. The first two carry a temperature, the third has none.
+TEST(panel_snapshot_disk_fixture_has_three_disks)
 {
     const std::optional<PanelData> data = Fixture("disk");
     CHECK(data.has_value());
     if (!data) {
         return;
     }
-    CHECK_EQ(data->disks.size(), std::size_t{2});
-    if (data->disks.size() == 2) {
+    CHECK_EQ(data->disks.size(), std::size_t{3});
+    if (data->disks.size() == 3) {
         CHECK(data->disks[0].id.empty());
         CHECK(data->disks[0].usedPct.has_value());
         CHECK(data->disks[1].usedPct.has_value());
+        CHECK(data->disks[2].usedPct.has_value());
+        CHECK(!data->disks[0].tempText.empty());
+        CHECK(!data->disks[1].tempText.empty());
+        CHECK(data->disks[2].tempText.empty());
     }
 }
 
@@ -503,17 +507,32 @@ TEST(panel_snapshot_net_fixtures_differ_in_the_process_list)
     }
 }
 
-// The temperature fixture is unavailable with a reason: no value, the unavailable state and the no_sensor code (2).
-TEST(panel_snapshot_tmp_fixture_is_unavailable_with_a_reason)
+// The temperature fixture: the processor temperature is the hero (Normal under its limit of 80), with the ten zones, the three
+// fans and the power. The total is a sum and carries its flag, and there is no system power (a desktop).
+TEST(panel_snapshot_tmp_fixture_has_zones_fans_and_power)
 {
     const std::optional<PanelData> data = Fixture("tmp");
     CHECK(data.has_value());
     if (!data) {
         return;
     }
-    CHECK(!data->hero.value.has_value());
-    CHECK_EQ(static_cast<int>(data->hero.state), 3);
-    CHECK_EQ(static_cast<int>(data->hero.reason), 2);
+    CHECK(data->hero.value.has_value());
+    CHECK_EQ(static_cast<int>(data->hero.state), 0);
+    std::size_t zones = 0;
+    std::size_t fans = 0;
+    for (const vitalis::PanelText& entry : data->numbers) {
+        if (entry.key.rfind("zone_", 0) == 0) {
+            ++zones;
+        } else if (entry.key.rfind("fan_", 0) == 0) {
+            ++fans;
+        } else if (entry.key == "power_total") {
+            CHECK(entry.sum);
+        }
+    }
+    CHECK_EQ(zones, std::size_t{10});
+    CHECK_EQ(fans, std::size_t{3});
+    CHECK_EQ(TextOf(data->numbers, "power_total"), std::string("272,6 W"));
+    CHECK(TextOf(data->numbers, "power_system").empty());
 }
 
 // The size of a rendered panel is the window's size: the width in pixels of 340 DIP at the DPI, and the content height rounded up.

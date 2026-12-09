@@ -5,10 +5,11 @@
 //! source that is not requested is `None` in the result and its script does not advance.
 
 use crate::{
-    ConnectionKind, CoreReadings, CpuReading, DiskHealth, DiskReading, EnergyReading, FanReading,
-    FpsReading, GpuInfo, GpuReading, InterfaceCounters, LatencyReading, MemoryInfo, MemoryPressure,
-    MemoryReading, NetLink, NetProcessRow, NetworkReading, ProbeResult, ProcessReading, Reason,
-    Sample, Sampled, Sampler, SourceSet, ThermalReading, VolumeInfo,
+    ConnectionKind, CoreReadings, CpuReading, DiskHealth, DiskReading, DiskTemp, EnergyReading,
+    FanReading, FpsReading, GpuInfo, GpuReading, InterfaceCounters, LatencyReading, MemoryInfo,
+    MemoryPressure, MemoryReading, NetLink, NetProcessRow, NetworkReading, ProbeResult,
+    ProcessReading, Reason, Sample, Sampled, Sampler, SensorStatuses, SourceSet, ThermalReading,
+    VolumeInfo, ZoneKind,
 };
 
 /// What a source reports when nothing was scripted for it. A test that forgets a script sees this
@@ -85,6 +86,12 @@ pub struct FakeSampler {
     wifi_temp: Script<f32>,
     latency: Script<LatencyReading>,
     fps: Script<FpsReading>,
+    /// Zone kinds set with `script_zone_kinds`, applied to every scripted thermal reading. `None` until set.
+    zone_kinds: Option<Vec<ZoneKind>>,
+    /// Processor temperature set with `script_cpu_c`, applied to every scripted thermal reading. `None` until set.
+    cpu_c: Option<Option<f32>>,
+    /// Physical disk temperatures returned on every requested `DISK_TEMP` tick.
+    disk_temps: Vec<DiskTemp>,
     /// Interfaces removed with `remove_interface` and not yet added back.
     removed_interfaces: Vec<u64>,
     /// Set by `add_interface` and `remove_interface`; reported on the next network reading.
@@ -172,6 +179,26 @@ impl FakeSampler {
         self
     }
 
+    /// Scripts the zone kinds of the thermal readings. They are applied to every scripted `ThermalReading` that
+    /// `THERMAL` returns, so the call may come before or after `script_thermal`.
+    pub fn script_zone_kinds(&mut self, kinds: Vec<ZoneKind>) -> &mut Self {
+        self.zone_kinds = Some(kinds);
+        self
+    }
+
+    /// Scripts the processor temperature of the thermal readings. It is applied to every scripted `ThermalReading`
+    /// that `THERMAL` returns, and `None` scripts a reading without a processor temperature.
+    pub fn script_cpu_c(&mut self, cpu_c: Option<f32>) -> &mut Self {
+        self.cpu_c = Some(cpu_c);
+        self
+    }
+
+    /// Scripts the sensor statuses that `probe` reports, in its `sensors` field.
+    pub fn script_sensor_statuses(&mut self, statuses: SensorStatuses) -> &mut Self {
+        self.probe.sensors = statuses;
+        self
+    }
+
     /// Scripts the process readings, one entry per requested tick.
     pub fn script_processes(&mut self, entries: Vec<Sampled<ProcessReading>>) -> &mut Self {
         self.processes.replace(entries);
@@ -219,6 +246,12 @@ impl FakeSampler {
     /// Scripts the internal disk temperature of `DISK_TEMP`, in Celsius, one entry per requested tick.
     pub fn script_disk_temp(&mut self, entries: Vec<Sampled<f32>>) -> &mut Self {
         self.disk_temp.replace(entries);
+        self
+    }
+
+    /// Scripts the temperature of every physical disk for `DISK_TEMP`. The same list is returned on every requested tick.
+    pub fn script_disk_temps(&mut self, temps: Vec<DiskTemp>) -> &mut Self {
+        self.disk_temps = temps;
         self
     }
 
@@ -360,6 +393,21 @@ impl FakeSampler {
         }
         reading
     }
+
+    /// Takes the next thermal reading. The zone kinds and the processor temperature replace the scripted ones
+    /// when they were scripted.
+    fn next_thermal(&mut self) -> Sampled<ThermalReading> {
+        let mut reading = self.thermal.next_or_unscripted();
+        if let Ok(thermal) = &mut reading {
+            if let Some(kinds) = &self.zone_kinds {
+                thermal.zone_kinds = kinds.clone();
+            }
+            if let Some(cpu_c) = self.cpu_c {
+                thermal.cpu_c = cpu_c;
+            }
+        }
+        reading
+    }
 }
 
 impl Sampler for FakeSampler {
@@ -403,7 +451,7 @@ impl Sampler for FakeSampler {
             sample.gpu = Some(self.gpu.next_or_unscripted());
         }
         if wanted.contains(SourceSet::THERMAL) {
-            sample.thermal = Some(self.thermal.next_or_unscripted());
+            sample.thermal = Some(self.next_thermal());
         }
         if wanted.contains(SourceSet::PROCESSES) {
             sample.processes = Some(self.processes.next_or_unscripted());
@@ -428,6 +476,7 @@ impl Sampler for FakeSampler {
         }
         if wanted.contains(SourceSet::DISK_TEMP) {
             sample.disk_temp_c = Some(self.disk_temp.next_or_unscripted());
+            sample.disk_temps = self.disk_temps.clone();
         }
         if wanted.contains(SourceSet::MEM_TEMP) {
             sample.memory_temp_c = Some(self.memory_temp.next_or_unscripted());
@@ -472,7 +521,7 @@ pub fn counter_series(start: u64, step: u64, count: usize) -> Vec<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{CoreClass, CoreReading, CoreTimes, DiskIoCounters, GpuKind};
+    use crate::{CoreClass, CoreReading, CoreTimes, DiskIoCounters, GpuKind, SensorStatus};
 
     fn cpu(idle: u64) -> CpuReading {
         CpuReading {
@@ -1093,5 +1142,80 @@ mod tests {
             fake.sample(SourceSet::CPU_CORES, 0).cpu_cores,
             Some(Err(Reason::NoSensor))
         );
+    }
+
+    #[test]
+    fn scripted_zone_kinds_and_processor_temperature_apply_to_the_thermal_reading() {
+        let mut fake = FakeSampler::new();
+        let reading = ThermalReading {
+            hottest_c: 61.0,
+            zones: vec![61.0, 50.0],
+            zone_names: Vec::new(),
+            zone_kinds: Vec::new(),
+            cpu_c: None,
+        };
+        // The order of the calls does not matter: the kinds and the temperature apply to the scripted reading.
+        fake.script_cpu_c(Some(58.5))
+            .script_zone_kinds(vec![ZoneKind::Cpu, ZoneKind::Board])
+            .script_thermal(vec![Ok(reading.clone())]);
+
+        let thermal = fake
+            .sample(SourceSet::THERMAL, 0)
+            .thermal
+            .expect("thermal was requested")
+            .expect("thermal was scripted");
+        assert_eq!(thermal.zones, vec![61.0, 50.0]);
+        assert_eq!(thermal.zone_kinds, vec![ZoneKind::Cpu, ZoneKind::Board]);
+        assert_eq!(thermal.cpu_c, Some(58.5));
+
+        // Without a processor temperature scripted, the reading keeps its own value. A scripted None clears it.
+        let mut bare = FakeSampler::new();
+        bare.script_thermal(vec![Ok(ThermalReading {
+            cpu_c: Some(44.0),
+            ..reading
+        })]);
+        let kept = bare
+            .sample(SourceSet::THERMAL, 0)
+            .thermal
+            .expect("thermal was requested")
+            .expect("thermal was scripted");
+        assert_eq!(kept.cpu_c, Some(44.0));
+        assert!(kept.zone_kinds.is_empty());
+
+        bare.script_cpu_c(None);
+        let cleared = bare
+            .sample(SourceSet::THERMAL, 1_000)
+            .thermal
+            .expect("thermal was requested")
+            .expect("thermal was scripted");
+        assert_eq!(cleared.cpu_c, None);
+    }
+
+    #[test]
+    fn scripted_disk_temps_follow_their_flag_and_sensor_statuses_reach_the_probe() {
+        let mut fake = FakeSampler::new();
+        let temps = vec![
+            DiskTemp {
+                physical_disk: 0,
+                celsius: 34.0,
+            },
+            DiskTemp {
+                physical_disk: 1,
+                celsius: 41.5,
+            },
+        ];
+        let statuses = SensorStatuses {
+            cpu_temperature: Some(SensorStatus::DriverMissing),
+            board: None,
+            memory_temperature: Some(SensorStatus::Ok),
+            power: Some(SensorStatus::NeedsElevation),
+            gpu_power: Some(SensorStatus::Unsupported),
+        };
+        fake.script_disk_temps(temps.clone())
+            .script_sensor_statuses(statuses);
+
+        assert!(fake.sample(SourceSet::CPU, 0).disk_temps.is_empty());
+        assert_eq!(fake.sample(SourceSet::DISK_TEMP, 1_000).disk_temps, temps);
+        assert_eq!(fake.probe().sensors, statuses);
     }
 }

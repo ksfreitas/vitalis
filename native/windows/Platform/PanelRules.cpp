@@ -10,9 +10,23 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 namespace vitalis {
+namespace {
+
+// The power summary keys of the power card. They are never rows of a prefix card.
+bool IsPowerSummaryKey(const std::string& key)
+{
+    return key == "power_total" || key == "power_system";
+}
+
+// The string key of the label of a sensor row whose entry has no label. The shell's string table gives its words.
+constexpr std::wstring_view kUnnamedSensorKey = L"panel.tmp.zone.unnamed";
+
+}  // namespace
 
 const PanelText* FindText(const std::vector<PanelText>& entries, const std::string& key)
 {
@@ -120,6 +134,92 @@ std::vector<panel::NumberRow> BuildNumberRows(const std::vector<NumberSpec>& num
                                             entry->code == kNumberCodeCritical});
         }
     }
+    return rows;
+}
+
+DynamicRows DynamicRowsOf(const std::vector<PanelText>& entries, const std::string& prefix, std::size_t cap)
+{
+    DynamicRows rows;
+    for (const PanelText& entry : entries) {
+        if (entry.key.starts_with(prefix) && !IsPowerSummaryKey(entry.key)) {
+            rows.entries.push_back(entry);
+        }
+    }
+    rows.total = rows.entries.size();
+    rows.shown = std::min(rows.total, cap);
+    rows.scrolls = rows.total > cap;
+    return rows;
+}
+
+PowerSummary PowerSummaryOf(const std::vector<PanelText>& entries)
+{
+    PowerSummary summary;
+    if (const PanelText* total = FindText(entries, "power_total")) {
+        summary.total = *total;
+    }
+    if (const PanelText* system = FindText(entries, "power_system")) {
+        summary.system = *system;
+    }
+    return summary;
+}
+
+std::vector<panel::NumberRow> BuildDynamicNumberRows(const std::vector<PanelText>& entries,
+                                                     const std::function<std::wstring(const PanelText&)>& labelText)
+{
+    std::vector<panel::NumberRow> rows;
+    rows.reserve(entries.size());
+    for (const PanelText& entry : entries) {
+        std::wstring label = labelText ? labelText(entry) : Utf8ToUtf16(entry.label);
+        rows.push_back(panel::NumberRow{std::move(label), Utf8ToUtf16(entry.text), Utf8ToUtf16(entry.label),
+                                        entry.code == kNumberCodeCritical});
+    }
+    return rows;
+}
+
+std::vector<panel::NumberRow> BuildDynamicCardRows(const std::vector<PanelText>& entries,
+                                                   const std::function<std::wstring(const PanelText&)>& labelText,
+                                                   const std::function<std::wstring(const PanelText&)>& detailText)
+{
+    std::vector<panel::NumberRow> rows = BuildDynamicNumberRows(entries, labelText);
+    if (detailText) {
+        // BuildDynamicNumberRows gives one row per entry, in order, so the row and the entry have the same index.
+        for (std::size_t i = 0; i < rows.size(); ++i) {
+            rows[i].detail = detailText(entries[i]);
+        }
+    }
+    return rows;
+}
+
+SensorName SensorNameOf(const PanelText& entry)
+{
+    const std::wstring raw = Utf8ToUtf16(entry.label);
+    if (raw.empty()) {
+        // No label: the unnamed key, with no number and no raw id, so the row is drawn with the words of that key.
+        SensorName name;
+        name.key = std::wstring(kUnnamedSensorKey);
+        return name;
+    }
+    return ClassifySensor(raw);
+}
+
+DynamicRows DynamicRowsWithSummary(const std::vector<PanelText>& entries, const std::string& prefix, std::size_t cap,
+                                   bool summaryRows)
+{
+    DynamicRows rows = DynamicRowsOf(entries, prefix, cap);
+    if (!summaryRows) {
+        return rows;
+    }
+    // The summary numbers come after the rows, the total first. The card counts and scrolls them with the rows.
+    const PowerSummary summary = PowerSummaryOf(entries);
+    if (summary.total) {
+        rows.entries.push_back(*summary.total);
+    }
+    if (summary.system) {
+        rows.entries.push_back(*summary.system);
+    }
+    rows.total = rows.entries.size();
+    rows.shown = std::min(rows.total, cap);
+    rows.scrolls = rows.total > cap;
     return rows;
 }
 

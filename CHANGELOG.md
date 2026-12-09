@@ -9,7 +9,6 @@ All notable changes to this project are documented in this file. The format foll
 - Windows setting **Listed processes** in Settings, General: how many processes each detail panel lists, from 1 to 50, 4 by default.
 - Windows panels scroll with the system scroll bar when they are taller than the work area. The mouse wheel, the Page Up, Page Down, Home, End and arrow keys, and the UI Automation scroll pattern move them. Not run on Windows yet.
 - CPU temperature as a row in the CPU panel on Windows.
-- Zone names as secondary text in the Temperature panel on Windows, when the sensor reports a name.
 - Process rows without a rate yet are listed last, with a dash, on Windows.
 - The Network panel hero shows the sum of download and upload on Windows.
 - The Network panel (hero, rates, total, per-process rates, chart peak and readout) follows the network unit, with bit/s by default on new installations. The day totals stay in bytes.
@@ -17,6 +16,11 @@ All notable changes to this project are documented in this file. The format foll
 - The update interval list offers 3 s on Windows.
 - Disk panel on Windows shows three disks at a time and scrolls the rest; the card keeps one height for up to eight disks.
 - Disk panel on Windows: the health that remains of an NVMe SSD, as `Health 97%`, and the temperature of the system disk, read through the storage interface without administrator rights (ADR 0017); the word Failing in the critical color for a failing disk with no percentage; no row when the disk reports nothing. Verified only on the development machine's NVMe disk; a RAID virtual disk reports nothing.
+- Windows Temperature panel: the processor die, motherboard and memory module temperatures and the motherboard fans, read with the elevated mode, in cards laid out as on macOS. Not run on Windows hardware yet.
+- Windows power by component in the Temperature and CPU panels, read from the Windows Energy Meter and NVML: the processor package, the processor cores, the memory and the NVIDIA graphics cards. The GPU panel shows the power of its NVIDIA graphics card from NVML. A "Total (measured)" line adds only the measured parts, and a System line appears only where the machine reports one. Not run on Windows hardware yet.
+- Windows per-disk temperature: the Disk panel shows the temperature of each disk whose drive reports one, not only the system disk. Not run on Windows hardware yet.
+- Windows Settings shows the state of the sensor driver under the elevated-mode switch. Not run on Windows hardware yet.
+- Bundled PawnIO 2.2.0 driver and its signed modules, used for reads plus the index and select writes that reading needs, with their licence and provenance records and ADR 0018. Not run on Windows hardware yet.
 
 ### Changed
 
@@ -26,6 +30,9 @@ All notable changes to this project are documented in this file. The format foll
 - Windows: a second start of Settings brings the open window to the front, also when it is minimized. Not run on Windows yet.
 - Windows: the disk preview in **Settings > Indicators** shows the real used share of each monitored volume, read when the page opens, instead of a fixed sample. Not run on Windows yet.
 - Windows: the CPU panel draws compact core rings above 32 logical processors, in about four rows. Not run on Windows yet.
+- Windows: turning on the elevated mode installs the bundled sensor driver when it is missing or older than 2.2.0. The installer copies the driver files, and the uninstaller removes the driver only when Vitalis installed it. Not run on Windows hardware yet.
+- Windows: the Temperature panel shows "Requires the elevated mode" when the processor temperature needs the elevated mode. Not run on Windows hardware yet.
+- Windows: the Temperature panel rows no longer show the sensor id.
 
 ### Fixed
 
@@ -34,6 +41,7 @@ All notable changes to this project are documented in this file. The format foll
 - Windows: a panel starts at the top when you switch to another panel while one is open, instead of keeping the scroll position of the previous panel.
 - Windows: the license window shows a license file only up to 1 MiB; a larger file shows the missing-file text, so the Settings window cannot freeze on it.
 - Windows: a zone with an empty sensor name no longer gets an empty label in the Temperature panel.
+- Windows: Settings showed the elevated mode switch off while Vitalis ran elevated. Not run on Windows hardware yet.
 
 ## 0.1.0 - 2026-12-08
 

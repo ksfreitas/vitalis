@@ -74,6 +74,9 @@ namespace winrt::VitalisSettings::implementation
         void ShowElevatedOutcome(vitalis::general::ElevatedOutcome const& outcome);
         void ShowElevatedNotice(vitalis::general::ElevatedOutcome const& outcome);
         void UpdateElevatedNote();
+        // Shows the sensor state line under the elevated-mode switch for a status code of sensors.cpu_temperature. An empty or
+        // unknown code hides the line (GeneralPageModel SensorStateKey).
+        void ShowSensorState(std::wstring const& code);
 
         StoredValues stored_;
         // The interval choices in the order of the list, so a selected index maps to seconds.
@@ -101,6 +104,8 @@ namespace winrt::VitalisSettings::implementation
         winrt::Microsoft::UI::Xaml::Controls::InfoBar elevatedBar_{ nullptr };
         vitalis::settings::ui::ElevatedModeControl elevated_;
         winrt::Microsoft::UI::Xaml::Controls::TextBlock elevatedOffNote_{ nullptr };
+        // The sensor state under the switch: hidden until the page has read capabilities.json.
+        winrt::Microsoft::UI::Xaml::Controls::TextBlock sensorNote_{ nullptr };
     };
 }
 

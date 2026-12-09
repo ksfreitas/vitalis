@@ -47,7 +47,7 @@ use self::processes::ProcessSampler;
 use self::smc::{SmcSampler, SmcTempSampler};
 use self::thermal::ThermalSampler;
 use self::uptime::UptimeSampler;
-use crate::{ProbeResult, Reason, Sample, Sampled, Sampler, SourceSet};
+use crate::{ProbeResult, Reason, Sample, Sampled, Sampler, SensorStatuses, SourceSet};
 
 /// The macOS sampler: one sampler per source, the capability probe, and the settings of the
 /// optional reading that the shell switches on.
@@ -192,6 +192,8 @@ impl Sampler for MacSampler {
             gpus,
             volumes,
             frame_rate_permission: Err(Reason::UnsupportedOs),
+            // No hardware sensor source is read yet, so every source is absent.
+            sensors: SensorStatuses::default(),
         }
     }
 

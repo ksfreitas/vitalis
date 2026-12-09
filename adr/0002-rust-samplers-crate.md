@@ -47,3 +47,7 @@ The planner decision above holds for the value sources of each indicator. The di
 - History gate: `KeptHistory::keeps` records a series only when its indicator is visible or keeps its history while hidden (`crates/vitalis-core/src/frame.rs:422-432`). A disk series is recorded only when the indicator of its own volume is kept (`frame.rs:453-458`, `frame.rs:486-493`). A hidden volume is therefore read but not recorded.
 
 This is a partial gap against "disabled means free" at the volume grain. This amendment does not change the disk flags to one per volume. The original text above is kept unchanged.
+
+## Amendment 2026-12-08: Tier B readings through a driver
+
+Decision line 22 says the sources use public operating-system interfaces that need no administrator rights and no drivers. That still holds for Tier A of ADR 0018: the Energy Meter counters, NVML, D3DKMT and the storage and battery IOCTLs. Tier B, the processor, motherboard and memory temperatures and the motherboard fans, reads through the bundled PawnIO driver. It runs only inside the elevated mode (ADR 0010, amendment of 2026-12-08), and only through the module functions allowed by ADR 0018. Vitalis still ships no driver of its own. The original text above is kept unchanged.

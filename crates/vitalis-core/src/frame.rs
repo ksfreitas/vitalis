@@ -649,7 +649,9 @@ impl FrameEngine {
         let thermal = match sample.thermal.as_ref() {
             None => None,
             Some(Err(reason)) => Some(Err(*reason)),
-            Some(Ok(reading)) => Some(Ok(reading.hottest_c)),
+            // `tmp.max` on Windows: the processor temperature when the sensor has one (elevated mode only), else
+            // the hottest zone. macOS sets no processor temperature, so there it is always the hottest zone.
+            Some(Ok(reading)) => Some(Ok(reading.cpu_c.unwrap_or(reading.hottest_c))),
         };
         if let Some(Ok(hottest)) = thermal {
             self.publish_series(SERIES_TMP_MAX, hottest);
@@ -1583,6 +1585,8 @@ mod tests {
                 hottest_c,
                 zones: vec![hottest_c],
                 zone_names: Vec::new(),
+                zone_kinds: Vec::new(),
+                cpu_c: None,
             })),
             ..Sample::default()
         }
@@ -1940,6 +1944,26 @@ mod tests {
         assert_close(hot[0].level, 1.0);
         let above = run(&mut engine, &layout, &thermal_sample(120.0), 4000);
         assert_close(above[0].level, 1.0);
+    }
+
+    #[test]
+    fn tmp_reading_and_history_use_the_processor_temperature_when_the_platform_gives_one() {
+        let layout = layout_of(vec![slot("tmp", Module::Tmp, "TMP")]);
+        let mut engine = FrameEngine::new();
+        let sample = Sample {
+            thermal: Some(Ok(ThermalReading {
+                hottest_c: 70.0,
+                zones: vec![70.0, 52.0],
+                zone_names: Vec::new(),
+                zone_kinds: Vec::new(),
+                cpu_c: Some(61.0),
+            })),
+            ..Sample::default()
+        };
+        let readings = run(&mut engine, &layout, &sample, 0);
+        assert_close(readings[0].value, 61.0);
+        let history = series_value(&engine, SERIES_TMP_MAX).expect("tmp.max is published");
+        assert_close(history, 61.0);
     }
 
     #[test]

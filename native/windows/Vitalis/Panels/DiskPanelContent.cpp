@@ -78,7 +78,7 @@ PanelData SelectedDiskView(const PanelData& raw, const PanelDisk& disk, bool isH
         view.subtitle.push_back(PanelText{"note", ToUtf8(note)});
     }
 
-    // The rates, the system volume's temperature and the health row of the disk (DiskNumberEntries). The failing word is the
+    // The rates, the temperature (the disk's own temp_text) and the health row (DiskNumberEntries). The failing word is the
     // health text of a failing disk without a percentage.
     const std::string failing = ToUtf8(panel::Text(strings::IDS_PANEL_DISK_HEALTH_FAILING));
     view.numbers = DiskNumberEntries(disk, CurrentNumberStyle(), failing);

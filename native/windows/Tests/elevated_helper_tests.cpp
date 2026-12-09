@@ -1,6 +1,7 @@
 #include "TestHarness.h"
 
 #include "Platform/ElevatedTask.h"
+#include "Platform/SensorDriverInstall.h"
 
 #include <optional>
 #include <string>
@@ -70,6 +71,49 @@ public:
     }
 };
 
+// The PawnIO registry of the fake host. Present at 2.2.0 by default, so the existing flows run no installer and their
+// call lists stay as they are.
+class FakeSensorRegistry : public ISensorDriverRegistry {
+public:
+    bool present = true;
+
+    bool PawnIoEntryExists() override { return present; }
+
+    bool PawnIoVersion(std::wstring& version) override
+    {
+        if (!present) {
+            return false;
+        }
+        version = L"2.2.0";
+        return true;
+    }
+
+    bool WriteInstalledMarker() override { return true; }
+};
+
+// The installer runner of the fake host. Every run is recorded as "sensor-install" in the shared call list.
+class FakeInstallerRunner : public IInstallerRunner {
+public:
+    std::vector<std::string>* calls = nullptr;
+    std::wstring lastPath;
+    bool ranToEnd = true;
+    unsigned long code = 0;
+
+    bool Run(const std::wstring& exePath, const std::wstring&, unsigned, unsigned long& exitCode) override
+    {
+        calls->push_back("sensor-install");
+        lastPath = exePath;
+        exitCode = code;
+        return ranToEnd;
+    }
+};
+
+// The installer check of the fake host. Every installer is trusted, so the existing flows still reach the installer runner.
+class FakeInstallerVerifier : public IInstallerVerifier {
+public:
+    InstallerTrust Verify(const std::wstring&) override { return InstallerTrust::Trusted; }
+};
+
 class FakeHost : public IElevatedHelperHost {
 public:
     bool elevated = true;
@@ -84,14 +128,24 @@ public:
     std::vector<std::string> messages;
     std::vector<LogLevel> levels;  // one per entry of messages
     FakeTasks tasks;
+    FakeSensorRegistry sensorRegistry;
+    FakeInstallerRunner installer;
+    FakeInstallerVerifier verifier;
 
-    FakeHost() { tasks.calls = &calls; }
+    FakeHost()
+    {
+        tasks.calls = &calls;
+        installer.calls = &calls;
+    }
 
     bool ProcessElevated() override { return elevated; }
     std::wstring UserName() override { return user; }
     std::wstring ResidentPath() override { return exePath; }
     std::wstring TaskDescription() override { return kDescription; }
     ITaskStore& Tasks() override { return tasks; }
+    ISensorDriverRegistry& SensorDriverRegistry() override { return sensorRegistry; }
+    IInstallerRunner& InstallerRunner() override { return installer; }
+    IInstallerVerifier& InstallerVerifier() override { return verifier; }
 
     bool QuitResident(DWORD timeoutMs) override
     {
@@ -282,6 +336,40 @@ TEST(elevated_helper_enable_run_value_failure_is_logged_and_flow_continues)
     CHECK_EQ(RunElevatedTask(ElevatedTaskVerb::Enable, host), kExitOk);
     CHECK(contains(host.calls, "task-run"));
     CHECK(hasErrorMentioning(host, "Run value"));
+}
+
+// The sensor driver step runs first, before the task is registered. The installer is the pawnio folder beside
+// Vitalis.exe. When the install fails, the enable still succeeds and the failure is only logged (ADR 0010 amendment).
+TEST(elevated_helper_enable_sensor_install_runs_first_and_failure_does_not_fail_enable)
+{
+    FakeHost host;
+    host.sensorRegistry.present = false;
+    host.installer.ranToEnd = false;
+    host.installer.code = 1603;
+    CHECK_EQ(RunElevatedTask(ElevatedTaskVerb::Enable, host), kExitOk);
+    const std::vector<std::string> expected = {"sensor-install", "task-register", "run-value:remove", "quit", "task-run"};
+    CHECK(host.calls == expected);
+    CHECK(host.installer.lastPath == L"C:\\Vitalis\\pawnio\\PawnIO_setup.exe");
+    CHECK(hasErrorMentioning(host, "sensor driver: install failed 1603"));
+}
+
+// A missing driver that installs cleanly is installed before the registration, and the enable goes on as usual.
+TEST(elevated_helper_enable_missing_sensor_driver_installs_then_registers)
+{
+    FakeHost host;
+    host.sensorRegistry.present = false;
+    CHECK_EQ(RunElevatedTask(ElevatedTaskVerb::Enable, host), kExitOk);
+    const std::vector<std::string> expected = {"sensor-install", "task-register", "run-value:remove", "quit", "task-run"};
+    CHECK(host.calls == expected);
+}
+
+// Disable keeps the driver: the installer never runs.
+TEST(elevated_helper_disable_never_runs_sensor_installer)
+{
+    FakeHost host;
+    host.sensorRegistry.present = false;
+    CHECK_EQ(RunElevatedTask(ElevatedTaskVerb::Disable, host), kExitOk);
+    CHECK(!contains(host.calls, "sensor-install"));
 }
 
 // Disable: quit the elevated copy, delete the task and its folder, restore the Run value when the setting is on, and

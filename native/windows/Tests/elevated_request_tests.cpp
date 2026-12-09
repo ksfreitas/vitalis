@@ -2,6 +2,7 @@
 
 #include "Platform/ElevatedMode.h"
 
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -57,6 +58,23 @@ public:
     bool RunTask(const std::wstring&, const std::wstring&, std::wstring&) override { return false; }
 };
 
+// Account resolver fake: answers SidOf from a map of account names to SID strings. An account that is not in the map
+// fails, as LookupAccountName does for an unknown account. An empty map makes every lookup fail.
+class FakeResolver : public IAccountResolver {
+public:
+    std::map<std::wstring, std::wstring> sids;
+
+    bool SidOf(const std::wstring& account, std::wstring& sidString) override
+    {
+        const auto found = sids.find(account);
+        if (found == sids.end()) {
+            return false;
+        }
+        sidString = found->second;
+        return true;
+    }
+};
+
 // The test user: the account name of this process and its string SID, as the task service may report the owner.
 const std::wstring kUserName = L"DESK\\cassio";
 const std::wstring kUserSid = L"S-1-5-21-1-2-3-1001";
@@ -75,7 +93,7 @@ TEST(elevated_exit_codes_match_contract)
     CHECK(kExitRunFailed == 14);
     CHECK(kExitNotStarted == 20);
     CHECK(kExitTimedOut == 21);
-    CHECK(kHelperTimeoutMs == 60000);
+    CHECK(kHelperTimeoutMs == 150000);
     CHECK(kResidentQuitTimeoutMs == 5000);
 }
 
@@ -199,9 +217,10 @@ TEST(elevated_resident_path_is_beside_the_module)
 TEST(elevated_query_state_reports_installed_task_and_process_token)
 {
     FakeTasks tasks;
+    FakeResolver resolver;
     tasks.exists = true;
     tasks.owner = L"DESK\\cassio";
-    const ElevationState state = QueryElevationState(tasks, true, kUserName, kUserSid);
+    const ElevationState state = QueryElevationState(tasks, resolver, true, kUserName, kUserSid);
     CHECK(state.taskInstalled);
     CHECK(state.processElevated);
     CHECK(tasks.askedFolder == L"\\Vitalis");
@@ -211,8 +230,9 @@ TEST(elevated_query_state_reports_installed_task_and_process_token)
 TEST(elevated_query_state_absent_task_is_not_installed)
 {
     FakeTasks tasks;
+    FakeResolver resolver;
     tasks.exists = false;
-    const ElevationState state = QueryElevationState(tasks, false, kUserName, kUserSid);
+    const ElevationState state = QueryElevationState(tasks, resolver, false, kUserName, kUserSid);
     CHECK(!state.taskInstalled);
     CHECK(!state.processElevated);
 }
@@ -221,90 +241,162 @@ TEST(elevated_query_state_absent_task_is_not_installed)
 TEST(elevated_query_state_task_of_another_account_is_not_installed)
 {
     FakeTasks tasks;
+    FakeResolver resolver;
     tasks.exists = true;
     tasks.owner = L"DESK\\other";
-    CHECK(!QueryElevationState(tasks, true, kUserName, kUserSid).taskInstalled);
+    CHECK(!QueryElevationState(tasks, resolver, true, kUserName, kUserSid).taskInstalled);
 }
 
 // Account names are compared without case, as Windows compares them.
 TEST(elevated_query_state_owner_is_compared_ignoring_case)
 {
     FakeTasks tasks;
+    FakeResolver resolver;
     tasks.exists = true;
     tasks.owner = L"DESK\\Cassio";
-    CHECK(QueryElevationState(tasks, true, L"desk\\cassio", kUserSid).taskInstalled);
+    CHECK(QueryElevationState(tasks, resolver, true, L"desk\\cassio", kUserSid).taskInstalled);
 }
 
 // Without a readable account name or SID the task cannot be matched to this user, so it is not reported as installed.
 TEST(elevated_query_state_unknown_user_name_is_not_installed)
 {
     FakeTasks tasks;
+    FakeResolver resolver;
     tasks.exists = true;
     tasks.owner = L"DESK\\cassio";
-    CHECK(!QueryElevationState(tasks, true, L"", L"").taskInstalled);
+    CHECK(!QueryElevationState(tasks, resolver, true, L"", L"").taskInstalled);
 }
 
 // The task service may report the owner as a SID instead of an account name. The SID of this user is this user.
 TEST(elevated_query_state_owner_sid_of_current_user_is_installed)
 {
     FakeTasks tasks;
+    FakeResolver resolver;
     tasks.exists = true;
     tasks.owner = L"S-1-5-21-1-2-3-1001";
-    CHECK(QueryElevationState(tasks, true, kUserName, kUserSid).taskInstalled);
+    CHECK(QueryElevationState(tasks, resolver, true, kUserName, kUserSid).taskInstalled);
 }
 
 // The SID of another account is not this user's task, even though this user's SID is passed.
 TEST(elevated_query_state_owner_sid_of_another_account_is_not_installed)
 {
     FakeTasks tasks;
+    FakeResolver resolver;
     tasks.exists = true;
     tasks.owner = L"S-1-5-21-1-2-3-1002";
-    CHECK(!QueryElevationState(tasks, true, kUserName, kUserSid).taskInstalled);
+    CHECK(!QueryElevationState(tasks, resolver, true, kUserName, kUserSid).taskInstalled);
 }
 
 // The owner SID is compared without case, as the account name is.
 TEST(elevated_query_state_owner_sid_is_compared_ignoring_case)
 {
     FakeTasks tasks;
+    FakeResolver resolver;
     tasks.exists = true;
     tasks.owner = L"s-1-5-21-1-2-3-1001";
-    CHECK(QueryElevationState(tasks, true, kUserName, kUserSid).taskInstalled);
+    CHECK(QueryElevationState(tasks, resolver, true, kUserName, kUserSid).taskInstalled);
 }
 
 // The SID alone identifies the user: an empty account name never matches, and a matching SID does.
 TEST(elevated_query_state_owner_sid_alone_is_installed)
 {
     FakeTasks tasks;
+    FakeResolver resolver;
     tasks.exists = true;
     tasks.owner = L"S-1-5-21-1-2-3-1001";
-    CHECK(QueryElevationState(tasks, true, L"", kUserSid).taskInstalled);
+    CHECK(QueryElevationState(tasks, resolver, true, L"", kUserSid).taskInstalled);
 }
 
 // An owner that is the account name still matches when the SID is passed as well.
 TEST(elevated_query_state_owner_name_is_installed_with_sid_passed)
 {
     FakeTasks tasks;
+    FakeResolver resolver;
     tasks.exists = true;
     tasks.owner = L"DESK\\cassio";
-    CHECK(QueryElevationState(tasks, true, kUserName, kUserSid).taskInstalled);
+    CHECK(QueryElevationState(tasks, resolver, true, kUserName, kUserSid).taskInstalled);
 }
 
 // An empty owner must not match an empty SID: an empty identity is no identity.
 TEST(elevated_query_state_empty_owner_does_not_match_empty_sid)
 {
     FakeTasks tasks;
+    FakeResolver resolver;
     tasks.exists = true;
     tasks.owner = L"";
-    CHECK(!QueryElevationState(tasks, true, kUserName, L"").taskInstalled);
+    CHECK(!QueryElevationState(tasks, resolver, true, kUserName, L"").taskInstalled);
 }
 
 // Likewise an empty owner must not match an empty account name.
 TEST(elevated_query_state_empty_owner_does_not_match_empty_name)
 {
     FakeTasks tasks;
+    FakeResolver resolver;
     tasks.exists = true;
     tasks.owner = L"";
-    CHECK(!QueryElevationState(tasks, true, L"", kUserSid).taskInstalled);
+    CHECK(!QueryElevationState(tasks, resolver, true, L"", kUserSid).taskInstalled);
+}
+
+// The task service reports the owner as a bare user name. The resolver maps it to the SID of this user: installed.
+TEST(elevated_query_state_bare_owner_resolving_to_current_sid_is_installed)
+{
+    FakeTasks tasks;
+    FakeResolver resolver;
+    tasks.exists = true;
+    tasks.owner = L"cassio";
+    resolver.sids[L"cassio"] = L"S-1-5-21-1";
+    CHECK(QueryElevationState(tasks, resolver, true, L"DESK\\cassio", L"S-1-5-21-1").taskInstalled);
+}
+
+// The resolver fails, so the bare owner is compared with the user part of the account name.
+TEST(elevated_query_state_bare_owner_matches_user_part_when_unresolved)
+{
+    FakeTasks tasks;
+    FakeResolver resolver;
+    tasks.exists = true;
+    tasks.owner = L"cassio";
+    CHECK(QueryElevationState(tasks, resolver, true, L"DESK\\cassio", L"S-1-5-21-1").taskInstalled);
+}
+
+// The owner resolves to the SID of another account, so it is not this user's task, even though the name is the same.
+TEST(elevated_query_state_owner_resolving_to_another_sid_is_not_installed)
+{
+    FakeTasks tasks;
+    FakeResolver resolver;
+    tasks.exists = true;
+    tasks.owner = L"other";
+    resolver.sids[L"other"] = L"S-1-5-21-9";
+    CHECK(!QueryElevationState(tasks, resolver, true, L"DESK\\cassio", L"S-1-5-21-1").taskInstalled);
+}
+
+// The resolver fails, so the owner with a domain is compared with the account name without case.
+TEST(elevated_query_state_owner_with_domain_is_compared_ignoring_case_when_unresolved)
+{
+    FakeTasks tasks;
+    FakeResolver resolver;
+    tasks.exists = true;
+    tasks.owner = L"DESK\\cassio";
+    CHECK(QueryElevationState(tasks, resolver, true, L"desk\\CASSIO", kUserSid).taskInstalled);
+}
+
+// A bare owner is compared with the whole user part, so a longer name is another user.
+TEST(elevated_query_state_bare_owner_with_other_name_is_not_installed)
+{
+    FakeTasks tasks;
+    FakeResolver resolver;
+    tasks.exists = true;
+    tasks.owner = L"cassio2";
+    CHECK(!QueryElevationState(tasks, resolver, true, kUserName, kUserSid).taskInstalled);
+}
+
+// The user part fallback applies only to a bare owner: an owner with a domain is compared as a whole.
+TEST(elevated_query_state_owner_with_domain_is_not_matched_by_user_part)
+{
+    FakeTasks tasks;
+    FakeResolver resolver;
+    tasks.exists = true;
+    tasks.owner = L"DESK\\cassio";
+    CHECK(!QueryElevationState(tasks, resolver, true, L"OTHER\\cassio", kUserSid).taskInstalled);
 }
 
 // An empty helper path fails before anything is launched, as a missing file does.

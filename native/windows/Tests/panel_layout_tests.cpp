@@ -34,6 +34,40 @@ TEST(panel_process_card_four_rows_is_138_dip)
     CHECK(vitalis::panel::ProcessCardHeight(4) == 138.0f);
 }
 
+// The rows of a numbers card start below the card's padding; a titled card starts them below its title and the gap too.
+// The untitled zones of the Temperature panel use the first form (PanelGeometry.h, shared by the module and coded panels).
+TEST(panel_card_rows_top_is_below_the_padding_and_the_title)
+{
+    CHECK_EQ(vitalis::panel::RowsTopOf(100.0f, false), 112.0f);  // 100 + 12
+    CHECK_EQ(vitalis::panel::RowsTopOf(100.0f, true), 138.0f);   // 100 + 12 + 18 + 8
+}
+
+// Each numbers row takes one pitch (18 DIP).
+TEST(panel_card_rows_height_is_one_pitch_per_row)
+{
+    CHECK_EQ(vitalis::panel::RowsHeightOf(std::size_t{0}), 0.0f);
+    CHECK_EQ(vitalis::panel::RowsHeightOf(std::size_t{3}), 54.0f);
+}
+
+// The bottom padding of a numbers card is 10 DIP.
+TEST(panel_numbers_card_bottom_pad_is_ten_dip)
+{
+    CHECK_EQ(vitalis::panel::kNumbersBottomPad, 10.0f);
+}
+
+// A dynamic card is its rows top, its rows and its bottom padding: 12 + 2 x 18 + 10 untitled, and 12 + 18 + 8 + 2 x 18 + 10
+// titled. Its height is the rows top below the card's top, less that top, plus the rows and the bottom padding.
+TEST(panel_dynamic_card_height_is_the_rows_top_the_rows_and_the_bottom_pad)
+{
+    CHECK_EQ(vitalis::panel::DynamicCardHeight(std::size_t{2}, false), 58.0f);
+    CHECK_EQ(vitalis::panel::DynamicCardHeight(std::size_t{2}, true), 84.0f);
+    CHECK_EQ(vitalis::panel::DynamicCardHeight(std::size_t{0}, false), 22.0f);
+    const float top = 50.0f;
+    CHECK_EQ(vitalis::panel::DynamicCardHeight(std::size_t{3}, true),
+             vitalis::panel::RowsTopOf(top, true) - top + vitalis::panel::RowsHeightOf(std::size_t{3}) +
+                 vitalis::panel::kNumbersBottomPad);
+}
+
 // The 2 DIP ring is centered on the centerline, which lies 1 DIP outside the control on every side.
 TEST(panel_focus_ring_centerline_inflates_by_one_dip)
 {

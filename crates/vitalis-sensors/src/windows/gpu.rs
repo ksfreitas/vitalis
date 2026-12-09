@@ -6,8 +6,8 @@
 //! of an adapter has no usage. Video memory used is the resident bytes of the local (dedicated) segments;
 //! video memory total
 //! is the dedicated segment size. Temperature, clock and fan come from `KMTQAITYPE_ADAPTERPERFDATA`.
-//! Power is never reported: the driver gives a percentage of its maximum, not watts, and the spec
-//! forbids inventing a number (FR-003).
+//! Power is not read from D3DKMT: its figure is a percentage of an unknown maximum, not watts, and the spec
+//! forbids inventing a number (FR-003). NVIDIA board power comes from NVML through `set_power` (see nvml.rs).
 //!
 //! Each reading is taken only when its flag is wanted (`GPU`, `GPU_VRAM`, `GPU_TEMP`, `GPU_DETAIL`).
 //! Usage is the expensive one: every engine node read is one D3DKMT call of about 0.5 ms. The 3D node is
@@ -24,15 +24,17 @@ use std::ptr::from_mut;
 
 use windows_sys::Wdk::Graphics::Direct3D::{
     D3DKMTCloseAdapter, D3DKMTEnumAdapters2, D3DKMTQueryAdapterInfo, D3DKMTQueryStatistics,
-    D3DKMT_ADAPTERINFO, D3DKMT_ADAPTERREGISTRYINFO, D3DKMT_CLOSEADAPTER, D3DKMT_ENUMADAPTERS2,
-    D3DKMT_NODEMETADATA, D3DKMT_QUERYADAPTERINFO, D3DKMT_QUERYSTATISTICS,
+    D3DKMT_ADAPTERADDRESS, D3DKMT_ADAPTERINFO, D3DKMT_ADAPTERREGISTRYINFO, D3DKMT_CLOSEADAPTER,
+    D3DKMT_ENUMADAPTERS2, D3DKMT_NODEMETADATA, D3DKMT_QUERYADAPTERINFO, D3DKMT_QUERYSTATISTICS,
     D3DKMT_QUERYSTATISTICS_ADAPTER, D3DKMT_QUERYSTATISTICS_NODE, D3DKMT_QUERYSTATISTICS_SEGMENT,
-    D3DKMT_SEGMENTSIZEINFO, DXGK_ENGINE_TYPE_3D, KMTQAITYPE_ADAPTERPERFDATA,
-    KMTQAITYPE_ADAPTERPERFDATA_CAPS, KMTQAITYPE_ADAPTERREGISTRYINFO, KMTQAITYPE_ADAPTERTYPE,
-    KMTQAITYPE_GETSEGMENTSIZE, KMTQAITYPE_NODEMETADATA, KMTQUERYADAPTERINFOTYPE,
+    D3DKMT_SEGMENTSIZEINFO, DXGK_ENGINE_TYPE_3D, KMTQAITYPE_ADAPTERADDRESS,
+    KMTQAITYPE_ADAPTERPERFDATA, KMTQAITYPE_ADAPTERPERFDATA_CAPS, KMTQAITYPE_ADAPTERREGISTRYINFO,
+    KMTQAITYPE_ADAPTERTYPE, KMTQAITYPE_GETSEGMENTSIZE, KMTQAITYPE_NODEMETADATA,
+    KMTQUERYADAPTERINFOTYPE,
 };
 use windows_sys::Win32::Foundation::{LUID, STATUS_DEVICE_REMOVED, STATUS_INVALID_HANDLE};
 
+use super::nvml::PciAddress;
 use crate::{GpuInfo, GpuKind, GpuReading, Reason, Sampled, SourceSet};
 
 /// Most GPUs reported to the core (FR-016 and US-004: up to four).
@@ -68,6 +70,7 @@ unsafe trait Pod: Sized {}
 // SAFETY: each type below is made of integers, handles and unions of them, so zero is a valid value.
 unsafe impl Pod for u32 {}
 unsafe impl Pod for D3DKMT_ADAPTERINFO {}
+unsafe impl Pod for D3DKMT_ADAPTERADDRESS {}
 unsafe impl Pod for D3DKMT_ADAPTERREGISTRYINFO {}
 unsafe impl Pod for D3DKMT_SEGMENTSIZEINFO {}
 unsafe impl Pod for D3DKMT_QUERYSTATISTICS {}
@@ -289,6 +292,9 @@ struct Adapter {
     dedicated_bytes: Option<u64>,
     segments: u32,
     caps: Option<AdapterPerfDataCaps>,
+    /// PCI bus, device and function (`KMTQAITYPE_ADAPTERADDRESS`), read once when the adapter is listed. `None`
+    /// when the driver gives none. `set_power` matches NVML devices by it.
+    pci: Option<PciAddress>,
     /// The usage state: the read count and, for each engine node, its kind, last reading and held percent.
     usage: UsageState,
     /// Engine node count, capped at `MAX_NODES`. Process GPU queries use the same count (see `SlotAdapter`).
@@ -312,6 +318,16 @@ fn open_adapter(handle: AdapterHandle, luid: LUID, carried: UsageState) -> Optio
             .ok();
     let caps =
         query_adapter_info::<AdapterPerfDataCaps>(handle.0, KMTQAITYPE_ADAPTERPERFDATA_CAPS).ok();
+    // The PCI address matches this adapter to an NVML device (`set_power`). It is read once, with the adapter.
+    let pci = query_adapter_info::<D3DKMT_ADAPTERADDRESS>(handle.0, KMTQAITYPE_ADAPTERADDRESS)
+        .ok()
+        .map(|address| {
+            (
+                address.BusNumber,
+                address.DeviceNumber,
+                address.FunctionNumber,
+            )
+        });
     let (nodes, segments) = adapter_counts(luid).unwrap_or((0, 0));
     let nodes = nodes.min(MAX_NODES);
     // The engine types are queried only when there is no carried state for this node count.
@@ -328,6 +344,7 @@ fn open_adapter(handle: AdapterHandle, luid: LUID, carried: UsageState) -> Optio
         dedicated_bytes,
         segments: segments.min(MAX_SEGMENTS),
         caps,
+        pci,
         usage,
         nodes,
     })
@@ -386,6 +403,24 @@ fn clock_mhz(core_hz: Option<u64>, memory_hz: Option<u64>) -> Option<f32> {
         .filter(|hz| *hz > 0)
         .or(memory_hz.filter(|hz| *hz > 0))
         .map(|hz| (hz as f64 / 1_000_000.0) as f32)
+}
+
+/// The NVML watts of each adapter, matched by PCI address. `addresses[i]` is the address of adapter `i`, or `None`
+/// when the driver gave none. An adapter takes the watts of the first device with its address, and `None` without one.
+fn power_of_adapters(
+    addresses: &[Option<PciAddress>],
+    devices: &[(PciAddress, f32)],
+) -> Vec<Option<f32>> {
+    addresses
+        .iter()
+        .map(|address| {
+            let address = (*address)?;
+            devices
+                .iter()
+                .find(|(device, _)| *device == address)
+                .map(|(_, watts)| *watts)
+        })
+        .collect()
 }
 
 /// Usage reads of an engine node that is not the 3D engine happen on every this many ticks.
@@ -692,7 +727,7 @@ fn read_adapter(adapter: &mut Adapter, reads: Reads, now_ms: u64) -> Reading {
         } else {
             None
         },
-        // The driver reports a percentage of the maximum, not watts (see the module comment).
+        // The driver gives no watts. `set_power` fills this from NVML, matched by the PCI address.
         power_w: None,
         fan_rpm: if reads.detail && has_fan {
             perf.map(|perf| perf.fan_rpm as f32)
@@ -813,6 +848,47 @@ impl GpuSampler {
             }
         }
         table
+    }
+
+    /// The watts of each slot that has an NVML device at its adapter's PCI address, as `(slot, watts)`.
+    fn slot_power(&self, devices: &[(PciAddress, f32)]) -> Vec<(u8, f32)> {
+        let addresses: Vec<Option<PciAddress>> =
+            self.adapters.iter().map(|adapter| adapter.pci).collect();
+        power_of_adapters(&addresses, devices)
+            .into_iter()
+            .zip(&self.adapters)
+            .filter_map(|(watts, adapter)| watts.map(|watts| (adapter.slot, watts)))
+            .collect()
+    }
+
+    /// Sets `power_w` of each GPU of `reading` from the NVML devices. A GPU takes the watts of the device at its
+    /// adapter's PCI address; a GPU without a match keeps `None`.
+    pub(super) fn set_power(&self, reading: &mut GpuReading, devices: &[(PciAddress, f32)]) {
+        let slot_power = self.slot_power(devices);
+        for gpu in &mut reading.gpus {
+            gpu.power_w = slot_power
+                .iter()
+                .find(|(slot, _)| *slot == gpu.slot)
+                .map(|(_, watts)| *watts);
+        }
+    }
+
+    /// The `(slot, watts)` of each NVML device that matches an adapter, for the energy source. The adapter list is
+    /// refreshed first when it is due, so that the slots are current on a tick that reads no GPU counter. Without
+    /// a device nothing is listed and nothing is enumerated.
+    pub(super) fn power_by_slot(
+        &mut self,
+        now_mono_ms: u64,
+        devices: &[(PciAddress, f32)],
+    ) -> Vec<(u8, f32)> {
+        if devices.is_empty() {
+            return Vec::new();
+        }
+        if enumeration_due(self.last_enumeration_ms, now_mono_ms) {
+            self.last_enumeration_ms = Some(now_mono_ms);
+            self.refresh();
+        }
+        self.slot_power(devices)
     }
 
     /// Replaces the adapter list with a fresh enumeration. Slots of adapters that are still present
@@ -1359,6 +1435,7 @@ mod tests {
             dedicated_bytes: None,
             segments: 0,
             caps: None,
+            pci: None,
             usage: UsageState::default(),
             nodes,
         }
@@ -1384,6 +1461,72 @@ mod tests {
         let third = table[2].expect("slot 2 holds the adapter with LUID key 30");
         assert_eq!(luid_key(third.luid), 30);
         assert_eq!(third.nodes, 6);
+    }
+
+    // NVIDIA board power: the devices of NVML are matched to the adapters by PCI address.
+
+    /// A GPU reading with every field empty, in the slot `slot`.
+    fn blank_gpu(slot: u8) -> GpuInfo {
+        GpuInfo {
+            slot,
+            name: String::new(),
+            kind: GpuKind::Discrete,
+            usage_pct: None,
+            vram_used_bytes: None,
+            vram_total_bytes: None,
+            temperature_c: None,
+            clock_mhz: None,
+            power_w: None,
+            fan_rpm: None,
+        }
+    }
+
+    #[test]
+    fn power_is_matched_to_each_adapter_by_pci_address() {
+        let addresses = [Some((1, 0, 0)), None, Some((2, 0, 0)), Some((3, 0, 0))];
+        let devices = [((2, 0, 0), 150.0), ((1, 0, 0), 60.0)];
+        assert_eq!(
+            power_of_adapters(&addresses, &devices),
+            [Some(60.0_f32), None, Some(150.0), None]
+        );
+    }
+
+    #[test]
+    fn set_power_fills_only_the_gpu_whose_adapter_has_the_device_address() {
+        let mut sampler = GpuSampler::new();
+        let mut first = adapter_entry(10, 0, 3);
+        first.pci = Some((1, 0, 0));
+        let mut second = adapter_entry(20, 1, 3);
+        second.pci = Some((2, 0, 0));
+        sampler.adapters = vec![first, second];
+        let mut reading = GpuReading {
+            gpus: vec![blank_gpu(0), blank_gpu(1)],
+        };
+        sampler.set_power(&mut reading, &[((2, 0, 0), 150.0)]);
+        assert_eq!(reading.gpus[0].power_w, None);
+        assert_eq!(reading.gpus[1].power_w, Some(150.0));
+    }
+
+    #[test]
+    fn power_by_slot_lists_only_the_adapters_with_a_matching_device() {
+        let mut sampler = GpuSampler::new();
+        let mut second = adapter_entry(20, 1, 3);
+        second.pci = Some((2, 0, 0));
+        sampler.adapters = vec![adapter_entry(10, 0, 3), second];
+        // Enumerated a second ago, so the adapter list is not read again here.
+        sampler.last_enumeration_ms = Some(0);
+        let power = sampler.power_by_slot(1_000, &[((2, 0, 0), 150.0)]);
+        assert_eq!(power, [(1_u8, 150.0_f32)]);
+    }
+
+    #[test]
+    fn power_by_slot_enumerates_nothing_without_a_device() {
+        let mut sampler = GpuSampler::new();
+        assert!(sampler.power_by_slot(0, &[]).is_empty());
+        assert!(
+            sampler.last_enumeration_ms.is_none(),
+            "no device, no adapter enumeration"
+        );
     }
 
     /// Live check: each GPU flag fills its own fields and leaves the others `None`.

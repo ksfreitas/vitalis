@@ -24,6 +24,29 @@ inline constexpr float ProcessCardHeight(std::size_t rows)
     return kPad + kTitleHeight + kPad + kGap + kProcessRowPitch * static_cast<float>(ProcessRowsReserved(rows));
 }
 
+// The bottom padding of a numbers card, below its last row (design ModuleDetails): 10 DIP. The top padding is kPad.
+inline constexpr float kNumbersBottomPad = 10.0f;
+
+// The top of the rows of a card whose top is cardTop: below its padding, and below its title and the gap when the card has
+// a title. An untitled card (the zones of the Temperature panel) starts its rows under the padding, as a numbers card.
+inline constexpr float RowsTopOf(float cardTop, bool titled)
+{
+    return cardTop + kPad + (titled ? kTitleHeight + kGap : 0.0f);
+}
+
+// The height of rows rows of a numbers grid (one pitch per row).
+inline constexpr float RowsHeightOf(std::size_t rows)
+{
+    return kNumberRowPitch * static_cast<float>(rows);
+}
+
+// The height of a dynamic card, titled or untitled, that shows rows rows: the rows top below the card's top, the rows and the
+// bottom padding.
+inline constexpr float DynamicCardHeight(std::size_t rows, bool titled)
+{
+    return RowsTopOf(0.0f, titled) + RowsHeightOf(rows) + kNumbersBottomPad;
+}
+
 // Edges of a rectangle in DIP.
 struct DipEdges {
     float left = 0.0f;

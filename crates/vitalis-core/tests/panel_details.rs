@@ -12,10 +12,11 @@ use vitalis_core::panel::details_json;
 use vitalis_core::{Core, CoreOptions, Os};
 use vitalis_sensors::{
     ConnectionKind, CoreClass, CoreReading, CoreTimes, CpuReading, DiskHealth, DiskHealthStatus,
-    DiskIoCounters, DiskReading, FanReading, FpsReading, GpuInfo, GpuKind, GpuReading,
+    DiskIoCounters, DiskReading, DiskTemp, FanReading, FpsReading, GpuInfo, GpuKind, GpuReading,
     InterfaceCounters, LatencyReading, MemoryInfo, MemoryKind, MemoryPressure, MemoryReading,
     NetLink, NetProcessRow, NetworkReading, ProcessReading, ProcessUsage, Reason, Sampled,
-    SourceSet, ThermalReading, VolumeInfo, WifiBand, WifiStandard,
+    SensorStatus, SensorStatuses, SourceSet, ThermalReading, VolumeInfo, WifiBand, WifiStandard,
+    ZoneKind,
 };
 
 const MIB: u64 = 1 << 20;
@@ -212,6 +213,8 @@ fn script_cpu(fake: &SharedFake) {
             hottest_c: 79.0,
             zones: vec![70.0, 79.0],
             zone_names: Vec::new(),
+            zone_kinds: Vec::new(),
+            cpu_c: None,
         })]);
         f.script_processes(vec![Ok(ProcessReading {
             top: vec![
@@ -349,6 +352,8 @@ fn windows_cpu_panel_has_no_temperature_without_a_thermal_reading() {
                 hottest_c: f32::NAN,
                 zones: Vec::new(),
                 zone_names: Vec::new(),
+                zone_kinds: Vec::new(),
+                cpu_c: None,
             }),
         ),
     ];
@@ -2383,6 +2388,8 @@ fn temperature_panel_hero_is_the_hottest_zone_and_lists_each_zone() {
             hottest_c: 61.0,
             zones: vec![52.0, 61.0],
             zone_names: Vec::new(),
+            zone_kinds: Vec::new(),
+            cpu_c: None,
         })]);
     });
     let mut core = macos_core_in(&dir, &fake);
@@ -2414,6 +2421,8 @@ fn temperature_panel_zone_entries_carry_the_sensor_name_as_label_when_known() {
             hottest_c: 61.0,
             zones: vec![52.0, 61.0],
             zone_names: vec!["PMU tdie1".to_string(), "PMU tdie2".to_string()],
+            zone_kinds: Vec::new(),
+            cpu_c: None,
         })]);
     });
     let mut core = macos_core_in(&dir, &fake);
@@ -2435,6 +2444,8 @@ fn temperature_panel_zone_entries_have_no_label_without_names() {
             hottest_c: 61.0,
             zones: vec![52.0, 61.0],
             zone_names: Vec::new(),
+            zone_kinds: Vec::new(),
+            cpu_c: None,
         })]);
     });
     let mut core = core_in(&dir, &fake, ",", ".");
@@ -2455,6 +2466,8 @@ fn temperature_panel_zone_with_an_empty_name_has_no_label() {
             hottest_c: 61.0,
             zones: vec![61.0, 52.0],
             zone_names: vec![String::new(), "TZ01".to_string()],
+            zone_kinds: Vec::new(),
+            cpu_c: None,
         })]);
     });
     let mut core = core_in(&dir, &fake, ",", ".");
@@ -2475,6 +2488,8 @@ fn temperature_details_with_wifi(wifi: Sampled<f32>) -> Value {
             hottest_c: 61.0,
             zones: vec![52.0, 61.0],
             zone_names: vec!["PMU tdie1".to_string(), "PMU tdie2".to_string()],
+            zone_kinds: Vec::new(),
+            cpu_c: None,
         })]);
         f.script_wifi_temp(vec![wifi]);
     });
@@ -2545,6 +2560,8 @@ fn two_zones() -> Sampled<ThermalReading> {
         hottest_c: 61.0,
         zones: vec![52.0, 61.0],
         zone_names: Vec::new(),
+        zone_kinds: Vec::new(),
+        cpu_c: None,
     })
 }
 
@@ -2980,6 +2997,8 @@ fn gpu_and_temperature_heroes_carry_their_indicator_thresholds() {
             hottest_c: 61.0,
             zones: vec![61.0],
             zone_names: Vec::new(),
+            zone_kinds: Vec::new(),
+            cpu_c: None,
         })]);
     });
     let mut core = core_in(&dir, &fake, ",", ".");
@@ -3177,6 +3196,8 @@ fn largest_panels_stay_under_8_kib() {
             hottest_c: 90.0,
             zones: (0..64).map(|zone| 40.0 + zone as f32 / 10.0).collect(),
             zone_names: Vec::new(),
+            zone_kinds: Vec::new(),
+            cpu_c: None,
         })]);
     });
     let mut core = core_in(&dir, &fake, ",", ".");
@@ -3856,7 +3877,7 @@ fn memory_panel_has_no_temperature_when_the_machine_gives_none() {
 }
 
 #[test]
-fn the_memory_temperature_is_requested_only_while_the_memory_panel_is_open() {
+fn the_memory_temperature_is_requested_only_by_the_memory_and_temperature_panels() {
     let dir = TempDir::new("panel-mem-temp-requests");
     let fake = SharedFake::new();
     script_memory_reading(&fake);
@@ -3867,7 +3888,7 @@ fn the_memory_temperature_is_requested_only_while_the_memory_panel_is_open() {
     for (module, wanted) in [
         (Module::Cpu, false),
         (Module::Disk, false),
-        (Module::Tmp, false),
+        (Module::Tmp, true),
         (Module::Mem, true),
     ] {
         core.set_panel(Some(module));
@@ -3977,6 +3998,431 @@ fn the_disk_temperature_is_requested_only_while_the_disk_panel_is_open() {
         .last()
         .expect("a tick ran")
         .contains(SourceSet::DISK_TEMP));
+}
+
+// The processor temperature, the zone kinds, the Windows power and the physical disk temperatures.
+
+#[test]
+fn temperature_panel_hero_is_the_processor_temperature_when_the_platform_gives_one() {
+    let dir = TempDir::new("panel-tmp-cpu-hero");
+    let fake = SharedFake::new();
+    fake.with(|f| {
+        f.script_thermal(vec![Ok(ThermalReading {
+            hottest_c: 70.0,
+            zones: vec![70.0, 52.0],
+            zone_names: Vec::new(),
+            zone_kinds: Vec::new(),
+            cpu_c: Some(61.0),
+        })]);
+    });
+    let mut core = core_in(&dir, &fake, ",", ".");
+    let details = details_after(&mut core, Module::Tmp, 1);
+
+    assert_eq!(details["hero"]["value"].as_f64(), Some(61.0));
+    assert_eq!(details["hero"]["text"], json!("61°"));
+    // The zones are still listed hottest first: the 70 degree zone is zone_0.
+    assert_eq!(
+        text_of(&details["numbers"], "zone_0").as_deref(),
+        Some("70°")
+    );
+    assert_eq!(
+        text_of(&details["numbers"], "zone_1").as_deref(),
+        Some("52°")
+    );
+}
+
+#[test]
+fn temperature_panel_zones_carry_their_kind_and_are_other_without_kinds() {
+    let dir = TempDir::new("panel-tmp-kinds");
+    let fake = SharedFake::new();
+    fake.with(|f| {
+        f.script_thermal(vec![Ok(ThermalReading {
+            hottest_c: 80.0,
+            zones: vec![50.0, 80.0, 60.0, 40.0, 55.0, 45.0],
+            zone_names: Vec::new(),
+            zone_kinds: vec![
+                ZoneKind::Board,
+                ZoneKind::Cpu,
+                ZoneKind::CpuDie,
+                ZoneKind::Memory,
+                ZoneKind::Acpi,
+                ZoneKind::Other,
+            ],
+            cpu_c: None,
+        })]);
+    });
+    let mut core = core_in(&dir, &fake, ",", ".");
+    let details = details_after(&mut core, Module::Tmp, 1);
+    // Hottest first: 80 (cpu), 60 (cpu_die), 55 (acpi), 50 (board), 45 (other), 40 (memory).
+    let kinds: Vec<&str> = details["numbers"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .filter(|entry| {
+            entry["key"]
+                .as_str()
+                .is_some_and(|key| key.starts_with("zone_"))
+        })
+        .map(|entry| entry["kind"].as_str().expect("a zone kind"))
+        .collect();
+    assert_eq!(
+        kinds,
+        ["cpu", "cpu_die", "acpi", "board", "other", "memory"]
+    );
+
+    // Without zone kinds every zone is `other`.
+    let dir = TempDir::new("panel-tmp-no-kinds");
+    let fake = SharedFake::new();
+    fake.with(|f| {
+        f.script_thermal(vec![two_zones()]);
+    });
+    let mut core = core_in(&dir, &fake, ",", ".");
+    let details = details_after(&mut core, Module::Tmp, 1);
+    let kinds: Vec<&str> = details["numbers"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .filter(|entry| {
+            entry["key"]
+                .as_str()
+                .is_some_and(|key| key.starts_with("zone_"))
+        })
+        .map(|entry| entry["kind"].as_str().expect("a zone kind"))
+        .collect();
+    assert_eq!(kinds, ["other", "other"]);
+}
+
+#[test]
+fn temperature_panel_drops_a_thermal_reading_whose_lists_do_not_match_the_zones() {
+    // The zones are 52 and 61 degrees. A list of kinds or of names of another length makes the reading unusable.
+    let cases = [
+        ("kinds", Vec::new(), vec![ZoneKind::Cpu]),
+        ("names", vec!["PMU tdie1".to_string()], Vec::new()),
+    ];
+    for (name, zone_names, zone_kinds) in cases {
+        let dir = TempDir::new(&format!("panel-tmp-mismatch-{name}"));
+        let fake = SharedFake::new();
+        fake.with(|f| {
+            f.script_thermal(vec![Ok(ThermalReading {
+                hottest_c: 61.0,
+                zones: vec![52.0, 61.0],
+                zone_names,
+                zone_kinds,
+                cpu_c: None,
+            })]);
+        });
+        script_fans(&fake, Ok(vec![fan(None, 2150.0)]));
+        let mut core = core_in(&dir, &fake, ",", ".");
+        let details = details_after(&mut core, Module::Tmp, 1);
+
+        assert!(details["hero"]["value"].is_null(), "{name}");
+        assert_eq!(
+            details["hero"]["reason"],
+            json!(Reason::NoSensor.code()),
+            "{name}"
+        );
+        // The fans do not depend on the zones, so they are still listed.
+        assert_eq!(keys_of(&details["numbers"]), vec!["fan_0"], "{name}");
+    }
+}
+
+#[test]
+fn temperature_panel_hero_reason_is_needs_elevation_when_the_probe_says_the_sensor_needs_it() {
+    // The zones cannot be read and the probe reports that the processor temperature needs an elevated
+    // process (ADR 0010): the hero gives that reason, code 9, instead of no sensor.
+    let dir = TempDir::new("panel-tmp-needs-elevation");
+    let fake = SharedFake::new();
+    fake.with(|f| {
+        f.script_thermal(vec![Err(Reason::NoSensor)]);
+        f.script_sensor_statuses(SensorStatuses {
+            cpu_temperature: Some(SensorStatus::NeedsElevation),
+            ..SensorStatuses::default()
+        });
+    });
+    let mut core = core_in(&dir, &fake, ",", ".");
+    let details = details_after(&mut core, Module::Tmp, 1);
+
+    assert!(details["hero"]["value"].is_null());
+    assert_eq!(details["hero"]["reason"], json!(9));
+}
+
+#[test]
+fn temperature_panel_hero_reason_stays_no_sensor_for_every_other_sensor_status() {
+    // Only `needs elevation` changes the reason: a missing or blocked driver, an unsupported source or no
+    // probe status keeps `no sensor` (code 2).
+    let statuses = [
+        None,
+        Some(SensorStatus::Ok),
+        Some(SensorStatus::DriverMissing),
+        Some(SensorStatus::DriverBlocked),
+        Some(SensorStatus::Unsupported),
+        Some(SensorStatus::NoSensor),
+    ];
+    for (index, status) in statuses.into_iter().enumerate() {
+        let dir = TempDir::new(&format!("panel-tmp-status-{index}"));
+        let fake = SharedFake::new();
+        fake.with(|f| {
+            f.script_thermal(vec![Err(Reason::NoSensor)]);
+            f.script_sensor_statuses(SensorStatuses {
+                cpu_temperature: status,
+                ..SensorStatuses::default()
+            });
+        });
+        let mut core = core_in(&dir, &fake, ",", ".");
+        let details = details_after(&mut core, Module::Tmp, 1);
+
+        assert!(details["hero"]["value"].is_null(), "{status:?}");
+        assert_eq!(
+            details["hero"]["reason"],
+            json!(Reason::NoSensor.code()),
+            "{status:?}"
+        );
+    }
+}
+
+#[test]
+fn temperature_panel_on_windows_sums_the_package_dram_and_gpus_and_keeps_the_cores_out() {
+    let dir = TempDir::new("panel-tmp-power-windows");
+    let fake = SharedFake::new();
+    fake.with(|f| {
+        f.script_thermal(vec![two_zones()]);
+    });
+    script_energy(
+        &fake,
+        energy(
+            vec![
+                component("cpu:package", 60.6),
+                component("cpu:cores", 38.2),
+                component("cpu:dram", 5.0),
+                component("gpu:1", 212.0),
+            ],
+            None,
+        ),
+    );
+    let mut core = core_in(&dir, &fake, ",", ".");
+    let details = details_after(&mut core, Module::Tmp, 1);
+
+    // Largest first: the total (60.6 + 5.0 + 212.0), then the GPU, the package, the cores and the DRAM.
+    assert_eq!(
+        keys_of(&details["numbers"]),
+        vec![
+            "zone_0",
+            "zone_1",
+            "power_total",
+            "power_0",
+            "power_1",
+            "power_2",
+            "power_3"
+        ]
+    );
+    let numbers = details["numbers"].as_array().expect("a list");
+    assert_eq!(numbers[2]["text"], json!("277,6 W"));
+    assert_eq!(numbers[2]["sum"], json!(true));
+    assert_eq!(numbers[3]["label"], json!("gpu:1"));
+    assert_eq!(numbers[3]["text"], json!("212 W"));
+    assert_eq!(numbers[4]["label"], json!("cpu:package"));
+    assert_eq!(numbers[4]["text"], json!("60,6 W"));
+    assert_eq!(numbers[5]["label"], json!("cpu:cores"));
+    assert_eq!(numbers[6]["label"], json!("cpu:dram"));
+    assert!(
+        numbers[3].get("sum").is_none(),
+        "only the total carries sum"
+    );
+}
+
+#[test]
+fn temperature_panel_leaves_out_the_windows_total_with_fewer_than_two_parts() {
+    let cases = [
+        (
+            "a gpu and the cores",
+            vec![component("gpu:0", 30.0), component("cpu:cores", 20.0)],
+        ),
+        (
+            "the package and the cores",
+            vec![component("cpu:package", 10.0), component("cpu:cores", 8.0)],
+        ),
+    ];
+    for (index, (name, components)) in cases.into_iter().enumerate() {
+        let dir = TempDir::new(&format!("panel-tmp-total-{index}"));
+        let fake = SharedFake::new();
+        fake.with(|f| {
+            f.script_thermal(vec![two_zones()]);
+        });
+        script_energy(&fake, energy(components, None));
+        let mut core = core_in(&dir, &fake, ",", ".");
+        let details = details_after(&mut core, Module::Tmp, 1);
+
+        assert!(
+            text_of(&details["numbers"], "power_total").is_none(),
+            "{name}"
+        );
+        assert!(
+            text_of(&details["numbers"], "power_0").is_some(),
+            "{name}: the parts are still listed"
+        );
+    }
+}
+
+#[test]
+fn temperature_panel_power_total_on_macos_keeps_the_rule_and_has_no_sum_flag() {
+    let dir = TempDir::new("panel-tmp-power-macos-sum");
+    let fake = SharedFake::new();
+    fake.with(|f| {
+        f.script_thermal(vec![two_zones()]);
+    });
+    script_energy(
+        &fake,
+        energy(
+            vec![component("CPU Energy", 4.5), component("GPU Energy", 0.9)],
+            None,
+        ),
+    );
+    let mut core = macos_core_in(&dir, &fake);
+    let details = details_after(&mut core, Module::Tmp, 1);
+
+    let numbers = details["numbers"].as_array().expect("a list");
+    let total = numbers
+        .iter()
+        .find(|entry| entry["key"] == json!("power_total"))
+        .expect("the macOS total with the processor");
+    assert_eq!(total["text"], json!("5,4 W"));
+    assert!(total.get("sum").is_none(), "no sum flag on macOS");
+}
+
+#[test]
+fn cpu_panel_shows_the_windows_package_power_as_its_power_number() {
+    let dir = TempDir::new("panel-cpu-power-windows");
+    let fake = SharedFake::new();
+    script_cpu(&fake);
+    script_energy(
+        &fake,
+        energy(
+            vec![component("cpu:package", 60.6), component("cpu:cores", 38.2)],
+            None,
+        ),
+    );
+    let mut core = core_in(&dir, &fake, ",", ".");
+    let details = details_after(&mut core, Module::Cpu, 1);
+    assert_eq!(
+        text_of(&details["numbers"], "power").as_deref(),
+        Some("60,6 W")
+    );
+}
+
+#[test]
+fn windows_cpu_temperature_is_the_processor_reading_when_the_platform_gives_one() {
+    let dir = TempDir::new("panel-cpu-temp-cpu-c");
+    let fake = SharedFake::new();
+    script_cpu(&fake);
+    fake.with(|f| {
+        f.script_thermal(vec![Ok(ThermalReading {
+            hottest_c: 70.0,
+            zones: vec![70.0, 52.0],
+            zone_names: Vec::new(),
+            zone_kinds: Vec::new(),
+            cpu_c: Some(61.0),
+        })]);
+    });
+    let mut core = core_in(&dir, &fake, ",", ".");
+    let details = details_after(&mut core, Module::Cpu, 1);
+    assert_eq!(
+        text_of(&details["numbers"], "temperature").as_deref(),
+        Some("61°")
+    );
+}
+
+/// The disk panel of a Windows core whose sampler lists `volumes`, reads the temperatures `temps` of the physical
+/// disks and the system disk temperature `system`.
+fn windows_disk_details_with_temps(
+    volumes: Vec<VolumeInfo>,
+    disks: Value,
+    temps: Vec<DiskTemp>,
+    system: Sampled<f32>,
+) -> Value {
+    let dir = TempDir::new("panel-windows-disk-temps");
+    let fake = SharedFake::new();
+    fake.with(|f| {
+        f.script_disk(vec![Ok(DiskReading {
+            volumes,
+            io: Vec::new(),
+        })]);
+        f.script_disk_temp(vec![system]);
+        f.script_disk_temps(temps);
+    });
+    let mut core = core_in(&dir, &fake, ",", ".");
+    patch(&mut core, json!({ "disks": disks }));
+    details_after(&mut core, Module::Disk, 1)
+}
+
+#[test]
+fn windows_disk_panel_takes_each_disks_temperature_from_its_own_physical_disk() {
+    let disks = json!([
+        {"slot": 0, "id": "", "label": "SSD"},
+        {"slot": 1, "id": "vol-d", "label": "HD"}
+    ]);
+    let details = windows_disk_details_with_temps(
+        vec![
+            volume_on("vol-sys", true, true, 0),
+            volume_on("vol-d", false, true, 1),
+        ],
+        disks,
+        vec![
+            DiskTemp {
+                physical_disk: 0,
+                celsius: 41.0,
+            },
+            DiskTemp {
+                physical_disk: 1,
+                celsius: 47.0,
+            },
+        ],
+        Err(Reason::NoSensor),
+    );
+    let entries = details["disks"].as_array().expect("a list");
+    assert_eq!(entries[0]["temp_text"], json!("41°"));
+    assert_eq!(entries[1]["temp_text"], json!("47°"));
+}
+
+#[test]
+fn windows_disk_panel_has_no_temperature_for_a_disk_without_an_entry_except_the_system_disk() {
+    let disks = json!([
+        {"slot": 0, "id": "", "label": "SSD"},
+        {"slot": 1, "id": "vol-d", "label": "HD"}
+    ]);
+    // The system volume is on disk 3 and the other volume on disk 1. Neither has an entry, and the entry of
+    // disk 0 belongs to no listed disk. The system volume keeps its own sensor value; the other has no temperature.
+    let details = windows_disk_details_with_temps(
+        vec![
+            volume_on("vol-sys", true, true, 3),
+            volume_on("vol-d", false, true, 1),
+        ],
+        disks,
+        vec![DiskTemp {
+            physical_disk: 0,
+            celsius: 90.0,
+        }],
+        Ok(38.0),
+    );
+    let entries = details["disks"].as_array().expect("a list");
+    assert_eq!(entries[0]["temp_text"], json!("38°"));
+    assert!(
+        entries[1].get("temp_text").is_none(),
+        "no entry and not the system volume"
+    );
+}
+
+#[test]
+fn windows_disk_panel_prefers_the_physical_disk_entry_over_the_system_sensor() {
+    let details = windows_disk_details_with_temps(
+        vec![volume_on("vol-sys", true, true, 0)],
+        json!([{"slot": 0, "id": "", "label": "SSD"}]),
+        vec![DiskTemp {
+            physical_disk: 0,
+            celsius: 41.0,
+        }],
+        Ok(38.0),
+    );
+    assert_eq!(details["disks"][0]["temp_text"], json!("41°"));
 }
 
 // The process lists and the temperature rows
@@ -4234,6 +4680,8 @@ fn temperature_zones_are_listed_hottest_first_and_fans_fastest_first() {
             hottest_c: 70.0,
             zones: vec![48.0, 70.0, 55.0],
             zone_names: vec!["A".to_string(), "B".to_string(), "C".to_string()],
+            zone_kinds: Vec::new(),
+            cpu_c: None,
         })]);
     });
     script_fans(
@@ -4275,6 +4723,8 @@ fn temperature_zones_with_equal_readings_keep_the_sensor_order() {
             hottest_c: 50.0,
             zones: vec![50.0, 50.0],
             zone_names: vec!["first".to_string(), "second".to_string()],
+            zone_kinds: Vec::new(),
+            cpu_c: None,
         })]);
     });
     let mut core = macos_core_in(&dir, &fake);
@@ -4299,6 +4749,8 @@ fn macos_temperature_panel_sorts_the_wifi_zone_among_the_processor_zones() {
                 "C".to_string(),
                 "D".to_string(),
             ],
+            zone_kinds: Vec::new(),
+            cpu_c: None,
         })]);
         f.script_wifi_temp(vec![Ok(66.0)]);
     });
@@ -4349,6 +4801,8 @@ fn windows_temperature_zones_are_listed_hottest_first_with_their_names_and_the_h
                 "C".to_string(),
                 "D".to_string(),
             ],
+            zone_kinds: Vec::new(),
+            cpu_c: None,
         })]);
     });
     script_fans(

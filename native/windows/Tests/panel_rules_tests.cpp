@@ -285,6 +285,41 @@ TEST(panel_rules_number_row_detail_is_empty_without_a_label)
     }
 }
 
+// A sensor row of a labelled entry takes the key and number that ClassifySensor gives its raw id.
+TEST(panel_rules_sensor_name_of_a_labelled_row_is_the_classified_id)
+{
+    const vitalis::PanelText ccd{"zone_1", "61", "", std::nullopt, "amd:ccd2"};
+    const vitalis::SensorName name = vitalis::SensorNameOf(ccd);
+    CHECK_EQ(name.key, std::wstring(L"panel.tmp.zone.ccd"));
+    CHECK_EQ(name.number, 2);
+    CHECK_EQ(name.raw, std::wstring(L"amd:ccd2"));
+}
+
+// The core sends no label for an unnamed sensor: such an entry has the unnamed key, so its row never has an empty label.
+TEST(panel_rules_sensor_name_of_an_entry_without_a_label_is_the_unnamed_key)
+{
+    const vitalis::SensorName name = vitalis::SensorNameOf(Entry("zone_1", "61"));
+    CHECK_EQ(name.key, std::wstring(L"panel.tmp.zone.unnamed"));
+    CHECK_EQ(name.number, -1);
+    CHECK(name.raw.empty());
+}
+
+// A label that is not valid UTF-8 converts to no text, so the entry is unnamed as well.
+TEST(panel_rules_sensor_name_of_an_invalid_label_is_the_unnamed_key)
+{
+    const vitalis::PanelText broken{"zone_1", "61", "", std::nullopt, "\xFF"};
+    CHECK_EQ(vitalis::SensorNameOf(broken).key, std::wstring(L"panel.tmp.zone.unnamed"));
+}
+
+// An ACPI name has no key: it stays the raw label of the row, and the row is not the unnamed one.
+TEST(panel_rules_sensor_name_of_an_acpi_label_keeps_the_raw_name)
+{
+    const vitalis::PanelText acpi{"zone_2", "44", "", std::nullopt, "\\_tz.tz10"};
+    const vitalis::SensorName name = vitalis::SensorNameOf(acpi);
+    CHECK(name.key.empty());
+    CHECK_EQ(name.raw, std::wstring(L"\\_tz.tz10"));
+}
+
 // VtState 0 (normal) and 4 (no thresholds) take ink, 1 and 2 the warning and critical colors, and 3 (unavailable) and
 // unknown codes the muted ink.
 TEST(panel_rules_hero_value_roles_for_each_state)

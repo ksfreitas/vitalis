@@ -45,7 +45,6 @@ constexpr float kAxisTop = 254.0f;
 constexpr float kAxisBottom = 268.0f;
 constexpr float kReadoutTop = 272.0f;
 constexpr float kReadoutBottom = 288.0f;
-constexpr float kNumbersBottomPad = 10.0f;  // numbers card: 12 DIP top padding and 10 DIP bottom padding
 
 // A Direct2D rectangle as the DIP rectangle of the accessible model (the same units).
 A11yRect ToA11yRect(const D2D1_RECT_F& rect)
@@ -85,6 +84,7 @@ ModulePanelContent::ModulePanelContent(ModulePanelSpec spec)
 {
     range_.Layout(kTextLeft, kRangeTop, kTextWidth);
     chart_.Layout(kTextLeft, kChartTop, kTextWidth);
+    dynamicScroll_.resize(spec_.dynamicCards.size());
 }
 
 float ModulePanelContent::Measure(float, ID2D1RenderTarget*, IDWriteFactory* dwrite)
@@ -181,6 +181,28 @@ void ModulePanelContent::Draw(ID2D1RenderTarget* rt, const D2D1_RECT_F&, const t
         panel::DrawNumbersGrid(rt, dwrite_, styles_, theme,
                                BuildNumberRows(spec_.numbers, data_->numbers, panel::Text), kTextLeft, kTextRight,
                                geometry.numbersTop + panel::kPad);
+    }
+
+    // The dynamic cards, in the spec's order: a title when the card has one, then the rows of their numbers. The rows past the
+    // cap scroll inside the card and are clipped to its rows (ADR 0016).
+    for (std::size_t i = 0; i < geometry.dynamicCards.size(); ++i) {
+        const DynamicCardGeometry& dynamic = geometry.dynamicCards[i];
+        if (dynamic.height <= 0.0f) {
+            continue;
+        }
+        const DynamicCardSpec& card = spec_.dynamicCards[i];
+        panel::DrawCard(rt, D2D1::RectF(kCardLeft, dynamic.top, kCardRight, dynamic.top + dynamic.height), theme);
+        if (card.titleId != 0) {
+            panel::DrawSectionTitle(rt, dwrite_, styles_, theme, panel::Text(card.titleId), kTextLeft,
+                                    dynamic.top + panel::kPad);
+        }
+        const D2D1_RECT_F viewport = D2D1::RectF(kCardLeft, dynamic.rowsTop, kCardRight,
+                                                 dynamic.rowsTop + panel::RowsHeightOf(dynamic.rows.shown));
+        rt->PushAxisAlignedClip(viewport, D2D1_ANTIALIAS_MODE_ALIASED);
+        panel::DrawNumbersGrid(rt, dwrite_, styles_, theme,
+                               BuildDynamicCardRows(dynamic.rows.entries, card.label, card.detail), kTextLeft, kTextRight,
+                               dynamic.rowsTop - dynamicScroll_[i].offset);
+        rt->PopAxisAlignedClip();
     }
 
     // The layout card of the subclass (the disk list or the day totals), between the numbers and the processes.
@@ -308,6 +330,12 @@ void ModulePanelContent::OnKeyboardFocus(bool focused)
 void ModulePanelContent::Update(const PanelData& data)
 {
     data_ = data;
+    // The rows of each dynamic card follow the data, and its scroll offset stays within them (ADR 0016).
+    for (std::size_t i = 0; i < spec_.dynamicCards.size(); ++i) {
+        const DynamicCardSpec& card = spec_.dynamicCards[i];
+        const DynamicRows rows = DynamicRowsWithSummary(data_->numbers, card.prefix, card.cap, card.summaryRows);
+        scroll::SetSizes(dynamicScroll_[i], panel::RowsHeightOf(rows.shown), panel::RowsHeightOf(rows.total));
+    }
 }
 
 void ModulePanelContent::SetModule(const std::string&)
@@ -439,8 +467,41 @@ PanelA11yBuilder ModulePanelContent::AccessibleModel(float widthDip, float heigh
         }
     }
 
+    // The dynamic cards: one text per row of each card, at the row's place. A row scrolled out of its card is not exposed,
+    // and a row partly in view is exposed with the part in view, as the disk list does (ADR 0016). The title of a card goes in
+    // front of each row's name, as the day totals and the GPU table do; an untitled card has no prefix.
+    if (data_) {
+        for (std::size_t i = 0; i < geometry.dynamicCards.size(); ++i) {
+            const DynamicCardGeometry& dynamic = geometry.dynamicCards[i];
+            if (dynamic.height <= 0.0f) {
+                continue;
+            }
+            const DynamicCardSpec& card = spec_.dynamicCards[i];
+            const std::wstring prefix = card.titleId != 0 ? panel::Text(card.titleId) + L", " : std::wstring();
+            const float viewTop = dynamic.rowsTop;
+            const float viewBottom = viewTop + panel::RowsHeightOf(dynamic.rows.shown);
+            const std::vector<panel::NumberRow> rows =
+                BuildDynamicCardRows(dynamic.rows.entries, card.label, card.detail);
+            for (std::size_t row = 0; row < rows.size(); ++row) {
+                const float top = viewTop + panel::RowsHeightOf(row) - dynamicScroll_[i].offset;
+                const float shownTop = std::max(top, viewTop);
+                const float shownBottom = std::min(top + panel::kReadoutHeight, viewBottom);
+                if (shownBottom <= shownTop) {
+                    continue;
+                }
+                builder.AddText(prefix + rows[row].label, rows[row].value, L"",
+                                A11yRect{kTextLeft, shownTop, kTextRight, shownBottom});
+            }
+        }
+    }
+
     // The cards that the subclass draws (the disk list, the day totals, the GPU table and processes).
     float cardsBottom = geometry.numberRows > 0 ? geometry.numbersTop + geometry.numbersHeight : geometry.chartCardBottom;
+    for (const DynamicCardGeometry& dynamic : geometry.dynamicCards) {
+        if (dynamic.height > 0.0f) {
+            cardsBottom = dynamic.top + dynamic.height;
+        }
+    }
     A11yRect extraCard{};
     if (geometry.extraHeight > 0.0f) {
         extraCard = A11yRect{kCardLeft, geometry.extraTop, kCardRight, geometry.extraTop + geometry.extraHeight};
@@ -568,8 +629,24 @@ ModulePanelContent::Geometry ModulePanelContent::ComputeGeometry() const
     // Numbers card: 12 DIP top padding, one row per number and 10 DIP bottom padding.
     if (geometry.numberRows > 0) {
         geometry.numbersHeight =
-            panel::kPad + panel::kNumberRowPitch * static_cast<float>(geometry.numberRows) + kNumbersBottomPad;
+            panel::kPad + panel::kNumberRowPitch * static_cast<float>(geometry.numberRows) + panel::kNumbersBottomPad;
         bottom = geometry.numbersTop + geometry.numbersHeight;
+    }
+
+    // The dynamic cards, in the spec's order, each a gap below the one above. A card whose prefix matches no number is not
+    // shown, but it keeps its place in the list, so the index still names the spec's card.
+    for (const DynamicCardSpec& card : spec_.dynamicCards) {
+        DynamicCardGeometry dynamic;
+        if (data_) {
+            dynamic.rows = DynamicRowsWithSummary(data_->numbers, card.prefix, card.cap, card.summaryRows);
+        }
+        if (dynamic.rows.total > 0) {
+            dynamic.top = bottom + panel::kGap;
+            dynamic.rowsTop = panel::RowsTopOf(dynamic.top, card.titleId != 0);
+            dynamic.height = panel::DynamicCardHeight(dynamic.rows.shown, card.titleId != 0);
+            bottom = dynamic.top + dynamic.height;
+        }
+        geometry.dynamicCards.push_back(std::move(dynamic));
     }
 
     // The cards below the numbers card, or below the chart card (and its lead card) when there is no numbers card: first
@@ -597,6 +674,47 @@ D2D1_RECT_F ModulePanelContent::ExtraCardRect() const
 {
     const Geometry geometry = ComputeGeometry();
     return D2D1::RectF(kCardLeft, geometry.extraTop, kCardRight, geometry.extraTop + geometry.extraHeight);
+}
+
+std::optional<std::size_t> ModulePanelContent::ScrollingDynamicCard(const Geometry& geometry) const
+{
+    for (std::size_t i = 0; i < geometry.dynamicCards.size(); ++i) {
+        const DynamicCardGeometry& dynamic = geometry.dynamicCards[i];
+        if (dynamic.height > 0.0f && dynamic.rows.scrolls) {
+            return i;
+        }
+    }
+    return std::nullopt;
+}
+
+bool ModulePanelContent::InnerScroll(InnerScrollInfo* info) const
+{
+    if (info == nullptr) {
+        return false;
+    }
+    const Geometry geometry = ComputeGeometry();
+    const std::optional<std::size_t> index = ScrollingDynamicCard(geometry);
+    if (!index) {
+        return false;
+    }
+    // The list is the rows that the card shows at once; the content is every row of the card (ADR 0016).
+    const DynamicCardGeometry& dynamic = geometry.dynamicCards[*index];
+    info->rect =
+        D2D1::RectF(kCardLeft, dynamic.rowsTop, kCardRight, dynamic.rowsTop + panel::RowsHeightOf(dynamic.rows.shown));
+    info->contentHeight = panel::RowsHeightOf(dynamic.rows.total);
+    info->offset = dynamicScroll_[*index].offset;
+    return true;
+}
+
+void ModulePanelContent::SetInnerOffset(float offset)
+{
+    const std::optional<std::size_t> index = ScrollingDynamicCard(ComputeGeometry());
+    if (!index) {
+        return;
+    }
+    scroll::ScrollState& state = dynamicScroll_[*index];
+    state.offset = offset;
+    scroll::Clamp(state);
 }
 
 }  // namespace vitalis

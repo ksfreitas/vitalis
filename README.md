@@ -29,7 +29,7 @@ Vitalis has no main window. On Windows, each enabled indicator is one small icon
 - **History.** A fixed-size file keeps up to seven days of history. A hidden indicator keeps recording history unless you turn off **Keep history while hidden**, which is on by default.
 - **Settings.** A separate window with the pages General, Indicators, Disks, Optional and About. It runs only while it is open.
 - **Optional readings.** Off by default: frame rate for the graphics panel (Windows only, with a one-time administrator command that Settings shows) and latency (an ICMP echo to the default gateway or to a host you type).
-- **Elevated mode.** Off by default, and needed only for the per-process list of the Network panel. You turn it on in Settings, a UAC prompt confirms it, and Vitalis then starts elevated through a logon task with the highest privileges. Otherwise Vitalis runs without administrator rights. It is not verified on hardware yet.
+- **Elevated mode.** Off by default. It is needed for the per-process list of the Network panel, and for the processor, motherboard and memory temperatures and the motherboard fans, which need the PawnIO sensor driver. You turn it on in Settings, a UAC prompt confirms it, and Vitalis then starts elevated through a logon task with the highest privileges. Otherwise Vitalis runs without administrator rights. It is not verified on hardware yet.
 - **Disabled means free.** The design rule is that a disabled indicator or optional reading is not sampled, has no timer, writes no history and makes no network request. Hidden indicators are still sampled while **Keep history while hidden** is on. The cost is not verified by instrumentation yet; see [Status](#status).
 
 Screenshots: not added yet.
@@ -74,7 +74,7 @@ The Windows zip is not published yet. Build it first, then use these steps on `d
    powershell -NoProfile -ExecutionPolicy Bypass -File .\Install-Vitalis.ps1
    ```
 
-The installer works for your user account only, and needs no administrator rights. Vitalis runs without administrator rights too, except in the optional elevated mode, which is off by default and which you turn on in Settings. It copies the app to `%LOCALAPPDATA%\Programs\Vitalis`, adds a Start menu shortcut, and adds a sign-in entry for your user. Vitalis does not install a driver or a service. To uninstall, run `Uninstall-Vitalis.ps1` from the install folder. Your settings stay in `%LOCALAPPDATA%\Vitalis` unless you add `-RemoveUserData`.
+The installer works for your user account only, and needs no administrator rights. Vitalis runs without administrator rights too, except in the optional elevated mode, which is off by default and which you turn on in Settings. It copies the app to `%LOCALAPPDATA%\Programs\Vitalis`, adds a Start menu shortcut, and adds a sign-in entry for your user. Vitalis installs no service. The elevated mode can install one sensor driver, PawnIO, which Vitalis uses only for its sensor readings. To uninstall, run `Uninstall-Vitalis.ps1` from the install folder. Your settings stay in `%LOCALAPPDATA%\Vitalis` unless you add `-RemoveUserData`.
 
 The zip is not code-signed yet, so Windows may show an unknown publisher warning. [`docs/user-guide.md`](docs/user-guide.md) has the steps and the options, and [`packaging/windows/README.md`](packaging/windows/README.md) describes the package.
 

@@ -125,4 +125,44 @@ std::string_view NoticeKey(ElevatedNotice notice)
     return "settings.general.elevated.failed";
 }
 
+namespace {
+
+// The codes of contracts.md, "Capabilities", with the resource keys of Settings.General.resw. The shell maps the keys to its
+// string ids (GeneralPage.xaml.cpp, SensorStateTextId).
+struct SensorStateEntry {
+    std::wstring_view code;
+    std::wstring_view key;
+};
+constexpr SensorStateEntry kSensorStateEntries[] = {
+    { L"ok", L"settings.general.elevated.sensors.ok" },
+    { L"needs_elevation", L"settings.general.elevated.sensors.needs_elevation" },
+    { L"driver_missing", L"settings.general.elevated.sensors.driver_missing" },
+    { L"driver_blocked", L"settings.general.elevated.sensors.driver_blocked" },
+    { L"unsupported", L"settings.general.elevated.sensors.unsupported" },
+    { L"no_sensor", L"settings.general.elevated.sensors.no_sensor" },
+};
+
+}  // namespace
+
+std::wstring SensorStateKey(const std::wstring& code)
+{
+    const std::wstring_view wanted(code);
+    for (const SensorStateEntry& entry : kSensorStateEntries) {
+        if (entry.code == wanted) {
+            return std::wstring(entry.key);
+        }
+    }
+    return std::wstring();
+}
+
+std::vector<std::wstring_view> SensorStateKeys()
+{
+    std::vector<std::wstring_view> keys;
+    keys.reserve(std::size(kSensorStateEntries));
+    for (const SensorStateEntry& entry : kSensorStateEntries) {
+        keys.push_back(entry.key);
+    }
+    return keys;
+}
+
 }  // namespace vitalis::general

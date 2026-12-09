@@ -83,4 +83,14 @@ ElevatedOutcome ElevatedOutcomeFor(bool enableRequested, const elevated::Elevate
 // The resource key of the message of a notice, in Strings/<locale>/Settings.General.resw.
 std::string_view NoticeKey(ElevatedNotice notice);
 
+// The resource key of the sensor state line under the elevated-mode switch, for a status code of sensors.cpu_temperature in
+// capabilities.json (contracts.md, "Capabilities"): ok, needs_elevation, driver_missing, driver_blocked, unsupported or
+// no_sensor. An empty or unknown code gives an empty key, and the line stays hidden.
+std::wstring SensorStateKey(const std::wstring& code);
+
+// The keys that SensorStateKey gives, one for each code of the contract, in the order of the codes. Each key has a text in
+// both languages of Settings.General.resw. The shell maps each key to its string id in GeneralPage.xaml.cpp
+// (SensorStateTextId).
+std::vector<std::wstring_view> SensorStateKeys();
+
 }  // namespace vitalis::general

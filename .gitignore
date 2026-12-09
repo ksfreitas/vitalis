@@ -32,3 +32,6 @@ xcuserdata/
 
 # Note: Cargo.lock is intentionally NOT ignored (binary workspace, lockfile is committed).
 native/windows/build-*/
+
+# Output of tools/windows/validate/Run-SensorSpike.ps1: a raw dump of one machine, not a record.
+specs/windows-temperature-fans-power/validation/sensors-spike-output.txt

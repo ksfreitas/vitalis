@@ -71,6 +71,46 @@ std::optional<vitalis::settings::CoreSettings> OpenCore()
     return vitalis::settings::CoreSettings::Create();
 }
 
+// The status code of sensors.cpu_temperature in capabilities.json, read through a new settings core. Empty when the file is
+// missing or unreadable, or when the source is not listed (contracts.md, "Capabilities").
+std::wstring CpuTemperatureCode()
+{
+    std::optional<vitalis::settings::CoreSettings> core = OpenCore();
+    if (!core) {
+        return std::wstring();
+    }
+    const std::optional<vitalis::Capabilities> capabilities = core->Capabilities();
+    if (!capabilities) {
+        return std::wstring();
+    }
+    const auto found = capabilities->sensors.find(L"cpu_temperature");
+    return found == capabilities->sensors.end() ? std::wstring() : found->second;
+}
+
+// The string id of a key of general::SensorStateKey (Settings.General.resw). Nothing for any other key.
+std::optional<unsigned> SensorStateTextId(std::wstring_view key)
+{
+    if (key == L"settings.general.elevated.sensors.ok") {
+        return vitalis::strings::IDS_SETTINGS_GENERAL_ELEVATED_SENSORS_OK;
+    }
+    if (key == L"settings.general.elevated.sensors.needs_elevation") {
+        return vitalis::strings::IDS_SETTINGS_GENERAL_ELEVATED_SENSORS_NEEDS_ELEVATION;
+    }
+    if (key == L"settings.general.elevated.sensors.driver_missing") {
+        return vitalis::strings::IDS_SETTINGS_GENERAL_ELEVATED_SENSORS_DRIVER_MISSING;
+    }
+    if (key == L"settings.general.elevated.sensors.driver_blocked") {
+        return vitalis::strings::IDS_SETTINGS_GENERAL_ELEVATED_SENSORS_DRIVER_BLOCKED;
+    }
+    if (key == L"settings.general.elevated.sensors.unsupported") {
+        return vitalis::strings::IDS_SETTINGS_GENERAL_ELEVATED_SENSORS_UNSUPPORTED;
+    }
+    if (key == L"settings.general.elevated.sensors.no_sensor") {
+        return vitalis::strings::IDS_SETTINGS_GENERAL_ELEVATED_SENSORS_NO_SENSOR;
+    }
+    return std::nullopt;
+}
+
 // Replaces every occurrence of a placeholder such as "{0}" in a localized text with a value.
 std::wstring ReplaceToken(std::wstring text, std::wstring_view token, std::wstring const& value)
 {
@@ -329,6 +369,8 @@ namespace winrt::VitalisSettings::implementation
         elevated_.toggle.IsEnabled(false);
         elevated_.toggle.Toggled([this](auto const&, auto const&) { OnElevatedToggled(); });
         elevatedOffNote_ = MakeNote(Loc(vitalis::strings::IDS_SETTINGS_GENERAL_ELEVATED_OFF_NOTE), captionStyle);
+        // The sensor state line sits under the switch; its text comes from ShowSensorState once the page has read capabilities.
+        sensorNote_ = MakeNote(winrt::hstring{}, captionStyle);
 
         // The cards, in the order of the page. Each section title has 24 DIP above it with the card gap of the page.
         std::vector<xaml::UIElement> children;
@@ -361,6 +403,7 @@ namespace winrt::VitalisSettings::implementation
         children.push_back(Card(HeaderIcon(pageResources, L"Icon.Network", L"Icon.Network.StrokeWidth", L""),
                                 Loc(vitalis::strings::IDS_SETTINGS_GENERAL_ELEVATED_NAME),
                                 Loc(vitalis::strings::IDS_SETTINGS_GENERAL_ELEVATED_DESCRIPTION), elevated_.panel));
+        children.push_back(sensorNote_);
         children.push_back(elevatedOffNote_);
         Content(vitalis::settings::ui::MakeSettingsPage(children));
     }
@@ -602,11 +645,14 @@ namespace winrt::VitalisSettings::implementation
         winrt::apartment_context uiThread;
         co_await winrt::resume_background();
         const bool installed = vitalis::elevated::QueryElevationState().taskInstalled;
+        // The sensor state is read with the elevated state, from capabilities.json through a settings core.
+        const std::wstring sensorCode = CpuTemperatureCode();
         co_await uiThread;
         // A request in progress or an open confirmation owns the switch; its result sets the state.
         if (!elevatedBusy_ && !confirming_) {
             ShowElevatedInstalled(installed);
         }
+        ShowSensorState(sensorCode);
     }
 
     void GeneralPage::ShowElevatedInstalled(bool installed)
@@ -743,5 +789,17 @@ namespace winrt::VitalisSettings::implementation
     {
         // The note explains the switch when it is off; it is not needed while the mode is on.
         elevatedOffNote_.Visibility(elevated_.toggle.IsOn() ? xaml::Visibility::Collapsed : xaml::Visibility::Visible);
+    }
+
+    void GeneralPage::ShowSensorState(std::wstring const& code)
+    {
+        // An empty or unknown code, or a key without a text, hides the line.
+        const std::optional<unsigned> id = SensorStateTextId(general::SensorStateKey(code));
+        if (!id) {
+            sensorNote_.Visibility(xaml::Visibility::Collapsed);
+            return;
+        }
+        sensorNote_.Text(Loc(*id));
+        sensorNote_.Visibility(xaml::Visibility::Visible);
     }
 }

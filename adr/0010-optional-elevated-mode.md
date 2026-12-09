@@ -111,3 +111,31 @@ Decision 5 (unelevated start after disable) and decision 7 (the settings window 
 The elevated resident now starts `VitalisSettings.exe` with the duplicated primary token of the shell process (explorer.exe): `ShellTokenProcessLauncher` in `native/windows/Platform/SettingsLauncher.cpp` calls `CreateProcessWithTokenW`. The shell token is unelevated, so the settings window runs without the administrator token, and the command line with the page argument reaches the process. The same launcher starts `Vitalis.exe` without elevation after disable (`StartUnelevated`, `native/windows/Vitalis/Host/ElevatedTaskCli.cpp`). The route rule of decision 7 is unchanged: `SettingsRoute::ViaShellToken` (`SettingsRouteFor`) when the resident is elevated, `Direct` otherwise.
 
 The call needs SeImpersonatePrivilege, which an elevated administrator token has. The unelevated resident never takes this route. This change has not been run on hardware. The original text above is kept unchanged.
+
+## Amendment 2026-12-08: sensor driver step and identity check
+
+**Sensor driver step.** ADR 0018 adds a second use of the elevated mode: the hardware sensors of Tier B (processor, board and memory temperatures, fans), read through the PawnIO driver. `RunEnable` gains a first step, `EnsureSensorDriver`, that runs before the task is registered:
+
+- If `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO` has a `DisplayVersion` of 2.2.0 or later, nothing runs. The log line is `sensor driver: present <version>`.
+- Otherwise the helper runs the bundled `<app>\pawnio\PawnIO_setup.exe` silently and waits at most 60 s. Exit 0 or 3010 is success (3010 is logged as "reboot required"). On success it writes `HKLM\SOFTWARE\Vitalis` value `PawnIOInstalledByVitalis` = 1, and the log line is `sensor driver: installed <version>`.
+- A failure or a timeout logs `sensor driver: install failed <code>` and does not change the exit code. The elevated mode turns on, and the sensors report `driver_missing`.
+- `RunDisable` does not remove the driver. An idle PawnIO with manual start costs nothing, and another tool may use it. `Uninstall-Vitalis.ps1` removes PawnIO only when the marker is present.
+
+The "Still forbidden" scope line above is amended: a kernel driver of Vitalis's own and a service stay forbidden. The read-only PawnIO driver of ADR 0018 is the one exception, and only inside this mode.
+
+**Identity check.** The state rule "the task exists for the current user" compared the task principal with the SAM name (`DOMAIN\user`) or the SID string. On KSDESK the task service reports the bare user name, so the check failed. The Settings switch showed off, and the elevated resident logged "elevated mode: off" right after the task started it (BUG-001 of the feature spec). The owner is now resolved to a SID with `LookupAccountNameW` and compared by SID. When resolution fails, the name compare stays, and it also accepts a bare name equal to the user part of the SAM name. The original text above is kept unchanged.
+
+## Amendment 2026-12-08: installer verification
+
+**Installer check before launch.** The sensor driver step (above) checks `<app>\pawnio\PawnIO_setup.exe` immediately before it starts the installer elevated:
+
+- Its SHA-256 is compared with the pin compiled into the helper. The pin is the value of the installer's line in `native/windows/third_party/pawnio/SHA256SUMS`, and a test keeps the two in step.
+- Its Authenticode signature is verified with `WinVerifyTrust`.
+- The installer starts with `%SystemRoot%\System32` as its current directory.
+- If a check fails, the helper refuses the install with one log line and runs nothing, and writes no marker. Like any failed install, the refusal does not change the exit code.
+
+The gap between the check and the launch remains. A process of the same user that can write to the install folder can replace the file in that window. This is the accepted risk of the amendment of 2026-12-07, and the check does not close it.
+
+**Marker rule.** The marker `HKLM\SOFTWARE\Vitalis`, value `PawnIOInstalledByVitalis` = 1, is written only when no PawnIO was installed before Vitalis ran its installer, and the installed version reads back afterwards. The log line `sensor driver: installed <version>` follows the same read-back. A PawnIO that was already installed is upgraded when it is older than 2.2.0, and Vitalis never removes it: the uninstaller leaves a PawnIO without the marker alone. This changes the sentence about the marker in the sensor driver step (above). The original text is kept unchanged.
+
+**Consequences line.** The original text "It needs no service and no driver, and no helper program keeps running" (the amendment of FR-032, above) and "no helper program, service or driver is installed" (decision 2) describe the logon task. They no longer describe the elevated mode as a whole: the mode may install the bundled PawnIO driver of ADR 0018, through the sensor driver step. A kernel driver of Vitalis's own and a service stay forbidden. The original text is kept unchanged.

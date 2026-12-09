@@ -1,0 +1,53 @@
+# Script of Run-SensorSpike.ps1 (plan T006). @MODULES@ is replaced by the folder of the signed PawnIO modules.
+# Reads only, plus the ITE configuration entry and exit keys. See the header of crates/vitalis-sensors/examples/sensors_spike.rs.
+cpuid
+elevated
+taskuser
+
+# AMD: Tctl, CCD1 and CCD2 (CCD2 should be invalid on a one-CCD part), RAPL unit and counters.
+open
+load @MODULES@\AMDFamily17.bin
+exec ioctl_read_smn 0x59800
+exec ioctl_read_smn 0x59B08
+exec ioctl_read_smn 0x59B0C
+exec ioctl_read_msr 0xC0010299
+exec ioctl_read_msr 0xC001029A
+exec ioctl_read_msr 0xC001029B
+
+# Super I/O: slot 0 (0x2E) and slot 1 (0x4E), ITE entry keys, chip id, environment controller base, exit.
+open
+load @MODULES@\LpcIO.bin
+exec ioctl_select_slot 0
+exec ioctl_pio_outb 0x2E 0x87
+exec ioctl_pio_outb 0x2E 0x01
+exec ioctl_pio_outb 0x2E 0x55
+exec ioctl_pio_outb 0x2E 0x55
+exec ioctl_superio_inw 0x20
+exec ioctl_superio_inb 0x22
+exec ioctl_find_bars
+exec ioctl_superio_outb 0x07 0x04
+exec ioctl_superio_inw 0x60
+exec ioctl_superio_outb 0x02 0x02
+exec ioctl_select_slot 1
+exec ioctl_pio_outb 0x4E 0x87
+exec ioctl_pio_outb 0x4E 0x01
+exec ioctl_pio_outb 0x4E 0x55
+exec ioctl_pio_outb 0x4E 0xAA
+exec ioctl_superio_inw 0x20
+exec ioctl_superio_inb 0x22
+exec ioctl_find_bars
+exec ioctl_superio_outb 0x07 0x04
+exec ioctl_superio_inw 0x60
+exec ioctl_superio_outb 0x02 0x02
+
+# SMBus: controller identity and the SPD5118 hubs at 0x50 to 0x53 (device type word at 0x00, temperature at 0x31).
+open
+load @MODULES@\SmbusPIIX4.bin
+exec ioctl_identity
+exec ioctl_piix4_port_sel -1
+exec#5 ioctl_smbus_xfer 0x50 1 0x00 3
+exec#5 ioctl_smbus_xfer 0x50 1 0x31 3
+exec#5 ioctl_smbus_xfer 0x51 1 0x00 3
+exec#5 ioctl_smbus_xfer 0x51 1 0x31 3
+exec#5 ioctl_smbus_xfer 0x52 1 0x31 3
+exec#5 ioctl_smbus_xfer 0x53 1 0x31 3

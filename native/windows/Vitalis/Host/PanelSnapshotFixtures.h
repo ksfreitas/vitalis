@@ -2,13 +2,13 @@
 // Built-in panel details of the offscreen panel renderer (Host/PanelSnapshot.cpp, Vitalis --render-panel). Each fixture is a
 // vt_panel_details document as the core returns it (specs/archived/vitalis-system-monitor/contracts.md and
 // crates/vitalis-core/src/panel.rs). The hardware model names are the owner's machine (the processor, an AMD Ryzen 7 9800X3D)
-// or examples (the GPU and disk names). The readings are synthetic, not measurements: usages, temperatures, clocks, frame
-// rates, rates, sizes, latency and the memory configuration (16 processors at 5,15 GHz, 64 GiB of DDR5 at 6000 MT/s) are
+// or examples (the GPU and disk names). The readings are synthetic, not measurements: usages, temperatures, fan speeds, power,
+// clocks, frame rates, rates, sizes, latency and the memory configuration (16 processors at 5,15 GHz, 64 GiB of DDR5 at 6000 MT/s) are
 // fixture values. The texts are the core's (format.rs), in pt-BR: a decimal comma and a dot as group separator from 1000 up.
 // Characters outside ASCII are JSON \u escapes, so this file stays ASCII.
 //
 // The state line of each hero follows its thresholds: cpu Normal (warn 70), cpu-hybrid Warning (warn 30, crit 60), mem Normal
-// (warn 70), gpu Critical (crit 30), disk Warning (warn 70, crit 90), net No alert (no thresholds), tmp Unavailable. The
+// (warn 70), gpu Critical (crit 30), disk Warning (warn 70, crit 90), net No alert (no thresholds), tmp Normal (warn 80). The
 // "-idle" fixtures are the same modules with an empty process list, so their card shows its empty line.
 //
 // Header only and free of Win32, so tests.exe checks the fixtures (Tests/panel_snapshot_tests.cpp).
@@ -25,13 +25,15 @@ struct BuiltInFixture {
 };
 
 inline constexpr BuiltInFixture kBuiltInFixtures[] = {
-    // cpu: the owner's processor, 16 processors of the performance class with varied usages. No temperature entry, so the
-    // subtitle has only the clock; the model is sent as its own field.
+    // cpu: the owner's processor, 16 processors of the performance class with varied usages. The temperature and the power are
+    // numbers entries on Windows, so the subtitle has only the clock; the model is sent as its own field. The power and the
+    // temperature are fixture values, not measurements.
     {"cpu", "cpu", R"JSON({
  "module": "cpu",
  "hero": {"value": 45.6, "unit": 1, "text": "46%", "state": 0, "warn": 70, "crit": 90},
  "subtitle": [{"key": "frequency", "text": "5,15 GHz"}],
- "numbers": [{"key": "user", "text": "33%"}, {"key": "system", "text": "13%"}, {"key": "uptime", "text": "1:22:15:20"}],
+ "numbers": [{"key": "user", "text": "33%"}, {"key": "system", "text": "13%"}, {"key": "power", "text": "60,6 W"},
+  {"key": "uptime", "text": "1:22:15:20"}, {"key": "temperature", "text": "71\u00b0"}],
  "processes": [
   {"name": "Navegador", "value": 17.7, "text": "17,7%"},
   {"name": "Code", "value": 9.4, "text": "9,4%"},
@@ -149,9 +151,10 @@ inline constexpr BuiltInFixture kBuiltInFixtures[] = {
    "clock_text": "2,50 GHz", "power_text": "18 W", "fan_text": "1.240 rpm",
    "fields": ["usage", "vram", "temperature", "clock", "power", "fan"]}]})JSON"},
 
-    // disk: two monitored disks; the system disk (C:) has the empty setting id, and the hero is the first disk, whose limits
+    // disk: three monitored disks; the system disk (C:) has the empty setting id, and the hero is the first disk, whose limits
     // (warn 70, crit 90) give Warning at 82,4 %. The subtitle is the free space of that first disk only, 94,3 GiB. The free
-    // space of both listed disks, 1,2 TiB in all, is free_total_bytes (94,3 GiB plus D: 1,1 TiB).
+    // space of the three listed disks, 1,4 TiB in all, is free_total_bytes (94,3 GiB, D: 1,1 TiB and E: 213 GiB). Each disk
+    // has its own temp_text (fixture values, not measurements); E: has none, as when the sensor gives no reading.
     {"disk", "disk", R"JSON({
  "module": "disk",
  "hero": {"value": 82.4, "unit": 1, "text": "82%", "state": 1, "warn": 70, "crit": 90},
@@ -161,12 +164,14 @@ inline constexpr BuiltInFixture kBuiltInFixtures[] = {
   {"name": "SearchIndexer.exe", "value": 1048576.0, "text": "1 MiB/s"},
   {"name": "Code", "value": 524288.0, "text": "512 KiB/s"},
   {"name": "MsMpEng.exe", "value": 262144.0, "text": "256 KiB/s"}],
- "free_total_bytes": 1310716644557,
+ "free_total_bytes": 1539423653069,
  "disks": [
   {"id": "", "volume_id": "\\\\?\\Volume{5e1c8f2a-0b3d-4f7e-9a61-2c4d8b7e1f90}\\", "label": "C:", "used_pct": 82.4,
-   "state": 1, "free_text": "94,3 GiB", "read_text": "3,2 MiB/s", "write_text": "1,1 MiB/s"},
+   "state": 1, "free_text": "94,3 GiB", "read_text": "3,2 MiB/s", "write_text": "1,1 MiB/s", "temp_text": "38\u00b0"},
   {"id": "\\\\?\\Volume{c7a2e9d4-61b8-4e3f-8d2a-0f5b9c6e7a13}\\", "volume_id": "\\\\?\\Volume{c7a2e9d4-61b8-4e3f-8d2a-0f5b9c6e7a13}\\",
-   "label": "D:", "used_pct": 37.9, "state": 0, "free_text": "1,1 TiB", "read_text": "0 B/s", "write_text": "128 KiB/s"}]})JSON"},
+   "label": "D:", "used_pct": 37.9, "state": 0, "free_text": "1,1 TiB", "read_text": "0 B/s", "write_text": "128 KiB/s", "temp_text": "41\u00b0"},
+  {"id": "\\\\?\\Volume{9b4d1e7c-2a58-4c6f-b3e0-7d91f2a8c5e4}\\", "volume_id": "\\\\?\\Volume{9b4d1e7c-2a58-4c6f-b3e0-7d91f2a8c5e4}\\",
+   "label": "E:", "used_pct": 58.4, "state": 0, "free_text": "213 GiB", "read_text": "0 B/s", "write_text": "64 KiB/s"}]})JSON"},
 
     // disk-idle: the system disk with no process reading or writing yet: the card shows its empty line.
     {"disk-idle", "disk", R"JSON({
@@ -220,12 +225,33 @@ inline constexpr BuiltInFixture kBuiltInFixtures[] = {
   {"key": "latency", "text": "14 ms"}],
  "processes": []})JSON"},
 
-    // tmp: no temperature sensor, so the hero is unavailable with reason 2 (no_sensor).
+    // tmp: the processor temperature (Tctl, 71 degrees) is the hero, under its limit of 80, so the state is Normal. The zones
+    // are the processor, the two CPU dies, the board, the memory and the two ACPI sensors, hottest first, each with its kind.
+    // The three fans follow, fastest first. The power is the GPU, the processor package and the cores, largest first, and
+    // power_total is the sum of the package and the GPU (the cores are inside the package). There is no power_system, as on a
+    // desktop without a system power reading. These are fixture values, not measurements.
     {"tmp", "tmp", R"JSON({
  "module": "tmp",
- "hero": {"value": null, "unit": 4, "text": "\u2014", "state": 3, "reason": 2},
+ "hero": {"value": 71.4, "unit": 4, "text": "71\u00b0", "state": 0, "warn": 80, "crit": 95},
  "subtitle": [],
- "numbers": []})JSON"},
+ "numbers": [
+  {"key": "zone_0", "text": "71\u00b0", "label": "amd:tctl", "kind": "cpu"},
+  {"key": "zone_1", "text": "68\u00b0", "label": "amd:ccd1", "kind": "cpu_die"},
+  {"key": "zone_2", "text": "66\u00b0", "label": "amd:ccd2", "kind": "cpu_die"},
+  {"key": "zone_3", "text": "52\u00b0", "label": "ite:8689:temp1", "kind": "board"},
+  {"key": "zone_4", "text": "45\u00b0", "label": "ite:8689:temp2", "kind": "board"},
+  {"key": "zone_5", "text": "43\u00b0", "label": "spd:50", "kind": "memory"},
+  {"key": "zone_6", "text": "41\u00b0", "label": "spd:52", "kind": "memory"},
+  {"key": "zone_7", "text": "39\u00b0", "label": "\\_tz.tz10", "kind": "acpi"},
+  {"key": "zone_8", "text": "38\u00b0", "label": "ite:8689:temp3", "kind": "board"},
+  {"key": "zone_9", "text": "34\u00b0", "label": "\\_tz.tz11", "kind": "acpi"},
+  {"key": "fan_0", "text": "1.204 rpm", "label": "ite:8689:fan1"},
+  {"key": "fan_1", "text": "1.018 rpm", "label": "ite:8689:fan2"},
+  {"key": "fan_2", "text": "862 rpm", "label": "ite:8689:fan3"},
+  {"key": "power_total", "text": "272,6 W", "sum": true},
+  {"key": "power_0", "text": "212 W", "label": "gpu:0"},
+  {"key": "power_1", "text": "60,6 W", "label": "cpu:package"},
+  {"key": "power_2", "text": "38,2 W", "label": "cpu:cores"}]})JSON"},
 };
 
 // The fixture of that name, or nullopt. Names are case-sensitive.

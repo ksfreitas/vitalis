@@ -5,39 +5,52 @@
 //! capability probe. The optional readings (latency and frame rate) start only while the tick plan
 //! requests them and stop when it stops requesting them (FR-029, contracts.md "Optional reading").
 
+mod battery_rate;
 pub mod cpu;
 mod cpu_cores;
 mod cpu_model;
 pub mod disk;
 mod disk_health;
+mod energy;
 pub mod fps_etw;
 pub mod gpu;
+mod hw_sensors;
 pub mod latency;
 pub mod memory;
 mod memory_info;
 mod net_link;
 pub mod net_processes;
 pub mod network;
+mod nvml;
+#[allow(dead_code)]
+mod pawnio;
 pub mod processes;
 pub mod thermal;
 mod uptime;
 
+use self::battery_rate::BatterySampler;
 use self::cpu::CpuSampler;
 use self::cpu_model::CpuModelSampler;
 use self::disk::DiskSampler;
 use self::disk_health::{DiskHealthSampler, LiveDisks};
+use self::energy::EnergySampler;
 use self::fps_etw::{is_performance_log_users_member, FpsSampler};
 use self::gpu::GpuSampler;
+use self::hw_sensors::{board_fans, CpuHw, HwSensors, WinOpener};
 use self::latency::LatencySampler;
 use self::memory::MemorySampler;
 use self::memory_info::MemoryInfoSampler;
 use self::net_link::NetLinkSampler;
 use self::net_processes::NetProcessSampler;
 use self::network::NetworkSampler;
+use self::nvml::{NvmlDll, NvmlPower};
 use self::processes::ProcessSampler;
-use self::thermal::ThermalSampler;
+use self::thermal::{merge_zones, tier_b_zones, ThermalSampler};
 use self::uptime::UptimeSampler;
-use crate::{FpsReading, ProbeResult, Reason, Sample, Sampled, Sampler, SourceSet};
+use crate::{
+    EnergyReading, FpsReading, PowerComponent, ProbeResult, Reason, Sample, Sampled, Sampler,
+    SensorStatus, SourceSet,
+};
 
 /// Rows a process sampler keeps until `set_process_rows` says otherwise. It is the Windows default of `process_rows`,
 /// the same value as `DEFAULT_PROCESS_ROWS` of the core on Windows.
@@ -55,13 +68,30 @@ pub struct WindowsSampler {
     /// The installed memory modules, read once by the first request of `MEMORY_INFO` (panel only).
     memory_info: MemoryInfoSampler,
     disk: DiskSampler,
-    /// The disk health and the temperature of the system disk (Disk panel only, ADR 0017). The health is kept for ten
-    /// minutes. The temperature is read on every sample, and only the number of the system disk is kept. The first tick
-    /// that does not ask for them drops the kept health and the kept system disk.
+    /// The disk health and the disk temperatures (Disk panel only, ADR 0017). The health is kept for ten minutes. The
+    /// temperatures of all connected disks are read on every sample, and only the disk numbers are kept. The first tick
+    /// that does not ask for them drops the kept health and the kept disk numbers.
     disk_health: DiskHealthSampler,
     network: NetworkSampler,
     gpu: GpuSampler,
+    /// NVIDIA board power from NVML. The library is loaded only while GPU_DETAIL or ENERGY is requested, and released
+    /// on the first tick that requests neither, and in `suspend_optional` (architecture Decision 3).
+    nvml: NvmlPower<NvmlDll>,
+    /// The Tier B sources (architecture Decisions 1 and 17): the processor, the board and the memory. Each opens only
+    /// while its plan bit asks for it, and only in an elevated process (ADR 0010 and ADR 0018).
+    hw: HwSensors<WinOpener>,
     thermal: ThermalSampler,
+    /// The power of each energy component and of the system (ENERGY, Decision 2). The PDH query is open only while
+    /// ENERGY is requested, and the first tick without it releases the query.
+    energy: EnergySampler,
+    /// True once the energy meter was sampled on the query that is open. The first sample of a query only takes its
+    /// baseline, so the RAPL fallback waits for the next tick. Cleared with the query, in `release` and `suspend_optional`.
+    energy_sampled: bool,
+    /// True when this process is elevated, read once in `new` (ADR 0010). The RAPL fallback needs it.
+    elevated: bool,
+    /// The battery discharge rate, the system power when PSYS is absent (ENERGY, Decision 5). The devices are read
+    /// only while ENERGY is requested and PSYS is absent.
+    battery: BatterySampler,
     processes: ProcessSampler,
     /// The per-process network list (T149, ADR 0009). Its ETW session runs only while NET_PROCESSES is requested
     /// and the process is elevated.
@@ -101,6 +131,7 @@ impl WindowsSampler {
     /// registers its interface-change notification. The latency probe and the frame-rate session are
     /// created idle: no thread, handle or session exists until a tick requests them.
     pub fn new() -> Self {
+        let elevated = process_elevated();
         WindowsSampler {
             cpu: CpuSampler::new(),
             cpu_detail_open: false,
@@ -111,7 +142,13 @@ impl WindowsSampler {
             disk_health: DiskHealthSampler::new(),
             network: NetworkSampler::new(),
             gpu: GpuSampler::new(),
+            nvml: NvmlPower::system(),
+            hw: HwSensors::new(WinOpener, elevated, pawnio::amd_cpu::cpu_ident()),
             thermal: ThermalSampler::new(),
+            energy: EnergySampler::new(),
+            energy_sampled: false,
+            elevated,
+            battery: BatterySampler::new(),
             processes: ProcessSampler::new(),
             net_processes: NetProcessSampler::new(),
             uptime: UptimeSampler,
@@ -197,6 +234,16 @@ impl Sampler for WindowsSampler {
     fn probe(&mut self) -> ProbeResult {
         // The probe runs after a device or permission change, so the membership is checked again.
         self.permission = None;
+        // The Tier B sources are reported, never opened, by the probe (architecture Decision 17). A source that has
+        // not been tried reads NeedsElevation without an elevated process and nothing with one.
+        let sensors = self.hw.statuses();
+        // A readable Tier B processor temperature makes the thermal source available (FR-016). ACPI is the fallback.
+        let acpi_thermal = self.thermal.probe();
+        let thermal = if sensors.cpu_temperature == Some(SensorStatus::Ok) {
+            Ok(())
+        } else {
+            acpi_thermal
+        };
         let (gpu, gpus) = self.gpu.probe();
         let (disk, volumes) = self.disk.probe();
         // The frame rate is available when the permission is. The session is not started by the probe.
@@ -207,7 +254,7 @@ impl Sampler for WindowsSampler {
             disk,
             network: self.network.probe(),
             gpu,
-            thermal: self.thermal.probe(),
+            thermal,
             // The process list has no probe. A failed list query gives an empty list rather than a
             // reason (processes.rs), so the source is always available.
             processes: Ok(()),
@@ -217,6 +264,7 @@ impl Sampler for WindowsSampler {
             gpus,
             volumes,
             frame_rate_permission,
+            sensors,
         }
     }
 
@@ -279,8 +327,8 @@ impl Sampler for WindowsSampler {
             sample.disk = Some(self.disk.sample(want_space, want_io, now_mono_ms));
         }
 
-        // The disk health is read at most every ten minutes, and the temperature on every sample, only while the Disk
-        // panel asks for them (ADR 0017). A tick without the flag drops the kept health and the kept system disk
+        // The disk health is read at most every ten minutes, and the temperatures on every sample, only while the Disk
+        // panel asks for them (ADR 0017). A tick without the flag drops the kept health and the kept disk numbers
         // (disabled means free).
         if wanted.contains(SourceSet::DISK_HEALTH) {
             let mut live = LiveDisks::new(&mut self.disk);
@@ -290,7 +338,9 @@ impl Sampler for WindowsSampler {
         }
         if wanted.contains(SourceSet::DISK_TEMP) {
             let mut live = LiveDisks::new(&mut self.disk);
-            sample.disk_temp_c = Some(self.disk_health.sample_temperature(&mut live));
+            let (system, temperatures) = self.disk_health.sample_temperature(&mut live);
+            sample.disk_temp_c = Some(system);
+            sample.disk_temps = temperatures;
         } else {
             self.disk_health.release_temperature();
         }
@@ -306,13 +356,108 @@ impl Sampler for WindowsSampler {
             || wanted.contains(SourceSet::GPU_VRAM)
             || wanted.contains(SourceSet::GPU_TEMP)
             || gpu_detail;
+        // NVIDIA board power comes from NVML, which is loaded only while the GPU panel or the energy source asks for
+        // it. The first tick that asks for neither releases it (architecture Decision 3).
+        let nvml_wanted = gpu_detail || wanted.contains(SourceSet::ENERGY);
+        let nvml_power = if nvml_wanted {
+            self.nvml.read()
+        } else {
+            self.nvml.release();
+            Vec::new()
+        };
         if gpu_wanted {
-            sample.gpu = Some(self.gpu.sample(wanted, now_mono_ms));
+            let mut gpu = self.gpu.sample(wanted, now_mono_ms);
+            if let Ok(reading) = &mut gpu {
+                self.gpu.set_power(reading, &nvml_power);
+            }
+            sample.gpu = Some(gpu);
         }
 
-        // The thermal query stays open only while the source is wanted (architecture Decision 11).
-        if wanted.contains(SourceSet::THERMAL) {
-            sample.thermal = Some(self.thermal.sample());
+        // The processor of Tier B is read once per tick (architecture Decision 17): for the temperature when THERMAL is
+        // wanted, and for the RAPL power when the fallback is due (Decision 1, see `rapl_wanted`). The Energy Meter is
+        // read first, so that the fallback is known before the processor is read.
+        let want_energy = wanted.contains(SourceSet::ENERGY);
+        let want_thermal = wanted.contains(SourceSet::THERMAL);
+        // Whether the meter was sampled on this query before this tick. The first sample after the open is the baseline.
+        let meter_sampled_before = self.energy_sampled;
+        let energy_meter = if want_energy {
+            self.energy_sampled = true;
+            self.energy.sample(now_mono_ms)
+        } else {
+            None
+        };
+        let meter_has_package = energy_meter.as_ref().is_some_and(|reading| {
+            reading
+                .components
+                .iter()
+                .any(|part| part.name == "cpu:package")
+        });
+        let want_rapl = rapl_wanted(
+            want_energy,
+            meter_has_package,
+            meter_sampled_before,
+            self.elevated,
+        );
+        let cpu_hw = if want_thermal || want_rapl {
+            self.hw.read_cpu(want_thermal, want_rapl, now_mono_ms)
+        } else {
+            self.hw.release_cpu();
+            CpuHw::default()
+        };
+
+        // The Super I/O chip (FANS) and the SPD5118 hubs (MEM_TEMP) are read only while their plan bits ask for them.
+        // The first tick without the bit releases them (architecture Decision 17).
+        let want_fans = wanted.contains(SourceSet::FANS);
+        let board = if want_fans {
+            self.hw.read_board()
+        } else {
+            self.hw.release_board();
+            None
+        };
+        let want_memory = wanted.contains(SourceSet::MEM_TEMP);
+        let memory = if want_memory {
+            self.hw.read_memory()
+        } else {
+            self.hw.release_memory();
+            Vec::new()
+        };
+        if want_fans {
+            sample.fans = Some(match &board {
+                Some(reading) => Ok(board_fans(reading)),
+                None => Err(Reason::NoSensor),
+            });
+        }
+        if want_memory {
+            sample.memory_temp_c = Some(hottest(&memory).ok_or(Reason::NoSensor));
+        }
+
+        // The power of each energy component and of the system (ENERGY, Decisions 2 and 5). The PDH query and the battery
+        // are read only while ENERGY is requested. Without the flag both are released (disabled means free).
+        if want_energy {
+            let (mut components, mut psys_w) = match energy_meter {
+                Some(reading) => (reading.components, reading.system_w),
+                None => (Vec::new(), None),
+            };
+            if want_rapl {
+                fill_from_rapl(&mut components, &mut psys_w, &cpu_hw);
+            }
+            // NVIDIA board power joins the components as `gpu:<slot>`, with the slot number the GPU panel shows.
+            components.extend(gpu_components(
+                self.gpu.power_by_slot(now_mono_ms, &nvml_power),
+            ));
+            sample.energy = Some(energy_reading(components, psys_w, || self.battery.sample()));
+        } else {
+            self.energy.release();
+            self.battery.release();
+            self.energy_sampled = false;
+        }
+
+        // The thermal query stays open only while the source is wanted (architecture Decision 11). Its Tier B zones come
+        // first: the processor, the CCDs, the board zones (with FANS, since `board` is `None` otherwise) and the memory
+        // modules (with MEM_TEMP, since `memory` is empty otherwise).
+        if want_thermal {
+            let zones = tier_b_zones(&cpu_hw, board.as_ref(), &memory);
+            sample.thermal = Some(merge_zones(self.thermal.sample(), zones));
         } else {
             self.thermal.close();
         }
@@ -378,6 +523,98 @@ impl Sampler for WindowsSampler {
     fn set_process_rows(&mut self, rows: usize) {
         self.processes.set_rows(rows);
         self.net_processes.set_rows(rows);
+    }
+
+    /// A pause releases the energy query, the battery and the Tier B sources, as the first tick without their flags
+    /// does (disabled means free).
+    fn suspend_optional(&mut self) {
+        self.energy.release();
+        self.battery.release();
+        self.energy_sampled = false;
+        self.nvml.release();
+        self.hw.release_all();
+    }
+}
+
+/// The energy components of the NVIDIA boards: one `gpu:<slot>` component for each `(slot, watts)` entry.
+fn gpu_components(gpu_power: Vec<(u8, f32)>) -> Vec<PowerComponent> {
+    gpu_power
+        .into_iter()
+        .map(|(slot, watts)| PowerComponent {
+            name: format!("gpu:{slot}"),
+            watts,
+        })
+        .collect()
+}
+
+/// The `ENERGY` reading from its parts: the components, the PSYS power when the meters give one, and otherwise the
+/// battery discharge rate. The battery is read only when PSYS is absent. With neither a component nor a system value
+/// the reading is `NoSensor`, as on macOS.
+fn energy_reading(
+    components: Vec<PowerComponent>,
+    psys_w: Option<f32>,
+    battery: impl FnOnce() -> Option<f32>,
+) -> Sampled<EnergyReading> {
+    let system_w = psys_w.or_else(battery);
+    if components.is_empty() && system_w.is_none() {
+        return Err(Reason::NoSensor);
+    }
+    Ok(EnergyReading {
+        components,
+        system_w,
+    })
+}
+
+/// Whether the RAPL counters of the processor are read on this tick for the power of ENERGY (architecture Decision 1).
+/// They fill the Energy Meter when the meter lists no package channel. They are read only by an elevated process, and not
+/// on the baseline tick of the meter query: the meter gives no value on the first sample after the query opens, so the
+/// counters wait for the next tick. `meter_sampled_before` is false on that baseline tick.
+fn rapl_wanted(
+    wants_energy: bool,
+    meter_has_package: bool,
+    meter_sampled_before: bool,
+    elevated: bool,
+) -> bool {
+    wants_energy && !meter_has_package && meter_sampled_before && elevated
+}
+
+/// Whether this process is elevated, read once when the sampler is created (ADR 0010). Test builds run as unelevated,
+/// so that no test opens the PawnIO device whatever account runs the tests. The hardware tests use fake openers.
+fn process_elevated() -> bool {
+    if cfg!(test) {
+        false
+    } else {
+        pawnio::is_process_elevated()
+    }
+}
+
+/// The highest temperature of the memory modules, or `None` when no module reads (architecture Decision 10).
+fn hottest(modules: &[(u8, f32)]) -> Option<f32> {
+    modules.iter().map(|&(_, celsius)| celsius).reduce(f32::max)
+}
+
+/// Fills the Energy Meter parts that the meter does not list from the RAPL counters of the processor (architecture
+/// Decision 1). The counters are read only when the meter lists no package channel. A part that the meter lists keeps
+/// its value, and PSYS becomes the system power only when the meter gives none.
+fn fill_from_rapl(components: &mut Vec<PowerComponent>, psys_w: &mut Option<f32>, cpu: &CpuHw) {
+    push_missing(components, "cpu:package", cpu.package_w);
+    push_missing(components, "cpu:cores", cpu.cores_w);
+    push_missing(components, "cpu:dram", cpu.dram_w);
+    if psys_w.is_none() {
+        *psys_w = cpu.psys_w;
+    }
+}
+
+/// Adds the component `name` with `watts`, when the reading has a value and no component of that name yet.
+fn push_missing(components: &mut Vec<PowerComponent>, name: &str, watts: Option<f32>) {
+    let Some(watts) = watts else {
+        return;
+    };
+    if components.iter().all(|part| part.name != name) {
+        components.push(PowerComponent {
+            name: name.to_owned(),
+            watts,
+        });
     }
 }
 
@@ -565,5 +802,211 @@ mod tests {
     #[test]
     fn default_process_rows_is_four() {
         assert_eq!(DEFAULT_ROWS, 4);
+    }
+
+    /// PSYS wins over the battery, and the battery is read only when PSYS is absent (architecture Decision 5).
+    #[test]
+    fn psys_wins_over_the_battery_and_the_battery_is_read_only_without_it() {
+        let package = PowerComponent {
+            name: "cpu:package".to_owned(),
+            watts: 12.0,
+        };
+        let with_psys = energy_reading(vec![package], Some(30.0), || {
+            unreachable!("the battery is not read while PSYS is present")
+        });
+        assert_eq!(with_psys.unwrap().system_w, Some(30.0));
+
+        let with_battery = energy_reading(Vec::new(), None, || Some(18.5));
+        assert_eq!(with_battery.unwrap().system_w, Some(18.5));
+    }
+
+    /// With neither a component nor a system value the reading is `NoSensor`. A component alone is a reading.
+    #[test]
+    fn energy_without_any_part_is_no_sensor() {
+        assert_eq!(
+            energy_reading(Vec::new(), None, || None),
+            Err(Reason::NoSensor)
+        );
+        let cores = PowerComponent {
+            name: "cpu:cores".to_owned(),
+            watts: 4.0,
+        };
+        let only_components = energy_reading(vec![cores], None, || None).unwrap();
+        assert_eq!(only_components.components.len(), 1);
+        assert_eq!(only_components.system_w, None);
+    }
+
+    /// The energy query and the battery are read only while ENERGY is requested. The first tick without it frees them.
+    #[test]
+    #[ignore = "live: real PDH, battery and NVML"]
+    fn energy_is_read_only_while_it_is_requested() {
+        let mut sampler = WindowsSampler::new();
+        let sample = sampler.sample(SourceSet::CPU, 0);
+        assert_eq!(sample.energy, None);
+        assert!(
+            !sampler.energy.is_open(),
+            "no query while ENERGY is not requested"
+        );
+
+        let _ = sampler.sample(SourceSet::ENERGY, 1_000);
+        let sample = sampler.sample(SourceSet::CPU, 2_000);
+        assert_eq!(sample.energy, None);
+        assert!(
+            !sampler.energy.is_open(),
+            "the first tick without ENERGY frees the query"
+        );
+    }
+
+    /// A pause releases the energy query, as the first tick without ENERGY does.
+    #[test]
+    #[ignore = "live: real PDH, battery and NVML"]
+    fn suspend_optional_releases_the_energy_query() {
+        let mut sampler = WindowsSampler::new();
+        let _ = sampler.sample(SourceSet::ENERGY, 0);
+        sampler.suspend_optional();
+        assert!(!sampler.energy.is_open());
+    }
+
+    /// NVML is not loaded by a tick that wants neither GPU_DETAIL nor ENERGY (disabled means free).
+    #[test]
+    fn a_tick_without_gpu_power_does_not_load_nvml() {
+        let mut sampler = WindowsSampler::new();
+        sampler.sample(SourceSet::CPU, 0);
+        assert!(sampler.nvml.is_closed());
+    }
+
+    /// Each NVIDIA board is one `gpu:<slot>` energy component, with its watts.
+    #[test]
+    fn gpu_components_are_named_by_their_slot() {
+        let components = gpu_components(vec![(1, 212.0), (0, 60.0)]);
+        let names: Vec<&str> = components
+            .iter()
+            .map(|component| component.name.as_str())
+            .collect();
+        assert_eq!(names, ["gpu:1", "gpu:0"]);
+        assert_eq!(components[1].watts, 60.0);
+    }
+
+    /// Board power alone is a reading. Without it, the energy source would give `NoSensor`.
+    #[test]
+    fn board_power_alone_is_an_energy_reading() {
+        let reading = energy_reading(gpu_components(vec![(0, 60.0)]), None, || None);
+        assert_eq!(
+            reading,
+            Ok(EnergyReading {
+                components: gpu_components(vec![(0, 60.0)]),
+                system_w: None,
+            })
+        );
+    }
+
+    /// Without elevation the processor, board and memory sources report NeedsElevation (or Unsupported on a processor
+    /// that the Tier B sources do not read), and no power source is reported by the probe.
+    #[test]
+    fn tier_b_sources_report_their_status_without_opening_anything() {
+        let sampler = WindowsSampler::new();
+        let sensors = sampler.hw.statuses();
+        assert!(matches!(
+            sensors.cpu_temperature,
+            Some(SensorStatus::NeedsElevation | SensorStatus::Unsupported)
+        ));
+        assert_eq!(sensors.board, Some(SensorStatus::NeedsElevation));
+        assert_eq!(sensors.power, None);
+        assert_eq!(sensors.gpu_power, None);
+    }
+
+    /// The fan and the memory temperature requests reach the Tier B sources in the same tick. Without elevation each
+    /// reports NoSensor, and nothing is opened.
+    #[test]
+    fn fans_and_memory_temperature_report_no_sensor_when_unelevated() {
+        let mut sampler = WindowsSampler::new();
+        let sample = sampler.sample(SourceSet::FANS.union(SourceSet::MEM_TEMP), 0);
+        assert_eq!(sample.fans, Some(Err(Reason::NoSensor)));
+        assert_eq!(sample.memory_temp_c, Some(Err(Reason::NoSensor)));
+    }
+
+    /// The RAPL counters fill only the parts that the Energy Meter does not list, and PSYS only when the meter has none.
+    #[test]
+    fn rapl_fills_the_parts_the_energy_meter_lacks() {
+        let mut components = vec![PowerComponent {
+            name: "cpu:cores".to_owned(),
+            watts: 4.0,
+        }];
+        let mut psys_w = None;
+        let cpu = CpuHw {
+            package_w: Some(20.0),
+            cores_w: Some(9.0),
+            dram_w: Some(3.0),
+            psys_w: Some(50.0),
+            ..CpuHw::default()
+        };
+        fill_from_rapl(&mut components, &mut psys_w, &cpu);
+        let parts: Vec<(&str, f32)> = components
+            .iter()
+            .map(|part| (part.name.as_str(), part.watts))
+            .collect();
+        assert_eq!(
+            parts,
+            [("cpu:cores", 4.0), ("cpu:package", 20.0), ("cpu:dram", 3.0)]
+        );
+        assert_eq!(psys_w, Some(50.0));
+    }
+
+    /// The Energy Meter package and its PSYS win over the RAPL counters.
+    #[test]
+    fn the_energy_meter_package_and_psys_are_kept_over_rapl() {
+        let mut components = vec![PowerComponent {
+            name: "cpu:package".to_owned(),
+            watts: 12.0,
+        }];
+        let mut psys_w = Some(30.0);
+        let cpu = CpuHw {
+            package_w: Some(20.0),
+            psys_w: Some(50.0),
+            ..CpuHw::default()
+        };
+        fill_from_rapl(&mut components, &mut psys_w, &cpu);
+        assert_eq!(components.len(), 1);
+        assert_eq!(components[0].watts, 12.0);
+        assert_eq!(psys_w, Some(30.0));
+    }
+
+    /// The RAPL fallback is read only for ENERGY, when the meter lists no package, after the baseline tick of its query,
+    /// and in an elevated process. The table rows are (wants ENERGY, meter lists the package, meter sampled before,
+    /// elevated) with the expected answer.
+    #[test]
+    fn the_rapl_fallback_gate_has_its_truth_table() {
+        let table: [((bool, bool, bool, bool), bool); 16] = [
+            ((false, false, false, false), false),
+            ((false, false, false, true), false),
+            ((false, false, true, false), false),
+            ((false, false, true, true), false),
+            ((false, true, false, false), false),
+            ((false, true, false, true), false),
+            ((false, true, true, false), false),
+            ((false, true, true, true), false),
+            ((true, false, false, false), false),
+            ((true, false, false, true), false),
+            ((true, false, true, false), false),
+            ((true, false, true, true), true),
+            ((true, true, false, false), false),
+            ((true, true, false, true), false),
+            ((true, true, true, false), false),
+            ((true, true, true, true), false),
+        ];
+        for ((wants, package, sampled, elevated), expected) in table {
+            assert_eq!(
+                rapl_wanted(wants, package, sampled, elevated),
+                expected,
+                "wants {wants}, package {package}, sampled {sampled}, elevated {elevated}"
+            );
+        }
+    }
+
+    /// The hottest memory module is the reading, and no module gives none.
+    #[test]
+    fn the_hottest_memory_module_is_the_reading() {
+        assert_eq!(hottest(&[(0x50, 40.0), (0x51, 42.5)]), Some(42.5));
+        assert_eq!(hottest(&[]), None);
     }
 }

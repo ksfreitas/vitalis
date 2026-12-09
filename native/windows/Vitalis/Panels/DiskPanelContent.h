@@ -1,7 +1,7 @@
 #pragma once
 // Disk panel (design ModuleDetails, "Disco principal"): the hero is the occupied percentage of the selected disk, the
 // subtitle is the free space of all the listed disks (with the reason of the selected disk when it is unavailable), the
-// numbers are the read and write rates, the temperature of the system disk and the health of the selected disk, and the
+// numbers are the read and write rates, the temperature and the health of the selected disk, and the
 // history chart mirrors the read rate above the axis and the write rate below it, from the history of its volume. The
 // disk list shows three disks at a time in a fixed card; the other disks scroll inside it with the list's own scroll state
 // (ADR 0016), and the panel window shows a scroll bar over the list. A click on a row selects that disk, and the hero, the

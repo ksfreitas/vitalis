@@ -77,7 +77,7 @@
     <value>Executar como administrador</value>
   </data>
   <data name="settings.general.elevated.description" xml:space="preserve">
-    <value>Necessário para listar os processos que usam a rede. Pede confirmação do Windows uma vez e inicia o Vitalis pelo Agendador de Tarefas ao entrar na conta.</value>
+    <value>Necessário para listar os processos que usam a rede. Também instala o driver de sensores que lê as temperaturas do processador, da placa-mãe e da memória e as rotações dos ventiladores.</value>
   </data>
   <data name="settings.general.elevated.off_note" xml:space="preserve">
     <value>Sem o modo administrador a lista de processos da rede não aparece.</value>
@@ -86,7 +86,7 @@
     <value>Ligar o modo administrador?</value>
   </data>
   <data name="settings.general.elevated.enable.body" xml:space="preserve">
-    <value>O Vitalis passa a iniciar com privilégios de administrador pelo Agendador de Tarefas, ao entrar na sua conta. O Windows pede a sua confirmação uma vez. Os ícones do Vitalis na bandeja vão reiniciar.</value>
+    <value>O Vitalis passa a iniciar com privilégios de administrador pelo Agendador de Tarefas, ao entrar na sua conta, e instala o driver de sensores que lê as temperaturas do processador, da placa-mãe e da memória e as rotações dos ventiladores. O Windows pede a sua confirmação uma vez. Os ícones do Vitalis na bandeja vão reiniciar.</value>
   </data>
   <data name="settings.general.elevated.disable.title" xml:space="preserve">
     <value>Desligar o modo administrador?</value>
@@ -108,6 +108,24 @@
   </data>
   <data name="settings.general.elevated.failed" xml:space="preserve">
     <value>Não foi possível alterar o modo administrador (código {0})</value>
+  </data>
+  <data name="settings.general.elevated.sensors.ok" xml:space="preserve">
+    <value>Sensores de hardware ativos</value>
+  </data>
+  <data name="settings.general.elevated.sensors.needs_elevation" xml:space="preserve">
+    <value>Sensores de hardware: requer o modo elevado</value>
+  </data>
+  <data name="settings.general.elevated.sensors.driver_missing" xml:space="preserve">
+    <value>Sensores de hardware: driver não instalado</value>
+  </data>
+  <data name="settings.general.elevated.sensors.driver_blocked" xml:space="preserve">
+    <value>Sensores de hardware: driver bloqueado pelo Windows</value>
+  </data>
+  <data name="settings.general.elevated.sensors.unsupported" xml:space="preserve">
+    <value>Sensores de hardware: processador ou placa não suportados</value>
+  </data>
+  <data name="settings.general.elevated.sensors.no_sensor" xml:space="preserve">
+    <value>Sensores de hardware: sem leitura nesta máquina</value>
   </data>
   <data name="settings.general.error.title" xml:space="preserve">
     <value>Configuração não salva</value>

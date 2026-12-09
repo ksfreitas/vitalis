@@ -6,7 +6,8 @@
 namespace vitalis {
 namespace {
 
-// The layout of the memory panel: the chart stacks the used and cached memory, the numbers are the memory groups.
+// The layout of the memory panel: the chart stacks the used and cached memory, the numbers are the memory groups
+// and the memory temperature (the temperature row is left out when the core sends none).
 ModulePanelSpec MakeMemorySpec()
 {
     ModulePanelSpec spec;
@@ -28,6 +29,7 @@ ModulePanelSpec MakeMemorySpec()
         {"free", strings::IDS_PANEL_NUMBER_FREE},
         {"commit", strings::IDS_PANEL_NUMBER_COMMIT},
         {"swap", strings::IDS_PANEL_NUMBER_SWAP},
+        {"temperature", strings::IDS_PANEL_NUMBER_TEMPERATURE},
     };
     spec.percentProcessBars = false;
     return spec;

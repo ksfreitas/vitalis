@@ -79,6 +79,23 @@ void RollBackRegistration(IElevatedHelperHost& host, bool startAtLogin)
     }
 }
 
+// The sensor driver step logs through the host's diagnostics, so its lines land in the same vitalis.log.
+class HostLog final : public ILog {
+public:
+    explicit HostLog(IElevatedHelperHost& host) : host_(host) {}
+
+    void Record(LogLevel level, const std::string& message) override { host_.Record(level, message); }
+
+private:
+    IElevatedHelperHost& host_;
+};
+
+// The bundled PawnIO installer, in the pawnio folder beside Vitalis.exe (architecture Decision 14).
+std::wstring SensorInstallerPath(const std::wstring& exePath)
+{
+    return FolderOf(exePath) + L"\\pawnio\\PawnIO_setup.exe";
+}
+
 DWORD RunEnable(IElevatedHelperHost& host)
 {
     const std::wstring exePath = host.ResidentPath();
@@ -88,6 +105,12 @@ DWORD RunEnable(IElevatedHelperHost& host)
         host.Record(LogLevel::Error, "elevated mode: the executable path or the user name is unknown; nothing changed");
         return kExitRegisterFailed;
     }
+    // The sensor driver step (ADR 0018, ADR 0010 amendment of 2026-12-08) runs before anything else changes. It only
+    // logs its outcome, so a failed install never fails the enable.
+    HostLog hostLog(host);
+    EnsureSensorDriver(host.SensorDriverRegistry(), host.InstallerRunner(), host.InstallerVerifier(),
+                       SensorInstallerPath(exePath), hostLog);
+
     const std::wstring xml = BuildLogonTaskXml(exePath, user, host.TaskDescription());
     if (!host.Tasks().RegisterTask(kTaskFolder, kTaskName, xml, error)) {
         host.Record(LogLevel::Error, "elevated mode: the task could not be registered: " + ToUtf8(error));

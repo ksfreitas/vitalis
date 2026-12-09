@@ -6,11 +6,13 @@
 
 #include "CoreJson.h"
 #include "NumberFormat.h"
+#include "SensorNames.h"
 #include "Tokens.h"
 
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -85,6 +87,49 @@ ThemeColorField HeroValueColorField(StateRole role);
 // the text of a label string id. Each row's detail is the entry's label, converted from UTF-8; empty when the entry has none.
 std::vector<panel::NumberRow> BuildNumberRows(const std::vector<NumberSpec>& numbers, const std::vector<PanelText>& entries,
                                               const std::function<std::wstring(unsigned)>& labelText);
+
+// The numbers of one dynamic card (contracts.md, "Panel JSON additions"): every entry whose key starts with prefix, in the
+// order of the data. The power summary keys power_total and power_system are never rows, whatever the prefix; PowerSummaryOf
+// gives them. total is the count of the matching entries and shown the rows the card shows at once, min(total, cap). When
+// total is more than cap, scrolls is set and the card scrolls the rest (ADR 0016).
+struct DynamicRows {
+    std::vector<PanelText> entries;  // the matching entries, in the data's order
+    std::size_t total = 0;           // the count of the matching entries
+    std::size_t shown = 0;           // the rows shown at once: min(total, cap)
+    bool scrolls = false;            // total > cap
+};
+DynamicRows DynamicRowsOf(const std::vector<PanelText>& entries, const std::string& prefix, std::size_t cap);
+
+// The summary numbers of the power card: power_total (the sum of the measured parts, with sum set) and power_system (the
+// system's draw). Each is absent when the core sends none.
+struct PowerSummary {
+    std::optional<PanelText> total;
+    std::optional<PanelText> system;
+};
+PowerSummary PowerSummaryOf(const std::vector<PanelText>& entries);
+
+// The rows of a dynamic card as the numbers card draws them, in the order of entries: the label from labelText (the raw
+// name of the entry when labelText is empty), the value, and the raw name of the entry as the detail.
+std::vector<panel::NumberRow> BuildDynamicNumberRows(const std::vector<PanelText>& entries,
+                                                     const std::function<std::wstring(const PanelText&)>& labelText);
+
+// The rows of a dynamic card as drawn: BuildDynamicNumberRows, with the detail of each row from detailText when one is given
+// (the raw name of the entry otherwise). An empty detail from detailText gives the row no secondary text, so a name that the
+// label already shows is not shown twice.
+std::vector<panel::NumberRow> BuildDynamicCardRows(const std::vector<PanelText>& entries,
+                                                   const std::function<std::wstring(const PanelText&)>& labelText,
+                                                   const std::function<std::wstring(const PanelText&)>& detailText);
+
+// The sensor name of a sensor row (zones, fans and power) from its entry: ClassifySensor of the entry's label, which is the
+// raw sensor id. An entry with no label (the core sends none for an unnamed sensor), or a label that is not valid UTF-8, has
+// the key panel.tmp.zone.unnamed, so the row never has an empty label. The shell maps the key to its words (PanelWording.h).
+SensorName SensorNameOf(const PanelText& entry);
+
+// The rows of a card with the power summary (the Power card of the Temperature panel): DynamicRowsOf, and when summaryRows is
+// set, the power_total and power_system entries of the data after the rows, the total first. total, shown and scrolls count
+// all of them, so the card scrolls the summary rows with the others (ADR 0016). With summaryRows false it is DynamicRowsOf.
+DynamicRows DynamicRowsWithSummary(const std::vector<PanelText>& entries, const std::string& prefix, std::size_t cap,
+                                   bool summaryRows);
 
 // The Health row of a disk from its health code (1 verified, 2 failing; 0 and other codes give no row) and its endurance used
 // in percent (negative when unknown). A verified disk shows the endurance left, 100 minus the used percent clamped to 0 to 100,

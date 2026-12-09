@@ -131,7 +131,9 @@ pub const SERIES_NET_RX: &str = "net.rx";
 pub const SERIES_NET_TX: &str = "net.tx";
 /// Series key `net.latency`.
 pub const SERIES_NET_LATENCY: &str = "net.latency";
-/// Series key `tmp.max`.
+/// Series key `tmp.max`. On Windows the value is the processor temperature when the sensor has one (AMD Tctl or
+/// Intel package, read in elevated mode, ADR 0018), else the hottest zone. macOS sets no processor temperature, so
+/// there the value is always the hottest zone.
 pub const SERIES_TMP_MAX: &str = "tmp.max";
 
 /// Catalog definition of an indicator id, or `None` for an unknown id.

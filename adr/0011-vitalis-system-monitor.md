@@ -83,3 +83,7 @@ Only the alternatives that architecture.md or the ADRs list as rejected or not c
 - **Design package as standard.** `design/vitalis-design-system/` is the visual standard. Its `README.md` wins over component files, and component files win over comments in the token files (AGENTS.md).
 - **Claims kept apart.** Intended, Implemented and Verified are separate claims. A measured value is written only after a validation record holds it (AGENTS.md).
 - **Decision changes are amendments.** A changed decision gets an `## Amendment` section in its ADR. The original decision is not rewritten (AGENTS.md).
+
+## Amendment 2026-12-08: the elevated mode and the sensor driver
+
+The constraint "No elevation by default, no drivers, no services" (Non-Obvious Constraints, above) is amended. The elevated mode, still off by default, may also install the bundled PawnIO driver, and it reads the processor, motherboard and memory sensors through that driver (ADR 0018, and the ADR 0010 amendment of 2026-12-08). Vitalis still ships no driver and no service of its own. The original text above is kept unchanged.

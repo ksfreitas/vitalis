@@ -1,6 +1,8 @@
 // Tests of the pure rules of the General page of the settings window (VitalisSettings GeneralPage): the update interval
 // choices, the GPU tray mode options, the JSON merge patches the page sends, and the result of a request to the elevated
-// mode mapped to what the page shows. No window, no Task Scheduler and no UAC prompt is used: the results are values.
+// mode mapped to what the page shows, and the sensor state line (SensorStateKey, with its text in both languages). No window,
+// no Task Scheduler and no UAC prompt is used: the results are values.
+#include "ReswValues.h"
 #include "TestHarness.h"
 
 #include "Platform/GeneralPageModel.h"
@@ -9,6 +11,7 @@
 #include <limits>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -252,4 +255,57 @@ TEST(general_elevated_notice_keys_are_the_string_table_ids)
     CHECK(vitalis::general::NoticeKey(ElevatedNotice::Disabled) == "settings.general.elevated.disabled");
     CHECK(vitalis::general::NoticeKey(ElevatedNotice::Cancelled) == "settings.general.elevated.cancelled");
     CHECK(vitalis::general::NoticeKey(ElevatedNotice::Failed) == "settings.general.elevated.failed");
+}
+
+TEST(general_sensor_state_key_maps_each_code_of_the_contract)
+{
+    CHECK(vitalis::general::SensorStateKey(L"ok") == L"settings.general.elevated.sensors.ok");
+    CHECK(vitalis::general::SensorStateKey(L"needs_elevation") == L"settings.general.elevated.sensors.needs_elevation");
+    CHECK(vitalis::general::SensorStateKey(L"driver_missing") == L"settings.general.elevated.sensors.driver_missing");
+    CHECK(vitalis::general::SensorStateKey(L"driver_blocked") == L"settings.general.elevated.sensors.driver_blocked");
+    CHECK(vitalis::general::SensorStateKey(L"unsupported") == L"settings.general.elevated.sensors.unsupported");
+    CHECK(vitalis::general::SensorStateKey(L"no_sensor") == L"settings.general.elevated.sensors.no_sensor");
+}
+
+TEST(general_sensor_state_key_is_empty_for_an_empty_or_unknown_code)
+{
+    // An empty code (the source is not listed) and a code this shell does not know hide the line.
+    CHECK(vitalis::general::SensorStateKey(L"").empty());
+    CHECK(vitalis::general::SensorStateKey(L"future_code").empty());
+    // Codes are compared exactly.
+    CHECK(vitalis::general::SensorStateKey(L"OK").empty());
+}
+
+TEST(general_sensor_state_keys_are_the_six_contract_keys)
+{
+    // One key per code of contracts.md, "Capabilities", in the order of the codes.
+    const std::vector<std::wstring_view> expected{
+        L"settings.general.elevated.sensors.ok",
+        L"settings.general.elevated.sensors.needs_elevation",
+        L"settings.general.elevated.sensors.driver_missing",
+        L"settings.general.elevated.sensors.driver_blocked",
+        L"settings.general.elevated.sensors.unsupported",
+        L"settings.general.elevated.sensors.no_sensor",
+    };
+    CHECK(vitalis::general::SensorStateKeys() == expected);
+}
+
+TEST(general_sensor_state_texts_exist_in_both_languages_without_exclamation)
+{
+    // Every key of the list, so a key added to the list without a text in Settings.General.resw fails here. The shell's
+    // mapping of the keys to string ids (GeneralPage.xaml.cpp) is not reachable from tests.exe.
+    const char* const locales[] = { "pt-BR", "en-US" };
+    for (const char* locale : locales) {
+        for (const std::wstring_view key : vitalis::general::SensorStateKeys()) {
+            // The keys are ASCII, so a narrow copy names the same resource of Settings.General.resw.
+            std::string name;
+            for (const wchar_t ch : key) {
+                name += static_cast<char>(ch);
+            }
+            const std::wstring text = vitalis_test::ReswValue(locale, "Settings.General.resw", name.c_str());
+            CHECK(!text.empty());
+            // The tone rules of the design package: no exclamation marks.
+            CHECK(text.find(L'!') == std::wstring::npos);
+        }
+    }
 }
