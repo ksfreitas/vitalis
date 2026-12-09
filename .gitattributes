@@ -2,3 +2,7 @@
 # so a core.autocrlf=true checkout does not turn them into CRLF files.
 native/windows/Platform/*Data.h eol=lf
 native/windows/VitalisSettings/*Icons.xaml eol=lf
+
+# The bundled PawnIO files are pinned by SHA-256 (SHA256SUMS). Never convert their line endings, so a checkout with
+# core.autocrlf=true (the default on the GitHub Windows runners) keeps the bytes that the hashes were taken from.
+native/windows/third_party/pawnio/** -text
