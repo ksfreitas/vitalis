@@ -34,6 +34,10 @@ All notable changes to this project are documented in this file. The format foll
 - Windows: the Temperature panel shows "Requires the elevated mode" when the processor temperature needs the elevated mode.
 - Windows: the Temperature panel rows no longer show the sensor id.
 
+### Removed
+
+- Removed the design package documentation (README, API notes, component specifications and previews) from `design/vitalis-design-system/`. The folder keeps only the sources of the token and asset generators.
+
 ### Fixed
 
 - Windows: Settings closed when the update interval was changed. The interval list was rebuilt inside its own selection event. It is now rebuilt after the event, and the Disks and Optional pages defer their updates the same way.

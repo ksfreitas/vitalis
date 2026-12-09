@@ -1,1 +1,1 @@
-Copied from design/vitalis-design-system/assets/Logo (owner's design package). Regenerate by copying again; do not edit.
+Copied from design/vitalis-design-system/assets/Logo (the owner's logo files). Regenerate by copying again; do not edit.

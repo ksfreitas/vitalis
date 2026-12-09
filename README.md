@@ -30,7 +30,7 @@ Vitalis has no main window. On Windows, each enabled indicator is one small icon
 - **Settings.** A separate window with the pages General, Indicators, Disks, Optional and About. It runs only while it is open.
 - **Optional readings.** Off by default: frame rate for the graphics panel (Windows only, with a one-time administrator command that Settings shows) and latency (an ICMP echo to the default gateway or to a host you type).
 - **Elevated mode.** Off by default. It is needed for the per-process list of the Network panel, and for the processor, motherboard and memory temperatures and the motherboard fans, which need the PawnIO sensor driver. You turn it on in Settings, a UAC prompt confirms it, and Vitalis then starts elevated through a logon task with the highest privileges. Otherwise Vitalis runs without administrator rights.
-- **Disabled means free.** The design rule is that a disabled indicator or optional reading is not sampled, has no timer, writes no history and makes no network request. Hidden indicators are still sampled while **Keep history while hidden** is on.
+- **Disabled means free.** The rule is that a disabled indicator or optional reading is not sampled, has no timer, writes no history and makes no network request. Hidden indicators are still sampled while **Keep history while hidden** is on.
 
 Screenshots: not added yet.
 
@@ -153,7 +153,7 @@ The native code builds at MSVC warning level 4, and `native\windows\Platform` tr
 | `include/` | The hand-written C header `vitalis_core.h`. |
 | `native/windows/` | The resident Win32 app, the UI-free `Platform/` library, the WinUI 3 settings app, the native strings and the native tests. |
 | `native/macos/` | The Swift and AppKit app (macOS phases). |
-| `design/vitalis-design-system/` | The design package, which is the visual standard. |
+| `design/vitalis-design-system/` | Sources of the token and asset generators (tokens, icons, logo). |
 | `specs/`, `adr/`, `docs/` | Specifications and validation records, architecture decision records, and the user guide. |
 | `licenses/`, `packaging/`, `scripts/`, `tools/` | Third-party licenses, packaging, build scripts and generators. |
 
@@ -164,13 +164,13 @@ The native code builds at MSVC warning level 4, and `native\windows\Platform` tr
 - [`ARCHITECTURE.md`](ARCHITECTURE.md): the architecture summary and the project conventions.
 - [`specs/archived/vitalis-system-monitor/`](specs/archived/vitalis-system-monitor/): the specification, architecture, contracts, plan and validation records.
 - [`adr/`](adr/): architecture decision records.
-- [`design/vitalis-design-system/`](design/vitalis-design-system/): tokens, icons and component previews.
+- [`design/vitalis-design-system/`](design/vitalis-design-system/): tokens and icon sources.
 - [`CHANGELOG.md`](CHANGELOG.md): the change history.
 - [`AGENTS.md`](AGENTS.md): rules for contributors and coding agents.
 
 ## Design
 
-Vitalis follows the design package in [`design/vitalis-design-system/`](design/vitalis-design-system/). It defines the surfaces, the light and dark tokens, the tray icon rules at each display scale, and the tone of the text. Its README wins over the component files. It also forbids copying art, names, layouts or text from other monitors. The app icon in [`docs/assets/`](docs/assets/) is a copy of the package logo.
+Vitalis draws the tray icons and the panel content; the system draws frames, menus and scroll bars. The tokens come from [`design/vitalis-design-system/tokens.json`](design/vitalis-design-system/tokens.json) through `tools/gen-tokens`. Vitalis never copies art, names, layouts or text from other monitors. The app icon in [`docs/assets/`](docs/assets/) is a copy of `design/vitalis-design-system/assets/Logo`.
 
 ## Privacy
 

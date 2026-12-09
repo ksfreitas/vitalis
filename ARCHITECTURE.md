@@ -44,7 +44,7 @@ ADRs 0001 to 0007 (plan tasks T009 to T013) record decisions 1, 3, 4, 5, 6, 12 a
 - **`native/windows/Vitalis/`**: the resident app, with `Host/` for the tray and message window and `Panels/` for the charts, layouts and accessibility.
 - **`native/windows/VitalisSettings/`**: the WinUI 3 settings process, with General, Indicators, Disks, Optional and About pages.
 - **`native/windows/Strings/`** and **`native/macos/`**: shell strings in pt-BR and en-US. The macOS app (core bridge, status items, menu bar renderer, popovers and settings) is implemented (phases M1 to M3); its hands-on checks are done and recorded as Pass.
-- **`tools/gen-tokens`** and **`tools/gen-assets`**: build-time generators from the design package. They are not shipped.
+- **`tools/gen-tokens`** and **`tools/gen-assets`**: build-time generators; their sources are in `design/vitalis-design-system/`. They are not shipped.
 - **Other folders**: `adr/`, `licenses/`, `packaging/`, `scripts/`, `docs/`, `.github/workflows/` and `specs/`.
 
 ## Data Flows
@@ -231,7 +231,7 @@ Implemented in the core, the Windows shell and the macOS shell. The Rust, genera
 Implemented on the Mac. Its measurements are in the validation runs, not a Pass or Fail record. The hands-on checks of the layer presentation are done and recorded as Pass.
 
 - **Drawing.** Each menu bar item is drawn into a `CALayer` sublayer of its `NSStatusBarButton`, and the layer's contents is a `CGImage`. On the tick path `button.image` is never assigned, so AppKit draws no button cell and makes no replicant snapshot. The only image ever assigned is a 10 pt probe that measures the button's padding and is cleared at once ([ADR 0014](adr/0014-macos-menu-bar-layer-presentation.md)).
-- **Ink.** Every item, normal or alert, uses the `tray-ink` palette of its button's effective appearance, so no item is a template image. Each item is drawn at the backing scale of its button and again when that scale changes, and the cache key includes the scale and the appearance. The design package changes its macOS icon rule to match; Windows is unchanged.
+- **Ink.** Every item, normal or alert, uses the `tray-ink` palette of its button's effective appearance, so no item is a template image. Each item is drawn at the backing scale of its button and again when that scale changes, and the cache key includes the scale and the appearance. Windows is unchanged.
 - **Two displays.** When two displays have separate menu bars, the renderer also marks the button as needing display after its layer changes, because AppKit keeps a copy of each item on the other menu bar (ADR 0014, amendment of 2026-12-08).
 - **Disk history.** The disk chart's history is queried at most once per 2 s bar (a 60 s range with 30 bars). The saving applies when the tick is shorter than a bar, such as a 1 s interval.
 - **Die temperature.** While neither the Temperature panel nor the CPU panel is open, the die temperature reads only the three hottest sensor names on each tick, with a full pass at least every 30 s. While either panel is open, every tick is a full pass.

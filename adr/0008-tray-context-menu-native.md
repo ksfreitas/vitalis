@@ -84,3 +84,7 @@ The documented Win32 API has no call that opts a process's popup menus into dark
 - The layout, the keyboard model and the placement are pure (`Platform/TrayMenuLayout`, no Win32), and the drawing takes an `ID2D1RenderTarget` at 96 DPI (`Platform/TrayMenuDraw`), so the tests draw into a WIC bitmap without a window.
 - The placement is computed in the menu's own code rather than through `PlacePanel`: the hover panels' placement is changing separately, and the menu must not follow that change.
 - `--debug-open-menu` opens the menu at start for a diagnostic run.
+
+## Amendment (2026-12-09): design package README removed
+
+The design package README, which the link in Context and the 2026-12-06 amendment refer to, was removed from `design/vitalis-design-system/` on 2026-12-09 (see the amendment of ADR 0011). The link in Context is therefore dead. The README remains readable in the git history. Because it no longer exists, the line of the 2026-12-06 amendment that says "the owner decides whether the README changes" is moot. The decision here is unchanged.

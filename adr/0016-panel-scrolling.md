@@ -41,3 +41,7 @@ The panels use the system's own scroll bar. The owner rejected a drawn thumb. Th
 - **A height input to `IPanelContent::Measure`.** Not chosen. Every content class would change. The cap is applied in `PanelWindow` instead.
 - **A sticky header.** Not chosen. The content would draw twice, or the header would be exposed separately. The panel scrolls only on small screens or with very tall content, so the cost does not pay.
 - **The window scroll for the Disk list.** Not chosen. Eight disks make a 428 DIP card.
+
+## Amendment (2026-12-09): design package reference removed
+
+The statement in Context that the design package says the system draws scroll bars refers to the design package documentation, which was removed from `design/vitalis-design-system/` on 2026-12-09 (see the amendment of ADR 0011). The documentation remains readable in the git history, and the decision here is unchanged.

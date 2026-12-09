@@ -84,20 +84,19 @@ Generated from `cargo metadata --format-version 1 --locked` on 2026-12-05, for t
 - **Fonts**: no font file is shipped (FR-037). The package names system fonts only (Segoe UI Variable on Windows, SF Pro on macOS). It contains no `.ttf`, `.otf`, `.woff`, `.woff2` or `.eot` file.
 - **Third-party notices**: no copyright or license notice in its text files (checked 2026-12-05).
 
-Contents, kept as delivered:
+Contents, as they remain in the folder:
 
-- `README.md` (principles, tone, visual and Windows tray rules), `manifest.json`, `tokens.json` and `tokens.css`. `tokens.json` is the input of `tools/gen-tokens`.
-- `api/`: Markdown reference for tokens and components.
-- `assets/Icons/`: 11 SVG icons (battery, clock, cpu, disk, fan, gpu, memory, network, power, sensors, weather) and `README.md`.
-- `assets/Logo/`: `vitalis-app.svg`, `vitalis-app-small.svg`, `vitalis-app-macos.svg`, `vitalis-mark.svg`, `vitalis-app-1024.png` and `README.md`.
-- `assets/Tray/`: `digits-3x5.json` (tray digit data, input of `tools/gen-assets`) and `README.md`.
-- `components/`: 13 component folders (specifications and previews) and `bundle.js`.
+- `tokens.json` and `tokens.css`. `tokens.json` is the input of `tools/gen-tokens`.
+- `assets/Icons/`: 11 SVG icons (battery, clock, cpu, disk, fan, gpu, memory, network, power, sensors, weather).
+- `assets/Logo/`: `vitalis-app.svg`, `vitalis-app-small.svg`, `vitalis-app-macos.svg`, `vitalis-mark.svg` and `vitalis-app-1024.png`.
+- `assets/Tray/`: `digits-3x5.json` (tray digit data, input of `tools/gen-assets`).
+- Removed 2026-12-09: the package documentation (`README.md`, `manifest.json`, `api/`, the 13 folders of `components/` with specifications and previews, and `components/bundle.js`) and the README files of `assets/`. They stay in the git history; the provenance and license records below still apply to what was derived from them.
 
 ## Tray glyph data derived from the design package and drawn for bit/s (`tools/gen-assets/data/net-glyphs.json`)
 
-- **Provenance**: the glyph shapes of the network tray icon (3 x 5 letters D N U P K M G, 4 x 7 digits and the units K M G, and the 5 x 5 down and up arrows) come from the reference implementation in the design package, `components/bundle.js`: lines 19 and 23 to 25, with the letter N from line 27 (the package defines N there as 110/101/101/101/101). The lowercase k, m, g and t (3 x 5 and 4 x 7, for the bit/s unit) are not in the design package: they were drawn in this repository on 2026-12-08, from no third-party source.
+- **Provenance**: the glyph shapes of the network tray icon (3 x 5 letters D N U P K M G, 4 x 7 digits and the units K M G, and the 5 x 5 down and up arrows) come from the reference implementation in the design package, `components/bundle.js` (removed from the repository on 2026-12-09; see git history): lines 19 and 23 to 25, with the letter N from line 27 (the package defines N there as 110/101/101/101/101). The lowercase k, m, g and t (3 x 5 and 4 x 7, for the bit/s unit) are not in the design package: they were drawn in this repository on 2026-12-08, from no third-party source.
 - **Ownership and license**: the same design package as above, owned by the project owner and used under the project's MIT license. It is not a third-party asset. The lowercase k, m, g and t are drawn in this repository and fall under the same MIT license.
-- **Changes made**: the letter N is 101/111/111/111/101 instead of the shipped 110/101/101/101/101, which has no diagonal and reads as a broken D. The provenance note of the file records this change. `components/bundle.js` is not edited. The other glyphs keep the design package shapes; the lowercase k, m, g and t are added on top of them, as described in Provenance.
+- **Changes made**: the letter N is 101/111/111/111/101 instead of the shipped 110/101/101/101/101, which has no diagonal and reads as a broken D. The provenance note of the file records this change. `components/bundle.js` (removed from the repository on 2026-12-09; see git history) is not edited. The other glyphs keep the design package shapes; the lowercase k, m, g and t are added on top of them, as described in Provenance.
 - **Use**: input of `tools/gen-assets`, which writes the net tables into `native/windows/Platform/PixelMasterData.h`. The generated tables are compiled into the app.
 
 ## Module icon geometry derived from the design package (`native/windows/Platform/ModuleIconData.h`, `native/windows/VitalisSettings/ModuleIcons.xaml`)
@@ -109,11 +108,11 @@ Contents, kept as delivered:
 
 ## UI icon geometry derived from the design package (`tools/gen-assets/data/ui-icons.json`, `native/windows/Platform/UiIconData.h`, `native/windows/VitalisSettings/UiIcons.xaml`)
 
-The fourteen icons of the settings window (gear, bars, disk, sliders, info, drag handle, chevron, plus, pin, refresh, license, ping, frames and pixel) are copied from the SVG symbol sprite on line 75 of the owner's design package, `design/vitalis-design-system/components/WindowsSettings/preview.html`. They are the owner's design, used under the project's MIT license, and not a third-party asset; no icon from another application is used. The generator, `cargo run -p gen-assets`, turns them into fill-only geometry: the strokes are outlined with the tiny-skia stroker, and the knob fills of the sliders icon, which the sprite paints in the background colour, are applied as knockouts that cut the bars. The coordinates are rounded to three decimals. The owner's design package itself is not edited. The C++ header and the XAML dictionary are regenerated with the other gen-assets outputs and are not part of a shipped binary until a shell includes them.
+The fourteen icons of the settings window (gear, bars, disk, sliders, info, drag handle, chevron, plus, pin, refresh, license, ping, frames and pixel) are copied from the SVG symbol sprite on line 75 of the owner's design package, `design/vitalis-design-system/components/WindowsSettings/preview.html` (removed from the repository on 2026-12-09; see git history). They are the owner's design, used under the project's MIT license, and not a third-party asset; no icon from another application is used. The generator, `cargo run -p gen-assets`, turns them into fill-only geometry: the strokes are outlined with the tiny-skia stroker, and the knob fills of the sliders icon, which the sprite paints in the background colour, are applied as knockouts that cut the bars. The coordinates are rounded to three decimals. The owner's design package itself is not edited. The C++ header and the XAML dictionary are regenerated with the other gen-assets outputs and are not part of a shipped binary until a shell includes them.
 
 ## Settings window glyphs and app icon drawn in code (`native/macos/Vitalis/Settings/VitalisGlyphs.swift`)
 
-- **Provenance**: the sidebar glyphs of the macOS Settings window (gear, menu bar, disk, sliders, info and drag handle) are drawn in SwiftUI `Canvas` code from the 16 px glyphs of the owner's design package, `design/vitalis-design-system/components/MacSettings/preview.html`. The About page draws the app icon (dark rounded plate, gradient ring and pulse line) from `design/vitalis-design-system/assets/Logo/vitalis-app-macos.svg`, on its 1024 grid.
+- **Provenance**: the sidebar glyphs of the macOS Settings window (gear, menu bar, disk, sliders, info and drag handle) are drawn in SwiftUI `Canvas` code from the 16 px glyphs of the owner's design package, `design/vitalis-design-system/components/MacSettings/preview.html` (removed from the repository on 2026-12-09; see git history). The About page draws the app icon (dark rounded plate, gradient ring and pulse line) from `design/vitalis-design-system/assets/Logo/vitalis-app-macos.svg`, on its 1024 grid.
 - **Ownership and license**: the same design package as above, owned by the project owner and used under the project's MIT license. It is not a third-party asset; no icon from another application is used.
 - **Use**: code only. No image file, asset catalog entry or font file is added for these glyphs.
 

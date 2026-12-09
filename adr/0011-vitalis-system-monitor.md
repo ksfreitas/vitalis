@@ -87,3 +87,7 @@ Only the alternatives that architecture.md or the ADRs list as rejected or not c
 ## Amendment 2026-12-08: the elevated mode and the sensor driver
 
 The constraint "No elevation by default, no drivers, no services" (Non-Obvious Constraints, above) is amended. The elevated mode, still off by default, may also install the bundled PawnIO driver, and it reads the processor, motherboard and memory sensors through that driver (ADR 0018, and the ADR 0010 amendment of 2026-12-08). Vitalis still ships no driver and no service of its own. The original text above is kept unchanged.
+
+## Amendment (2026-12-09): design package documentation removed
+
+The design package documentation was removed from `design/vitalis-design-system/` on 2026-12-09: the README, the component specifications and previews, the API notes, the manifest and the bundle, and the README files of the assets. The folder keeps only `tokens.json`, `tokens.css` and `assets/`, which are the sources of `tools/gen-tokens` and `tools/gen-assets`. The former package files remain in the git history before this change. The decision "Design package as standard" (Non-Obvious Constraints, above) therefore no longer applies: there is no README and no component file to win over the others. Product rules stay in AGENTS.md, the ADRs and the code. The original text above is kept unchanged.

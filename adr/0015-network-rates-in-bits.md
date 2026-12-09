@@ -62,3 +62,7 @@ Decision 7 (panels out of scope) is superseded. The Network panel now follows th
 The other decisions are unchanged, and the original text above is not rewritten.
 
 **Claims.** Intended: the behavior above. Implemented: the code of this change, proven by unit tests with fake data. Verified: nothing. The hands-on check of the Network panel on a Windows machine is Not run.
+
+## Amendment (2026-12-09): design package README removed
+
+The design package README, which Related, Context, Decision 2 and Consequences cite, and the component docs and previews that Consequences names, were removed from `design/vitalis-design-system/` on 2026-12-09 (see the amendment of ADR 0011). They remain readable in the git history. The decision here is unchanged.
