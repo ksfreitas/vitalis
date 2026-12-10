@@ -154,7 +154,8 @@ enum SettingsRowTitles {
         switch tab {
         case .general:
             return ["settings.general.start_at_login.name", "settings.general.show_in_dock.name", "settings.general.update_interval.name",
-                    "settings.general.gpu_mode.name", "settings.general.process_rows.name"].map { strings.string($0) }
+                    "settings.general.gpu_mode.name", "settings.general.history_interval.name",
+                    "settings.general.process_rows.name"].map { strings.string($0) }
         case .indicators:
             return model.rows.map { IndicatorNames.display($0, localization: model.localization) }
         case .disks:

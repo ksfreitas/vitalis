@@ -80,6 +80,36 @@ final class LocalizationTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(settings["settings.window.title"]).hasPrefix("Configurações"))
     }
 
+    /// The strings of the row chart and of the history interval setting exist in both languages with a real value,
+    /// not the key and not the other language's fallback.
+    func testTheRowGraphAndHistoryIntervalStringsResolveInBothLanguages() {
+        let panelKeys = ["panel.rowgraph.min", "panel.rowgraph.avg", "panel.rowgraph.a11y.summary", "panel.rowgraph.a11y.hint"]
+        let settingsKeys = ["settings.general.history_interval.name", "settings.general.history_interval.help", "settings.general.history_interval.unit"]
+        for language in AppLanguage.allCases {
+            let panels = PanelStrings(language: language, bundle: bundle)
+            let settings = SettingsStrings(language: language, bundle: bundle)
+            // Whatever the table holds under the prefixes is checked too, so a new key cannot ship unresolved.
+            let allPanelKeys = Set(panelKeys).union(panels.keys.filter { $0.hasPrefix("panel.rowgraph.") })
+            let allSettingsKeys = Set(settingsKeys).union(settings.keys.filter { $0.hasPrefix("settings.general.history_interval.") })
+            for key in allPanelKeys {
+                XCTAssertTrue(panels.keys.contains(key), "\(language.rawValue) Panels is missing \(key)")
+                XCTAssertNotEqual(panels.string(key), key, "\(language.rawValue) \(key) reads as the raw key")
+                XCTAssertFalse(panels.string(key).isEmpty, "\(language.rawValue) \(key)")
+            }
+            for key in allSettingsKeys {
+                XCTAssertTrue(settings.keys.contains(key), "\(language.rawValue) Settings is missing \(key)")
+                XCTAssertNotEqual(settings.string(key), key, "\(language.rawValue) \(key) reads as the raw key")
+                XCTAssertFalse(settings.string(key).isEmpty, "\(language.rawValue) \(key)")
+            }
+        }
+        XCTAssertEqual(PanelStrings(language: .enUS, bundle: bundle).string("panel.rowgraph.avg"), "Average")
+        XCTAssertEqual(PanelStrings(language: .ptBR, bundle: bundle).string("panel.rowgraph.avg"), "Média")
+        XCTAssertNotEqual(
+            SettingsStrings(language: .enUS, bundle: bundle).string("settings.general.history_interval.name"),
+            SettingsStrings(language: .ptBR, bundle: bundle).string("settings.general.history_interval.name")
+        )
+    }
+
     func testUnknownKeyFallsBackToTheKey() {
         XCTAssertEqual(Localization(language: .enUS, bundle: bundle).string("no.such.key"), "no.such.key")
     }

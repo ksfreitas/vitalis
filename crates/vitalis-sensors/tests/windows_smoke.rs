@@ -202,7 +202,7 @@ fn sample_returns_a_value_or_a_reason_for_every_requested_source() {
     let _serial = serial();
     let start = Instant::now();
     let mut sampler = WindowsSampler::new();
-    let sample = sampler.sample(VALUE_SOURCES, now_ms(start));
+    let sample = sampler.sample(VALUE_SOURCES, SourceSet::empty(), now_ms(start));
 
     assert_shape(&sample, VALUE_SOURCES);
     // The sources that the probe reports as available must read a value here.
@@ -250,15 +250,15 @@ fn sources_that_were_not_requested_are_not_read() {
     let start = Instant::now();
     let mut sampler = WindowsSampler::new();
 
-    let nothing = sampler.sample(SourceSet::empty(), now_ms(start));
+    let nothing = sampler.sample(SourceSet::empty(), SourceSet::empty(), now_ms(start));
     assert_eq!(nothing, Sample::default(), "an empty request reads nothing");
 
     let cpu_and_memory = SourceSet::CPU.union(SourceSet::MEMORY);
-    let some = sampler.sample(cpu_and_memory, now_ms(start));
+    let some = sampler.sample(cpu_and_memory, SourceSet::empty(), now_ms(start));
     assert_shape(&some, cpu_and_memory);
     assert!(some.cpu.is_some() && some.memory.is_some());
 
-    let thermal = sampler.sample(SourceSet::THERMAL, now_ms(start));
+    let thermal = sampler.sample(SourceSet::THERMAL, SourceSet::empty(), now_ms(start));
     assert_shape(&thermal, SourceSet::THERMAL);
 }
 
@@ -268,7 +268,7 @@ fn latency_reports_a_reason_for_an_invalid_host() {
     let start = Instant::now();
     let mut sampler = WindowsSampler::new();
     sampler.set_latency_target("bad host");
-    let sample = sampler.sample(SourceSet::LATENCY, now_ms(start));
+    let sample = sampler.sample(SourceSet::LATENCY, SourceSet::empty(), now_ms(start));
 
     assert_shape(&sample, SourceSet::LATENCY);
     // An invalid host gives a reason code, not a number, and no echo is sent to it.
@@ -288,7 +288,7 @@ fn latency_to_localhost_reports_a_number() {
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut reading = None;
     while reading.is_none() && Instant::now() < deadline {
-        let sample = sampler.sample(SourceSet::LATENCY, now_ms(start));
+        let sample = sampler.sample(SourceSet::LATENCY, SourceSet::empty(), now_ms(start));
         assert_shape(&sample, SourceSet::LATENCY);
         match sample.latency {
             Some(Ok(value)) => reading = Some(value.ms),
@@ -317,7 +317,7 @@ fn frame_rate_reports_the_permission_reason_and_starts_nothing_while_off() {
     // The switch is off, so no ETW session is started. Without the permission the reason is
     // needs_perf_log_users; with it, the reading is not configured. A foreground game with no
     // permission problem reads 0 fps, which is a value and not a reason.
-    let sample = sampler.sample(SourceSet::FPS, now_ms(start));
+    let sample = sampler.sample(SourceSet::FPS, SourceSet::empty(), now_ms(start));
     assert_shape(&sample, SourceSet::FPS);
     let expected = match probe.frame_rate_permission {
         Ok(()) => Reason::NotConfigured,
@@ -333,11 +333,11 @@ fn second_sample_of_every_value_source_is_timed() {
     let _serial = serial();
     let start = Instant::now();
     let mut sampler = WindowsSampler::new();
-    let _first = sampler.sample(VALUE_SOURCES, now_ms(start));
+    let _first = sampler.sample(VALUE_SOURCES, SourceSet::empty(), now_ms(start));
     sleep(INTERVAL);
 
     let began = Instant::now();
-    let second = sampler.sample(VALUE_SOURCES, now_ms(start));
+    let second = sampler.sample(VALUE_SOURCES, SourceSet::empty(), now_ms(start));
     let elapsed_ms = began.elapsed().as_secs_f64() * 1000.0;
 
     assert_shape(&second, VALUE_SOURCES);
@@ -358,9 +358,9 @@ fn processes_with_gpu_detail_return_the_top_list() {
     let wanted = SourceSet::PROCESSES
         .union(SourceSet::GPU)
         .union(SourceSet::GPU_DETAIL);
-    let _first = sampler.sample(wanted, now_ms(start));
+    let _first = sampler.sample(wanted, SourceSet::empty(), now_ms(start));
     sleep(INTERVAL);
-    let second = sampler.sample(wanted, now_ms(start));
+    let second = sampler.sample(wanted, SourceSet::empty(), now_ms(start));
 
     assert_shape(&second, wanted);
     // Without a GPU the process list still comes back; only the GPU share is absent.
@@ -405,9 +405,9 @@ fn processes_without_the_gpu_report_no_gpu_share() {
     let _serial = serial();
     let start = Instant::now();
     let mut sampler = WindowsSampler::new();
-    let _first = sampler.sample(SourceSet::PROCESSES, now_ms(start));
+    let _first = sampler.sample(SourceSet::PROCESSES, SourceSet::empty(), now_ms(start));
     sleep(INTERVAL);
-    let second = sampler.sample(SourceSet::PROCESSES, now_ms(start));
+    let second = sampler.sample(SourceSet::PROCESSES, SourceSet::empty(), now_ms(start));
 
     assert_shape(&second, SourceSet::PROCESSES);
     let Some(Ok(processes)) = &second.processes else {
@@ -430,15 +430,15 @@ fn thermal_and_processes_are_released_when_not_wanted_and_sample_again() {
     let busy = SourceSet::CPU
         .union(SourceSet::THERMAL)
         .union(SourceSet::PROCESSES);
-    let _first = sampler.sample(busy, now_ms(start));
+    let _first = sampler.sample(busy, SourceSet::empty(), now_ms(start));
     sleep(INTERVAL);
 
     // Neither thermal nor processes is wanted: both must come back as None.
-    let idle = sampler.sample(SourceSet::CPU, now_ms(start));
+    let idle = sampler.sample(SourceSet::CPU, SourceSet::empty(), now_ms(start));
     assert_shape(&idle, SourceSet::CPU);
 
     sleep(INTERVAL);
-    let again = sampler.sample(busy, now_ms(start));
+    let again = sampler.sample(busy, SourceSet::empty(), now_ms(start));
     assert_shape(&again, busy);
     assert!(
         matches!(
@@ -484,7 +484,7 @@ fn cpu_model_reads_the_processor_name_once() {
     let _serial = serial();
     let start = Instant::now();
     let mut sampler = WindowsSampler::new();
-    let first = sampler.sample(SourceSet::CPU_MODEL, now_ms(start));
+    let first = sampler.sample(SourceSet::CPU_MODEL, SourceSet::empty(), now_ms(start));
     assert_shape(&first, SourceSet::CPU_MODEL);
     let Some(Ok(model)) = &first.cpu_model else {
         panic!("cpu_model: {:?}", first.cpu_model);
@@ -495,7 +495,7 @@ fn cpu_model_reads_the_processor_name_once() {
         "trademark marks are removed: {model}"
     );
 
-    let second = sampler.sample(SourceSet::CPU_MODEL, now_ms(start));
+    let second = sampler.sample(SourceSet::CPU_MODEL, SourceSet::empty(), now_ms(start));
     assert_eq!(second.cpu_model, first.cpu_model, "the same name again");
     println!("cpu_model: {model:?}");
 }
@@ -508,7 +508,7 @@ fn cpu_cores_reads_one_ring_per_logical_processor() {
     let _serial = serial();
     let start = Instant::now();
     let mut sampler = WindowsSampler::new();
-    let first = sampler.sample(SourceSet::CPU_CORES, now_ms(start));
+    let first = sampler.sample(SourceSet::CPU_CORES, SourceSet::empty(), now_ms(start));
     assert_shape(&first, SourceSet::CPU_CORES);
     assert_eq!(
         first.cpu_cores,
@@ -517,7 +517,7 @@ fn cpu_cores_reads_one_ring_per_logical_processor() {
     );
 
     sleep(Duration::from_millis(200));
-    let second = sampler.sample(SourceSet::CPU_CORES, now_ms(start));
+    let second = sampler.sample(SourceSet::CPU_CORES, SourceSet::empty(), now_ms(start));
     assert_shape(&second, SourceSet::CPU_CORES);
     let Some(Ok(cores)) = &second.cpu_cores else {
         panic!("cpu_cores: {:?}", second.cpu_cores);
@@ -560,11 +560,11 @@ fn memory_info_reads_the_installed_modules_once() {
     let _serial = serial();
     let start = Instant::now();
     let mut sampler = WindowsSampler::new();
-    let first = sampler.sample(SourceSet::MEMORY_INFO, now_ms(start));
+    let first = sampler.sample(SourceSet::MEMORY_INFO, SourceSet::empty(), now_ms(start));
     assert_eq!(first.memory, None, "only MEMORY_INFO is read");
     assert!(first.memory_info.is_some(), "memory_info was requested");
 
-    let second = sampler.sample(SourceSet::MEMORY_INFO, now_ms(start));
+    let second = sampler.sample(SourceSet::MEMORY_INFO, SourceSet::empty(), now_ms(start));
     assert_eq!(
         second.memory_info, first.memory_info,
         "the table is kept, not read again"
@@ -595,7 +595,7 @@ fn uptime_reads_the_seconds_since_the_system_started() {
     let _serial = serial();
     let start = Instant::now();
     let mut sampler = WindowsSampler::new();
-    let sample = sampler.sample(SourceSet::UPTIME, now_ms(start));
+    let sample = sampler.sample(SourceSet::UPTIME, SourceSet::empty(), now_ms(start));
 
     assert_shape(&sample, SourceSet::UPTIME);
     let Some(Ok(seconds)) = sample.uptime_seconds else {
@@ -614,7 +614,7 @@ fn net_link_reads_the_link_of_the_active_interface() {
     let _serial = serial();
     let start = Instant::now();
     let mut sampler = WindowsSampler::new();
-    let sample = sampler.sample(SourceSet::NET_LINK, now_ms(start));
+    let sample = sampler.sample(SourceSet::NET_LINK, SourceSet::empty(), now_ms(start));
 
     assert_shape(&sample, SourceSet::NET_LINK);
     let Some(reading) = &sample.net_link else {

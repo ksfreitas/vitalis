@@ -204,7 +204,7 @@ fn history_row(core: &Core, series: &str, second: u64) -> Vec<f32> {
 }
 
 #[test]
-fn a_hidden_tmp_series_is_not_recorded_when_only_the_cpu_panel_samples_thermal() {
+fn a_hidden_tmp_series_is_not_recorded_when_neither_cpu_nor_tmp_is_kept() {
     let dir = TempDir::new("panel-thermal-hidden");
     let fake = SharedFake::new();
     fake.with(|sampler| {
@@ -214,7 +214,9 @@ fn a_hidden_tmp_series_is_not_recorded_when_only_the_cpu_panel_samples_thermal()
             .script_thermal((0..=20).map(thermal).collect());
     });
     let mut core = Core::new(resident_options(dir.path()), fake.handle()).expect("resident core");
+    // `tmp.max` is kept by `cpu` or `tmp` (popup-history-storage contracts, section 2).
     set_indicator(&mut core, "tmp", false, false);
+    set_indicator(&mut core, "cpu", false, false);
     core.set_panel(Some(Module::Cpu));
     for second in 0..=20 {
         tick(&mut core, second);
@@ -228,7 +230,7 @@ fn a_hidden_tmp_series_is_not_recorded_when_only_the_cpu_panel_samples_thermal()
     let row = history_row(&core, "tmp.max", 20);
     assert!(
         row.iter().all(|value| value.is_nan()),
-        "FR-022d: a hidden tmp indicator without keep_history_hidden records no tmp.max: {row:?}"
+        "FR-022d: with tmp and cpu hidden and not kept, no tmp.max is recorded: {row:?}"
     );
 }
 

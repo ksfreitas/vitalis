@@ -256,11 +256,7 @@ pub fn merge_zones(acpi: Sampled<ThermalReading>, tier_b: TierBZones) -> Sampled
         names.extend(acpi_names);
         kinds.extend(acpi.zone_kinds);
     }
-    let hottest_c = zones
-        .iter()
-        .copied()
-        .reduce(f32::max)
-        .ok_or(Reason::NoSensor)?;
+    let hottest_c = stable_hottest(&zones, &kinds).ok_or(Reason::NoSensor)?;
     if names.iter().all(String::is_empty) {
         names.clear();
     }
@@ -271,6 +267,20 @@ pub fn merge_zones(acpi: Sampled<ThermalReading>, tier_b: TierBZones) -> Sampled
         zone_kinds: kinds,
         cpu_c: tier_b.cpu_c,
     })
+}
+
+/// The `hottest_c` of a merged reading: the highest zone that every thermal tick reads. Board and memory zones
+/// are left out, because they join a reading only on ticks that also read FANS or MEM_TEMP, and the recorded
+/// maximum would otherwise change its composition once per background interval. When no other zone exists, the
+/// highest of all zones is used. `kinds[i]` is the kind of `zones[i]`; a zone without a kind counts as stable.
+fn stable_hottest(zones: &[f32], kinds: &[ZoneKind]) -> Option<f32> {
+    let stable = zones
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| !matches!(kinds.get(*index), Some(ZoneKind::Board | ZoneKind::Memory)))
+        .map(|(_, celsius)| *celsius)
+        .reduce(f32::max);
+    stable.or_else(|| zones.iter().copied().reduce(f32::max))
 }
 
 /// An open PDH query on the thermal zone counter. The query handle is closed on drop.
@@ -710,7 +720,41 @@ mod tests {
         assert_eq!(reading.cpu_c, Some(60.0));
         assert_eq!(
             reading.hottest_c, 70.0,
-            "hottest is the maximum of all zones"
+            "hottest is the maximum of the zones that every tick reads"
+        );
+    }
+
+    /// Board and memory zones are left out of `hottest_c`, so that it keeps one composition on every tick.
+    #[test]
+    fn hottest_leaves_out_board_and_memory_zones() {
+        let board = IteReading {
+            chip_id: 0x8689,
+            temps_c: vec![(2, 95.0)],
+            fans_rpm: Vec::new(),
+        };
+        let with_board = merge_zones(
+            Err(Reason::NoSensor),
+            tier_b_zones(&amd_cpu(), Some(&board), &[(0x51, 99.0)]),
+        )
+        .expect("a reading");
+        let without = merge_zones(Err(Reason::NoSensor), tier_b_zones(&amd_cpu(), None, &[]))
+            .expect("a reading");
+        assert_eq!(with_board.zones.len(), 4, "every zone stays in the list");
+        assert_eq!(with_board.hottest_c, 70.0);
+        assert_eq!(with_board.hottest_c, without.hottest_c);
+    }
+
+    /// With board or memory zones only, the highest of them is the reading, as there is nothing else to show.
+    #[test]
+    fn hottest_falls_back_to_every_zone_when_only_board_and_memory_exist() {
+        assert_eq!(
+            stable_hottest(&[45.0, 41.0], &[ZoneKind::Board, ZoneKind::Memory]),
+            Some(45.0)
+        );
+        assert_eq!(stable_hottest(&[], &[]), None);
+        assert_eq!(
+            stable_hottest(&[90.0, 50.0], &[ZoneKind::Board, ZoneKind::Acpi]),
+            Some(50.0)
         );
     }
 

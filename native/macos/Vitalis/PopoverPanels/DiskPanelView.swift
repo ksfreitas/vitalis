@@ -79,6 +79,7 @@ enum DiskListLayout {
 struct DiskListCard: View {
     @Environment(\.colorScheme) private var scheme
     @FocusState private var isFocused: Bool
+    @Environment(\.rowGraphHost) private var graphHost
 
     let disks: [DiskEntry]
     let selectedID: String?
@@ -106,6 +107,8 @@ struct DiskListCard: View {
                 .focusEffectDisabled()
                 .panelFocusRing(isFocused)
                 .onKeyPress(phases: [.down, .repeat]) { press in
+                    // The list holds the focus, so the chart of the selected row takes Left, Right and Esc (decision 11).
+                    if let graphHost, let key = DiskListLogic.graphKey(press.key), graphHost.handleKey(key) { return .handled }
                     guard let target = DiskListLogic.selection(after: press.key, from: selected, count: disks.count) else {
                         return DiskListLogic.isListKey(press.key) ? .handled : .ignored
                     }
@@ -115,6 +118,19 @@ struct DiskListCard: View {
                 // The selected row is shown when the card appears and after each keyboard move.
                 .onChange(of: selected, initial: true) { _, index in
                     proxy.scrollTo(index)
+                }
+                // While the list has the focus, the selected row stands for the focused row of the chart.
+                .onChange(of: isFocused) { _, focused in
+                    guard let graphHost, let id = graphID(at: selected) else { return }
+                    graphHost.rowFocused(id, entered: focused)
+                }
+                .onChange(of: selected) { old, new in
+                    guard isFocused, let graphHost else { return }
+                    if let id = graphID(at: old) { graphHost.rowFocused(id, entered: false) }
+                    // After the scroll into view, so the chart is placed on the row where it ends up.
+                    if let id = graphID(at: new) {
+                        DispatchQueue.main.async { graphHost.rowFocused(id, entered: true) }
+                    }
                 }
             }
         }
@@ -132,16 +148,23 @@ struct DiskListCard: View {
                     .accessibilityValue(accessibilityValue(of: disk))
                     .accessibilityAddTraits(index == selected ? [.isButton, .isSelected] : .isButton)
                     .accessibilityAction { onSelect(index) }
+                    // The list holds the focus; the row only hovers and shows the chart icon (FR-010, FR-015).
+                    .rowGraphRow(id: disk.usedGraphID, iconAlignment: .bottomTrailing, focusable: false, isActive: isFocused && index == selected)
             }
         }
     }
 
+    /// The chart id of the row at `index`, nil without a history.
+    private func graphID(at index: Int) -> String? {
+        disks.indices.contains(index) ? disks[index].usedGraphID : nil
+    }
+
     private func name(of disk: DiskEntry) -> String {
-        disk.label.isEmpty ? texts.localization.moduleName("disk") : disk.label
+        texts.diskName(disk)
     }
 
     private func usedText(_ disk: DiskEntry) -> String {
-        disk.usedPercent.map { PanelFormat.chartValue(Float($0), decimals: 0, suffix: "%", separators: texts.separators) } ?? PanelFormat.dash
+        texts.diskUsedText(disk)
     }
 
     private func accessibilityValue(of disk: DiskEntry) -> String {
@@ -191,6 +214,16 @@ struct DiskRowHeadline: View {
 
 /// Keyboard rules of the disk list.
 enum DiskListLogic {
+    /// The keys the floating chart of the selected row takes while the list has the focus.
+    static func graphKey(_ key: KeyEquivalent) -> RowGraphKey? {
+        switch key {
+        case .leftArrow: return .left
+        case .rightArrow: return .right
+        case .escape: return .escape
+        default: return nil
+        }
+    }
+
     static func isListKey(_ key: KeyEquivalent) -> Bool {
         [.upArrow, .downArrow, .home, .end].contains(key)
     }

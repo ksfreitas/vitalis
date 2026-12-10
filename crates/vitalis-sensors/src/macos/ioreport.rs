@@ -959,7 +959,10 @@ fn weighted_mhz(
 
 /// The average CPU clock over all cores, weighted by how long each state was active, and the highest
 /// clock of the tables in use. `None` when no core matched a table, or when no core was active.
-fn cpu_frequency_from(channels: &[StateChannel], tables: &[FreqTable]) -> Option<(f32, f32)> {
+fn cpu_frequency_from<'a>(
+    channels: impl IntoIterator<Item = &'a StateChannel>,
+    tables: &[FreqTable],
+) -> Option<(f32, f32)> {
     let mut weighted = 0.0;
     let mut residency = 0.0;
     let mut max_mhz: Option<f32> = None;
@@ -983,6 +986,77 @@ fn cpu_frequency_from(channels: &[StateChannel], tables: &[FreqTable]) -> Option
     }
     let max_mhz = max_mhz?;
     (residency > 0.0).then(|| ((weighted / residency) as f32, max_mhz))
+}
+
+/// The cluster letter of a CPU core channel from its name prefix: `E` for the efficiency cluster, `M` for the
+/// middle one and `P` for the performance one, followed by `CPU` (`ECPU1`, `MCPU00`, `PCPU0`) or `ACC`
+/// (`EACC_CPU0`, `PACC0_CPU3`). `None` for any other name.
+fn cluster_letter(name: &str) -> Option<char> {
+    let mut chars = name.chars();
+    let letter = chars
+        .next()
+        .filter(|letter| matches!(letter, 'E' | 'M' | 'P'))?;
+    let rest = chars.as_str();
+    (rest.starts_with("CPU") || rest.starts_with("ACC")).then_some(letter)
+}
+
+/// Groups the core channels by cluster, one group per performance level. The clusters are ordered by their
+/// letter (`E`, then `M`, then `P`), which is the order of the levels from the lowest rank up. The grouping is
+/// accepted only when the number of clusters equals the number of levels and every cluster has as many
+/// channels as its level has logical processors. Any other result, or a channel whose name gives no cluster,
+/// is `None`, so a wrong mapping is never shown as a clock (architecture risk R2).
+fn group_by_level<'a>(
+    channels: &'a [StateChannel],
+    levels: &[(u8, usize)],
+) -> Option<Vec<Vec<&'a StateChannel>>> {
+    if levels.len() < 2 {
+        return None;
+    }
+    let mut clusters: std::collections::BTreeMap<char, Vec<&StateChannel>> =
+        std::collections::BTreeMap::new();
+    for channel in channels {
+        clusters
+            .entry(cluster_letter(&channel.name)?)
+            .or_default()
+            .push(channel);
+    }
+    let fits = clusters.len() == levels.len()
+        && clusters
+            .values()
+            .zip(levels)
+            .all(|(group, (_, logical))| group.len() == *logical);
+    fits.then(|| clusters.into_values().collect())
+}
+
+/// The average CPU clock of each performance level, as `(rank, MHz)` pairs in ascending rank order.
+///
+/// `levels` holds the `(rank, logical processors)` of each level from the lowest rank up, and is empty on a
+/// symmetric machine. When the channels map onto the levels (see `group_by_level`), each level has its own
+/// residency-weighted average, and a level whose cluster was idle in the interval or has no table has no entry.
+/// When they cannot be mapped, or there is one level, the result is one entry: `average` under `fallback_class`.
+/// The same holds when the top level has no reading: a list that holds only the lower levels would make the core
+/// take a lower class as the performance clock, so the one-entry average stands for the interval instead.
+fn class_frequencies_from(
+    channels: &[StateChannel],
+    tables: &[FreqTable],
+    levels: &[(u8, usize)],
+    fallback_class: u8,
+    average: f32,
+) -> Vec<(u8, f32)> {
+    let Some(groups) = group_by_level(channels, levels) else {
+        return vec![(fallback_class, average)];
+    };
+    let readings: Vec<Option<(u8, f32)>> = groups
+        .into_iter()
+        .zip(levels)
+        .map(|(group, (rank, _))| {
+            cpu_frequency_from(group, tables).map(|(clock, _)| (*rank, clock))
+        })
+        .collect();
+    if readings.last().is_some_and(Option::is_none) {
+        return vec![(fallback_class, average)];
+    }
+    readings.into_iter().flatten().collect()
 }
 
 /// The average GPU clock over the active states, in MHz. `None` when the GPU was off for the whole
@@ -1052,13 +1126,30 @@ struct GpuState {
 static CPU: Mutex<Slot<CpuState>> = Mutex::new(Slot::Closed);
 static GPU: Mutex<Slot<GpuState>> = Mutex::new(Slot::Closed);
 
-/// The average CPU clock and the highest CPU clock, both in MHz.
+/// The CPU clocks of one interval, in MHz.
+#[derive(Debug, Clone, PartialEq)]
+pub(in crate::macos) struct CpuClock {
+    /// The average over every core.
+    pub average_mhz: f32,
+    /// The highest clock of the tables in use.
+    pub max_mhz: f32,
+    /// The average of each core class as `(class id, MHz)`, in ascending class id order.
+    pub classes: Vec<(u8, f32)>,
+}
+
+/// The CPU clocks: the average and the highest clock over all cores, and the average of each core class.
 ///
 /// The average is over every core and weighted by how long each core was active at each state since the
 /// previous call. The first call only takes the baseline and returns `None`, and so does a call during
 /// which no core was active. `None` also when IOReport or a frequency table is not available. The
-/// session stays open until [`release`], so call this only while the CPU panel is open.
-pub fn cpu_frequency_mhz() -> Option<(f32, f32)> {
+/// session stays open until [`release`], so call this only while CPU_DETAIL is read, by a panel or a due
+/// background read.
+///
+/// `levels` and `fallback_class` describe the performance levels as `class_frequencies_from` takes them.
+pub(in crate::macos) fn cpu_frequency_mhz(
+    levels: &[(u8, usize)],
+    fallback_class: u8,
+) -> Option<CpuClock> {
     let api = api()?;
     let mut slot = CPU.lock().unwrap_or_else(PoisonError::into_inner);
     if matches!(*slot, Slot::Closed) {
@@ -1078,7 +1169,18 @@ pub fn cpu_frequency_mhz() -> Option<(f32, f32)> {
         return None;
     };
     let channels = channels_of(api, &delta, CPU_GROUP, Some(CPU_SUBGROUP));
-    cpu_frequency_from(&channels.states, &state.tables)
+    let (average_mhz, max_mhz) = cpu_frequency_from(&channels.states, &state.tables)?;
+    Some(CpuClock {
+        average_mhz,
+        max_mhz,
+        classes: class_frequencies_from(
+            &channels.states,
+            &state.tables,
+            levels,
+            fallback_class,
+            average_mhz,
+        ),
+    })
 }
 
 /// The GPU clock and power over the interval since the previous call.
@@ -1289,10 +1391,17 @@ pub(in crate::macos) fn release_energy() {
     *ENERGY.lock().unwrap_or_else(PoisonError::into_inner) = Slot::Closed;
 }
 
-/// Frees every IOReport subscription and sample held by this module. The next call of
+/// Frees the CPU frequency session only. The GPU session stays open, because GPU_DETAIL may be read or kept
+/// while CPU_DETAIL is released (contracts.md section 6: a source is released only when it is in neither set).
+/// The next [`cpu_frequency_mhz`] call opens a new session.
+pub(in crate::macos) fn release_cpu() {
+    *CPU.lock().unwrap_or_else(PoisonError::into_inner) = Slot::Closed;
+}
+
+/// Frees every IOReport subscription and sample held by this module, for a suspend. The next call of
 /// [`cpu_frequency_mhz`] or [`gpu_clock_power`] opens a new session.
 pub fn release() {
-    *CPU.lock().unwrap_or_else(PoisonError::into_inner) = Slot::Closed;
+    release_cpu();
     release_gpu();
 }
 
@@ -1423,6 +1532,150 @@ mod tests {
         assert!(cpu_frequency_from(&[], &tables).is_none());
     }
 
+    /// A core channel with the given `V<n>` residencies (state `V<n>` is table entry `n`) and an idle residency.
+    fn core(name: &str, idle: i64, v: &[i64]) -> StateChannel {
+        let mut list = vec![("DOWN".to_string(), 0), ("IDLE".to_string(), idle)];
+        for (index, residency) in v.iter().enumerate() {
+            list.push((format!("V{index}P{}", v.len() - 1 - index), *residency));
+        }
+        StateChannel {
+            name: name.into(),
+            states: list,
+        }
+    }
+
+    /// The tables of a chip with two clusters: two states for the efficiency cores, three for the performance cores.
+    fn two_cluster_tables() -> Vec<FreqTable> {
+        vec![
+            table("voltage-states1-sram", &[1000.0, 2000.0]),
+            table("voltage-states5-sram", &[2000.0, 3000.0, 4000.0]),
+        ]
+    }
+
+    #[test]
+    fn cluster_letters_come_from_the_channel_name_prefix() {
+        assert_eq!(cluster_letter("ECPU1"), Some('E'));
+        assert_eq!(cluster_letter("MCPU00"), Some('M'));
+        assert_eq!(cluster_letter("PCPU0"), Some('P'));
+        assert_eq!(cluster_letter("EACC_CPU0"), Some('E'));
+        assert_eq!(cluster_letter("PACC0_CPU3"), Some('P'));
+        assert_eq!(cluster_letter("GPUPH"), None);
+        assert_eq!(cluster_letter("XCPU0"), None);
+        assert_eq!(cluster_letter("CPU0"), None);
+        assert_eq!(cluster_letter(""), None);
+    }
+
+    #[test]
+    fn two_perf_levels_give_a_residency_weighted_clock_per_cluster() {
+        let channels = [
+            core("ECPU0", 800, &[100, 100]),
+            core("ECPU1", 800, &[0, 200]),
+            core("PCPU0", 0, &[0, 0, 300]),
+            core("PCPU1", 500, &[0, 0, 0]),
+        ];
+        // Ranks count from the lowest level, as the core classes do: the efficiency level is 0.
+        let levels = [(0u8, 2usize), (1, 2)];
+        let classes = class_frequencies_from(&channels, &two_cluster_tables(), &levels, 1, 3100.0);
+        // Efficiency: (100*1000 + 100*2000 + 200*2000) / 400 = 1750. Performance: all 300 at 4000.
+        assert_eq!(classes.len(), 2);
+        assert_eq!(classes[0].0, 0);
+        assert!((classes[0].1 - 1750.0).abs() < 1e-3);
+        assert_eq!(classes[1].0, 1);
+        assert!((classes[1].1 - 4000.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_lower_cluster_without_activity_has_no_entry() {
+        let channels = [core("ECPU0", 900, &[0, 0]), core("PCPU0", 0, &[0, 300, 0])];
+        let levels = [(0u8, 1usize), (1, 1)];
+        let classes = class_frequencies_from(&channels, &two_cluster_tables(), &levels, 1, 3000.0);
+        assert_eq!(classes, vec![(1, 3000.0)]);
+    }
+
+    /// An idle performance cluster must not leave the efficiency clock alone in the list: the core would take it as
+    /// the performance clock. The list is the one-entry average under the fallback class, as for an unmapped layout.
+    #[test]
+    fn an_idle_top_cluster_gives_the_average_under_the_fallback_class() {
+        let channels = [
+            core("ECPU0", 0, &[100, 100]),
+            core("PCPU0", 900, &[0, 0, 0]),
+        ];
+        let tables = two_cluster_tables();
+        let (average, _) = cpu_frequency_from(&channels, &tables).unwrap();
+        let levels = [(0u8, 1usize), (1, 1)];
+        let classes = class_frequencies_from(&channels, &tables, &levels, 1, average);
+        assert_eq!(classes, vec![(1, average)]);
+        assert!((average - 1500.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn one_perf_level_gives_one_entry_with_the_average_as_the_performance_class() {
+        let channels = [
+            core("PCPU0", 0, &[0, 0, 100]),
+            core("PCPU1", 0, &[0, 100, 0]),
+        ];
+        let tables = two_cluster_tables();
+        let (average, _) = cpu_frequency_from(&channels, &tables).unwrap();
+        // No levels is a symmetric machine: its single class is the fallback class, 1 on macOS.
+        let classes = class_frequencies_from(&channels, &tables, &[], 1, average);
+        assert_eq!(classes, vec![(1, 3500.0)]);
+        // One reported level behaves the same.
+        let one = class_frequencies_from(&channels, &tables, &[(0, 2)], 0, average);
+        assert_eq!(one, vec![(0, 3500.0)]);
+    }
+
+    #[test]
+    fn channel_counts_that_disagree_with_the_levels_fall_back_to_the_average() {
+        let channels = [
+            core("ECPU0", 0, &[100, 100]),
+            core("PCPU0", 0, &[0, 0, 100]),
+            core("PCPU1", 0, &[0, 0, 100]),
+        ];
+        let tables = two_cluster_tables();
+        let (average, _) = cpu_frequency_from(&channels, &tables).unwrap();
+        // The topology says 2 efficiency and 1 performance cores, but the channels are 1 and 2.
+        let classes = class_frequencies_from(&channels, &tables, &[(0, 2), (1, 1)], 1, average);
+        assert_eq!(classes, vec![(1, average)]);
+        // Three clusters of channels cannot map to two levels either.
+        let three = [
+            core("ECPU0", 0, &[100, 100]),
+            core("MCPU0", 0, &[0, 100, 0]),
+            core("PCPU0", 0, &[0, 0, 100]),
+        ];
+        let (average, _) = cpu_frequency_from(&three, &tables).unwrap();
+        let classes = class_frequencies_from(&three, &tables, &[(0, 1), (1, 1)], 1, average);
+        assert_eq!(classes, vec![(1, average)]);
+    }
+
+    #[test]
+    fn channels_with_unknown_names_fall_back_to_the_average() {
+        let channels = [
+            core("CORE0", 0, &[0, 0, 100]),
+            core("CORE1", 0, &[100, 0, 0]),
+        ];
+        let tables = two_cluster_tables();
+        let (average, _) = cpu_frequency_from(&channels, &tables).unwrap();
+        let classes = class_frequencies_from(&channels, &tables, &[(0, 1), (1, 1)], 1, average);
+        assert_eq!(classes, vec![(1, 3000.0)]);
+    }
+
+    #[test]
+    fn the_layout_pairs_each_cluster_with_the_level_in_ascending_letter_order() {
+        // Three levels with the channel letters E, M and P map to ranks 0, 1 and 2.
+        let channels = [
+            core("PCPU0", 0, &[0, 0, 100]),
+            core("ECPU0", 0, &[100, 0]),
+            core("MCPU0", 0, &[0, 100, 0]),
+        ];
+        let tables = vec![
+            table("voltage-states1-sram", &[1000.0, 2000.0]),
+            table("voltage-states5-sram", &[2000.0, 3000.0, 4000.0]),
+        ];
+        let levels = [(0u8, 1usize), (1, 1), (2, 1)];
+        let classes = class_frequencies_from(&channels, &tables, &levels, 2, 0.0);
+        assert_eq!(classes, vec![(0, 1000.0), (1, 3000.0), (2, 4000.0)]);
+    }
+
     #[test]
     fn gpu_frequency_skips_off_and_maps_p_states() {
         // P1 is entry 0 (0 MHz), P3 is entry 2. The extra state P4 has no entry and is ignored.
@@ -1483,22 +1736,61 @@ mod tests {
         assert!(gpu_power_from(&channels[..1], 1.0).is_none());
     }
 
+    /// Serializes the tests that read or reset the shared sessions of this module.
+    static SESSIONS: Mutex<()> = Mutex::new(());
+
+    /// Releasing the CPU session leaves the GPU session open; the full release closes both. A failed slot
+    /// stands for an open one here, since neither needs the hardware.
+    #[test]
+    fn releasing_the_cpu_session_keeps_the_gpu_session() {
+        let _guard = SESSIONS.lock().unwrap_or_else(PoisonError::into_inner);
+        *CPU.lock().unwrap_or_else(PoisonError::into_inner) = Slot::Failed;
+        *GPU.lock().unwrap_or_else(PoisonError::into_inner) = Slot::Failed;
+        release_cpu();
+        assert!(matches!(
+            *CPU.lock().unwrap_or_else(PoisonError::into_inner),
+            Slot::Closed
+        ));
+        assert!(
+            matches!(
+                *GPU.lock().unwrap_or_else(PoisonError::into_inner),
+                Slot::Failed
+            ),
+            "the GPU session is not the CPU session's to close"
+        );
+        *CPU.lock().unwrap_or_else(PoisonError::into_inner) = Slot::Failed;
+        release();
+        assert!(matches!(
+            *CPU.lock().unwrap_or_else(PoisonError::into_inner),
+            Slot::Closed
+        ));
+        assert!(matches!(
+            *GPU.lock().unwrap_or_else(PoisonError::into_inner),
+            Slot::Closed
+        ));
+    }
+
     /// Smoke test: tolerates a machine without IOReport (VM, CI). It may only return `None` or sane
     /// numbers, and it frees what it opened.
     #[test]
     fn live_cpu_frequency_is_sane_or_unavailable() {
+        let _guard = SESSIONS.lock().unwrap_or_else(PoisonError::into_inner);
         release();
         // The first call is a baseline. Tests share the module state, so its result is not asserted.
-        let _ = cpu_frequency_mhz();
+        let _ = cpu_frequency_mhz(&[], 1);
         std::thread::sleep(std::time::Duration::from_millis(200));
-        if let Some((avg, max)) = cpu_frequency_mhz() {
+        if let Some(clock) = cpu_frequency_mhz(&[], 1) {
+            let (avg, max) = (clock.average_mhz, clock.max_mhz);
             assert!(avg > 0.0 && avg <= max && max <= 10_000.0, "{avg} {max}");
+            // Without levels the clock is one entry, the average, under the fallback class.
+            assert_eq!(clock.classes, vec![(1, avg)]);
         }
         release();
     }
 
     #[test]
     fn live_gpu_clock_and_power_are_sane_or_unavailable() {
+        let _guard = SESSIONS.lock().unwrap_or_else(PoisonError::into_inner);
         release_gpu();
         // The first call is a baseline. Tests share the module state, so its result is not asserted.
         let _ = gpu_clock_power();

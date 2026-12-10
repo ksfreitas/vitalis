@@ -462,6 +462,67 @@ fn truncated_file_is_moved_aside_or_reads_gaps_at_every_cut() {
     }
 }
 
+/// Rule: writes go out as runs of contiguous records (T014), so a file cut in the middle of
+/// a run loses at most the buckets of that run that lie past the cut. The series before it
+/// stay intact, the file opens, and every query still decodes with the statistics arrays.
+///
+/// The populated file writes, for the second series, 30 consecutive ten-second buckets and a
+/// NaN gap bucket right after them: one run of 31 records at the start of its block.
+#[test]
+fn truncation_in_the_middle_of_a_coalesced_run_loses_at_most_that_runs_buckets() {
+    let dir = TempDir::new("truncate-run");
+    let expected = populate(dir.path());
+    let original = fs::read(dir.file()).expect("read populated file");
+    let entries = index_entries(&original);
+    let data_start = entries[0].1;
+    let run_start = record_offset(&entries, 1, 0, slot_of(BASE as u64, 0));
+    let run_records = 31;
+
+    let mut cuts = Vec::new();
+    for record in 0..=run_records {
+        cuts.push(run_start + record * RECORD_LEN);
+        // A cut inside a record: that record and the ones after it are lost.
+        cuts.push(run_start + record * RECORD_LEN + 5);
+    }
+    for cut in cuts {
+        fs::write(dir.file(), &original[..cut]).expect("write truncated file");
+        let (store, moved) = reopen_damaged(dir.path());
+        assert!(
+            !moved,
+            "cut at byte {cut} lies after the index, so the file opens"
+        );
+        assert_eq!(store.file().series_keys().len(), KEYS.len());
+
+        for (&(series, tier, start), &value) in &expected {
+            let Some(value) = value else { continue };
+            let record_end =
+                record_offset(&entries, series, tier, slot_of(start, tier)) + RECORD_LEN;
+            let got = read_one(&store, series, tier, start);
+            if record_end <= cut {
+                assert!(
+                    got.is_some_and(|g| same_bits(g, value)),
+                    "cut at {cut}: bucket {start} of series {series}, tier {tier}, ends before \
+                     the cut and reads {got:?}"
+                );
+            } else {
+                assert!(
+                    got.is_none(),
+                    "cut at {cut}: bucket {start} of series {series}, tier {tier}, lies past \
+                     the cut and reads {got:?}"
+                );
+            }
+        }
+        // The first series is wholly before the cut: nothing of it is lost.
+        for (&(series, tier, start), &value) in expected.iter().filter(|(k, _)| k.0 == 0) {
+            let got = read_one(&store, series, tier, start);
+            assert_eq!(got.is_some(), value.is_some(), "cut at {cut}: {start}");
+        }
+        assert!(cut >= data_start);
+        assert_only_written_values(store.file(), &expected, None);
+        assert_queries(&store, &expected, None);
+    }
+}
+
 /// Rule: a single flipped byte never yields a wrong value. A flip in the header or the index
 /// moves the file aside (the CRCs cover them). A flip in a stamp reads as a gap. A flip in a
 /// value field may change that number, since nothing checks it; only no panic is required.

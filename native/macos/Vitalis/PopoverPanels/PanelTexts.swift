@@ -11,6 +11,22 @@ struct NumberRowText: Equatable {
     var detail: String? = nil
     /// The alert state of the value, which colors it; nil for a plain number. The word always goes with it.
     var state: ReadingState? = nil
+    /// The id of the row for the floating chart (`cpu.frequency`, `tmp.fan_0`); set only together with `history`.
+    var graphID: String? = nil
+    /// The history series behind the row; nil when the row has no floating chart (FR-010a, FR-011).
+    var history: RowHistory? = nil
+
+    /// True when the row opens a floating chart.
+    var hasGraph: Bool { graphID != nil && history != nil }
+
+    /// The row with its floating chart: nothing changes when `history` is nil (a row without a chart).
+    func withGraph(id: String, history: RowHistory?) -> NumberRowText {
+        guard let history else { return self }
+        var row = self
+        row.graphID = id
+        row.history = history
+        return row
+    }
 
     /// The value as VoiceOver reads it: the middle dot between the parts becomes a comma pause.
     var spokenValue: String { value.replacingOccurrences(of: PanelTexts.separator, with: ", ") }
@@ -253,7 +269,8 @@ struct PanelTexts {
     func subtitle(module: String, details: PanelDetails, disk: DiskEntry?) -> (head: String, tail: String) {
         switch module {
         case "cpu":
-            return (details.cpuModel ?? "", details.subtitleText("frequency") ?? "")
+            // The header keeps the processor model alone. The clock is the `frequency` row of the numbers card (FR-030).
+            return (details.cpuModel ?? "", "")
         case "mem":
             return (memorySubtitle(details), "")
         case "disk":
@@ -359,7 +376,7 @@ struct PanelTexts {
             guard let value = details.number("fan_\(fan)"), !value.isEmpty else { return nil }
             let label = details.numberLabel("fan_\(fan)")
                 ?? strings.string("panel.tmp.fan").replacingOccurrences(of: "{0}", with: String(fan + 1))
-            return NumberRowText(label: label, value: value)
+            return NumberRowText(label: label, value: value).withGraph(id: "tmp.fan_\(fan)", history: details.rowHistory("fan_\(fan)"))
         }
     }
 
@@ -385,14 +402,17 @@ struct PanelTexts {
             guard let value = details.number(entry.key), !value.isEmpty else { continue }
             switch entry.key {
             case "power_total":
-                rows.append(NumberRowText(label: strings.string("panel.tmp.power.total"), value: value))
+                rows.append(NumberRowText(label: strings.string("panel.tmp.power.total"), value: value)
+                    .withGraph(id: "tmp.\(entry.key)", history: details.rowHistory(entry.key)))
             case "power_system":
-                rows.append(NumberRowText(label: strings.string("panel.tmp.power.system"), value: value))
+                rows.append(NumberRowText(label: strings.string("panel.tmp.power.system"), value: value)
+                    .withGraph(id: "tmp.\(entry.key)", history: details.rowHistory(entry.key)))
             default:
                 // A component is `power_<n>`; any other key with this prefix is not one the core sends.
                 guard Int(entry.key.dropFirst(6)) != nil else { continue }
                 let (label, detail) = powerLabel(details.numberLabel(entry.key) ?? "")
-                rows.append(NumberRowText(label: label, value: value, detail: detail))
+                rows.append(NumberRowText(label: label, value: value, detail: detail)
+                    .withGraph(id: "tmp.\(entry.key)", history: details.rowHistory(entry.key)))
             }
         }
         return rows
@@ -408,23 +428,35 @@ struct PanelTexts {
     /// The numbers card of a module, in display order; a number the core did not send is left out.
     func numberRows(module: String, details: PanelDetails, disk: DiskEntry?) -> [NumberRowText] {
         var rows: [NumberRowText] = []
-        func add(_ labelKey: String, _ value: String?) {
-            if let value, !value.isEmpty { rows.append(NumberRowText(label: strings.string(labelKey), value: value)) }
+        // `key` is the numbers entry of the core; its `history` member makes the row open a floating chart.
+        func add(_ labelKey: String, _ value: String?, key: String? = nil) {
+            guard let value, !value.isEmpty else { return }
+            var row = NumberRowText(label: strings.string(labelKey), value: value)
+            if let key { row = row.withGraph(id: "\(module).\(key)", history: details.rowHistory(key)) }
+            rows.append(row)
+        }
+        // The same for a field of the selected disk (`disk.<id>.<field>`).
+        func addDisk(_ labelKey: String, _ value: String?, _ disk: DiskEntry, field: String) {
+            guard let value, !value.isEmpty else { return }
+            rows.append(NumberRowText(label: strings.string(labelKey), value: value)
+                .withGraph(id: "disk.\(disk.id).\(field)", history: disk.history[field]))
         }
         switch module {
         case "cpu":
-            add("panel.number.user", details.number("user"))
-            add("panel.number.system", details.number("system"))
-            add("panel.number.power", details.number("power"))
-            add("panel.number.temperature", processorTemperature(details))
+            add("panel.number.user", details.number("user"), key: "user")
+            add("panel.number.system", details.number("system"), key: "system")
+            // The core sends the clock right after the usage rows, so the card keeps that place.
+            add("panel.number.frequency", details.number("frequency"), key: "frequency")
+            add("panel.number.power", details.number("power"), key: "power")
+            add("panel.number.temperature", processorTemperature(details), key: "temperature")
             add("panel.number.uptime", details.number("uptime"))
         case "mem":
-            add("panel.number.app", details.number("app"))
-            add("panel.number.cached", details.number("cached"))
-            add("panel.number.free", details.number("free"))
-            add("panel.number.swap", details.number("swap"))
-            add("panel.number.temperature", details.number("temperature"))
-            if let pressure = details.memoryPressure { rows.append(pressureRow(pressure)) }
+            add("panel.number.app", details.number("app"), key: "app")
+            add("panel.number.cached", details.number("cached"), key: "cached")
+            add("panel.number.free", details.number("free"), key: "free")
+            add("panel.number.swap", details.number("swap"), key: "swap")
+            add("panel.number.temperature", details.number("temperature"), key: "temperature")
+            if let pressure = details.memoryPressure { rows.append(pressureRow(pressure, history: details.rowHistory("pressure"))) }
         case "tmp":
             // Every zone the core sends, in order. A zone with a sensor name shows the friendly name and the raw
             // name; without one (Windows, an older core) it keeps the numbered label.
@@ -432,31 +464,32 @@ struct PanelTexts {
                 guard let value = details.number("zone_\(zone)"), !value.isEmpty else { continue }
                 if let raw = details.numberLabel("zone_\(zone)") {
                     let friendly = zoneName(raw)
-                    rows.append(NumberRowText(label: friendly, value: value, detail: friendly == raw ? nil : raw))
+                    rows.append(NumberRowText(label: friendly, value: value, detail: friendly == raw ? nil : raw)
+                        .withGraph(id: "tmp.zone_\(zone)", history: details.rowHistory("zone_\(zone)")))
                 } else if zone < 8 {
                     // Unnamed zones keep the numbered labels and the cap of eight, as before.
-                    add("panel.tmp.zone_\(zone + 1)", value)
+                    add("panel.tmp.zone_\(zone + 1)", value, key: "zone_\(zone)")
                 }
             }
         case "disk":
             if let disk {
-                add("panel.disk.number.read", disk.readText)
-                add("panel.disk.number.write", disk.writeText)
-                add("panel.number.temperature", disk.tempText)
+                addDisk("panel.disk.number.read", disk.readText, disk, field: "read")
+                addDisk("panel.disk.number.write", disk.writeText, disk, field: "write")
+                addDisk("panel.number.temperature", disk.tempText, disk, field: "temp")
                 rows.append(contentsOf: diskHealthRows(disk))
             } else {
-                add("panel.disk.number.read", details.number("read"))
-                add("panel.disk.number.write", details.number("write"))
-                add("panel.number.temperature", details.number("temperature"))
+                add("panel.disk.number.read", details.number("read"), key: "read")
+                add("panel.disk.number.write", details.number("write"), key: "write")
+                add("panel.number.temperature", details.number("temperature"), key: "temperature")
             }
         case "net":
-            add("panel.net.number.down", details.number("down"))
-            add("panel.net.number.up", details.number("up"))
-            add("panel.net.number.latency", details.number("latency"))
-            add("panel.number.temperature", networkTemperature(details))
+            add("panel.net.number.down", details.number("down"), key: "down")
+            add("panel.net.number.up", details.number("up"), key: "up")
+            add("panel.net.number.latency", details.number("latency"), key: "latency")
+            add("panel.number.temperature", networkTemperature(details), key: "wifi_temp")
             if let link = details.link, let row = linkRow(link) { rows.append(row) }
         case "gpu":
-            add("panel.gpu.fps", details.number("fps"))
+            add("panel.gpu.fps", details.number("fps"), key: "fps")
         default:
             break
         }
@@ -465,10 +498,11 @@ struct PanelTexts {
 
     /// The memory pressure row: the state word and, when the core sends it, the percent (`Normal · 37%`). The state
     /// colors the value.
-    func pressureRow(_ pressure: MemoryPressureReading) -> NumberRowText {
+    func pressureRow(_ pressure: MemoryPressureReading, history: RowHistory? = nil) -> NumberRowText {
         var value = localization.stateWord(pressure.state)
         if let percent = pressure.percentText { value += PanelTexts.separator + percent }
         return NumberRowText(label: strings.string("panel.number.pressure"), value: value, state: pressure.state)
+            .withGraph(id: "mem.pressure", history: history)
     }
 
     /// The health row of a disk: the health that remains, in percent (`97%`, 100 minus the endurance used), and nothing

@@ -81,3 +81,14 @@ While a panel is open, the shell sends `vt_history_query` on open, on a range ch
 Records carry no per-record checksum. A record is valid when its stamp matches its slot lap, and nothing else is checked, so a single corrupted stamp byte can make a record look valid for a different lap of the same slot. A query could observe such a record in only two cases: for a time after the newest data written, a future bucket that real queries never request because no range ends after `now`; or for a bucket that the current lap of the slot has already overwritten.
 
 The header and the index are CRC-protected. Any damage there moves the file to `history.vtr.corrupt` and starts a new one. The residual risk is accepted as bounded: one bucket of one series per corrupted record. The crash tests in `crates/vitalis-core/tests/history_crash.rs` assert this bound.
+
+## Amendment 2026-12-09: more series, batched index rewrite, coalesced writes, reply statistics
+
+Feature: [popup-history-storage](../specs/popup-history-storage/architecture.md), with ADR 0019 (background history) and ADR 0020 (floating charts). The file format does not change. The header, the index layout, the 12-byte record, the three tiers, version 1, the stamp rule and the 5-minute flush stay as the Decision describes. The original text above is kept unchanged.
+
+- **More series.** Every numeric row of the module panels gets a series (FR-020; `contracts.md` section 2 of the feature). The series count grows well beyond the about 20 that the panels chart today. Each series keeps its fixed 33,696 bytes. The file grows only when a series is added, one block per series, as before, and never with time.
+- **One index rewrite per flush.** `write_batch` adds all new keys of a flush with one rewrite of the index and its atomic replace. Before this amendment, each new key cost one rewrite and one fsync.
+- **Coalesced writes.** `write_buckets` writes contiguous records of the same tier ring as one run. A ring that wraps gives at most two runs per tier. Block offsets are looked up in a map, not by a linear scan. The number of writes per flush falls, and the cadence stays at 5 minutes.
+- **Crash bound for runs.** The bound of the amendment of 2026-12-06 is per record: one corrupt bucket of one series per corrupted record. A short write of a run leaves the whole run unwritten, not one record. The crash tests in `crates/vitalis-core/tests/history_crash.rs` must be extended to runs.
+- **Reply statistics.** The query reply gains the period minimum and average (ADR 0004, amendment of 2026-12-09). The file still stores avg and max per bucket only. No minimum is stored. The period minimum is the lowest bucket average of the window, computed in the core at query time.
+- **Current locations.** The citations of the amendment of 2026-12-07 (history queries while a panel is open) are now at `native/windows/Vitalis/Host/App.cpp:825-838` and `native/windows/Vitalis/Panels/ModulePanelContent.h:150`.

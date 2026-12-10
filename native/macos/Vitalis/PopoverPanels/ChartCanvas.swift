@@ -12,6 +12,8 @@ struct ChartCanvas: View {
     let axisMax: Float
     /// The hovered or focused bucket, nil for none.
     let activeIndex: Int?
+    /// Height of the plot in points: the panel card uses 96, the row chart 80.
+    var height: CGFloat = ChartMath.plotHeight
 
     var body: some View {
         let theme = PanelTheme(scheme)
@@ -20,7 +22,7 @@ struct ChartCanvas: View {
             let geometry = ChartMath.geometry(kind: kind, plot: plot, axisMax: axisMax, series: series)
             ChartCanvas.draw(geometry, active: activeIndex, theme: theme, into: &context)
         }
-        .frame(height: ChartMath.plotHeight)
+        .frame(height: height)
         .accessibilityHidden(true)
     }
 

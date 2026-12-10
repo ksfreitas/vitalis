@@ -197,36 +197,43 @@ impl Sampler for MacSampler {
         }
     }
 
-    fn sample(&mut self, wanted: SourceSet, now_mono_ms: u64) -> Sample {
+    fn sample(&mut self, wanted: SourceSet, keep: SourceSet, now_mono_ms: u64) -> Sample {
         let mut sample = Sample::default();
 
-        // CPU totals on every tick. The per-core times and the frequency only while the panel asks, and the
-        // usage of each logical processor (CPU_CORES) from the same processor-times read.
+        // CPU totals on every tick. The per-core times and the frequency while CPU_DETAIL is read, by a panel or a due
+        // background read, and the usage of each logical processor (CPU_CORES) from the same processor-times read.
         let cpu_detail = wanted.contains(SourceSet::CPU_DETAIL);
         let cpu_cores = wanted.contains(SourceSet::CPU_CORES);
         let cpu_totals = cpu_detail || wanted.contains(SourceSet::CPU);
-        if self.cpu_detail_open && !cpu_detail {
-            // The IOReport subscriptions of the frequency stay open only while the detail is wanted. Releasing
-            // them here closes the query when no CPU reading needs the detail any more (disabled means free).
-            ioreport::release();
+        // The frequency subscriptions stay open while CPU_DETAIL is read or kept. They are released only when
+        // it is in neither set, so the query closes once no CPU reading needs the detail (disabled means free).
+        let detail_kept = keep.contains(SourceSet::CPU_DETAIL);
+        if self.cpu_detail_open && !cpu_detail && !detail_kept {
+            // Only the CPU session: GPU_DETAIL may be read or kept and owns the GPU session.
+            ioreport::release_cpu();
         }
-        self.cpu_detail_open = cpu_detail;
+        self.cpu_detail_open = cpu_detail || (detail_kept && self.cpu_detail_open);
         if cpu_totals || cpu_cores {
-            let (mut totals, usage) = self.cpu.read(cpu_detail, cpu_cores);
+            let (mut totals, usage) =
+                self.cpu
+                    .read(cpu_detail, cpu_cores, keep.contains(SourceSet::CPU_CORES));
             if cpu_detail {
                 if let Ok(reading) = totals.as_mut() {
                     // `None` leaves both values unset: the first reading after a release, and a machine
                     // where IOReport or the frequency table is not available.
-                    let frequency = ioreport::cpu_frequency_mhz();
-                    reading.frequency_mhz = frequency.map(|(current, _)| current);
-                    reading.max_frequency_mhz = frequency.map(|(_, maximum)| maximum);
+                    let (levels, top_rank) = self.cpu.clock_layout();
+                    let clock = ioreport::cpu_frequency_mhz(&levels, top_rank);
+                    reading.frequency_mhz = clock.as_ref().map(|clock| clock.average_mhz);
+                    reading.max_frequency_mhz = clock.as_ref().map(|clock| clock.max_mhz);
+                    reading.class_frequency_mhz =
+                        clock.map(|clock| clock.classes).unwrap_or_default();
                 }
             }
             if cpu_totals {
                 sample.cpu = Some(totals);
             }
             sample.cpu_cores = usage;
-        } else {
+        } else if !keep.contains(SourceSet::CPU_CORES) {
             // No CPU source is wanted, so the previous per-processor usage is dropped (disabled means free).
             self.cpu.release_cores();
         }
@@ -265,7 +272,7 @@ impl Sampler for MacSampler {
         // cached value is dropped by the first tick without the flag (disabled means free).
         if wanted.contains(SourceSet::DISK_HEALTH) {
             sample.disk_health = Some(self.disk_health.sample(now_mono_ms));
-        } else {
+        } else if !keep.contains(SourceSet::DISK_HEALTH) {
             self.disk_health.release();
         }
 
@@ -276,7 +283,7 @@ impl Sampler for MacSampler {
         // The link of the active interface is read only while the Network panel asks (see net_link.rs).
         if wanted.contains(SourceSet::NET_LINK) {
             sample.net_link = Some(self.net_link.sample());
-        } else {
+        } else if !keep.contains(SourceSet::NET_LINK) {
             self.net_link.release();
         }
 
@@ -288,10 +295,11 @@ impl Sampler for MacSampler {
             || wanted.contains(SourceSet::GPU_TEMP)
             || gpu_detail;
         if gpu_wanted {
-            sample.gpu = Some(self.gpu.sample(wanted, now_mono_ms));
+            sample.gpu = Some(self.gpu.sample(wanted, keep, now_mono_ms));
         } else {
-            // No GPU flag is wanted: free the IOReport subscription and the HID client (disabled means free).
-            self.gpu.release();
+            // No GPU flag is read: free the IOReport subscription and the HID client of every source that is not
+            // in the keep set either (disabled means free). A kept source keeps them open and is not read.
+            self.gpu.release_unkept(keep);
         }
 
         // The internal disk temperature is the HID sensor `NAND CH<n> temp`. It shares the HID client with the
@@ -300,7 +308,7 @@ impl Sampler for MacSampler {
         if wanted.contains(SourceSet::DISK_TEMP) {
             self.disk_temp_open = true;
             sample.disk_temp_c = Some(thermal::storage_temperature_c().ok_or(Reason::NoSensor));
-        } else if self.disk_temp_open {
+        } else if self.disk_temp_open && !keep.contains(SourceSet::DISK_TEMP) {
             self.disk_temp_open = false;
             hid_temps::close();
         }
@@ -310,7 +318,7 @@ impl Sampler for MacSampler {
             // The Temperature panel (FANS) lists every zone and the CPU panel (CPU_DETAIL) shows the processor detail,
             // so both read every die sensor. Otherwise only the hottest are read (ADR 0014).
             sample.thermal = Some(self.thermal.sample(thermal_read_full(wanted)));
-        } else {
+        } else if !keep.contains(SourceSet::THERMAL) {
             self.thermal.close();
         }
 
@@ -318,7 +326,7 @@ impl Sampler for MacSampler {
         // Temperature panel asks, and the first tick without the flag closes it (disabled means free).
         if wanted.contains(SourceSet::FANS) {
             sample.fans = Some(self.fans.sample());
-        } else {
+        } else if !keep.contains(SourceSet::FANS) {
             self.fans.release();
         }
 
@@ -326,14 +334,14 @@ impl Sampler for MacSampler {
         // are freed on the first tick without the flag (disabled means free).
         if wanted.contains(SourceSet::ENERGY) {
             sample.energy = Some(self.energy.sample());
-        } else {
+        } else if !keep.contains(SourceSet::ENERGY) {
             self.energy.release();
         }
 
         // The memory temperature comes from the SMC. The connection is open only while the Memory panel asks.
         if wanted.contains(SourceSet::MEM_TEMP) {
             sample.memory_temp_c = Some(self.memory_temp.sample());
-        } else {
+        } else if !keep.contains(SourceSet::MEM_TEMP) {
             self.memory_temp.release();
         }
 
@@ -341,14 +349,14 @@ impl Sampler for MacSampler {
         // panel asks, and the first tick without the flag closes it (disabled means free).
         if wanted.contains(SourceSet::WIFI_TEMP) {
             sample.wifi_temp_c = Some(self.wifi_temp.sample());
-        } else {
+        } else if !keep.contains(SourceSet::WIFI_TEMP) {
             self.wifi_temp.release();
         }
 
         // The process list and its history are released as soon as no panel shows them (FR-021).
         if wanted.contains(SourceSet::PROCESSES) {
             sample.processes = Some(self.processes.sample(now_mono_ms));
-        } else {
+        } else if !keep.contains(SourceSet::PROCESSES) {
             self.processes.release();
         }
 
@@ -356,7 +364,7 @@ impl Sampler for MacSampler {
         // as soon as the Network panel no longer asks (disabled means free).
         if wanted.contains(SourceSet::NET_PROCESSES) {
             sample.net_processes = Some(self.net_processes.sample(now_mono_ms));
-        } else {
+        } else if !keep.contains(SourceSet::NET_PROCESSES) {
             self.net_processes.release();
         }
 
@@ -370,7 +378,7 @@ impl Sampler for MacSampler {
             } else {
                 Err(Reason::NotConfigured)
             });
-        } else {
+        } else if !keep.contains(SourceSet::LATENCY) {
             self.set_latency_running(false);
         }
 
@@ -453,7 +461,7 @@ mod tests {
     #[test]
     fn latency_probe_runs_only_while_latency_is_requested() {
         let (mut sampler, counts) = sampler_with_counting_probe();
-        sampler.sample(SourceSet::CPU, 0);
+        sampler.sample(SourceSet::CPU, SourceSet::empty(), 0);
         assert!(
             !sampler.latency.is_running(),
             "no probe while LATENCY is not requested"
@@ -464,7 +472,7 @@ mod tests {
             "no worker while LATENCY is not requested"
         );
 
-        sampler.sample(SourceSet::LATENCY, 0);
+        sampler.sample(SourceSet::LATENCY, SourceSet::empty(), 0);
         assert!(
             sampler.latency.is_running(),
             "the probe runs while LATENCY is requested"
@@ -474,7 +482,7 @@ mod tests {
             "the worker sends its first echo at once"
         );
 
-        sampler.sample(SourceSet::empty(), 0);
+        sampler.sample(SourceSet::empty(), SourceSet::empty(), 0);
         assert!(
             !sampler.latency.is_running(),
             "the probe stops when LATENCY is no longer requested"
@@ -490,7 +498,7 @@ mod tests {
     #[test]
     fn suspend_stops_the_latency_probe_until_it_is_requested_again() {
         let (mut sampler, counts) = sampler_with_counting_probe();
-        sampler.sample(SourceSet::LATENCY, 0);
+        sampler.sample(SourceSet::LATENCY, SourceSet::empty(), 0);
         assert!(
             sampler.latency.is_running(),
             "the probe runs while LATENCY is requested"
@@ -506,7 +514,7 @@ mod tests {
         );
 
         let echoes = counts.echoes();
-        sampler.sample(SourceSet::LATENCY, 0);
+        sampler.sample(SourceSet::LATENCY, SourceSet::empty(), 0);
         assert!(
             sampler.latency.is_running(),
             "the first request after the pause starts the probe again"
@@ -515,7 +523,7 @@ mod tests {
             wait_for(|| counts.echoes() > echoes),
             "the restarted worker sends an echo"
         );
-        sampler.sample(SourceSet::empty(), 0);
+        sampler.sample(SourceSet::empty(), SourceSet::empty(), 0);
     }
 
     /// A pause releases the panel-only and process readers as the tick does for a source it no longer asks
@@ -531,7 +539,7 @@ mod tests {
             .union(SourceSet::DISK_TEMP)
             .union(SourceSet::NET_LINK)
             .union(SourceSet::NET_PROCESSES);
-        sampler.sample(requested, 1_000);
+        sampler.sample(requested, SourceSet::empty(), 1_000);
         assert!(sampler.cpu_detail_open, "the frequency query is open");
         assert!(
             sampler.disk_temp_open,
@@ -565,7 +573,7 @@ mod tests {
 
         // A second pause is harmless, and the next request opens the disk temperature again.
         sampler.suspend_optional();
-        let sample = sampler.sample(SourceSet::DISK_TEMP, 2_000);
+        let sample = sampler.sample(SourceSet::DISK_TEMP, SourceSet::empty(), 2_000);
         assert!(sample.disk_temp_c.is_some(), "the request is answered");
         assert!(
             sampler.disk_temp_open,
@@ -587,7 +595,7 @@ mod tests {
     fn latency_with_an_invalid_target_starts_no_probe() {
         let mut sampler = MacSampler::new();
         sampler.set_latency_target("bad host");
-        let sample = sampler.sample(SourceSet::LATENCY, 0);
+        let sample = sampler.sample(SourceSet::LATENCY, SourceSet::empty(), 0);
         assert_eq!(sample.latency, Some(Err(Reason::NotConfigured)));
         assert!(!sampler.latency.is_running());
         assert_eq!(sampler.latency_status(), Err(Reason::NotConfigured));
@@ -600,7 +608,7 @@ mod tests {
         sampler.set_fps_enabled(true);
         assert!(sampler.fps_enabled());
 
-        let sample = sampler.sample(SourceSet::FPS, 0);
+        let sample = sampler.sample(SourceSet::FPS, SourceSet::empty(), 0);
         assert_eq!(sample.fps, Some(Err(Reason::UnsupportedOs)));
         assert_eq!(sample.net_processes, None);
     }
@@ -610,14 +618,14 @@ mod tests {
     #[test]
     fn network_processes_are_open_only_while_requested() {
         let mut sampler = MacSampler::new();
-        let sample = sampler.sample(SourceSet::CPU, 0);
+        let sample = sampler.sample(SourceSet::CPU, SourceSet::empty(), 0);
         assert_eq!(sample.net_processes, None);
         assert!(
             !sampler.net_processes.is_open(),
             "no manager while not requested"
         );
 
-        let sample = sampler.sample(SourceSet::NET_PROCESSES, 1_000);
+        let sample = sampler.sample(SourceSet::NET_PROCESSES, SourceSet::empty(), 1_000);
         match sample.net_processes {
             Some(Ok(rows)) => {
                 assert!(rows.is_empty(), "the first reading is a gap");
@@ -630,7 +638,7 @@ mod tests {
             other => panic!("unexpected net processes reading: {other:?}"),
         }
 
-        let sample = sampler.sample(SourceSet::CPU, 2_000);
+        let sample = sampler.sample(SourceSet::CPU, SourceSet::empty(), 2_000);
         assert_eq!(sample.net_processes, None);
         assert!(
             !sampler.net_processes.is_open(),
@@ -642,11 +650,11 @@ mod tests {
     #[test]
     fn net_link_is_read_only_while_it_is_requested() {
         let mut sampler = MacSampler::new();
-        let sample = sampler.sample(SourceSet::NET_LINK, 0);
+        let sample = sampler.sample(SourceSet::NET_LINK, SourceSet::empty(), 0);
         assert!(sample.net_link.is_some(), "requested gives a reading");
         assert_eq!(sample.network, None);
 
-        let sample = sampler.sample(SourceSet::CPU, 0);
+        let sample = sampler.sample(SourceSet::CPU, SourceSet::empty(), 0);
         assert_eq!(sample.net_link, None, "not requested gives none");
         assert!(
             sampler.net_link.kind_cache_is_empty(),
@@ -658,11 +666,11 @@ mod tests {
     #[test]
     fn fans_are_read_only_while_they_are_requested() {
         let mut sampler = MacSampler::new();
-        let sample = sampler.sample(SourceSet::CPU, 0);
+        let sample = sampler.sample(SourceSet::CPU, SourceSet::empty(), 0);
         assert_eq!(sample.fans, None);
         assert!(!sampler.fans.is_open(), "no connection while not requested");
 
-        let sample = sampler.sample(SourceSet::FANS, 1_000);
+        let sample = sampler.sample(SourceSet::FANS, SourceSet::empty(), 1_000);
         let reading = sample.fans.expect("requested gives a reading");
         assert_eq!(sample.thermal, None, "FANS reads no temperature");
         match reading {
@@ -671,7 +679,7 @@ mod tests {
             Err(reason) => assert_eq!(reason, Reason::NoSensor),
         }
 
-        let sample = sampler.sample(SourceSet::CPU, 2_000);
+        let sample = sampler.sample(SourceSet::CPU, SourceSet::empty(), 2_000);
         assert_eq!(sample.fans, None);
         assert!(
             !sampler.fans.is_open(),
@@ -683,14 +691,14 @@ mod tests {
     #[test]
     fn energy_is_read_only_while_it_is_requested() {
         let mut sampler = MacSampler::new();
-        let sample = sampler.sample(SourceSet::CPU, 0);
+        let sample = sampler.sample(SourceSet::CPU, SourceSet::empty(), 0);
         assert_eq!(sample.energy, None);
         assert!(
             !sampler.energy.is_open(),
             "no connection while not requested"
         );
 
-        let sample = sampler.sample(SourceSet::ENERGY, 1_000);
+        let sample = sampler.sample(SourceSet::ENERGY, SourceSet::empty(), 1_000);
         let reading = sample.energy.expect("requested gives a reading");
         assert_eq!(sample.fans, None, "ENERGY reads no fan");
         assert_eq!(sample.thermal, None, "ENERGY reads no temperature");
@@ -699,7 +707,7 @@ mod tests {
             Err(reason) => assert_eq!(reason, Reason::NoSensor),
         }
 
-        let sample = sampler.sample(SourceSet::CPU, 2_000);
+        let sample = sampler.sample(SourceSet::CPU, SourceSet::empty(), 2_000);
         assert_eq!(sample.energy, None);
         assert!(
             !sampler.energy.is_open(),
@@ -711,11 +719,11 @@ mod tests {
     #[test]
     fn the_memory_temperature_is_read_only_while_it_is_requested() {
         let mut sampler = MacSampler::new();
-        let sample = sampler.sample(SourceSet::CPU, 0);
+        let sample = sampler.sample(SourceSet::CPU, SourceSet::empty(), 0);
         assert_eq!(sample.memory_temp_c, None);
         assert!(!sampler.memory_temp.is_open());
 
-        let sample = sampler.sample(SourceSet::MEM_TEMP, 1_000);
+        let sample = sampler.sample(SourceSet::MEM_TEMP, SourceSet::empty(), 1_000);
         match sample.memory_temp_c.expect("requested gives a reading") {
             Ok(celsius) => {
                 assert!((10.0..=125.0).contains(&celsius), "{celsius}");
@@ -724,7 +732,7 @@ mod tests {
             Err(reason) => assert_eq!(reason, Reason::NoSensor),
         }
 
-        let sample = sampler.sample(SourceSet::CPU, 2_000);
+        let sample = sampler.sample(SourceSet::CPU, SourceSet::empty(), 2_000);
         assert_eq!(sample.memory_temp_c, None);
         assert!(!sampler.memory_temp.is_open());
     }
@@ -733,11 +741,11 @@ mod tests {
     #[test]
     fn the_wifi_temperature_is_read_only_while_it_is_requested() {
         let mut sampler = MacSampler::new();
-        let sample = sampler.sample(SourceSet::CPU, 0);
+        let sample = sampler.sample(SourceSet::CPU, SourceSet::empty(), 0);
         assert_eq!(sample.wifi_temp_c, None);
         assert!(!sampler.wifi_temp.is_open());
 
-        let sample = sampler.sample(SourceSet::WIFI_TEMP, 1_000);
+        let sample = sampler.sample(SourceSet::WIFI_TEMP, SourceSet::empty(), 1_000);
         match sample.wifi_temp_c.expect("requested gives a reading") {
             Ok(celsius) => {
                 assert!((0.0..=150.0).contains(&celsius), "{celsius}");
@@ -746,7 +754,7 @@ mod tests {
             Err(reason) => assert_eq!(reason, Reason::NoSensor),
         }
 
-        let sample = sampler.sample(SourceSet::CPU, 2_000);
+        let sample = sampler.sample(SourceSet::CPU, SourceSet::empty(), 2_000);
         assert_eq!(sample.wifi_temp_c, None);
         assert!(!sampler.wifi_temp.is_open());
     }
@@ -755,11 +763,11 @@ mod tests {
     #[test]
     fn the_disk_temperature_is_read_only_while_it_is_requested() {
         let mut sampler = MacSampler::new();
-        let sample = sampler.sample(SourceSet::CPU, 0);
+        let sample = sampler.sample(SourceSet::CPU, SourceSet::empty(), 0);
         assert_eq!(sample.disk_temp_c, None);
         assert!(!sampler.disk_temp_open);
 
-        let sample = sampler.sample(SourceSet::DISK_TEMP, 1_000);
+        let sample = sampler.sample(SourceSet::DISK_TEMP, SourceSet::empty(), 1_000);
         match sample.disk_temp_c.expect("requested gives a reading") {
             Ok(celsius) => assert!((20.0..=125.0).contains(&celsius), "{celsius}"),
             Err(reason) => assert_eq!(reason, Reason::NoSensor),
@@ -767,7 +775,7 @@ mod tests {
         assert!(sampler.disk_temp_open);
         assert_eq!(sample.thermal, None, "DISK_TEMP reads no die sensor");
 
-        let sample = sampler.sample(SourceSet::CPU, 2_000);
+        let sample = sampler.sample(SourceSet::CPU, SourceSet::empty(), 2_000);
         assert_eq!(sample.disk_temp_c, None);
         assert!(
             !sampler.disk_temp_open,
@@ -790,21 +798,21 @@ mod tests {
     #[test]
     fn the_thermal_client_is_closed_on_the_first_tick_without_thermal() {
         let mut sampler = MacSampler::new();
-        let sample = sampler.sample(SourceSet::CPU, 0);
+        let sample = sampler.sample(SourceSet::CPU, SourceSet::empty(), 0);
         assert_eq!(sample.thermal, None);
         assert!(
             !sampler.thermal.is_open(),
             "no thermal read while THERMAL is not requested"
         );
 
-        let sample = sampler.sample(SourceSet::THERMAL, 1_000);
+        let sample = sampler.sample(SourceSet::THERMAL, SourceSet::empty(), 1_000);
         assert!(sample.thermal.is_some(), "requested gives a reading");
         assert!(
             sampler.thermal.is_open(),
             "the request opens the thermal client"
         );
 
-        sampler.sample(SourceSet::CPU, 2_000);
+        sampler.sample(SourceSet::CPU, SourceSet::empty(), 2_000);
         assert!(
             !sampler.thermal.is_open(),
             "the first tick without THERMAL closes the client"
@@ -815,6 +823,9 @@ mod tests {
     #[test]
     fn a_sample_with_an_empty_wanted_set_is_the_default_sample() {
         let mut sampler = MacSampler::new();
-        assert_eq!(sampler.sample(SourceSet::empty(), 0), Sample::default());
+        assert_eq!(
+            sampler.sample(SourceSet::empty(), SourceSet::empty(), 0),
+            Sample::default()
+        );
     }
 }

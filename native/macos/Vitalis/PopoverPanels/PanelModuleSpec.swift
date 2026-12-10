@@ -84,9 +84,10 @@ struct PanelModuleSpec {
             ]
         case "disk":
             guard let disk = PanelModuleSpec.selectedDisk(in: details, id: selectedDiskID), let volume = disk.seriesVolumeID else { return [] }
+            // The key the core publishes in `history_<field>` wins; without it the core's own rule builds the key.
             return [
-                ChartSeriesSpec(key: "disk.\(volume).read", nameKey: "panel.disk.number.read", colorSlot: 4, liveKey: "read"),
-                ChartSeriesSpec(key: "disk.\(volume).write", nameKey: "panel.disk.number.write", colorSlot: 1, liveKey: "write"),
+                ChartSeriesSpec(key: disk.seriesKey(field: "read", volumeID: volume), nameKey: "panel.disk.number.read", colorSlot: 4, liveKey: "read"),
+                ChartSeriesSpec(key: disk.seriesKey(field: "write", volumeID: volume), nameKey: "panel.disk.number.write", colorSlot: 1, liveKey: "write"),
             ]
         case "gpu":
             var seen = Set<Int>()
@@ -111,5 +112,12 @@ extension DiskEntry {
     var seriesVolumeID: String? {
         if let volumeID, !volumeID.isEmpty { return volumeID }
         return id.isEmpty ? nil : id
+    }
+
+    /// The history series key of `field`: the first series of the `history_<field>` member the core sent, else the key built
+    /// from `volumeID` with the core's sanitizing (`DiskSeriesKey`).
+    func seriesKey(field: String, volumeID: String) -> String {
+        if let key = history[field]?.series.first?.key, !key.isEmpty { return key }
+        return DiskSeriesKey.key(volumeID: volumeID, field: field)
     }
 }

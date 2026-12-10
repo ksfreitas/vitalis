@@ -87,6 +87,8 @@ The tray icon size depends on the screen scale. On a 4K screen at 150% or 200% i
 
 Every indicator, on Windows and on the Mac, opens the module's panel with a click or from the keyboard (see `HoverDetail`); hovering shows only the tooltip. The panel shows the current value, a history with a range selector (1 hour, 6 hours, 12 hours, 24 hours, 7 days), secondary numbers and the processes that use the resource the most. There is a panel for CPU, memory, disk and network (see `ModuleDetails`) and a single popup for all GPUs (see `GpuPanel`). CPU, GPU and memory charts use stacked bars; disk and network use mirrored bars. Each series has a legend with its name, and the value at the moment appears as text when the mouse hovers over the chart.
 
+Every numeric row, in any panel and on both systems, has a floating sub-graph, except the process rows, the per-core rings of the cores card, the text rows (disk health, link name and speed, memory type), the up time and the network "Today" totals. When the pointer hovers over the row, or the row gets keyboard focus, the row's history opens beside the panel, in the same look as the history card (range buttons, bars, "Period peak", Minimum and Average). The panels themselves do not change. The sub-graph closes 200 ms after the pointer leaves both the row and the sub-graph (see `RowHoverGraph`).
+
 ## Originality
 
 This design system must not look like, or reproduce, another system monitor on the market. For each new piece of art:

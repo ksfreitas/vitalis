@@ -236,23 +236,53 @@ final class DiskIOProviderTests: XCTestCase {
         XCTAssertNil(provider.io(for: system))
     }
 
-    /// A volume id with a comma would split into two names of the query, so its disk has no chart; the other disk keeps its chart.
-    /// An answer whose series count differs from the request gives no chart either.
-    func testAVolumeIDThatCannotNameASeriesGivesNoChartAndAnOtherSizeOfAnswerGivesNone() throws {
+    /// A volume id with a comma or a control character is asked under the key the core stores (each such character is `_`), so
+    /// its disk keeps its chart. An answer whose series count differs from the request gives no chart.
+    func testAVolumeIDWithACommaIsAskedUnderTheSanitizedKeyAndAnOtherSizeOfAnswerGivesNone() throws {
         let source = FakeDiskSource()
-        source.volumes = [0: "mount:/Volumes/Work,Drive", 1: "ext"]
-        source.history = HistoryResult(bars: 2, startWallMs: 0, stepMs: 5000, series: [series([mib, 0]), series([0, mib])])
+        source.volumes = [0: "mount:/Volumes/Work,Drive\t1", 1: "ext", 2: ""]
+        source.history = HistoryResult(bars: 2, startWallMs: 0, stepMs: 5000, series: [
+            series([mib, 0]), series([0, mib]), series([mib, mib]), series([0, 0]),
+        ])
         let provider = DiskIOProvider(source: { source })
         let comma = slot(0, indicator: "disk:0", style: "read_write")
         let external = slot(1, indicator: "disk:1", style: "read_write")
-        provider.setLayout(Layout(layoutRevision: 1, slots: [comma, external]))
-        XCTAssertNil(provider.io(for: comma), "the id with a comma names no series")
+        let empty = slot(2, indicator: "disk:2", style: "read_write")
+        provider.setLayout(Layout(layoutRevision: 1, slots: [comma, external, empty]))
+        _ = try XCTUnwrap(provider.io(for: comma), "the id with a comma has a chart")
         _ = try XCTUnwrap(provider.io(for: external))
-        XCTAssertEqual(source.requests, [["disk.ext.read", "disk.ext.write"]], "only the series of the other disk is asked")
+        XCTAssertNil(provider.io(for: empty), "an empty id names no series")
+        XCTAssertEqual(source.requests, [["disk.mount:/Volumes/Work_Drive_1.read", "disk.mount:/Volumes/Work_Drive_1.write", "disk.ext.read", "disk.ext.write"]])
 
         source.history = HistoryResult(bars: 2, startWallMs: 0, stepMs: 5000, series: [series([mib, 0]), series([0, mib]), series([mib, mib])])
         provider.tickBegan(monotonicMs: 2000)
         XCTAssertNil(provider.io(for: external), "an answer with one series too many is not indexed")
+    }
+
+    /// The key helper follows `series_disk_id` of the core: a comma and each control character (Cc) become `_`, and nothing else changes.
+    func testDiskSeriesKeyFollowsTheCoreSanitizing() {
+        XCTAssertEqual(DiskSeriesKey.key(volumeID: "d7", field: "used"), "disk.d7.used")
+        XCTAssertEqual(DiskSeriesKey.key(volumeID: "mount:/Volumes/A,B,,C", field: "read"), "disk.mount:/Volumes/A_B__C.read")
+        XCTAssertEqual(DiskSeriesKey.sanitizedID("a\tb\nc\u{0}d\u{7f}e\u{85}f"), "a_b_c_d_e_f")
+        XCTAssertEqual(DiskSeriesKey.sanitizedID(" Caf\u{E9} \u{A0}"), " Caf\u{E9} \u{A0}", "spaces and other characters stay")
+    }
+
+    /// The disk panel chart uses the keys the core publishes in `history_read` and `history_write`, and builds the sanitized key
+    /// only when the card has none (a disconnected disk).
+    func testThePanelChartUsesThePublishedKeysAndFallsBackToTheSanitizedOne() throws {
+        let json = """
+        {"module":"disk","hero":{"value":63.0,"unit":1,"text":"63%","state":0},"subtitle":[],"numbers":[],"processes":[],
+         "disks":[{"id":"d1","label":"Work","volume_id":"mount:/Volumes/A,B","used_pct":63.0,"state":0,
+                   "history_read":{"unit":3,"series":[{"key":"disk.mount:/Volumes/A_B.read"}]},
+                   "history_write":{"unit":3,"series":[{"key":"disk.mount:/Volumes/A_B.write"}]}},
+                  {"id":"d2","label":"Gone","volume_id":"mount:/Volumes/C,D","used_pct":null,"state":3,"reason":5}]}
+        """
+        let details = PanelSamples.details(json)
+        let spec = try XCTUnwrap(PanelModuleSpec.spec(for: "disk"))
+        XCTAssertEqual(spec.series(details: details, selectedDiskID: "d1").map(\.key),
+                       ["disk.mount:/Volumes/A_B.read", "disk.mount:/Volumes/A_B.write"])
+        XCTAssertEqual(spec.series(details: details, selectedDiskID: "d2").map(\.key),
+                       ["disk.mount:/Volumes/C_D.read", "disk.mount:/Volumes/C_D.write"])
     }
 
     func testNoCoreGivesNil() {

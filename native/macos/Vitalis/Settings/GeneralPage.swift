@@ -30,9 +30,10 @@ struct GeneralPage: View {
                     SettingsGroupHeader(text: strings.string("settings.general.section.startup"))
                 }
             }
-            if filter.showsAny([intervalTitle, gpuTitle]) {
+            if filter.showsAny([intervalTitle, historyIntervalTitle, gpuTitle]) {
                 Section {
                     if filter.shows(intervalTitle) { intervalRow }
+                    if filter.shows(historyIntervalTitle) { historyIntervalRow }
                     if filter.shows(gpuTitle) { gpuRow }
                 } header: {
                     SettingsGroupHeader(text: strings.string("settings.general.section.menu_bar"))
@@ -68,6 +69,7 @@ struct GeneralPage: View {
     private var loginTitle: String { strings.string("settings.general.start_at_login.name") }
     private var dockTitle: String { strings.string("settings.general.show_in_dock.name") }
     private var intervalTitle: String { strings.string("settings.general.update_interval.name") }
+    private var historyIntervalTitle: String { strings.string("settings.general.history_interval.name") }
     private var gpuTitle: String { strings.string("settings.general.gpu_mode.name") }
     private var processRowsTitle: String { strings.string("settings.general.process_rows.name") }
 
@@ -150,6 +152,26 @@ struct GeneralPage: View {
             }
             .accessibilityElement(children: .contain)
             .accessibilityHint(strings.string("settings.general.update_interval.help"))
+        }
+    }
+
+    /// The background history interval: a menu of 1, 2, 5, 10, 30 and 60 s. A stored value outside the list is added to it.
+    private var historyIntervalRow: some View {
+        let unit = strings.string("settings.general.history_interval.unit")
+        let help = strings.string("settings.general.history_interval.help")
+        return SettingsRow(title: historyIntervalTitle, subtitle: help) {
+            Picker(historyIntervalTitle, selection: Binding(
+                get: { model.historyInterval },
+                set: { model.setHistoryInterval($0) }
+            )) {
+                ForEach(HistoryIntervalRule.choices(stored: model.historyInterval), id: \.self) { seconds in
+                    Text("\(strings.number(Double(seconds))) \(unit)").tag(seconds)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .fixedSize()
+            .accessibilityHint(help)
         }
     }
 

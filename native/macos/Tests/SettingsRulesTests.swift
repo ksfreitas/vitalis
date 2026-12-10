@@ -172,6 +172,22 @@ final class SettingsRulesTests: XCTestCase {
         XCTAssertTrue(TickTimerRule.intervalRange.contains(IntervalRule.defaultValue))
     }
 
+    func testHistoryIntervalChoicesAndDefault() {
+        XCTAssertEqual(HistoryIntervalRule.range, 1...60)
+        XCTAssertEqual(HistoryIntervalRule.defaultValue, 10, "the core's default of history_interval_s")
+        XCTAssertEqual(HistoryIntervalRule.choices(stored: 10), [1, 2, 5, 10, 30, 60])
+        XCTAssertEqual(HistoryIntervalRule.choices(stored: 20), [1, 2, 5, 10, 20, 30, 60], "a stored value outside the list is added at its place")
+        XCTAssertEqual(HistoryIntervalRule.choices(stored: 99), [1, 2, 5, 10, 30, 60], "a stored value outside 1 to 60 is clamped first")
+        XCTAssertEqual(HistoryIntervalRule.clamped(0), 1)
+        XCTAssertEqual(HistoryIntervalRule.clamped(45), 45)
+        XCTAssertEqual(HistoryIntervalRule.clamped(61), 60)
+    }
+
+    func testHistoryIntervalPatchIsSentAndTheGeneralResetRestoresIt() {
+        XCTAssertEqual(SettingsPatch.historyInterval(30)["history_interval_s"] as? Int, 30)
+        XCTAssertNotNil(SettingsPatch.resetGeneral["history_interval_s"], "Restore defaults of the General page includes the history interval")
+    }
+
     func testProcessRowsRuleKeepsOneToFiftyAndDefaultsToTen() {
         XCTAssertEqual(ProcessRowsRule.range, 1...50)
         XCTAssertEqual(ProcessRowsRule.defaultValue, 10)

@@ -9,8 +9,12 @@ extension JSONValue {
         return nil
     }
 
+    /// The number as an `Int`, dropping a fraction. Nil for a value outside the `Int` range, which would trap.
     var intValue: Int? {
-        if case .number(let value) = self, value.isFinite { return Int(value) }
+        // 2^63 is the first Double above `Int.max`; `Int.min` is exactly representable.
+        if case .number(let value) = self, value.isFinite, value >= -9_223_372_036_854_775_808.0, value < 9_223_372_036_854_775_808.0 {
+            return Int(value)
+        }
         return nil
     }
 }
@@ -74,6 +78,8 @@ struct GpuEntry: Equatable {
     var temperatureText: String?
     var clockText: String?
     var powerText: String?
+    /// The history behind each field of the card, by field name (`clock`, `power`, `temp`, ...); empty when none.
+    var history: [String: RowHistory] = [:]
 }
 
 /// One monitored disk of the Disk panel.
@@ -95,6 +101,8 @@ struct DiskEntry: Equatable {
     var healthPercentUsed: Int?
     /// The temperature of the disk, for the internal volume only; nil for any other and when the core has none.
     var tempText: String?
+    /// The history behind each field of the card, by field name (`read`, `write`, `used`, `temp`); empty when none.
+    var history: [String: RowHistory] = [:]
 }
 
 /// The health codes of a disk (`health` of an entry of `disks`). The core never sends 0 (unknown).
@@ -239,7 +247,8 @@ extension PanelDetails {
                 vramTotalText: item["vram_total_text"]?.stringValue,
                 temperatureText: item["temperature_text"]?.stringValue,
                 clockText: item["clock_text"]?.stringValue,
-                powerText: item["power_text"]?.stringValue
+                powerText: item["power_text"]?.stringValue,
+                history: RowHistory.fields(of: item)
             )
         }
     }
@@ -274,7 +283,8 @@ extension PanelDetails {
                 writeText: item["write_text"]?.stringValue,
                 health: item["health"]?.intValue.flatMap { UInt8(exactly: $0) }.flatMap { DiskHealth.codes.contains($0) ? $0 : nil },
                 healthPercentUsed: item["health_pct_used"]?.intValue.flatMap { (0...100).contains($0) ? $0 : nil },
-                tempText: item["temp_text"]?.stringValue
+                tempText: item["temp_text"]?.stringValue,
+                history: RowHistory.fields(of: item)
             )
         }
     }

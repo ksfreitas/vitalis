@@ -7,12 +7,18 @@
 //! response of `contracts.md` ("vt_history_query"), little-endian:
 //!
 //! - header, 24 bytes: `u32 bars`, `u32 series`, `i64 start_wall_ms`, `u32 step_ms`,
-//!   `u32 reserved` (zero);
+//!   `u32 flags` (bit 0, [`FLAG_STATS`], is always set);
 //! - one block per series, in request order: `bars` pairs of `f32 avg`, `f32 max`;
-//! - then one `f32 period_peak` per series, in request order.
+//! - then one `f32 period_peak` per series, in request order;
+//! - then one `f32 period_min` per series: the lowest finite source-bucket average in the
+//!   window;
+//! - then one `f32 period_avg` per series: the mean of the finite source-bucket averages in
+//!   the window.
+//!
+//! The size is `24 + series * (bars * 8 + 12)`.
 //!
 //! A NaN marks a gap: a bar with no valid source bucket, a paused stretch, or an unknown
-//! series. With at least as many source buckets as bars, each source bucket belongs to
+//! series. `period_min` and `period_avg` are NaN when the window has no valid source bucket. With at least as many source buckets as bars, each source bucket belongs to
 //! exactly one bar; with fewer, each bar takes the source bucket at its start.
 
 use std::io;
@@ -26,6 +32,11 @@ pub const MAX_RANGE_S: u32 = 7 * 24 * 60 * 60;
 pub const MAX_BARS: u32 = 2_000;
 /// Size of the fixed response header, in bytes.
 const HEADER_LEN: usize = 24;
+/// Bit 0 of the header `flags`: the period minimum and average arrays are present. The core
+/// always sets it.
+pub const FLAG_STATS: u32 = 1;
+/// Bytes per series after the bars: `period_peak`, `period_min` and `period_avg`.
+const STATS_LEN: usize = 12;
 
 /// A decoded `vt_history_query` response. Series blocks are indexed `[series][bar]`.
 #[derive(Debug, Clone)]
@@ -34,9 +45,35 @@ pub struct QueryResult {
     pub series: u32,
     pub start_wall_ms: i64,
     pub step_ms: u32,
+    /// Header `flags`; bit 0 ([`FLAG_STATS`]) means the minimum and average arrays are present.
+    pub flags: u32,
     pub avg: Vec<Vec<f32>>,
     pub max: Vec<Vec<f32>>,
     pub peaks: Vec<f32>,
+    /// Lowest finite source-bucket average of the window, per series; NaN without data.
+    pub mins: Vec<f32>,
+    /// Mean of the finite source-bucket averages of the window, per series; NaN without data.
+    pub means: Vec<f32>,
+}
+
+/// One series of a response: its bars and the statistics of its source buckets.
+struct Row {
+    /// `(avg, max)` per bar.
+    bars: Vec<(f32, f32)>,
+    /// Lowest finite source-bucket average of the window, NaN when there is none.
+    min: f32,
+    /// Mean of the finite source-bucket averages of the window, NaN when there is none.
+    mean: f32,
+}
+
+impl Row {
+    fn gaps(bars: usize) -> Self {
+        Self {
+            bars: vec![(f32::NAN, f32::NAN); bars],
+            min: f32::NAN,
+            mean: f32::NAN,
+        }
+    }
 }
 
 /// Smallest tier whose ring covers `range_s` seconds: tier 0 (10 s) up to 1 h, tier 1
@@ -123,7 +160,7 @@ fn series_rows(
     series: &[&str],
     window: &Window,
     strict: bool,
-) -> io::Result<Vec<Vec<(f32, f32)>>> {
+) -> io::Result<Vec<Row>> {
     let mut rows = Vec::with_capacity(series.len());
     for &key in series {
         let mut source = match file_buckets(store, key, window) {
@@ -132,19 +169,47 @@ fn series_rows(
             Err(_) => vec![(f32::NAN, f32::NAN); window.count as usize],
         };
         overlay_memory(store, key, window, &mut source);
-        rows.push(downsample(&source, window.bars as usize));
+        let (min, mean) = source_stats(&source);
+        rows.push(Row {
+            bars: downsample(&source, window.bars as usize),
+            min,
+            mean,
+        });
     }
     Ok(rows)
 }
 
 /// Rows of gaps for `series_count` series.
-fn gap_rows(series_count: usize, window: &Window) -> Vec<Vec<(f32, f32)>> {
-    vec![vec![(f32::NAN, f32::NAN); window.bars as usize]; series_count]
+fn gap_rows(series_count: usize, window: &Window) -> Vec<Row> {
+    (0..series_count)
+        .map(|_| Row::gaps(window.bars as usize))
+        .collect()
+}
+
+/// Lowest and mean of the finite source-bucket averages, both NaN when there is none. The
+/// mean weighs every source bucket equally.
+fn source_stats(source: &[(f32, f32)]) -> (f32, f32) {
+    let mut min = f32::INFINITY;
+    let mut sum = 0.0f64;
+    let mut valid = 0u32;
+    for &(avg, _) in source {
+        if !avg.is_finite() {
+            continue;
+        }
+        min = min.min(avg);
+        sum += f64::from(avg);
+        valid += 1;
+    }
+    if valid == 0 {
+        (f32::NAN, f32::NAN)
+    } else {
+        (min, (sum / f64::from(valid)) as f32)
+    }
 }
 
 /// Encodes the response for `rows` (one row of bars per series) in the layout of the module
 /// documentation.
-fn encode(window: &Window, rows: &[Vec<(f32, f32)>]) -> Vec<u8> {
+fn encode(window: &Window, rows: &[Row]) -> Vec<u8> {
     let bars = window.bars;
     let step_ms = u32::try_from(
         u64::from(window.window_s)
@@ -154,23 +219,34 @@ fn encode(window: &Window, rows: &[Vec<(f32, f32)>]) -> Vec<u8> {
     .unwrap_or(u32::MAX);
     let peaks: Vec<f32> = rows
         .iter()
-        .map(|row| row.iter().map(|&(_, max)| max).fold(f32::NAN, f32::max))
+        .map(|row| {
+            row.bars
+                .iter()
+                .map(|&(_, max)| max)
+                .fold(f32::NAN, f32::max)
+        })
         .collect();
 
-    let mut out = Vec::with_capacity(HEADER_LEN + rows.len() * (bars as usize * 8 + 4));
+    let mut out = Vec::with_capacity(HEADER_LEN + rows.len() * (bars as usize * 8 + STATS_LEN));
     out.extend_from_slice(&bars.to_le_bytes());
     out.extend_from_slice(&(rows.len() as u32).to_le_bytes());
     out.extend_from_slice(&window.first.saturating_mul(1_000).to_le_bytes());
     out.extend_from_slice(&step_ms.to_le_bytes());
-    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&FLAG_STATS.to_le_bytes());
     for row in rows {
-        for &(avg, max) in row {
+        for &(avg, max) in &row.bars {
             out.extend_from_slice(&avg.to_le_bytes());
             out.extend_from_slice(&max.to_le_bytes());
         }
     }
     for peak in peaks {
         out.extend_from_slice(&peak.to_le_bytes());
+    }
+    for row in rows {
+        out.extend_from_slice(&row.min.to_le_bytes());
+    }
+    for row in rows {
+        out.extend_from_slice(&row.mean.to_le_bytes());
     }
     out
 }
@@ -189,13 +265,18 @@ pub fn decode(bytes: &[u8]) -> Result<QueryResult, String> {
     let mut start = [0u8; 8];
     start.copy_from_slice(&bytes[8..16]);
     let expected = u64::from(series)
-        .checked_mul(u64::from(bars) * 8 + 4)
+        .checked_mul(u64::from(bars) * 8 + STATS_LEN as u64)
         .and_then(|body| body.checked_add(HEADER_LEN as u64));
     if expected != Some(bytes.len() as u64) {
         return Err(format!(
             "header of {bars} bars and {series} series needs {expected:?} bytes, got {}",
             bytes.len()
         ));
+    }
+
+    let flags = le_u32(bytes, 20);
+    if flags & FLAG_STATS == 0 {
+        return Err(format!("header flags {flags:#x} lack the statistics bit"));
     }
 
     let (bars_n, series_n) = (bars as usize, series as usize);
@@ -213,21 +294,29 @@ pub fn decode(bytes: &[u8]) -> Result<QueryResult, String> {
         avg.push(avg_row);
         max.push(max_row);
     }
-    let peaks = (0..series_n)
-        .map(|_| {
-            let peak = f32_at(bytes, at);
-            at += 4;
-            peak
-        })
-        .collect();
+    let mut stats_array = || -> Vec<f32> {
+        (0..series_n)
+            .map(|_| {
+                let value = f32_at(bytes, at);
+                at += 4;
+                value
+            })
+            .collect()
+    };
+    let peaks = stats_array();
+    let mins = stats_array();
+    let means = stats_array();
     Ok(QueryResult {
         bars,
         series,
         start_wall_ms: i64::from_le_bytes(start),
         step_ms: le_u32(bytes, 16),
+        flags: le_u32(bytes, 20),
         avg,
         max,
         peaks,
+        mins,
+        means,
     })
 }
 
@@ -571,7 +660,7 @@ mod tests {
         let dir = TempDir::new("empty");
         let store = open(&dir);
         let bytes = query(&store, &[CPU, "no.such.series"], 3_600, 4, BASE + 3_600);
-        assert_eq!(bytes.len(), HEADER_LEN + 2 * (4 * 8 + 4));
+        assert_eq!(bytes.len(), HEADER_LEN + 2 * (4 * 8 + 12));
         let r = decode_ok(&bytes);
         assert_eq!((r.bars, r.series, r.step_ms), (4, 2, 900_000));
         assert_eq!(r.start_wall_ms, BASE * 1_000);
@@ -579,6 +668,8 @@ mod tests {
             assert!(row.iter().all(|v| v.is_nan()));
         }
         assert!(r.peaks.iter().all(|v| v.is_nan()));
+        assert!(r.mins.iter().all(|v| v.is_nan()));
+        assert!(r.means.iter().all(|v| v.is_nan()));
 
         let none = query(&store, &[], 3_600, 4, BASE + 3_600);
         assert_eq!(none.len(), HEADER_LEN);
@@ -591,12 +682,12 @@ mod tests {
         let mut store = open(&dir);
         record_buckets(&mut store, CPU, BASE, 10, &[2.0, 4.0, 8.0]);
         let bytes = query(&store, &[CPU, MEM], 30, 3, BASE + 30);
-        assert_eq!(bytes.len(), HEADER_LEN + 2 * 3 * 8 + 2 * 4);
+        assert_eq!(bytes.len(), HEADER_LEN + 2 * (3 * 8 + 12));
         assert_eq!(le_u32(&bytes, 0), 3, "bars");
         assert_eq!(le_u32(&bytes, 4), 2, "series");
         assert_eq!(at_i64(&bytes, 8), BASE * 1_000, "start_wall_ms");
         assert_eq!(le_u32(&bytes, 16), 10_000, "step_ms");
-        assert_eq!(le_u32(&bytes, 20), 0, "reserved");
+        assert_eq!(le_u32(&bytes, 20), 1, "flags: statistics present");
 
         // Series 0 from byte 24: avg, max of each bar.
         assert_eq!(f32_at(&bytes, 24), 2.0);
@@ -612,6 +703,147 @@ mod tests {
         // One peak per series after the blocks.
         assert_eq!(f32_at(&bytes, 72), 8.0);
         assert!(f32_at(&bytes, 76).is_nan());
+        // Then one period minimum per series, then one period average per series.
+        assert_eq!(f32_at(&bytes, 80), 2.0);
+        assert!(f32_at(&bytes, 84).is_nan());
+        assert_eq!(f32_at(&bytes, 88), (2.0 + 4.0 + 8.0) / 3.0);
+        assert!(f32_at(&bytes, 92).is_nan());
+        assert_eq!(bytes.len(), 96);
+    }
+
+    #[test]
+    fn the_header_sets_the_statistics_flag_and_the_size_follows_the_formula() {
+        let dir = TempDir::new("flags");
+        let mut store = open(&dir);
+        record_buckets(&mut store, CPU, BASE, 10, &[1.0, 2.0]);
+        for (series, bars) in [(0usize, 1u32), (1, 4), (3, 12), (5, 360)] {
+            let keys: Vec<&str> = [CPU, MEM, "a.b", "c.d", "e.f"]
+                .into_iter()
+                .cycle()
+                .take(series)
+                .collect();
+            let bytes = query(&store, &keys, 3_600, bars, BASE + 3_600);
+            assert_eq!(
+                bytes.len(),
+                24 + series * (bars as usize * 8 + 12),
+                "{series} series, {bars} bars"
+            );
+            assert_eq!(le_u32(&bytes, 20) & 1, 1, "bit 0 of flags");
+            let r = decode_ok(&bytes);
+            assert_eq!(r.flags & FLAG_STATS, FLAG_STATS);
+            assert_eq!(
+                (r.peaks.len(), r.mins.len(), r.means.len()),
+                (series, series, series)
+            );
+        }
+    }
+
+    #[test]
+    fn decode_rejects_a_reply_without_the_statistics_flag() {
+        let dir = TempDir::new("no-flag");
+        let store = open(&dir);
+        let mut bytes = query(&store, &[CPU], 3_600, 4, BASE + 3_600);
+        bytes[20..24].copy_from_slice(&0u32.to_le_bytes());
+        assert!(decode(&bytes).is_err());
+    }
+
+    #[test]
+    fn period_min_is_the_lowest_finite_source_bucket_average_in_the_window() {
+        let dir = TempDir::new("period-min");
+        let mut store = open(&dir);
+        // 360 source buckets in 6 bars: the lowest bucket (0.5) sits inside a bar whose own
+        // average is far above it, so the minimum is not the lowest bar average.
+        let mut values = vec![10.0f32; 360];
+        values[100] = 0.5;
+        values[250] = 3.0;
+        record_buckets(&mut store, CPU, BASE, 10, &values);
+        let r = decode_ok(&query(&store, &[CPU, MEM], 3_600, 6, BASE + 3_600));
+        assert_eq!(r.mins[0], 0.5);
+        assert!(r.avg[0].iter().all(|&bar| bar > 0.5));
+        assert!(r.mins[1].is_nan(), "a series without data has no minimum");
+    }
+
+    #[test]
+    fn period_min_and_avg_use_the_coarse_tier_buckets() {
+        let dir = TempDir::new("period-coarse");
+        let mut store = open(&dir);
+        // 24 h is served by the one-minute tier: 1,440 source buckets, one sample each. One of
+        // them is 0.5 and the others are 10, so the minimum is that bucket and not a bar average.
+        let mut values = vec![10.0f32; 1_440];
+        values[700] = 0.5;
+        record_buckets(&mut store, CPU, BASE, 60, &values);
+        store.flush(BASE + 86_400).expect("flush");
+        let r = decode_ok(&query(&store, &[CPU], 86_400, 24, BASE + 86_400));
+        assert_eq!(r.step_ms, 3_600_000, "24 bars of one hour");
+        assert_eq!(r.mins[0], 0.5);
+        assert!(r.avg[0].iter().all(|&bar| bar > 0.5));
+        let expected = (1_439.0f32 * 10.0 + 0.5) / 1_440.0;
+        assert!(
+            (r.means[0] - expected).abs() < 1e-3,
+            "mean {} expected {expected}",
+            r.means[0]
+        );
+        assert_eq!(r.peaks[0], 10.0);
+    }
+
+    #[test]
+    fn period_stats_ignore_gaps_and_do_not_depend_on_the_bar_count() {
+        let dir = TempDir::new("period-min-gaps");
+        let mut store = open(&dir);
+        record_buckets(&mut store, CPU, BASE, 10, &[4.0, 9.0]);
+        // Paused at BASE + 20, resumed at BASE + 50: buckets 2 to 4 are gaps.
+        store.mark_gap(BASE + 20);
+        store.record(CPU, BASE + 50, 7.0);
+        store.record(CPU, BASE + 60, 7.0);
+        // Nine bars over six source buckets still report the source-bucket statistics.
+        let r = decode_ok(&query(&store, &[CPU], 60, 9, BASE + 60));
+        assert_eq!(r.mins[0], 4.0);
+        assert_eq!(r.means[0], (4.0 + 9.0 + 7.0) / 3.0);
+    }
+
+    #[test]
+    fn period_avg_is_the_mean_of_the_finite_source_bucket_averages_in_the_window() {
+        let dir = TempDir::new("period-avg");
+        let mut store = open(&dir);
+        let values: Vec<f32> = (0..360).map(|k| k as f32).collect();
+        record_buckets(&mut store, CPU, BASE, 10, &values);
+        // One bar over the hour: its own average equals the period average.
+        let r = decode_ok(&query(&store, &[CPU], 3_600, 1, BASE + 3_600));
+        assert_eq!(r.means[0], 179.5);
+        assert_eq!(r.avg[0][0], 179.5);
+        // Twelve bars average the same buckets, so the period average does not change.
+        let r = decode_ok(&query(&store, &[CPU], 3_600, 12, BASE + 3_600));
+        assert_eq!(r.means[0], 179.5);
+        assert_eq!(r.mins[0], 0.0);
+    }
+
+    #[test]
+    fn period_stats_weigh_each_source_bucket_equally_and_cover_only_the_window() {
+        let dir = TempDir::new("period-window");
+        let mut store = open(&dir);
+        // Samples before the window must not count: record 10 buckets of 100 before the
+        // one-minute window and 6 buckets of 2 inside it.
+        record_buckets(&mut store, CPU, BASE - 100, 10, &[100.0; 10]);
+        record_buckets(&mut store, CPU, BASE, 10, &[2.0, 2.0, 2.0, 2.0, 2.0, 8.0]);
+        store.record(CPU, BASE + 60, 8.0);
+        let r = decode_ok(&query(&store, &[CPU], 60, 6, BASE + 60));
+        assert_eq!(r.mins[0], 2.0);
+        assert_eq!(r.means[0], (5.0 * 2.0 + 8.0) / 6.0);
+    }
+
+    #[test]
+    fn period_min_and_avg_are_nan_for_an_empty_window() {
+        let dir = TempDir::new("period-empty");
+        let mut store = open(&dir);
+        // Data exists, but long before the one-hour window.
+        record_buckets(&mut store, CPU, BASE - 40_000, 10, &[5.0; 10]);
+        store.flush(BASE - 30_000).expect("flush");
+        let r = decode_ok(&query(&store, &[CPU, MEM], 3_600, 6, BASE));
+        for series in 0..2 {
+            assert!(r.mins[series].is_nan(), "min of series {series}");
+            assert!(r.means[series].is_nan(), "avg of series {series}");
+            assert!(r.peaks[series].is_nan(), "peak of series {series}");
+        }
     }
 
     #[test]
@@ -700,9 +932,11 @@ mod tests {
         // The bucket of BASE is on disk and cannot be read, so it is a gap. The open bucket
         // of BASE + 10 is still in memory, so it shows.
         let bytes = query(&store, &[CPU], 3_600, 4, BASE + 3_600);
-        assert_eq!(bytes.len(), HEADER_LEN + 4 * 8 + 4);
+        assert_eq!(bytes.len(), HEADER_LEN + 4 * 8 + 12);
         let r = decode_ok(&bytes);
         assert_eq!(r.avg[0][0], 1.0);
+        assert_eq!(r.mins[0], 1.0);
+        assert_eq!(r.means[0], 1.0);
         assert!(r.avg[0][1..].iter().all(|v| v.is_nan()));
     }
 

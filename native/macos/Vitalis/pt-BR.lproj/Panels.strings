@@ -20,9 +20,18 @@
 "panel.summary.window" = "Janela de tempo";
 "panel.summary.latest" = "Último valor";
 
+/* Floating row chart. Roles and peak reuse panel.cpu.cores.performance|efficiency, panel.net.number.down|up and panel.peak. */
+"panel.rowgraph.min" = "Mínimo";
+"panel.rowgraph.avg" = "Média";
+/* Accessibility summary of the chart. %1$@ row name, %2$@ range, %3$@ peak, %4$@ minimum, %5$@ average (values with their unit). */
+"panel.rowgraph.a11y.summary" = "%1$@, gráfico de %2$@, pico %3$@, mínimo %4$@, média %5$@";
+/* VoiceOver hint of a row that opens the floating chart. */
+"panel.rowgraph.a11y.hint" = "Mostra o gráfico do histórico";
+
 /* Numbers shared by the panels */
 "panel.number.user" = "Usuário";
 "panel.number.system" = "Sistema";
+"panel.number.frequency" = "Frequência";
 "panel.number.uptime" = "Tempo de atividade";
 "panel.number.app" = "Em uso";
 "panel.number.cached" = "Em cache";

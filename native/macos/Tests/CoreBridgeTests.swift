@@ -159,18 +159,27 @@ final class CoreBridgeTests: XCTestCase {
 
     // MARK: Decoders
 
-    func testHistoryDecoding() throws {
+    /// Builds a `vt_history_query` reply: the 24-byte header, then the bar blocks, the peaks, the minima and the averages.
+    private func historyReply(bars: UInt32, series: UInt32, flags: UInt32, blocks: [Float], peaks: [Float], minima: [Float], averages: [Float]) -> Data {
         var data = Data()
         func append<T>(_ value: T) { withUnsafeBytes(of: value) { data.append(contentsOf: $0) } }
-        append(UInt32(2).littleEndian)          // bars
-        append(UInt32(2).littleEndian)          // series
+        append(bars.littleEndian)
+        append(series.littleEndian)
         append(Int64(1_796_475_900_000).littleEndian)
         append(UInt32(10_000).littleEndian)     // step_ms
-        append(UInt32(0))                       // reserved
-        for value: Float in [1, 2, 3, 4, .nan, .nan, 7, 8] {   // two series, two bars of (avg, max)
-            append(value.bitPattern.littleEndian)
-        }
-        for value: Float in [4, 8] { append(value.bitPattern.littleEndian) }   // period peaks
+        append(flags.littleEndian)
+        for value in blocks + peaks + minima + averages { append(value.bitPattern.littleEndian) }
+        return data
+    }
+
+    func testHistoryDecoding() throws {
+        // Two series, two bars of (avg, max); the second series has a gap and no data for its minimum and average.
+        let data = historyReply(
+            bars: 2, series: 2, flags: 1,
+            blocks: [1, 2, 3, 4, .nan, .nan, 7, 8],
+            peaks: [4, 8], minima: [1, .nan], averages: [2.5, .nan]
+        )
+        XCTAssertEqual(data.count, 24 + 2 * (2 * 8 + 12))
 
         let result = try HistoryResult.decode(data)
         XCTAssertEqual(result.bars, 2)
@@ -182,6 +191,39 @@ final class CoreBridgeTests: XCTestCase {
         XCTAssertTrue(result.series[1].average[0].isNaN)
         XCTAssertEqual(result.series[1].average[1], 7)
         XCTAssertEqual(result.series.map(\.periodPeak), [4, 8])
+        XCTAssertEqual(result.series[0].periodMin, 1)
+        XCTAssertEqual(result.series[0].periodAvg, 2.5)
+        XCTAssertTrue(result.series[1].periodMin.isNaN)
+        XCTAssertTrue(result.series[1].periodAvg.isNaN)
+    }
+
+    func testHistoryDecodingOfAnEmptyReply() throws {
+        let result = try HistoryResult.decode(historyReply(bars: 0, series: 0, flags: 1, blocks: [], peaks: [], minima: [], averages: []))
+        XCTAssertEqual(result.bars, 0)
+        XCTAssertTrue(result.series.isEmpty)
+    }
+
+    func testHistoryDecodingRejectsAReplyWithoutTheStatsFlag() {
+        let reply = historyReply(bars: 1, series: 1, flags: 0, blocks: [1, 2], peaks: [2], minima: [1], averages: [1])
+        XCTAssertThrowsError(try HistoryResult.decode(reply))
+        // Only bit 0 counts; another bit alone does not announce the statistics.
+        let other = historyReply(bars: 1, series: 1, flags: 2, blocks: [1, 2], peaks: [2], minima: [1], averages: [1])
+        XCTAssertThrowsError(try HistoryResult.decode(other))
+    }
+
+    func testHistoryDecodingRejectsAWrongSize() {
+        // The old layout: no minimum and average blocks.
+        let old = historyReply(bars: 2, series: 1, flags: 1, blocks: [1, 2, 3, 4], peaks: [4], minima: [], averages: [])
+        XCTAssertThrowsError(try HistoryResult.decode(old))
+        // One float too many.
+        let long = historyReply(bars: 2, series: 1, flags: 1, blocks: [1, 2, 3, 4], peaks: [4], minima: [1], averages: [2.5, 0])
+        XCTAssertThrowsError(try HistoryResult.decode(long))
+        // The counts overflow the size computation.
+        var huge = Data(count: 24)
+        huge.replaceSubrange(0..<4, with: [0xFF, 0xFF, 0xFF, 0xFF])
+        huge.replaceSubrange(4..<8, with: [0xFF, 0xFF, 0xFF, 0xFF])
+        huge.replaceSubrange(20..<24, with: [1, 0, 0, 0])
+        XCTAssertThrowsError(try HistoryResult.decode(huge))
     }
 
     func testHistoryDecodingRejectsTruncatedData() {
@@ -189,6 +231,7 @@ final class CoreBridgeTests: XCTestCase {
         var header = Data(count: 24)
         header.replaceSubrange(0..<4, with: [10, 0, 0, 0])   // 10 bars
         header.replaceSubrange(4..<8, with: [1, 0, 0, 0])    // 1 series, no body
+        header.replaceSubrange(20..<24, with: [1, 0, 0, 0])  // stats flag set
         XCTAssertThrowsError(try HistoryResult.decode(header))
     }
 
@@ -208,6 +251,92 @@ final class CoreBridgeTests: XCTestCase {
         XCTAssertEqual(details.numbers.first?.text, "16%")
         XCTAssertEqual(details.processes.first?.downText, "1 MiB/s")
         XCTAssertEqual(details.extra["model"]?.stringValue, "Example CPU")
+    }
+
+    func testNumbersRowDecodesItsHistoryMember() throws {
+        let json = """
+        {"module": "cpu",
+         "numbers": [
+           {"key": "frequency", "text": "3.20 GHz", "history": {"unit": 5, "series": [{"key": "cpu.freq.p", "role": 1}, {"key": "cpu.freq.e", "role": 2}]}},
+           {"key": "user", "text": "16%", "history": {"unit": 1, "series": [{"key": "cpu.user"}]}},
+           {"key": "idle", "text": "80%"}]}
+        """
+        let details = try PanelDetails.decode(Data(json.utf8))
+        let frequency = try XCTUnwrap(details.numbers[0].history)
+        XCTAssertEqual(frequency.unit, 5)
+        XCTAssertEqual(frequency.series, [RowHistorySeries(key: "cpu.freq.p", role: RowHistoryRole.performanceCores), RowHistorySeries(key: "cpu.freq.e", role: RowHistoryRole.efficiencyCores)])
+        let user = try XCTUnwrap(details.numbers[1].history)
+        XCTAssertEqual(user.series, [RowHistorySeries(key: "cpu.user", role: nil)], "an absent role stays nil")
+        XCTAssertNil(details.numbers[2].history, "an absent member is nil")
+    }
+
+    /// A malformed `history` member is a row without a chart. It never throws away the document or its other rows.
+    func testAMalformedHistoryMemberGivesARowWithoutAChartAndKeepsTheDocument() throws {
+        let json = """
+        {"module": "cpu", "hero": {"value": 53.0, "unit": 1, "text": "53%", "state": 0},
+         "numbers": [
+           {"key": "empty", "text": "1", "history": {"unit": 1, "series": []}},
+           {"key": "five", "text": "2", "history": {"unit": 1, "series": [{"key": "a"}, {"key": "b"}, {"key": "c"}, {"key": "d"}, {"key": "e"}]}},
+           {"key": "nounit", "text": "3", "history": {"series": [{"key": "cpu.user"}]}},
+           {"key": "nokey", "text": "4", "history": {"unit": 1, "series": [{"role": 1}]}},
+           {"key": "string", "text": "5", "history": "broken"},
+           {"key": "null", "text": "6", "history": null},
+           {"key": "huge", "text": "7", "history": {"unit": 1e30, "series": [{"key": "cpu.user"}]}},
+           {"key": "four", "text": "8", "history": {"unit": 4, "series": [{"key": "a"}, {"key": "b"}, {"key": "c"}, {"key": "d"}]}},
+           {"key": "good", "text": "9", "history": {"unit": 1, "series": [{"key": "cpu.user"}]}}],
+         "processes": [{"name": "Xcode", "value": 22.5, "text": "22,5%"}]}
+        """
+        let details = try PanelDetails.decode(Data(json.utf8))
+        XCTAssertEqual(details.numbers.map(\.key), ["empty", "five", "nounit", "nokey", "string", "null", "huge", "four", "good"], "every row is kept")
+        XCTAssertEqual(details.numbers.map(\.text), ["1", "2", "3", "4", "5", "6", "7", "8", "9"])
+        XCTAssertEqual(details.numbers.map { $0.history == nil }, [true, true, true, true, true, true, true, false, false])
+        XCTAssertEqual(details.numbers[7].history?.series.count, 4, "four series is the limit")
+        XCTAssertEqual(details.hero?.text, "53%")
+        XCTAssertEqual(details.processes.first?.name, "Xcode")
+    }
+
+    func testIntValueNeverTrapsOutsideTheIntRange() {
+        XCTAssertEqual(JSONValue.number(5.9).intValue, 5)
+        XCTAssertEqual(JSONValue.number(-3).intValue, -3)
+        XCTAssertNil(JSONValue.number(1e30).intValue)
+        XCTAssertNil(JSONValue.number(-1e30).intValue)
+        XCTAssertNil(JSONValue.number(9_223_372_036_854_775_808.0).intValue, "2^63 is one above Int.max")
+        XCTAssertEqual(JSONValue.number(-9_223_372_036_854_775_808.0).intValue, Int.min)
+        XCTAssertNil(JSONValue.number(.infinity).intValue)
+        XCTAssertNil(JSONValue.number(.nan).intValue)
+        XCTAssertNil(JSONValue.string("5").intValue)
+    }
+
+    func testCardInstancesDecodeTheirHistoryFields() throws {
+        let json = """
+        {"module": "gpu",
+         "gpus": [{"slot": 0, "name": "GPU", "kind": "integrated", "clock_text": "1.2 GHz", "fields": ["clock"],
+                   "history_clock": {"unit": 5, "series": [{"key": "gpu.0.clock"}]},
+                   "history_power": {"unit": 6, "series": [{"key": "gpu.0.power"}]}}],
+         "disks": [{"id": "", "label": "A", "state": 0},
+                   {"id": "B", "label": "B", "state": 0, "history_temp": {"unit": 4, "series": [{"key": "disk.d1.temp"}]},
+                    "history_read": {"unit": 7, "series": []}, "history_write": "broken", "history_": {"unit": 1, "series": [{"key": "x"}]}}]}
+        """
+        let details = try PanelDetails.decode(Data(json.utf8))
+        let gpu = try XCTUnwrap(details.gpus.first)
+        XCTAssertEqual(gpu.history["clock"]?.series.first?.key, "gpu.0.clock")
+        XCTAssertEqual(gpu.history["clock"]?.unit, 5)
+        XCTAssertEqual(gpu.history["power"]?.unit, 6)
+        XCTAssertEqual(gpu.history.count, 2)
+        XCTAssertTrue(details.disks[0].history.isEmpty, "an absent member gives no entry")
+        XCTAssertEqual(details.disks[1].history["temp"]?.series.first?.key, "disk.d1.temp")
+        XCTAssertEqual(details.disks[1].history.count, 1, "an empty series list, a non-object and a bare prefix give nothing")
+    }
+
+    func testUnknownExtraKeysInTheHistoryMemberAreTolerated() throws {
+        let json = """
+        {"module": "mem", "future": {"a": 1},
+         "numbers": [{"key": "swap", "text": "1 GiB", "extra": true,
+                      "history": {"unit": 1, "scale": 2, "series": [{"key": "mem.swap", "role": 3, "color": "x"}]}}]}
+        """
+        let details = try PanelDetails.decode(Data(json.utf8))
+        XCTAssertEqual(details.numbers.first?.history, RowHistory(unit: 1, series: [RowHistorySeries(key: "mem.swap", role: RowHistoryRole.download)]))
+        XCTAssertNotNil(details.extra["future"])
     }
 
     /// The capabilities document keeps its nested keys as the core writes them (`total_bytes`, not `totalBytes`).

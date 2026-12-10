@@ -35,7 +35,7 @@ use windows_sys::Wdk::Graphics::Direct3D::{
 use windows_sys::Win32::Foundation::{LUID, STATUS_DEVICE_REMOVED, STATUS_INVALID_HANDLE};
 
 use super::nvml::PciAddress;
-use crate::{GpuInfo, GpuKind, GpuReading, Reason, Sampled, SourceSet};
+use crate::{releases_state, GpuInfo, GpuKind, GpuReading, Reason, Sampled, SourceSet};
 
 /// Most GPUs reported to the core (FR-016 and US-004: up to four).
 const MAX_GPUS: usize = 4;
@@ -484,15 +484,20 @@ fn should_read_node(node: NodeSlot, tick: u64, detail: bool) -> bool {
     tick.wrapping_add(u64::from(node.index)) % OTHER_NODE_PERIOD == 0
 }
 
+/// The longest time between two readings of a node that still gives a usage, in milliseconds. The slowest
+/// background interval is 60 s; a longer gap (a source that was off for a long time) is not an average of
+/// anything the user asked for, so the read is a new baseline instead.
+const MAX_NODE_WINDOW_MS: u64 = 300_000;
+
 /// Usage in percent of one engine node over the time since its previous reading, clamped to 0 to 100.
 ///
 /// `before` is the node's previous reading: its monotonic time in milliseconds and its running time in
-/// 100 ns units. The result is `None` when no time has passed, or when the running time went backwards
-/// (the counter was reset).
+/// 100 ns units. The result is `None` when no time has passed, when more than `MAX_NODE_WINDOW_MS` has
+/// passed, or when the running time went backwards (the counter was reset).
 fn node_percent(before: (u64, i64), now_ms: u64, running_100ns: i64) -> Option<f32> {
     let (before_ms, before_running) = before;
     let elapsed_ms = now_ms.saturating_sub(before_ms);
-    if elapsed_ms == 0 {
+    if elapsed_ms == 0 || elapsed_ms > MAX_NODE_WINDOW_MS {
         return None;
     }
     let delta = running_100ns.checked_sub(before_running)?;
@@ -641,8 +646,9 @@ struct Reading {
 }
 
 /// Reads one GPU, as far as `reads` asks. Updates the usage state of the adapter for the next usage
-/// read. A reading that was not asked for stays `None`, and its query is not made.
-fn read_adapter(adapter: &mut Adapter, reads: Reads, now_ms: u64) -> Reading {
+/// read. A reading that was not asked for stays `None`, and its query is not made. `keep_usage` is true when
+/// `GPU` is in the keep set: the usage state then survives a call that does not read it.
+fn read_adapter(adapter: &mut Adapter, reads: Reads, keep_usage: bool, now_ms: u64) -> Reading {
     let mut lost = false;
     let luid = adapter.luid;
 
@@ -669,9 +675,11 @@ fn read_adapter(adapter: &mut Adapter, reads: Reads, now_ms: u64) -> Reading {
             },
         );
     } else {
-        // Not wanted: the readings are forgotten, so that the next usage read starts over (it reads every
-        // node and gives no usage) instead of averaging over the time in between.
-        adapter.usage.reset();
+        // Neither read nor kept: the readings are forgotten, so that the next usage read starts over (it reads
+        // every node and gives no usage) instead of averaging over the time in between.
+        if releases_state(reads.usage, keep_usage) {
+            adapter.usage.reset();
+        }
         if reads.detail && !adapter.usage.nodes.is_empty() {
             match query_node(luid, 0) {
                 Ok(sample) => core_hz = Some(sample.frequency_hz),
@@ -794,12 +802,20 @@ impl GpuSampler {
     }
 
     /// Reads every GPU, and only the readings that `wanted` asks for: usage (`GPU`), video memory
-    /// (`GPU_VRAM`), temperature (`GPU_TEMP`) and the core clock and fan speed (`GPU_DETAIL`). Usage is
+    /// (`GPU_VRAM`), temperature (`GPU_TEMP`) and the core clock and fan speed (`GPU_DETAIL`). `keep` holds the
+    /// sources that stay open without being read: a kept `GPU` keeps the usage state of every adapter, so the
+    /// next usage read has a value. Nothing in `keep` is read. Usage is
     /// the busiest engine node; each node is read on the schedule of `should_read_node`, and the others
     /// keep their held value. `now_mono_ms` is the shell's monotonic clock. A removed
     /// GPU leaves the list in the same call; `NoHardware` is returned when no GPU is present.
-    pub fn sample(&mut self, wanted: SourceSet, now_mono_ms: u64) -> Sampled<GpuReading> {
+    pub fn sample(
+        &mut self,
+        wanted: SourceSet,
+        keep: SourceSet,
+        now_mono_ms: u64,
+    ) -> Sampled<GpuReading> {
         let reads = Reads::of(wanted);
+        let keep_usage = keep.contains(SourceSet::GPU);
         if enumeration_due(self.last_enumeration_ms, now_mono_ms) {
             self.last_enumeration_ms = Some(now_mono_ms);
             self.refresh();
@@ -807,7 +823,7 @@ impl GpuSampler {
         let mut readings: Vec<Reading> = self
             .adapters
             .iter_mut()
-            .map(|adapter| read_adapter(adapter, reads, now_mono_ms))
+            .map(|adapter| read_adapter(adapter, reads, keep_usage, now_mono_ms))
             .collect();
         if readings.iter().any(|reading| reading.lost) {
             self.last_enumeration_ms = Some(now_mono_ms);
@@ -833,6 +849,15 @@ impl GpuSampler {
         Ok(GpuReading {
             gpus: readings.into_iter().map(|reading| reading.info).collect(),
         })
+    }
+
+    /// Forgets the usage readings of every adapter: the next usage read reads every node and gives no usage. The
+    /// shell calls it on a tick where no GPU source is read and `GPU` is not kept (`releases_state`), so that
+    /// a later usage read does not average over the whole time in between.
+    pub fn forget_usage(&mut self) {
+        for adapter in &mut self.adapters {
+            adapter.usage.reset();
+        }
     }
 
     /// The adapter of each GPU slot after the last enumeration. Index `n` is slot `n`, as in
@@ -1138,6 +1163,28 @@ mod tests {
     #[test]
     fn an_idle_node_has_zero_percent() {
         assert_usage(node_percent((0, 7_000), 100, 7_000), 0.0);
+    }
+
+    #[test]
+    fn a_gap_beyond_the_window_cap_gives_no_percent() {
+        // The cap itself still gives a value; one millisecond more is a new baseline.
+        assert_usage(
+            node_percent((0, 0), MAX_NODE_WINDOW_MS, 10_000_000),
+            100.0 / (MAX_NODE_WINDOW_MS as f32 / 1_000.0),
+        );
+        assert_eq!(
+            node_percent((0, 0), MAX_NODE_WINDOW_MS + 1, 10_000_000),
+            None
+        );
+        // The node read after hours without a read does not average the whole gap.
+        let mut node = EngineNode {
+            render_3d: true,
+            last: Some((1_000, 5_000_000)),
+            percent: None,
+        };
+        record_node_read(&mut node, 3 * 3_600_000, Some(50_000_000));
+        assert_eq!(node.percent, None);
+        assert_eq!(node.last, Some((3 * 3_600_000, 50_000_000)));
     }
 
     #[test]
@@ -1540,11 +1587,11 @@ mod tests {
         assert!(!infos.is_empty(), "no GPU was found");
 
         // Usage needs a baseline, so the first call only sets it.
-        let _ = sampler.sample(SourceSet::GPU, elapsed_ms(started));
+        let _ = sampler.sample(SourceSet::GPU, SourceSet::empty(), elapsed_ms(started));
         std::thread::sleep(Duration::from_millis(200));
 
         let usage = sampler
-            .sample(SourceSet::GPU, elapsed_ms(started))
+            .sample(SourceSet::GPU, SourceSet::empty(), elapsed_ms(started))
             .expect("a usage reading");
         for gpu in &usage.gpus {
             assert!(gpu.usage_pct.is_some(), "usage of {}", gpu.name);
@@ -1554,7 +1601,7 @@ mod tests {
         }
 
         let vram = sampler
-            .sample(SourceSet::GPU_VRAM, elapsed_ms(started))
+            .sample(SourceSet::GPU_VRAM, SourceSet::empty(), elapsed_ms(started))
             .expect("a video memory reading");
         for gpu in &vram.gpus {
             assert!(gpu.usage_pct.is_none(), "usage read without GPU");
@@ -1564,7 +1611,7 @@ mod tests {
         }
 
         let temperature = sampler
-            .sample(SourceSet::GPU_TEMP, elapsed_ms(started))
+            .sample(SourceSet::GPU_TEMP, SourceSet::empty(), elapsed_ms(started))
             .expect("a temperature reading");
         for gpu in &temperature.gpus {
             assert!(gpu.usage_pct.is_none() && gpu.vram_used_bytes.is_none());
@@ -1596,10 +1643,10 @@ mod tests {
         }
 
         // The first reading only sets the baseline for the usage delta.
-        let _ = sampler.sample(SourceSet::GPU, elapsed_ms(started));
+        let _ = sampler.sample(SourceSet::GPU, SourceSet::empty(), elapsed_ms(started));
         std::thread::sleep(Duration::from_millis(200));
         let reading = sampler
-            .sample(SourceSet::GPU, elapsed_ms(started))
+            .sample(SourceSet::GPU, SourceSet::empty(), elapsed_ms(started))
             .expect("a GPU reading after the probe");
         assert_eq!(reading.gpus.len(), infos.len());
         for gpu in &reading.gpus {

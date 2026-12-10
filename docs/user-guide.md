@@ -1,6 +1,6 @@
 # Vitalis user guide
 
-This guide describes the Windows app as it is in this repository. The macOS app is implemented, and the last section of this guide lists what differs or is new on macOS. The hands-on macOS checks are done and recorded as Pass. The macOS app is released as v0.1.0 for Apple Silicon and macOS 14 or later. Since 2026-12-09 the Windows zip is attached to the same release. The Windows install and uninstall steps are in [Install on Windows](#install-on-windows) and [Uninstall on Windows](#uninstall-on-windows), and the macOS steps are in the [macOS section](#macos) at the end of this guide.
+This guide describes the Windows app as it is in this repository. The macOS app is implemented, and the last section of this guide lists what differs or is new on macOS. The hands-on macOS checks are done and recorded as Pass. The macOS app is released as v0.1.0 for Apple Silicon and macOS 14 or later. Since 2026-12-09 the Windows zip is attached to the same release. Version 0.2.0 adds the row charts, the history of every numeric row and the Frequency row on both platforms. The Windows install and uninstall steps are in [Install on Windows](#install-on-windows) and [Uninstall on Windows](#uninstall-on-windows), and the macOS steps are in the [macOS section](#macos) at the end of this guide.
 
 **Status.** The Windows app is implemented, and its hands-on checks are done and recorded as Pass. The validation records in [`specs/archived/vitalis-system-monitor/validation/`](../specs/archived/vitalis-system-monitor/validation/) show which checks have run and what they found.
 
@@ -125,12 +125,18 @@ The CPU, graphics, memory and disk panels also list the processes that use the r
 
 | Panel | What it shows | Chart |
 |---|---|---|
-| Processor | Total usage, user and system. **Up time**, the time since Windows started, as days:hours:minutes:seconds (for example 1:22:15:20). The row needs no setting, shows while the panel is open, and is left out when the uptime cannot be read. Efficiency and performance core usage on processors that have both kinds. Frequency when available. On Windows, the processor temperature is a row of the card when the sensor reports it, and the processor power is a **Power** row when Windows reports it. The header shows the processor name and the clock, and a ring card shows one ring per logical processor, with efficiency cores in one color and performance cores in another. Process list. | stacked bars |
+| Processor | Total usage, user and system. **Up time**, the time since Windows started, as days:hours:minutes:seconds (for example 1:22:15:20). The row needs no setting, shows while the panel is open, and is left out when the uptime cannot be read. Efficiency and performance core usage on processors that have both kinds. **Frequency** when available, as one row. On Windows, the processor temperature is a row of the card when the sensor reports it, and the processor power is a **Power** row when Windows reports it. The header shows the processor name. The clock is the **Frequency** row, on Windows and on macOS, and it is not in the header. A ring card shows one ring per logical processor, with efficiency cores in one color and performance cores in another. Process list. | stacked bars |
 | Graphics | Up to four GPUs in one panel. Each has its name, its kind (Integrated or Discrete), usage, memory used and total, and temperature, clock, power and fan when the driver reports them. The frame rate row appears when that reading is on. Process list. | one line per GPU |
 | Memory | The used percentage, and the numbers **In use**, **Cached**, **Free**, **Committed** and **Page file**. The header shows the installed memory, its type and its configured speed, and the CAS latency is not shown because Windows exposes it only through a driver. Process list. | stacked bars |
 | Disk | Occupied space, free space (**available**), **Read** and **Write** rates. Process list. On Windows, three disks are shown at a time and the rest scroll inside the card. Each NVMe disk whose drive reports its health gets a **Health** row, such as `Health 97%`, or **Failing**. Each disk whose drive reports a temperature shows it in its own row, and a RAID array shows none. The reads were checked on the development machine's NVMe disk only. | mirrored bars: read above the axis, write below |
 | Network | Download and upload rates, the connection type (Wi-Fi, Ethernet, Cellular or Other connection), the connected state, **Today** received and sent totals, and **Latency** when that reading is on. The processes that use the network are listed when the elevated mode is on. While the panel is open, a **Link speed** row shows the link speed of an Ethernet connection, for example `1 Gbps`, and a **Wireless** row shows the Wi-Fi standard, band and channel, for example `Wi-Fi 6E · 6 GHz · channel 37`. A row is left out when Vitalis has nothing to show for it. | mirrored bars: received above, sent below |
 | Temperature | The hero shows the processor temperature when Windows reports it, otherwise the hottest zone. Below it, the zones are listed from the hottest, with up to 14 rows and then a scroll. A **Fans** card lists the fans, fastest first, when they report a speed. A **Power** card lists the power of each measured component and the total, largest first. A card appears only when it has data, and the Power card appears even when no temperature is reported. See [Hardware sensors on Windows](#hardware-sensors-on-windows). | stacked bars |
+
+**Row charts.** When the pointer rests on a value row of a panel, or the row gets keyboard focus, a small chart opens beside the panel with the history of that row. It has the range buttons **1 hour**, **6 hours**, **12 hours**, **24 hours** and **7 days**, starts on the range of the panel, and shows the **Period peak**, the **Minimum** and the **Average**. Process rows have no chart, and neither have the per-core rings, the up time, the text rows and the network **Today** totals. A period without data shows as a gap, never as zero. The chart opens to the left of the panel, or to the right when there is no room, and it does not take focus from the panel. It stays open while the pointer is on the row or on the chart, and closes 200 ms after the pointer leaves both. The minimum is the lowest of the averages that Vitalis stores for the range, and the average is the mean of those averages. More on the chart, including the keyboard use, is in [Row charts and history on macOS](#row-charts-and-history-on-macos).
+
+**History while a panel is closed.** Vitalis stores the history of every numeric row of the modules it monitors, also while their panels are closed, and stores no process data. The readings that only an open panel showed before are taken once per background history interval, set in **Settings > General**. Readings that need the elevated mode, such as power, fans and the hardware sensors, are stored only while that mode is on. Otherwise their rows show the unavailable state and their charts show gaps.
+
+**Frequency.** The processor clock is a **Frequency** row of the Processor panel, with one clock series for each core class that the system reports. The row's chart shows every series, each with its own color and legend entry.
 
 The totals on the network panel start at zero at local midnight. They are kept across restarts.
 
@@ -203,6 +209,7 @@ The page has three sections: **Startup**, **Tray** and **Administrator mode**. *
 
 - **Start with Windows**: start at sign-in. See [Install](#install-on-windows).
 - **Update interval**: 1 s, 2 s, 3 s, 5 s or 10 s, 1 s by default. The app never samples more often than once per second. A higher interval makes the app lighter, and the tray values refresh at this rate. A value stored by hand outside this list (for example 4 s) stays in the list as an extra choice. While the panel is open, the app updates once per second whatever the setting, and it returns to the setting when the panel closes.
+- **Background history interval**: how often Vitalis takes the readings that only an open panel shows, while the panel is closed, from 1 to 60 seconds, 10 seconds by default. A shorter interval reads more often and uses more CPU, and a longer interval uses less. Only the modules that are shown, or that keep history while hidden, are read. While a panel is open, its readings follow the update interval.
 - **Listed processes**: how many processes each detail panel lists, from 1 to 50, 4 by default on Windows. More rows make the panels taller, and a panel taller than the work area scrolls.
 - **GPU tray mode** (in **Tray**): **One icon, the busiest** (the default), or **One icon per GPU**. The second option needs two or more GPUs.
 - **Crisp icon (100% scale)**: draws the icon numbers with a hand-set pixel font at 100% scale, which is sharper at that size. It applies only at 100% scale. Values with three digits use the vector drawing.
@@ -372,6 +379,31 @@ Vitalis keeps its files in `~/Library/Application Support/Vitalis`: `settings.js
 ### Logs on macOS
 
 Vitalis writes its diagnostics to the unified log, under the subsystem `com.vitalis.monitor`, and not to a file. Open Console and search for that subsystem, or run `log show --predicate 'subsystem == "com.vitalis.monitor"' --last 1h` in Terminal.
+
+### Row charts and history on macOS
+
+The row charts, the Frequency row and the background history interval are new in version 0.2.0. This section describes them on macOS. Windows has the same features, see [Panels](#panels) and [General](#general).
+
+**Row charts.** When the pointer rests on a value row of a panel, or the row gets keyboard focus, a small chart opens beside the panel with the history of that row. Its header shows the row name and the current value. Its range buttons are **1 hour**, **6 hours**, **12 hours**, **24 hours** and **7 days**. The chart starts on the range of the panel, and changing its range does not change the range of the panel. It shows the **Period peak**, the **Minimum** and the **Average** of its range. Hovering over a bar highlights it and shows its time and value.
+
+- The chart opens to the left of the panel, centered on the row, or to the right when there is no room on the left. It does not take focus from the panel.
+- It stays open while the pointer is on the row or on the chart, and it closes 200 ms after the pointer leaves both. Only one chart is open at a time.
+- The active row is highlighted and shows a small chart icon to the right of its value.
+- With the keyboard, **Left** and **Right** change the range of the chart. **Esc** closes the chart first, and a second **Esc** closes the panel.
+
+**No chart.** Process rows have no chart, and Vitalis keeps no process data. The per-core rings, the up time, the text rows (such as the disk health, the link name and speed, and the memory type) and the network **Today** totals have no chart either.
+
+**Gaps.** A period without data shows as a gap, never as zero: a pause, sleep, a module that was not monitored, or a reading that the Mac does not provide.
+
+**Minimum and average.** The **Minimum** is the lowest of the averages that Vitalis stores for the range, not the lowest single reading. The **Average** is the mean of those averages.
+
+**Hold.** Background readings run on a fixed grid at the background history interval. When that interval is longer than 10 seconds, or the update interval is longer than that interval, the last reading is held for each 10-second window between two readings, for up to the background history interval plus 10 seconds. After that the chart shows a gap.
+
+**Frequency.** On the Mac, the CPU clock is a **Frequency** row of the Processor panel, and the panel header shows the processor model only. The history keeps one clock series for each core class that the Mac reports, such as performance cores and efficiency cores. The row's chart shows every series, each with its own color and legend entry.
+
+**Background history interval.** **Settings > General** sets how often Vitalis takes the readings that only an open panel shows, while the panel is closed. The range is 1 to 60 seconds, and the default is 10 seconds. A shorter interval reads more often and uses more CPU, and a longer interval uses less. Only the modules that are shown, or that keep history while hidden, are read.
+
+**Storage.** The history of every numeric row of the monitored modules goes into `history.vtr`, with the same seven-day depth and a fixed size per series, as described in [Files on your Mac](#files-on-your-mac). Vitalis stores no process data.
 
 ### What differs on macOS
 

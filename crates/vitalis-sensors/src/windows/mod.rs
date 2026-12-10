@@ -48,8 +48,8 @@ use self::processes::ProcessSampler;
 use self::thermal::{merge_zones, tier_b_zones, ThermalSampler};
 use self::uptime::UptimeSampler;
 use crate::{
-    EnergyReading, FpsReading, PowerComponent, ProbeResult, Reason, Sample, Sampled, Sampler,
-    SensorStatus, SourceSet,
+    releases_state, EnergyReading, FpsReading, PowerComponent, ProbeResult, Reason, Sample,
+    Sampled, Sampler, SensorStatus, SourceSet,
 };
 
 /// Rows a process sampler keeps until `set_process_rows` says otherwise. It is the Windows default of `process_rows`,
@@ -60,8 +60,6 @@ pub(crate) const DEFAULT_ROWS: usize = 4;
 /// optional readings that the shell switches on.
 pub struct WindowsSampler {
     cpu: CpuSampler,
-    /// True when the last CPU call asked for the detail, so that the frequency query is open.
-    cpu_detail_open: bool,
     /// The processor model, read once by the first request of `CPU_MODEL` (panel only).
     cpu_model: CpuModelSampler,
     memory: MemorySampler,
@@ -134,7 +132,6 @@ impl WindowsSampler {
         let elevated = process_elevated();
         WindowsSampler {
             cpu: CpuSampler::new(),
-            cpu_detail_open: false,
             cpu_model: CpuModelSampler::default(),
             memory: MemorySampler::new(),
             memory_info: MemoryInfoSampler::default(),
@@ -272,30 +269,28 @@ impl Sampler for WindowsSampler {
         }
     }
 
-    fn sample(&mut self, wanted: SourceSet, now_mono_ms: u64) -> Sample {
+    fn sample(&mut self, wanted: SourceSet, keep: SourceSet, now_mono_ms: u64) -> Sample {
         let mut sample = Sample::default();
 
-        // CPU totals on every tick. The per-core times and the frequency only while the panel asks, and the
-        // usage of each logical processor (CPU_CORES) from the same processor-times read.
+        // CPU totals on every tick. The per-core times and the frequency while CPU_DETAIL is read, by a panel or a due
+        // background read, and the usage of each logical processor (CPU_CORES) from the same processor-times read.
         let cpu_detail = wanted.contains(SourceSet::CPU_DETAIL);
         let cpu_cores = wanted.contains(SourceSet::CPU_CORES);
         let cpu_totals = cpu_detail || wanted.contains(SourceSet::CPU);
+        // The frequency query and the per-processor usage are released only when their source is in neither set.
+        // A kept source that is not read keeps its state, so that the next read right after has a value.
+        let keep_detail = keep.contains(SourceSet::CPU_DETAIL);
+        let keep_cores = keep.contains(SourceSet::CPU_CORES);
         if cpu_totals || cpu_cores {
-            let (totals, usage) = self.cpu.read(cpu_detail, cpu_cores);
+            let (totals, usage) = self
+                .cpu
+                .read(cpu_detail, cpu_cores, keep_detail, keep_cores);
             if cpu_totals {
                 sample.cpu = Some(totals);
             }
             sample.cpu_cores = usage;
-            self.cpu_detail_open = cpu_detail;
         } else {
-            if self.cpu_detail_open {
-                // cpu.rs keeps the frequency query open until a sample without detail. Take that sample
-                // now and drop it, so the query closes when no CPU reading is wanted any more.
-                let _ = self.cpu.sample(false);
-                self.cpu_detail_open = false;
-            }
-            // No CPU source is wanted, so the previous per-processor usage is dropped (disabled means free).
-            self.cpu.release_cores();
+            self.cpu.release_unkept(keep_detail, keep_cores);
         }
 
         // The processor model is read by the first request only and kept (panel only, see cpu_model.rs).
@@ -312,7 +307,7 @@ impl Sampler for WindowsSampler {
         // the WLAN handle and the cached reading are released (disabled means free, see net_link.rs).
         if wanted.contains(SourceSet::NET_LINK) {
             sample.net_link = Some(self.net_link.sample());
-        } else {
+        } else if !keep.contains(SourceSet::NET_LINK) {
             self.net_link.release();
         }
 
@@ -337,7 +332,7 @@ impl Sampler for WindowsSampler {
         if wanted.contains(SourceSet::DISK_HEALTH) {
             let mut live = LiveDisks::new(&mut self.disk);
             sample.disk_health = Some(Ok(self.disk_health.sample_health(now_mono_ms, &mut live)));
-        } else {
+        } else if !keep.contains(SourceSet::DISK_HEALTH) {
             self.disk_health.release_health();
         }
         if wanted.contains(SourceSet::DISK_TEMP) {
@@ -345,7 +340,7 @@ impl Sampler for WindowsSampler {
             let (system, temperatures) = self.disk_health.sample_temperature(&mut live);
             sample.disk_temp_c = Some(system);
             sample.disk_temps = temperatures;
-        } else {
+        } else if !keep.contains(SourceSet::DISK_TEMP) {
             self.disk_health.release_temperature();
         }
 
@@ -360,21 +355,32 @@ impl Sampler for WindowsSampler {
             || wanted.contains(SourceSet::GPU_VRAM)
             || wanted.contains(SourceSet::GPU_TEMP)
             || gpu_detail;
-        // NVIDIA board power comes from NVML, which is loaded only while the GPU panel or the energy source asks for
-        // it. The first tick that asks for neither releases it (architecture Decision 3).
-        let nvml_wanted = gpu_detail || wanted.contains(SourceSet::ENERGY);
+        // NVIDIA board power comes from NVML, which is loaded only while the GPU panel or the Temperature rails ask
+        // for it. The board power joins ENERGY only as a `gpu:<slot>` rail, which the CPU module (processor power
+        // only) never shows, so ENERGY alone does not load NVML: it needs FANS next to it, which only the
+        // Temperature module's sets hold. The first tick that asks for neither releases it (architecture Decision 3).
+        let nvml_wanted = gpu_detail
+            || (wanted.contains(SourceSet::ENERGY) && wanted.union(keep).contains(SourceSet::FANS));
+        let nvml_kept = keep.contains(SourceSet::GPU_DETAIL)
+            || (keep.contains(SourceSet::ENERGY) && keep.contains(SourceSet::FANS));
         let nvml_power = if nvml_wanted {
             self.nvml.read()
         } else {
-            self.nvml.release();
+            if !nvml_kept {
+                self.nvml.release();
+            }
             Vec::new()
         };
         if gpu_wanted {
-            let mut gpu = self.gpu.sample(wanted, now_mono_ms);
+            let mut gpu = self.gpu.sample(wanted, keep, now_mono_ms);
             if let Ok(reading) = &mut gpu {
                 self.gpu.set_power(reading, &nvml_power);
             }
             sample.gpu = Some(gpu);
+        } else if releases_state(false, keep.contains(SourceSet::GPU)) {
+            // No GPU source is read and the usage is not kept: forget the usage readings, so that the first usage
+            // read after a long GPU-off period is a baseline and not an average over the gap.
+            self.gpu.forget_usage();
         }
 
         // The processor of Tier B is read once per tick (architecture Decision 17): for the temperature when THERMAL is
@@ -405,7 +411,13 @@ impl Sampler for WindowsSampler {
         let cpu_hw = if want_thermal || want_rapl {
             self.hw.read_cpu(want_thermal, want_rapl, now_mono_ms)
         } else {
-            self.hw.release_cpu();
+            // The handle stays open while THERMAL or ENERGY is read or kept (`releases_state`), also on a tick where
+            // ENERGY is read and the RAPL fallback is not due.
+            let hw_read = want_thermal || want_energy;
+            let hw_kept = keep.contains(SourceSet::THERMAL) || keep.contains(SourceSet::ENERGY);
+            if releases_state(hw_read, hw_kept) {
+                self.hw.release_cpu();
+            }
             CpuHw::default()
         };
 
@@ -415,14 +427,18 @@ impl Sampler for WindowsSampler {
         let board = if want_fans {
             self.hw.read_board()
         } else {
-            self.hw.release_board();
+            if !keep.contains(SourceSet::FANS) {
+                self.hw.release_board();
+            }
             None
         };
         let want_memory = wanted.contains(SourceSet::MEM_TEMP);
         let memory = if want_memory {
             self.hw.read_memory()
         } else {
-            self.hw.release_memory();
+            if !keep.contains(SourceSet::MEM_TEMP) {
+                self.hw.release_memory();
+            }
             Vec::new()
         };
         if want_fans {
@@ -450,7 +466,7 @@ impl Sampler for WindowsSampler {
                 self.gpu.power_by_slot(now_mono_ms, &nvml_power),
             ));
             sample.energy = Some(energy_reading(components, psys_w, || self.battery.sample()));
-        } else {
+        } else if !keep.contains(SourceSet::ENERGY) {
             self.energy.release();
             self.battery.release();
             self.energy_sampled = false;
@@ -462,7 +478,7 @@ impl Sampler for WindowsSampler {
         if want_thermal {
             let zones = tier_b_zones(&cpu_hw, board.as_ref(), &memory);
             sample.thermal = Some(merge_zones(self.thermal.sample(), zones));
-        } else {
+        } else if !keep.contains(SourceSet::THERMAL) {
             self.thermal.close();
         }
 
@@ -474,7 +490,7 @@ impl Sampler for WindowsSampler {
             let with_gpu = wanted.contains(SourceSet::GPU) || gpu_detail;
             let gpu_slots = self.gpu.slot_adapters();
             sample.processes = Some(self.processes.sample(with_gpu, &gpu_slots, now_mono_ms));
-        } else {
+        } else if !keep.contains(SourceSet::PROCESSES) {
             self.processes.release();
         }
 
@@ -482,7 +498,7 @@ impl Sampler for WindowsSampler {
         // process (ADR 0009). Without the request its session and thread are released.
         if wanted.contains(SourceSet::NET_PROCESSES) {
             sample.net_processes = Some(self.net_processes.sample(now_mono_ms));
-        } else {
+        } else if !keep.contains(SourceSet::NET_PROCESSES) {
             self.net_processes.release();
         }
 
@@ -496,13 +512,15 @@ impl Sampler for WindowsSampler {
             } else {
                 Err(Reason::NotConfigured)
             });
-        } else {
+        } else if !keep.contains(SourceSet::LATENCY) {
             self.set_latency_running(false);
         }
 
         // The frame-rate session runs only while the switch is on and FPS is requested.
         let frame_rate_requested = wanted.contains(SourceSet::FPS);
-        self.set_frame_rate_running(frame_rate_requested && self.fps_enabled);
+        if frame_rate_requested || !keep.contains(SourceSet::FPS) {
+            self.set_frame_rate_running(frame_rate_requested && self.fps_enabled);
+        }
         if frame_rate_requested {
             sample.fps = Some(self.frame_rate_reading());
         }
@@ -649,19 +667,19 @@ mod tests {
     fn latency_probe_runs_only_while_latency_is_requested() {
         let mut sampler = WindowsSampler::new();
         sampler.set_latency_target("127.0.0.1");
-        sampler.sample(SourceSet::CPU, 0);
+        sampler.sample(SourceSet::CPU, SourceSet::empty(), 0);
         assert!(
             !sampler.latency.is_running(),
             "no probe while LATENCY is not requested"
         );
 
-        sampler.sample(SourceSet::LATENCY, 0);
+        sampler.sample(SourceSet::LATENCY, SourceSet::empty(), 0);
         assert!(
             sampler.latency.is_running(),
             "the probe runs while LATENCY is requested"
         );
 
-        sampler.sample(SourceSet::empty(), 0);
+        sampler.sample(SourceSet::empty(), SourceSet::empty(), 0);
         assert!(
             !sampler.latency.is_running(),
             "the probe stops when LATENCY is no longer requested"
@@ -673,7 +691,7 @@ mod tests {
     fn latency_with_an_invalid_target_starts_no_probe() {
         let mut sampler = WindowsSampler::new();
         sampler.set_latency_target("bad host");
-        let sample = sampler.sample(SourceSet::LATENCY, 0);
+        let sample = sampler.sample(SourceSet::LATENCY, SourceSet::empty(), 0);
         assert_eq!(sample.latency, Some(Err(Reason::NotConfigured)));
         assert!(!sampler.latency.is_running());
         assert_eq!(sampler.latency_status(), Err(Reason::NotConfigured));
@@ -685,7 +703,7 @@ mod tests {
         let mut sampler = WindowsSampler::new();
         sampler.permission = Some(Err(Reason::NeedsPerfLogUsers));
         sampler.set_fps_enabled(true);
-        let sample = sampler.sample(SourceSet::FPS, 0);
+        let sample = sampler.sample(SourceSet::FPS, SourceSet::empty(), 0);
         assert_eq!(sample.fps, Some(Err(Reason::NeedsPerfLogUsers)));
         assert!(!sampler.fps.is_running());
     }
@@ -695,7 +713,7 @@ mod tests {
     fn frame_rate_session_is_not_started_while_the_switch_is_off() {
         let mut sampler = WindowsSampler::new();
         sampler.permission = Some(Ok(()));
-        let sample = sampler.sample(SourceSet::FPS, 0);
+        let sample = sampler.sample(SourceSet::FPS, SourceSet::empty(), 0);
         assert_eq!(sample.fps, Some(Err(Reason::NotConfigured)));
         assert!(!sampler.fps.is_running());
     }
@@ -718,20 +736,20 @@ mod tests {
         let name = fps_etw::live_test_session_name();
         let mut sampler = sampler_with_fps_session(&name);
         sampler.set_fps_enabled(true);
-        sampler.sample(SourceSet::CPU, 0);
+        sampler.sample(SourceSet::CPU, SourceSet::empty(), 0);
         assert!(
             !sampler.fps.is_running(),
             "no session while FPS is not requested"
         );
 
-        let sample = sampler.sample(SourceSet::FPS, 0);
+        let sample = sampler.sample(SourceSet::FPS, SourceSet::empty(), 0);
         assert!(matches!(sample.fps, Some(Ok(_))), "{:?}", sample.fps);
         assert!(
             sampler.fps.is_running(),
             "the session runs while FPS is requested"
         );
 
-        sampler.sample(SourceSet::CPU, 0);
+        sampler.sample(SourceSet::CPU, SourceSet::empty(), 0);
         assert!(
             !sampler.fps.is_running(),
             "the session stops when FPS is not requested"
@@ -745,12 +763,12 @@ mod tests {
         let mut sampler = WindowsSampler::new();
         sampler.net_processes =
             net_processes::NetProcessSampler::with_elevation_check("Vitalis-NET-unit", || false);
-        let sample = sampler.sample(SourceSet::NET_PROCESSES, 0);
+        let sample = sampler.sample(SourceSet::NET_PROCESSES, SourceSet::empty(), 0);
         assert_eq!(sample.net_processes, Some(Err(Reason::NeedsElevation)));
         assert!(!sampler.net_processes.is_running());
 
         // Not requested: no list and nothing held.
-        let sample = sampler.sample(SourceSet::CPU, 1_000);
+        let sample = sampler.sample(SourceSet::CPU, SourceSet::empty(), 1_000);
         assert_eq!(sample.net_processes, None);
     }
 
@@ -777,7 +795,7 @@ mod tests {
     #[test]
     fn disk_health_and_temperature_keep_nothing_without_the_disk_flags() {
         let mut sampler = WindowsSampler::new();
-        let sample = sampler.sample(SourceSet::CPU, 0);
+        let sample = sampler.sample(SourceSet::CPU, SourceSet::empty(), 0);
         assert_eq!(sample.disk_health, None);
         assert_eq!(sample.disk_temp_c, None);
         assert!(sampler.disk_health.holds_nothing());
@@ -788,13 +806,13 @@ mod tests {
     #[test]
     fn kept_disk_health_is_dropped_by_a_tick_without_the_flag() {
         let mut sampler = WindowsSampler::new();
-        sampler.sample(SourceSet::DISK_HEALTH, 0);
+        sampler.sample(SourceSet::DISK_HEALTH, SourceSet::empty(), 0);
         assert!(
             !sampler.disk_health.holds_nothing(),
             "the health is kept while DISK_HEALTH is requested"
         );
 
-        sampler.sample(SourceSet::CPU, 1_000);
+        sampler.sample(SourceSet::CPU, SourceSet::empty(), 1_000);
         assert!(
             sampler.disk_health.holds_nothing(),
             "the kept health is dropped without DISK_HEALTH"
@@ -807,13 +825,13 @@ mod tests {
     #[test]
     fn kept_disk_temperature_is_dropped_by_a_tick_without_the_flag() {
         let mut sampler = WindowsSampler::new();
-        sampler.sample(SourceSet::DISK_TEMP, 0);
+        sampler.sample(SourceSet::DISK_TEMP, SourceSet::empty(), 0);
         assert!(
             !sampler.disk_health.holds_nothing(),
             "the system disk is kept while DISK_TEMP is requested"
         );
 
-        sampler.sample(SourceSet::CPU, 1_000);
+        sampler.sample(SourceSet::CPU, SourceSet::empty(), 1_000);
         assert!(
             sampler.disk_health.holds_nothing(),
             "the kept system disk is dropped without DISK_TEMP"
@@ -863,15 +881,15 @@ mod tests {
     #[ignore = "live: real PDH, battery and NVML"]
     fn energy_is_read_only_while_it_is_requested() {
         let mut sampler = WindowsSampler::new();
-        let sample = sampler.sample(SourceSet::CPU, 0);
+        let sample = sampler.sample(SourceSet::CPU, SourceSet::empty(), 0);
         assert_eq!(sample.energy, None);
         assert!(
             !sampler.energy.is_open(),
             "no query while ENERGY is not requested"
         );
 
-        let _ = sampler.sample(SourceSet::ENERGY, 1_000);
-        let sample = sampler.sample(SourceSet::CPU, 2_000);
+        let _ = sampler.sample(SourceSet::ENERGY, SourceSet::empty(), 1_000);
+        let sample = sampler.sample(SourceSet::CPU, SourceSet::empty(), 2_000);
         assert_eq!(sample.energy, None);
         assert!(
             !sampler.energy.is_open(),
@@ -884,7 +902,7 @@ mod tests {
     #[ignore = "live: real PDH, battery and NVML"]
     fn suspend_optional_releases_the_energy_query() {
         let mut sampler = WindowsSampler::new();
-        let _ = sampler.sample(SourceSet::ENERGY, 0);
+        let _ = sampler.sample(SourceSet::ENERGY, SourceSet::empty(), 0);
         sampler.suspend_optional();
         assert!(!sampler.energy.is_open());
     }
@@ -893,7 +911,7 @@ mod tests {
     #[test]
     fn a_tick_without_gpu_power_does_not_load_nvml() {
         let mut sampler = WindowsSampler::new();
-        sampler.sample(SourceSet::CPU, 0);
+        sampler.sample(SourceSet::CPU, SourceSet::empty(), 0);
         assert!(sampler.nvml.is_closed());
     }
 
@@ -942,7 +960,11 @@ mod tests {
     #[test]
     fn fans_and_memory_temperature_report_no_sensor_when_unelevated() {
         let mut sampler = WindowsSampler::new();
-        let sample = sampler.sample(SourceSet::FANS.union(SourceSet::MEM_TEMP), 0);
+        let sample = sampler.sample(
+            SourceSet::FANS.union(SourceSet::MEM_TEMP),
+            SourceSet::empty(),
+            0,
+        );
         assert_eq!(sample.fans, Some(Err(Reason::NoSensor)));
         assert_eq!(sample.memory_temp_c, Some(Err(Reason::NoSensor)));
     }

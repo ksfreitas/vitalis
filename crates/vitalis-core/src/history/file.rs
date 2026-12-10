@@ -16,6 +16,7 @@
 //! A file with a bad magic, an unknown version, a bad CRC or an unreadable index
 //! is moved to `history.vtr.corrupt` and a new empty file takes its place.
 
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -34,12 +35,23 @@ const HEADER_LEN: usize = 64;
 const HEADER_CRC_AT: usize = 60;
 const RECORD_LEN: usize = 12;
 const RECORDS_PER_SERIES: usize = (TIER_SLOTS[0] + TIER_SLOTS[1] + TIER_SLOTS[2]) as usize;
+/// Bytes of the largest tier ring, the size of the buffer that reads one ring.
+const MAX_RING_BYTES: usize = TIER_SLOTS[1] as usize * RECORD_LEN;
 const SERIES_BLOCK_LEN: u64 = RECORDS_PER_SERIES as u64 * RECORD_LEN as u64;
 
 /// One completed bucket to store with [`HistoryFile::write_buckets`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct BucketWrite {
     pub series: String,
+    pub tier: usize,
+    pub bucket_start_s: u64,
+    pub avg: f32,
+    pub max: f32,
+}
+
+/// One bucket of a series to store with [`HistoryFile::write_series_buckets`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SlotWrite {
     pub tier: usize,
     pub bucket_start_s: u64,
     pub avg: f32,
@@ -60,7 +72,79 @@ pub struct Opened {
 pub struct HistoryFile {
     path: PathBuf,
     created_unix_s: u64,
+    /// Series in index order.
     series: Vec<SeriesEntry>,
+    /// Block offset of each series, by key, for lookups that must not scan the index.
+    offsets: HashMap<String, u64>,
+    #[cfg(test)]
+    stats: TestStats,
+    #[cfg(test)]
+    read_stats: ReadStats,
+    /// Byte budget of the next record write, which then fails (the fault seam of the tests).
+    #[cfg(test)]
+    write_fault: Option<usize>,
+}
+
+/// Counters of the read work of the idle check. Kept apart from [`TestStats`] because the reads
+/// run on `&self`.
+#[cfg(test)]
+#[derive(Debug, Default)]
+pub(crate) struct ReadStats {
+    /// Times the file was opened by [`HistoryFile::newest_stamps`].
+    pub(crate) stamp_opens: std::sync::atomic::AtomicUsize,
+    /// Tier rings read by [`HistoryFile::newest_stamps`].
+    pub(crate) stamp_ring_reads: std::sync::atomic::AtomicUsize,
+}
+
+/// Counters of the disk work of a [`HistoryFile`], for the tests that check its cost.
+#[cfg(test)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TestStats {
+    /// Index rewrites (each one writes and syncs a whole new file).
+    pub(crate) index_rewrites: usize,
+    /// Write calls of [`HistoryFile::write_buckets`].
+    pub(crate) bucket_writes: usize,
+    /// Most records one write held in memory at once (the batch of
+    /// [`HistoryFile::write_buckets`] or [`HistoryFile::write_series_buckets`]).
+    pub(crate) peak_batch_records: usize,
+}
+
+/// A file handle that fails once `left` bytes have been written, as a full disk would.
+#[cfg(test)]
+struct FailAfter<W> {
+    inner: W,
+    left: usize,
+}
+
+#[cfg(test)]
+impl<W> FailAfter<W> {
+    fn new(inner: W, left: usize) -> Self {
+        Self { inner, left }
+    }
+}
+
+#[cfg(test)]
+impl<W: Write> Write for FailAfter<W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if self.left == 0 {
+            return Err(io::Error::other("injected write failure"));
+        }
+        let n = buf.len().min(self.left);
+        let written = self.inner.write(&buf[..n])?;
+        self.left -= written;
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+#[cfg(test)]
+impl<W: Seek> Seek for FailAfter<W> {
+    fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
+        self.inner.seek(pos)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -90,23 +174,53 @@ impl HistoryFile {
         };
         if let Some((created_unix_s, series)) = loaded {
             return Ok(Opened {
-                file: Self {
-                    path,
-                    created_unix_s,
-                    series,
-                },
+                file: Self::with_series(path, created_unix_s, series),
                 moved_corrupt: false,
             });
         }
         write_file(&path, now_unix_s, &[])?;
         Ok(Opened {
-            file: Self {
-                path,
-                created_unix_s: now_unix_s,
-                series: Vec::new(),
-            },
+            file: Self::with_series(path, now_unix_s, Vec::new()),
             moved_corrupt,
         })
+    }
+
+    fn with_series(path: PathBuf, created_unix_s: u64, series: Vec<SeriesEntry>) -> Self {
+        let offsets = offsets_of(&series);
+        Self {
+            path,
+            created_unix_s,
+            series,
+            offsets,
+            #[cfg(test)]
+            stats: TestStats::default(),
+            #[cfg(test)]
+            read_stats: ReadStats::default(),
+            #[cfg(test)]
+            write_fault: None,
+        }
+    }
+
+    /// Replaces the series table after an index rewrite.
+    fn install_series(&mut self, series: Vec<SeriesEntry>) {
+        self.offsets = offsets_of(&series);
+        self.series = series;
+        #[cfg(test)]
+        {
+            self.stats.index_rewrites += 1;
+        }
+    }
+
+    /// Disk work counters, for tests.
+    #[cfg(test)]
+    pub(crate) fn test_stats(&self) -> TestStats {
+        self.stats
+    }
+
+    /// Read counters of the idle check, for tests.
+    #[cfg(test)]
+    pub(crate) fn test_read_stats(&self) -> &ReadStats {
+        &self.read_stats
     }
 
     /// Series keys in index order.
@@ -122,63 +236,171 @@ impl HistoryFile {
     /// Adds a series with blank blocks. Rewrites the index atomically; does nothing
     /// when the series already exists.
     pub fn ensure_series(&mut self, key: &str) -> io::Result<()> {
-        if self.has_series(key) {
-            return Ok(());
-        }
-        if key.is_empty() || key.len() > usize::from(u16::MAX) {
-            return Err(invalid_input("series key must be 1 to 65535 bytes"));
-        }
-        let mut entries: Vec<(String, Option<u64>)> = self
-            .series
-            .iter()
-            .map(|s| (s.key.clone(), Some(s.offset)))
-            .collect();
-        entries.push((key.to_owned(), None));
-        self.series = write_file(&self.path, self.created_unix_s, &entries)?;
-        Ok(())
+        self.ensure_series_batch(&[key])
+    }
+
+    /// Adds every listed series that the index lacks, with blank blocks, in one atomic
+    /// index rewrite and one sync. Does nothing when all of them exist. Nothing is added
+    /// if any key is invalid.
+    pub fn ensure_series_batch<K: AsRef<str>>(&mut self, keys: &[K]) -> io::Result<()> {
+        self.update_series(&[], keys)
     }
 
     /// Removes the listed series by rewriting the file atomically, keeping the
     /// data of the others at their new offsets.
     pub fn drop_series(&mut self, keys: &[String]) -> io::Result<()> {
-        if !self.series.iter().any(|s| keys.contains(&s.key)) {
+        self.update_series::<&str>(keys, &[])
+    }
+
+    /// Drops the series in `drop` and adds the series in `add` that the index lacks (blank
+    /// blocks, appended after the kept ones) with one index rewrite and one sync. Does nothing
+    /// when there is nothing to drop or add. Nothing changes if any key to add is invalid.
+    pub fn update_series<K: AsRef<str>>(&mut self, drop: &[String], add: &[K]) -> io::Result<()> {
+        let mut added: Vec<&str> = Vec::new();
+        let mut seen: HashSet<&str> = HashSet::new();
+        for key in add {
+            let key = key.as_ref();
+            if key.is_empty() || key.len() > usize::from(u16::MAX) {
+                return Err(invalid_input("series key must be 1 to 65535 bytes"));
+            }
+            let kept = self.has_series(key) && !drop.iter().any(|d| d == key);
+            if !kept && seen.insert(key) {
+                added.push(key);
+            }
+        }
+        let drops_any = self.series.iter().any(|s| drop.contains(&s.key));
+        if added.is_empty() && !drops_any {
             return Ok(());
         }
-        let entries: Vec<(String, Option<u64>)> = self
+        let mut entries: Vec<(String, Option<u64>)> = self
             .series
             .iter()
-            .filter(|s| !keys.contains(&s.key))
+            .filter(|s| !drop.contains(&s.key))
             .map(|s| (s.key.clone(), Some(s.offset)))
             .collect();
-        self.series = write_file(&self.path, self.created_unix_s, &entries)?;
+        entries.extend(added.into_iter().map(|key| (key.to_owned(), None)));
+        let series = write_file(&self.path, self.created_unix_s, &entries)?;
+        self.install_series(series);
         Ok(())
     }
 
     /// Writes a batch of buckets in place, opening the file once. A NaN `avg`
     /// writes an explicit gap. Nothing is written if any entry is invalid.
+    ///
+    /// Records that sit next to each other on disk, such as consecutive buckets of
+    /// one tier ring, go out in one write; a ring that wraps takes two. When the same
+    /// slot appears twice in the batch, the later entry wins.
     pub fn write_buckets(&mut self, batch: &[BucketWrite]) -> io::Result<()> {
         if batch.is_empty() {
             return Ok(());
         }
-        let mut writes = Vec::with_capacity(batch.len());
+        let mut records: BTreeMap<u64, [u8; RECORD_LEN]> = BTreeMap::new();
         for bucket in batch {
-            let step = u64::from(tier_step(bucket.tier)?);
-            let slots = u64::from(TIER_SLOTS[bucket.tier]);
-            let block = self.block_offset(&bucket.series).ok_or_else(|| {
-                io::Error::new(io::ErrorKind::NotFound, "series is not in the history file")
-            })?;
-            let quotient = bucket.bucket_start_s / step;
-            let position = block + tier_base(bucket.tier) + (quotient % slots) * RECORD_LEN as u64;
-            // The stamp keeps the low 32 bits of the quotient, as the format defines.
-            let record = encode_record(quotient as u32, bucket.avg, bucket.max);
-            writes.push((position, record));
+            let slot = SlotWrite {
+                tier: bucket.tier,
+                bucket_start_s: bucket.bucket_start_s,
+                avg: bucket.avg,
+                max: bucket.max,
+            };
+            self.encode_slot(&mut records, &bucket.series, slot)?;
         }
-        let mut file = OpenOptions::new().write(true).open(&self.path)?;
-        for (position, record) in writes {
-            file.seek(SeekFrom::Start(position))?;
-            file.write_all(&record)?;
+        self.write_records(records)
+    }
+
+    /// Like [`HistoryFile::write_buckets`] for the buckets of one series, which the caller
+    /// names once instead of once per bucket. A caller with many series writes them one call
+    /// at a time, so the batch in memory is at most one series. Nothing is written if any
+    /// entry is invalid.
+    pub fn write_series_buckets(&mut self, series: &str, slots: &[SlotWrite]) -> io::Result<()> {
+        if slots.is_empty() {
+            return Ok(());
+        }
+        let mut records: BTreeMap<u64, [u8; RECORD_LEN]> = BTreeMap::new();
+        for slot in slots {
+            self.encode_slot(&mut records, series, *slot)?;
+        }
+        self.write_records(records)
+    }
+
+    /// Encodes one bucket into `records`, keyed by its byte position in the file.
+    fn encode_slot(
+        &self,
+        records: &mut BTreeMap<u64, [u8; RECORD_LEN]>,
+        series: &str,
+        slot: SlotWrite,
+    ) -> io::Result<()> {
+        let step = u64::from(tier_step(slot.tier)?);
+        let slots = u64::from(TIER_SLOTS[slot.tier]);
+        let block = self.block_offset(series).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::NotFound, "series is not in the history file")
+        })?;
+        let quotient = slot.bucket_start_s / step;
+        let position = block + tier_base(slot.tier) + (quotient % slots) * RECORD_LEN as u64;
+        // The stamp keeps the low 32 bits of the quotient, as the format defines.
+        let record = encode_record(quotient as u32, slot.avg, slot.max);
+        records.insert(position, record);
+        Ok(())
+    }
+
+    /// Writes the encoded records in place, opening the file once.
+    fn write_records(&mut self, records: BTreeMap<u64, [u8; RECORD_LEN]>) -> io::Result<()> {
+        #[cfg(test)]
+        {
+            self.stats.peak_batch_records = self.stats.peak_batch_records.max(records.len());
+        }
+        let file = OpenOptions::new().write(true).open(&self.path)?;
+        #[cfg(test)]
+        if let Some(limit) = self.write_fault.take() {
+            return self.write_runs(&mut FailAfter::new(file, limit), records);
+        }
+        let mut file = file;
+        self.write_runs(&mut file, records)
+    }
+
+    /// Writes the records to `file`, merging neighbours into one run each.
+    fn write_runs<W: Write + Seek>(
+        &mut self,
+        file: &mut W,
+        records: BTreeMap<u64, [u8; RECORD_LEN]>,
+    ) -> io::Result<()> {
+        let mut run_start = 0u64;
+        let mut run: Vec<u8> = Vec::new();
+        for (position, record) in records {
+            if !run.is_empty() && position != run_start + run.len() as u64 {
+                self.write_run(file, run_start, &run)?;
+                run.clear();
+            }
+            if run.is_empty() {
+                run_start = position;
+            }
+            run.extend_from_slice(&record);
+        }
+        if !run.is_empty() {
+            self.write_run(file, run_start, &run)?;
         }
         Ok(())
+    }
+
+    /// Writes one run of contiguous records at `position`.
+    fn write_run<W: Write + Seek>(
+        &mut self,
+        file: &mut W,
+        position: u64,
+        run: &[u8],
+    ) -> io::Result<()> {
+        file.seek(SeekFrom::Start(position))?;
+        file.write_all(run)?;
+        #[cfg(test)]
+        {
+            self.stats.bucket_writes += 1;
+        }
+        Ok(())
+    }
+
+    /// Makes the next record write fail once, after `bytes` bytes went to the file.
+    #[cfg(test)]
+    pub(crate) fn fail_next_write_after(&mut self, bytes: usize) {
+        self.write_fault = Some(bytes);
     }
 
     /// Reads `count` consecutive buckets of `tier` starting at `first_bucket_start_s`
@@ -232,20 +454,69 @@ impl HistoryFile {
             return Ok(None);
         };
         let mut file = File::open(&self.path)?;
+        let mut buf = vec![0u8; MAX_RING_BYTES];
+        self.newest_in_block(&mut file, block, None, &mut buf)
+    }
+
+    /// Newest non-gap bucket start of each listed series, in order, for the idle check. The
+    /// file is opened once and one buffer serves every read. The coarsest tier is read first:
+    /// its ring spans [`SERIES_IDLE_LIMIT_S`](super::store::SERIES_IDLE_LIMIT_S), so a series
+    /// that has a bucket there at or after `floor_s` is recent and its finer tiers are not
+    /// read. The value of such a series is the newest bucket of that tier, which is enough to
+    /// judge it against `floor_s`. A series without one is read in all tiers, so its value is
+    /// the same as [`HistoryFile::newest_stamp_s`] gives. A series that is not listed gives `None`.
+    pub fn newest_stamps(&self, keys: &[String], floor_s: u64) -> io::Result<Vec<Option<u64>>> {
+        if keys.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut file = File::open(&self.path)?;
+        #[cfg(test)]
+        self.read_stats
+            .stamp_opens
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let mut buf = vec![0u8; MAX_RING_BYTES];
+        let mut out = Vec::with_capacity(keys.len());
+        for key in keys {
+            out.push(match self.block_offset(key) {
+                Some(block) => self.newest_in_block(&mut file, block, Some(floor_s), &mut buf)?,
+                None => None,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Newest non-gap bucket start in the series block at `block`. With a `floor_s` the scan
+    /// stops after the coarsest tier when that tier already has a bucket at or after it.
+    fn newest_in_block(
+        &self,
+        file: &mut File,
+        block: u64,
+        floor_s: Option<u64>,
+        buf: &mut [u8],
+    ) -> io::Result<Option<u64>> {
         let mut newest: Option<u64> = None;
-        for (tier, (&step, &slots)) in TIER_STEPS_S.iter().zip(TIER_SLOTS.iter()).enumerate() {
-            let mut buf = vec![0u8; slots as usize * RECORD_LEN];
-            let got = read_available(&mut file, block + tier_base(tier), &mut buf)?;
+        for tier in (0..TIER_COUNT).rev() {
+            let step = u64::from(TIER_STEPS_S[tier]);
+            let slots = u64::from(TIER_SLOTS[tier]);
+            let ring = &mut buf[..slots as usize * RECORD_LEN];
+            let got = read_available(file, block + tier_base(tier), ring)?;
+            #[cfg(test)]
+            self.read_stats
+                .stamp_ring_reads
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let full = got / RECORD_LEN;
-            for (slot, record) in buf.chunks_exact(RECORD_LEN).take(full).enumerate() {
+            for (slot, record) in ring.chunks_exact(RECORD_LEN).take(full).enumerate() {
                 let stamp = le_u32(record, 0);
                 let avg = f32::from_bits(le_u32(record, 4));
                 let max = f32::from_bits(le_u32(record, 8));
                 // The stamp must belong to this slot, and a gap does not count.
-                if is_gap(avg, max) || u64::from(stamp) % u64::from(slots) != slot as u64 {
+                if is_gap(avg, max) || u64::from(stamp) % slots != slot as u64 {
                     continue;
                 }
-                newest = newest.max(Some(u64::from(stamp) * u64::from(step)));
+                newest = newest.max(Some(u64::from(stamp) * step));
+            }
+            if floor_s.is_some_and(|floor| newest.is_some_and(|seen| seen >= floor)) {
+                break;
             }
         }
         Ok(newest)
@@ -263,10 +534,7 @@ impl HistoryFile {
 
     /// Offset of a series block, if the series is in the index.
     fn block_offset(&self, series: &str) -> Option<u64> {
-        self.series
-            .iter()
-            .find(|s| s.key == series)
-            .map(|s| s.offset)
+        self.offsets.get(series).copied()
     }
 }
 
@@ -300,6 +568,10 @@ fn crc32(data: &[u8]) -> u32 {
         crc = CRC32_TABLE[((crc ^ u32::from(byte)) & 0xFF) as usize] ^ (crc >> 8);
     }
     !crc
+}
+
+fn offsets_of(series: &[SeriesEntry]) -> HashMap<String, u64> {
+    series.iter().map(|s| (s.key.clone(), s.offset)).collect()
 }
 
 fn invalid_input(reason: &'static str) -> io::Error {
@@ -1001,6 +1273,159 @@ mod tests {
         );
     }
 
+    fn thirty_buckets(series: &str, first_quotient: u64) -> Vec<BucketWrite> {
+        (0..30)
+            .map(|i| {
+                let value = i as f32;
+                bucket(series, 0, (first_quotient + i) * 10, value, value + 0.5)
+            })
+            .collect()
+    }
+
+    fn assert_thirty_read_back(file: &HistoryFile, series: &str, first_quotient: u64) {
+        let read = file
+            .read_buckets(series, 0, first_quotient * 10, 30)
+            .expect("read");
+        let want: Vec<Option<(f32, f32)>> =
+            (0..30).map(|i| Some((i as f32, i as f32 + 0.5))).collect();
+        assert_eq!(read, want);
+    }
+
+    #[test]
+    fn thirty_consecutive_buckets_are_written_with_one_call() {
+        let dir = TempDir::new("coalesce");
+        let mut file = open_file(&dir, 1_000);
+        file.ensure_series("a").expect("add");
+        file.ensure_series("b").expect("add");
+        let before = file.test_stats().bucket_writes;
+        // Reversed, so the batch order does not help the coalescing.
+        let mut batch = thirty_buckets("a", 100);
+        batch.reverse();
+        file.write_buckets(&batch).expect("write");
+        assert_eq!(file.test_stats().bucket_writes - before, 1);
+        assert_thirty_read_back(&file, "a", 100);
+        assert_eq!(
+            file.read_buckets("b", 0, 1_000, 30).expect("read"),
+            vec![None; 30],
+            "another series is untouched"
+        );
+    }
+
+    #[test]
+    fn a_ring_wrap_is_written_with_two_calls() {
+        let dir = TempDir::new("coalesce-wrap");
+        let mut file = open_file(&dir, 1_000);
+        file.ensure_series("a").expect("add");
+        let before = file.test_stats().bucket_writes;
+        // Buckets 345 to 374 use slots 345 to 359 and 0 to 14.
+        file.write_buckets(&thirty_buckets("a", 345))
+            .expect("write");
+        assert_eq!(file.test_stats().bucket_writes - before, 2);
+        assert_thirty_read_back(&file, "a", 345);
+    }
+
+    #[test]
+    fn separate_runs_and_series_are_written_in_place() {
+        let dir = TempDir::new("coalesce-apart");
+        let mut file = open_file(&dir, 1_000);
+        for key in ["a", "b"] {
+            file.ensure_series(key).expect("add");
+        }
+        let before = file.test_stats().bucket_writes;
+        file.write_buckets(&[
+            bucket("a", 0, 100, 1.0, 1.0),
+            bucket("b", 1, 600, 2.0, 2.0),
+            bucket("a", 0, 300, 3.0, 3.0),
+            bucket("a", 2, 6_000, 4.0, 4.0),
+        ])
+        .expect("write");
+        assert_eq!(file.test_stats().bucket_writes - before, 4);
+        assert_eq!(
+            file.read_buckets("a", 0, 100, 1).expect("read"),
+            vec![Some((1.0, 1.0))]
+        );
+        assert_eq!(
+            file.read_buckets("a", 0, 300, 1).expect("read"),
+            vec![Some((3.0, 3.0))]
+        );
+        assert_eq!(
+            file.read_buckets("b", 1, 600, 1).expect("read"),
+            vec![Some((2.0, 2.0))]
+        );
+        assert_eq!(
+            file.read_buckets("a", 2, 6_000, 1).expect("read"),
+            vec![Some((4.0, 4.0))]
+        );
+    }
+
+    #[test]
+    fn the_later_entry_wins_for_the_same_slot() {
+        let dir = TempDir::new("coalesce-same-slot");
+        let mut file = open_file(&dir, 1_000);
+        file.ensure_series("a").expect("add");
+        file.write_buckets(&[bucket("a", 0, 100, 1.0, 1.0), bucket("a", 0, 100, 2.0, 2.0)])
+            .expect("write");
+        assert_eq!(
+            file.read_buckets("a", 0, 100, 1).expect("read"),
+            vec![Some((2.0, 2.0))]
+        );
+    }
+
+    #[test]
+    fn many_series_are_found_by_key_in_one_batch() {
+        let dir = TempDir::new("many-series");
+        let mut file = open_file(&dir, 1_000);
+        let keys: Vec<String> = (0..200).map(|i| format!("s{i}")).collect();
+        file.ensure_series_batch(&keys).expect("add");
+        let batch: Vec<BucketWrite> = keys
+            .iter()
+            .enumerate()
+            .map(|(i, key)| bucket(key, 0, 500, i as f32, i as f32))
+            .collect();
+        file.write_buckets(&batch).expect("write");
+        for (i, key) in keys.iter().enumerate() {
+            assert_eq!(
+                file.read_buckets(key, 0, 500, 1).expect("read"),
+                vec![Some((i as f32, i as f32))],
+                "{key}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_batch_of_new_series_rewrites_the_index_once() {
+        let dir = TempDir::new("ensure-batch");
+        let mut file = open_file(&dir, 1_000);
+        file.ensure_series("old").expect("add");
+        file.write_buckets(&[bucket("old", 0, 100, 7.0, 8.0)])
+            .expect("write");
+        let before = file.test_stats().index_rewrites;
+        let keys: Vec<String> = (0..40).map(|i| format!("new{i}")).collect();
+        let mut with_repeats = keys.clone();
+        with_repeats.push("old".to_owned());
+        with_repeats.push("new3".to_owned());
+        file.ensure_series_batch(&with_repeats).expect("add");
+        assert_eq!(file.test_stats().index_rewrites - before, 1);
+        assert_eq!(file.series_keys().len(), 41);
+        assert_eq!(
+            file.read_buckets("old", 0, 100, 1).expect("read"),
+            vec![Some((7.0, 8.0))],
+            "existing data survives"
+        );
+        assert!(file.has_series("new39"));
+        // Nothing new: no rewrite.
+        file.ensure_series_batch(&keys).expect("add again");
+        assert_eq!(file.test_stats().index_rewrites - before, 1);
+    }
+
+    #[test]
+    fn a_batch_with_an_invalid_key_adds_nothing() {
+        let dir = TempDir::new("ensure-batch-invalid");
+        let mut file = open_file(&dir, 1_000);
+        assert!(file.ensure_series_batch(&["a", ""]).is_err());
+        assert!(file.series_keys().is_empty());
+    }
+
     #[test]
     fn drop_series_rewrites_the_index_without_them() {
         let dir = TempDir::new("drop");
@@ -1039,6 +1464,89 @@ mod tests {
         assert_eq!(
             file.newest_stamp_s("missing").expect("newest missing"),
             None
+        );
+    }
+
+    #[test]
+    fn newest_stamps_agree_with_newest_stamp_s_and_stop_at_a_recent_coarse_bucket() {
+        use std::sync::atomic::Ordering;
+        let dir = TempDir::new("newest-many");
+        let mut file = open_file(&dir, 1_000);
+        for key in ["a", "b", "c"] {
+            file.ensure_series(key).expect("add");
+        }
+        file.write_buckets(&[
+            bucket("a", 2, 600_000, 1.0, 1.0),
+            bucket("a", 0, 1_000_000, 2.0, 2.0),
+            bucket("b", 2, 3_000, f32::NAN, f32::NAN),
+            bucket("c", 1, 120_000, 3.0, 3.0),
+        ])
+        .expect("write");
+        let keys: Vec<String> = ["a", "b", "c", "missing"].map(str::to_owned).to_vec();
+        // Floor 0: "a" is recent in its coarse tier (one ring read), "b" has no data (three
+        // reads), "c" has only a minute bucket (two reads), "missing" is not in the index.
+        let stamps = file.newest_stamps(&keys, 0).expect("stamps");
+        assert_eq!(stamps, vec![Some(600_000), None, Some(120_000), None]);
+        let reads = file.test_read_stats();
+        assert_eq!(reads.stamp_opens.load(Ordering::Relaxed), 1);
+        assert_eq!(reads.stamp_ring_reads.load(Ordering::Relaxed), 1 + 3 + 2);
+        // A floor above the coarse bucket reads every tier and gives the exact newest bucket.
+        let exact = file.newest_stamps(&keys, 700_000).expect("stamps");
+        for (key, stamp) in keys.iter().zip(exact) {
+            assert_eq!(stamp, file.newest_stamp_s(key).expect("newest"), "{key}");
+        }
+    }
+
+    #[test]
+    fn update_series_drops_and_adds_in_one_index_rewrite() {
+        let dir = TempDir::new("update-series");
+        let mut file = open_file(&dir, 1_000);
+        for key in ["a", "b"] {
+            file.ensure_series(key).expect("add");
+        }
+        file.write_buckets(&[bucket("b", 0, 1_000, 5.0, 6.0)])
+            .expect("write");
+        let before = file.test_stats().index_rewrites;
+        file.update_series(&["a".to_owned()], &["c"])
+            .expect("update");
+        assert_eq!(file.test_stats().index_rewrites - before, 1);
+        assert_eq!(file.series_keys(), vec!["b", "c"]);
+        assert_eq!(
+            file.read_buckets("b", 0, 1_000, 1).expect("read"),
+            vec![Some((5.0, 6.0))]
+        );
+        // Nothing to drop and nothing to add does not rewrite.
+        file.update_series(&["zzz".to_owned()], &["b"])
+            .expect("noop");
+        assert_eq!(file.test_stats().index_rewrites - before, 1);
+        // An invalid key to add changes nothing.
+        assert!(file.update_series(&["b".to_owned()], &[""]).is_err());
+        assert_eq!(file.series_keys(), vec!["b", "c"]);
+    }
+
+    #[test]
+    fn a_run_that_fails_after_k_bytes_leaves_the_earlier_records_and_the_retry_writes_all() {
+        let dir = TempDir::new("write-fault");
+        let mut file = open_file(&dir, 1_000);
+        file.ensure_series("a").expect("add");
+        let batch = [
+            bucket("a", 0, 1_000, 1.0, 1.0),
+            bucket("a", 0, 1_010, 2.0, 2.0),
+            bucket("a", 0, 1_020, 3.0, 3.0),
+        ];
+        // One contiguous run of 36 bytes; the writer stops 4 bytes into the third record.
+        file.fail_next_write_after(2 * RECORD_LEN + 4);
+        assert!(file.write_buckets(&batch).is_err());
+        assert_eq!(
+            file.read_buckets("a", 0, 1_000, 3).expect("read"),
+            vec![Some((1.0, 1.0)), Some((2.0, 2.0)), None],
+            "the two whole records read back, the torn one is a gap"
+        );
+        // The fault is one-shot: the same batch written again lands completely.
+        file.write_buckets(&batch).expect("retry");
+        assert_eq!(
+            file.read_buckets("a", 0, 1_000, 3).expect("read"),
+            vec![Some((1.0, 1.0)), Some((2.0, 2.0)), Some((3.0, 3.0))]
         );
     }
 

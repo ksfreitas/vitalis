@@ -24,6 +24,7 @@
 "settings.error.critical" = "O limite crítico de %@ deve ser igual ou maior que o limite de atenção.";
 "settings.error.invalid" = "O %1$@ de %2$@ não é válido.";
 "settings.error.interval" = "O intervalo de atualização deve estar entre %1$@ e %2$@ segundos.";
+"settings.error.history_interval" = "O intervalo do histórico em segundo plano deve estar entre %1$@ e %2$@ segundos.";
 "settings.error.process_rows" = "A quantidade de processos deve estar entre %1$@ e %2$@.";
 "settings.error.label" = "O rótulo precisa ter de 1 a 4 caracteres.";
 "settings.error.duplicate" = "Esse volume já é monitorado por outro disco.";
@@ -40,7 +41,7 @@
 "settings.general.section.startup" = "Inicialização";
 "settings.general.section.menu_bar" = "Barra de menus";
 "settings.general.reset.name" = "Restaurar padrão";
-"settings.general.reset.help" = "Volta o intervalo, os processos listados, a abertura ao iniciar sessão e as placas gráficas ao padrão.";
+"settings.general.reset.help" = "Volta o intervalo de atualização, o intervalo do histórico, os processos listados, a abertura ao iniciar sessão e as placas gráficas ao padrão.";
 "settings.general.start_at_login.name" = "Abrir ao iniciar sessão";
 "settings.general.start_at_login.help" = "O Vitalis fica na barra de menus desde o início.";
 "settings.general.start_at_login.unavailable" = "O sistema não consegue registrar esta versão como item de login.";
@@ -54,6 +55,9 @@
 "settings.general.update_interval.name" = "Intervalo de atualização";
 "settings.general.update_interval.help" = "Intervalos maiores deixam o aplicativo mais leve.";
 "settings.general.update_interval.unit" = "s";
+"settings.general.history_interval.name" = "Intervalo do histórico em segundo plano";
+"settings.general.history_interval.help" = "Com que frequência os indicadores ocultos e os painéis fechados são lidos para os gráficos de histórico. Intervalos menores desenham gráficos mais finos e usam mais CPU.";
+"settings.general.history_interval.unit" = "s";
 "settings.general.gpu_mode.name" = "Várias placas gráficas";
 "settings.general.gpu_mode.help" = "Como o item de GPU aparece quando há mais de uma.";
 "settings.general.gpu_mode.busiest" = "Um item, a mais ocupada";

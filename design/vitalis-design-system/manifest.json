@@ -16,6 +16,7 @@
     "components/ModuleDetails/README.md",
     "components/ModuleSettings/README.md",
     "components/PopoverPanel/README.md",
+    "components/RowHoverGraph/README.md",
     "components/TrayIcons/README.md",
     "components/WindowsRendering/README.md",
     "components/WindowsSettings/README.md",
@@ -69,6 +70,11 @@
       "name": "PopoverPanel",
       "group": "Panels",
       "summary": "Graphic content of a module panel: header, rings, history chart and process list, over surface."
+    },
+    {
+      "name": "RowHoverGraph",
+      "group": "Details",
+      "summary": "Floating sub-graph: when the pointer hovers over a row, or the row gets keyboard focus, any numeric row (not process rows, per-core rings, text rows, up time or network Today totals) in any panel (Processor, Memory, Disk, Network, Graphics card,…"
     },
     {
       "name": "TrayIcons",

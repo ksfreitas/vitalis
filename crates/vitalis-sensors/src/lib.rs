@@ -185,7 +185,7 @@ impl SourceSet {
 }
 
 /// CPU counters. The counters are cumulative since boot; the core computes the rates.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct CpuReading {
     /// Idle time summed over all cores.
     pub idle_ticks: u64,
@@ -199,6 +199,13 @@ pub struct CpuReading {
     pub frequency_mhz: Option<f32>,
     /// Maximum frequency. Same availability as `frequency_mhz`.
     pub max_frequency_mhz: Option<f32>,
+    /// The current frequency of each core class, as `(class id, MHz)` pairs in ascending class id order. The class
+    /// id is the `efficiency_class` of [`CoreTimes`]: a higher id is a more powerful core, so the last entry is the
+    /// performance class. A machine with one class has one entry. Empty when the platform gives no per-class
+    /// reading, which is the case whenever `frequency_mhz` is `None`. A class that has no reading in this interval
+    /// is left out, except the top class: when that has no reading the list is the one entry of the overall average,
+    /// so that the list never holds a lower class as the top one. `frequency_mhz` stays the overall average.
+    pub class_frequency_mhz: Vec<(u8, f32)>,
 }
 
 /// Cumulative counters of one logical core.
@@ -478,7 +485,8 @@ pub enum ZoneKind {
 /// Temperature sensors.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ThermalReading {
-    /// The highest of `zones`, in degrees Celsius.
+    /// The highest of `zones`, in degrees Celsius. Windows leaves board and memory zones out of it (they join a
+    /// reading only on some ticks), unless no other zone exists.
     pub hottest_c: f32,
     /// Every reported zone, in degrees Celsius.
     pub zones: Vec<f32>,
@@ -780,11 +788,18 @@ pub trait Sampler {
     /// Reports what the hardware offers. Called at start and after a device or permission change.
     fn probe(&mut self) -> ProbeResult;
 
-    /// Reads the sources in `wanted` and nothing else (FR-029). The result is `Some` for each source
-    /// in `wanted` and `None` for the others. A source that is not wanted is not read at all, so
-    /// the call must be cheap. `now_mono_ms` is the shell's monotonic clock in milliseconds; samplers
-    /// that compute rates themselves (GPU usage, process I/O) use the difference between calls.
-    fn sample(&mut self, wanted: SourceSet, now_mono_ms: u64) -> Sample;
+    /// Reads the sources in `read` and nothing else (FR-029). The result is `Some` for each source
+    /// in `read` and `None` for the others. A source that is not read is not read at all, so
+    /// the call must be cheap.
+    ///
+    /// `keep` lists the sources whose handles, counters and cached state must stay open, although
+    /// they are not read on this call (the background history reads, architecture Decision 2). A
+    /// source only in `keep` gets `None`, as an unrequested source does. A sampler releases the
+    /// handles of a source only when that source is in neither `read` nor `keep`.
+    ///
+    /// `now_mono_ms` is the shell's monotonic clock in milliseconds; samplers that compute rates
+    /// themselves (GPU usage, process I/O) use the difference between calls.
+    fn sample(&mut self, read: SourceSet, keep: SourceSet, now_mono_ms: u64) -> Sample;
 
     /// Sets the host that the latency probe pings: `gateway` or a user host. The probe runs only
     /// while `LATENCY` is requested. The default does nothing.
@@ -806,9 +821,24 @@ pub trait Sampler {
     fn suspend_optional(&mut self) {}
 }
 
+/// True when the state of a source is released: it is neither read on this call nor in the keep set
+/// (contracts.md section 6). Every sampler decides the release of a source through this one rule.
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+pub(crate) fn releases_state(read: bool, keep: bool) -> bool {
+    !read && !keep
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn state_is_released_only_outside_read_and_keep() {
+        assert!(releases_state(false, false));
+        assert!(!releases_state(true, false), "a read call updates it");
+        assert!(!releases_state(false, true), "a kept source keeps it");
+        assert!(!releases_state(true, true));
+    }
 
     const ALL_SOURCES: [SourceSet; 27] = [
         SourceSet::CPU,

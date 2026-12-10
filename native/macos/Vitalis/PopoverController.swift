@@ -197,6 +197,9 @@ struct PanelContent {
     /// Called once after the panel opens and after every tick while it stays open. It reads
     /// `core.panelDetails()` or the latest frame and updates the views. Main thread.
     let refresh: () -> Void
+    /// The host of the floating row chart, when the panel has rows with a history. The controller gives it the
+    /// popover window and tells it when the popover closes.
+    var rowGraph: RowGraphHoverHost? = nil
 }
 
 /// Builds the content of a module's popover. The real panels implement this protocol.
@@ -388,7 +391,7 @@ final class PopoverController: NSObject, NSPopoverDelegate, PopoverPresenting {
             content: content.viewController,
             label: name,
             roleDescription: NSLocalizedString("popover.role", tableName: "Popover", bundle: .main, comment: ""),
-            onEscape: { [weak self] in self?.session.handle(.esc) }
+            onEscape: { [weak self] in self?.escapePressed() }
         )
         popover.contentViewController = host
         popover.contentSize = NSSize(width: PopoverLayout.width, height: host.wantedHeight)
@@ -397,6 +400,8 @@ final class PopoverController: NSObject, NSPopoverDelegate, PopoverPresenting {
             self.popover.contentSize = NSSize(width: PopoverLayout.width, height: height)
         }
         shown = Shown(target: target, content: content)
+        // The chart is a child window of the popover's window (RowGraphPanel).
+        content.rowGraph?.parentWindow = { [weak self] in self?.popover.contentViewController?.view.window }
 
         // The app is an agent app: it must be active for the popover to take keys (Esc).
         NSApp.activate()
@@ -425,7 +430,23 @@ final class PopoverController: NSObject, NSPopoverDelegate, PopoverPresenting {
         onVisibilityChanged(open)
     }
 
+    /// Esc closes the floating chart first and the key is consumed; a second Esc closes the popover as before.
+    private func escapePressed() {
+        if shown?.content.rowGraph?.handleKey(.escape) == true { return }
+        session.handle(.esc)
+    }
+
     // MARK: NSPopoverDelegate
+
+    /// Risk R1 (ADR 0020, specs/popup-history-storage/architecture.md): the floating chart is a non-activating
+    /// child window of the transient popover, and AppKit may count a click in it as a click outside the popover,
+    /// which would close both and make the range buttons of the chart unusable. While a chart is shown, a click
+    /// whose event window is the chart window, or whose pointer is inside the chart's frame, keeps the popover
+    /// open. Every other click closes it as before. The popover stays `.transient`.
+    func popoverShouldClose(_ popover: NSPopover) -> Bool {
+        guard let graph = shown?.content.rowGraph else { return true }
+        return graph.shouldClosePopover(eventWindow: NSApp.currentEvent?.window, mouseOnScreen: NSEvent.mouseLocation)
+    }
 
     func popoverDidClose(_ notification: Notification) {
         if pendingOwnCloses > 0 {
@@ -438,6 +459,8 @@ final class PopoverController: NSObject, NSPopoverDelegate, PopoverPresenting {
     }
 
     private func releaseContent() {
+        // The chart goes with the popover: its window, its timer and its model are released.
+        shown?.content.rowGraph?.popoverClosed()
         shown = nil
         // Free the panel views now; the popover builds new ones on the next open.
         DispatchQueue.main.async { [weak self] in

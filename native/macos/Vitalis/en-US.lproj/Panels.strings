@@ -20,9 +20,18 @@
 "panel.summary.window" = "Time window";
 "panel.summary.latest" = "Latest value";
 
+/* Floating row chart. Roles and peak reuse panel.cpu.cores.performance|efficiency, panel.net.number.down|up and panel.peak. */
+"panel.rowgraph.min" = "Minimum";
+"panel.rowgraph.avg" = "Average";
+/* Accessibility summary of the chart. %1$@ row name, %2$@ range, %3$@ peak, %4$@ minimum, %5$@ average (values with their unit). */
+"panel.rowgraph.a11y.summary" = "%1$@, %2$@ chart, peak %3$@, minimum %4$@, average %5$@";
+/* VoiceOver hint of a row that opens the floating chart. */
+"panel.rowgraph.a11y.hint" = "Shows the history chart";
+
 /* Numbers shared by the panels */
 "panel.number.user" = "User";
 "panel.number.system" = "System";
+"panel.number.frequency" = "Frequency";
 "panel.number.uptime" = "Up time";
 "panel.number.app" = "In use";
 "panel.number.cached" = "Cached";

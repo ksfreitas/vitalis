@@ -13,6 +13,9 @@ final class FakePanelSource: PanelDataSource {
     var history: HistoryResult
     var failDetails = false
     var failHistory = false
+    /// What the network rows' rate unit reads as (the settings of the indicators).
+    var networkRate = RowRateUnit.bitsPerSecond
+    private(set) var networkRateReads = 0
     private(set) var detailsCalls = 0
     private(set) var historyRequests: [(series: [String], range: UInt32, bars: UInt32)] = []
     private(set) var panels: [String?] = []
@@ -23,6 +26,11 @@ final class FakePanelSource: PanelDataSource {
     }
 
     func setPanel(_ module: String?) throws { panels.append(module) }
+
+    func networkRateUnit() -> RowRateUnit {
+        networkRateReads += 1
+        return networkRate
+    }
 
     func panelDetails() throws -> PanelDetails {
         detailsCalls += 1
@@ -68,8 +76,8 @@ enum PanelSamples {
 
     static let cpu = """
     {"module":"cpu","hero":{"value":53.0,"unit":1,"text":"53%","state":0,"warn":70.0,"crit":90.0},
-     "subtitle":[{"key":"frequency","text":"3,2 GHz"},{"key":"temperature","text":"61\u{00B0}"}],
-     "numbers":[{"key":"user","text":"16%"},{"key":"system","text":"37%"},{"key":"uptime","text":"2 d 4 h"}],
+     "subtitle":[{"key":"temperature","text":"61\u{00B0}"}],
+     "numbers":[{"key":"user","text":"16%"},{"key":"system","text":"37%"},{"key":"frequency","text":"3,2 GHz"},{"key":"uptime","text":"2 d 4 h"}],
      "processes":[{"name":"Xcode","value":22.5,"text":"22,5%"},{"name":"Safari","value":10.1,"text":"10,1%"},{"name":"kernel_task","value":4.0,"text":"4,0%"}],
      "cores":[{"usage":10.0,"class":"efficiency"},{"usage":14.0,"class":"efficiency"},{"usage":8.0,"class":"efficiency"},{"usage":20.0,"class":"efficiency"},
               {"usage":90.0,"class":"performance"},{"usage":61.0,"class":"performance"},{"usage":45.0,"class":"performance"},{"usage":30.0,"class":"performance"},
@@ -77,7 +85,7 @@ enum PanelSamples {
      "core_groups":{"performance":51.0,"efficiency":13.0},"model":"Apple M2 Pro with a very long processor name for the header"}
     """
 
-    /// The CPU sample with another processor model, clock and temperature in its header.
+    /// The CPU sample with another processor model, clock (a row of the numbers) and temperature.
     static func cpu(model: String, frequency: String, temperature: String) -> String {
         cpu
             .replacingOccurrences(of: "Apple M2 Pro with a very long processor name for the header", with: model)
@@ -419,6 +427,16 @@ final class RangeSelectorTests: XCTestCase {
         XCTAssertNil(DiskListLogic.selection(after: .space, from: 0, count: 3))
         XCTAssertTrue(DiskListLogic.isListKey(.home))
         XCTAssertFalse(DiskListLogic.isListKey(.space))
+    }
+
+    func testTheDiskListPassesOnlyTheChartKeysToTheChart() {
+        XCTAssertEqual(DiskListLogic.graphKey(.leftArrow), .left)
+        XCTAssertEqual(DiskListLogic.graphKey(.rightArrow), .right)
+        XCTAssertEqual(DiskListLogic.graphKey(.escape), .escape)
+        // The keys of the list itself and any other key are not the chart's.
+        for key in [KeyEquivalent.upArrow, .downArrow, .home, .end, .space, .return, .tab, KeyEquivalent("a")] {
+            XCTAssertNil(DiskListLogic.graphKey(key), "\(key)")
+        }
     }
 
     func testRangeIsRememberedPerModuleForTheProcess() {
@@ -778,7 +796,7 @@ final class PanelTextsTests: XCTestCase {
         XCTAssertEqual(header.title, "Processor")
         XCTAssertEqual(header.hero, "53%")
         XCTAssertEqual(header.stateLine, "Normal \u{00B7} alert from 70%")
-        XCTAssertEqual(header.subtitleTail, "3,2 GHz", "the subtitle tail is the clock; the temperature is a row of the numbers card")
+        XCTAssertEqual(header.subtitleTail, "", "the header keeps the model alone; the clock and the temperature are rows of the numbers card")
         XCTAssertTrue(header.subtitleHead.hasPrefix("Apple M2 Pro"))
         XCTAssertEqual(header.reason, "")
     }
@@ -945,7 +963,7 @@ final class PanelTextsTests: XCTestCase {
 
     func testNumberRowsFollowTheModuleOrderAndSkipMissingNumbers() {
         let cpu = texts().numberRows(module: "cpu", details: PanelSamples.details(PanelSamples.cpu), disk: nil)
-        XCTAssertEqual(cpu.map(\.label), ["User", "System", "Temperature", "Up time"])
+        XCTAssertEqual(cpu.map(\.label), ["User", "System", "Frequency", "Temperature", "Up time"])
         let zones = texts().numberRows(module: "tmp", details: PanelSamples.details(PanelSamples.temperature), disk: nil)
         XCTAssertEqual(zones.map(\.label), ["Zone 1", "Zone 2"])
         let net = texts().numberRows(module: "net", details: PanelSamples.details(PanelSamples.network), disk: nil)
@@ -962,20 +980,28 @@ final class PanelTextsTests: XCTestCase {
         // The core still sends the temperature in the subtitle; the row takes it from there.
         let clock = #"{"key":"frequency","text":"3,2 GHz"}"#
         let temperature = #"{"key":"temperature","text":"61\#u{00B0}"}"#
-        let numbers = [#"{"key":"user","text":"16%"}"#, #"{"key":"system","text":"37%"}"#, #"{"key":"power","text":"4,5 W"}"#, #"{"key":"uptime","text":"2 d 4 h"}"#]
-        let details = cpuDetails(subtitle: clock + "," + temperature, numbers: numbers)
+        let numbers = [#"{"key":"user","text":"16%"}"#, #"{"key":"system","text":"37%"}"#, clock, #"{"key":"power","text":"4,5 W"}"#, #"{"key":"uptime","text":"2 d 4 h"}"#]
+        let details = cpuDetails(subtitle: temperature, numbers: numbers)
         let en = texts().numberRows(module: "cpu", details: details, disk: nil)
-        XCTAssertEqual(en.map(\.label), ["User", "System", "Power", "Temperature", "Up time"])
-        XCTAssertEqual(en[3], NumberRowText(label: "Temperature", value: "61\u{00B0}"))
+        XCTAssertEqual(en.map(\.label), ["User", "System", "Frequency", "Power", "Temperature", "Up time"])
+        XCTAssertEqual(en[2], NumberRowText(label: "Frequency", value: "3,2 GHz"))
+        XCTAssertEqual(en[4], NumberRowText(label: "Temperature", value: "61\u{00B0}"))
         let pt = texts(.ptBR).numberRows(module: "cpu", details: details, disk: nil)
-        XCTAssertEqual(pt[3], NumberRowText(label: "Temperatura", value: "61\u{00B0}"))
-        // The subtitle keeps the clock alone.
-        XCTAssertEqual(texts().subtitle(module: "cpu", details: details, disk: nil).tail, "3,2 GHz")
+        XCTAssertEqual(pt[2], NumberRowText(label: "Frequência", value: "3,2 GHz"))
+        XCTAssertEqual(pt[4], NumberRowText(label: "Temperatura", value: "61\u{00B0}"))
+        // The subtitle has no tail: the clock is a row, not part of the header (FR-030).
+        XCTAssertEqual(texts().subtitle(module: "cpu", details: details, disk: nil).tail, "")
+        // A core that still sent the clock in the subtitle would not bring it back to the header.
+        let legacy = cpuDetails(subtitle: clock + "," + temperature, numbers: [])
+        XCTAssertEqual(texts().subtitle(module: "cpu", details: legacy, disk: nil).tail, "")
+        // No frequency number, no row.
+        let noClock = cpuDetails(subtitle: temperature, numbers: [numbers[0], numbers[1]])
+        XCTAssertFalse(texts().numberRows(module: "cpu", details: noClock, disk: nil).contains { $0.label == "Frequency" }, "no clock, no row")
         // A temperature number the core sends wins over the subtitle text.
-        let withNumber = cpuDetails(subtitle: clock + "," + temperature, numbers: numbers + [#"{"key":"temperature","text":"63\#u{00B0}"}"#])
+        let withNumber = cpuDetails(subtitle: temperature, numbers: numbers + [#"{"key":"temperature","text":"63\#u{00B0}"}"#])
         XCTAssertEqual(texts().numberRows(module: "cpu", details: withNumber, disk: nil).first { $0.label == "Temperature" }?.value, "63\u{00B0}")
         // Without a temperature in either place there is no row.
-        let without = cpuDetails(subtitle: clock, numbers: numbers)
+        let without = cpuDetails(subtitle: "", numbers: numbers)
         XCTAssertFalse(texts().numberRows(module: "cpu", details: without, disk: nil).contains { $0.label == "Temperature" }, "no temperature, no row")
     }
 
@@ -1838,7 +1864,7 @@ final class PanelRenderTests: XCTestCase {
         let long = PanelSamples.cpu(model: "Intel(R) Core(TM) i9-9980HK CPU @ 2.40GHz", frequency: "4,5 GHz", temperature: "67\u{00B0}")
         let tail = texts(.enUS).header(module: "cpu", details: PanelSamples.details(long), disk: nil)
         XCTAssertEqual(tail.subtitleHead, "Intel(R) Core(TM) i9-9980HK CPU @ 2.40GHz")
-        XCTAssertEqual(tail.subtitleTail, "4,5 GHz")
+        XCTAssertEqual(tail.subtitleTail, "", "the clock is a row of the numbers card, not part of the header")
         for language in [AppLanguage.ptBR, .enUS] {
             for scheme in [ColorScheme.light, .dark] {
                 let shortSize = try render("cpu-model-short", json: short, series: 2, language: language, scheme: scheme)

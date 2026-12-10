@@ -44,6 +44,10 @@ const DEFAULT_TARGET: &str = "gateway";
 /// it, because [`load`], [`apply_patch`] and [`Settings::default`] take no platform argument.
 pub const DEFAULT_UPDATE_INTERVAL_S: u32 = if cfg!(target_os = "macos") { 3 } else { 1 };
 
+/// Default history interval in seconds, used when the member is absent, when `settings.json` is corrupt and by a
+/// reset: 10 on both platforms.
+pub const DEFAULT_HISTORY_INTERVAL_S: u32 = 10;
+
 /// Processes that each detail panel lists when the setting is absent, invalid or reset: 4 on Windows and 10 on macOS.
 /// The compile target picks it, the same as [`DEFAULT_UPDATE_INTERVAL_S`].
 pub const DEFAULT_PROCESS_ROWS: u32 = if cfg!(target_os = "macos") { 10 } else { 4 };
@@ -91,6 +95,10 @@ pub struct Settings {
     /// Sampling interval in seconds, 1 to 10. The default is [`DEFAULT_UPDATE_INTERVAL_S`]: 3 on macOS, 1 on Windows.
     #[serde(deserialize_with = "saturating_u32")]
     pub update_interval_s: u32,
+    /// Spacing in seconds of the background history reads while the panel is closed, 1 to 60, whole seconds. The
+    /// default is [`DEFAULT_HISTORY_INTERVAL_S`]: 10 on both systems. Missing members read as the default.
+    #[serde(deserialize_with = "lenient_history_interval")]
+    pub history_interval_s: u32,
     /// Processes that each detail panel lists, 1 to 50. The rest of the list scrolls. The default is
     /// [`DEFAULT_PROCESS_ROWS`]: 4 on Windows, 10 on macOS. The value applies on both systems.
     #[serde(deserialize_with = "lenient_process_rows")]
@@ -346,6 +354,7 @@ impl Default for Settings {
         Self {
             schema: SCHEMA_VERSION,
             update_interval_s: DEFAULT_UPDATE_INTERVAL_S,
+            history_interval_s: DEFAULT_HISTORY_INTERVAL_S,
             process_rows: DEFAULT_PROCESS_ROWS,
             start_at_login: true,
             crisp_icon: false,
@@ -401,8 +410,8 @@ impl Default for LatencySettings {
 
 /// Clamps stored values into their ranges. Used on load; [`apply_patch`] does not call it.
 ///
-/// Changes made here: the schema becomes 1; the interval goes into 1 to 10; a `process_rows` outside 1 to 50
-/// takes the default; disks with a slot
+/// Changes made here: the schema becomes 1; the interval goes into 1 to 10; the history interval goes into 1 to 60;
+/// a `process_rows` outside 1 to 50 takes the default; disks with a slot
 /// outside 0 to 7 or a repeated slot are dropped, labels are cut to 4 characters (an empty
 /// label becomes `SSD`) and ids to 128 characters; indicators with an unknown id, a repeated id or a
 /// `disk:<slot>` without a matching disk are dropped; styles outside the allowed set take the default; thresholds are
@@ -415,6 +424,7 @@ impl Default for LatencySettings {
 pub fn clamp(settings: &mut Settings) {
     settings.schema = SCHEMA_VERSION;
     settings.update_interval_s = settings.update_interval_s.clamp(1, 10);
+    settings.history_interval_s = settings.history_interval_s.clamp(1, 60);
     if !(1..=MAX_PROCESS_ROWS).contains(&settings.process_rows) {
         settings.process_rows = DEFAULT_PROCESS_ROWS;
     }
@@ -431,6 +441,9 @@ pub fn validate(settings: &Settings) -> Result<(), ValidationError> {
     }
     if !(1..=10).contains(&settings.update_interval_s) {
         return Err(out_of_range("update_interval_s", 1.0, 10.0));
+    }
+    if !(1..=60).contains(&settings.history_interval_s) {
+        return Err(out_of_range("history_interval_s", 1.0, 60.0));
     }
     if !(1..=MAX_PROCESS_ROWS).contains(&settings.process_rows) {
         return Err(out_of_range(
@@ -512,8 +525,8 @@ pub fn store(dir: &Path, settings: &Settings) -> Result<(), io::Error> {
 /// sets the member to `null` (contracts.md, "Reset a section"). A reset of `indicators` or `disks`
 /// also drops the `disk:<slot>` indicators whose disk is no longer listed; no other patch drops
 /// anything. A network `unit` of `auto` is stored as absent. Out-of-range values are not clamped:
-/// they return the [`ValidationError`] that names the field. A fraction in `update_interval_s` or
-/// in a disk `slot` is `invalid_value`, and a result above the file limit is `too_long`. Nothing
+/// they return the [`ValidationError`] that names the field. A fraction in `update_interval_s`,
+/// `history_interval_s` or a disk `slot` is `invalid_value`, and a result above the file limit is `too_long`. Nothing
 /// is written.
 pub fn apply_patch(current: &Settings, patch_json: &str) -> Result<Settings, ValidationError> {
     let patch = parse_patch(patch_json.as_bytes())?;
@@ -591,6 +604,16 @@ fn merge_patch(target: &mut Value, patch: &Value) {
 fn reject_fractions(patch: &Value) -> Result<(), ValidationError> {
     if patch.get("update_interval_s").is_some_and(is_fraction) {
         return Err(invalid_value("update_interval_s"));
+    }
+    if patch.get("history_interval_s").is_some_and(is_fraction) {
+        return Err(invalid_value("history_interval_s"));
+    }
+    // A text or a boolean is refused in a patch; the load reads it as the default instead.
+    if patch
+        .get("history_interval_s")
+        .is_some_and(|value| !value.is_null() && !value.is_number())
+    {
+        return Err(invalid_value("history_interval_s"));
     }
     // A fraction or a text is refused in a patch; the load reads it as the default instead.
     if patch
@@ -1172,6 +1195,15 @@ fn lenient_whole_number<'de, D: Deserializer<'de>>(
 fn saturating_u32<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
     let number = f64::deserialize(deserializer)?;
     Ok(number as u32)
+}
+
+/// Reads `history_interval_s` as [`saturating_u32`] does, and reads anything that is not a number (null, a text, a
+/// boolean, a list) as the default, so a damaged member costs that member and not every setting of the file.
+fn lenient_history_interval<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
+    let value = Value::deserialize(deserializer)?;
+    Ok(value
+        .as_f64()
+        .map_or(DEFAULT_HISTORY_INTERVAL_S, |number| number as u32))
 }
 
 /// Reads `process_rows`. A whole number is kept, saturated to `u32`, so that a value out of 1 to 50 is clamped on

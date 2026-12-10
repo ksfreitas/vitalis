@@ -25,14 +25,17 @@
 //! logical-processor read, or a split that does not add up to the processor count, is symmetric: every core is
 //! class `Performance` with rank 1. The levels are read once and kept.
 //!
-//! Frequencies are not read here, so `frequency_mhz` and `max_frequency_mhz` are always `None`. No privilege
-//! is needed. The sampler keeps the counters, the split and the previous usage reading, and nothing else.
+//! Frequencies are not read here, so `frequency_mhz`, `max_frequency_mhz` and `class_frequency_mhz` are
+//! always unset here; `macos/mod.rs` fills them from IOReport, grouped by the levels that `clock_layout`
+//! gives. No privilege is needed. The sampler keeps the counters, the split and the previous usage reading, and nothing else.
 
 use std::ffi::{c_int, CString};
 use std::mem::size_of;
 use std::ptr::null_mut;
 
-use crate::{CoreClass, CoreReading, CoreReadings, CoreTimes, CpuReading, Reason, Sampled};
+use crate::{
+    releases_state, CoreClass, CoreReading, CoreReadings, CoreTimes, CpuReading, Reason, Sampled,
+};
 
 /// CPU states in the counter record of a processor, in the order of the API (`CPU_STATE_*`).
 const STATES: usize = libc::CPU_STATE_MAX as usize;
@@ -264,6 +267,37 @@ fn core_levels(topology: &Topology, total: usize) -> Vec<CoreLevel> {
         .collect()
 }
 
+/// The performance levels as the CPU clock grouping needs them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ClockLayout {
+    /// `(rank, logical processors)` of each level, from the lowest rank up. Empty on a symmetric machine.
+    levels: Vec<(u8, usize)>,
+    /// The rank of the performance class: the highest rank, which is 1 on a symmetric machine. The clock
+    /// reading uses it as the class of the single average when the clusters cannot be told apart.
+    top_rank: u8,
+}
+
+/// The levels of `topology` as ranks and processor counts, by the same rule as `core_levels`: fewer than two
+/// levels, or a split that does not add up to `total`, is symmetric.
+fn clock_layout_of(topology: &Topology, total: usize) -> ClockLayout {
+    let split: usize = topology.levels.iter().map(|level| level.logical).sum();
+    if topology.levels.len() < 2 || split != total {
+        return ClockLayout {
+            levels: Vec::new(),
+            top_rank: SYMMETRIC.rank,
+        };
+    }
+    let levels: Vec<(u8, usize)> = topology
+        .levels
+        .iter()
+        .rev()
+        .enumerate()
+        .map(|(rank, level)| (u8::try_from(rank).unwrap_or(u8::MAX), level.logical))
+        .collect();
+    let top_rank = levels.last().map_or(SYMMETRIC.rank, |&(rank, _)| rank);
+    ClockLayout { levels, top_rank }
+}
+
 /// Groups the flat array of the API into one record per logical processor. The values are 32-bit counters
 /// that arrive as signed integers, so they are read as unsigned. `None` when the array is too short.
 fn records_from_words(words: &[libc::integer_t], processors: usize) -> Option<Vec<[u32; STATES]>> {
@@ -461,19 +495,36 @@ impl CpuSampler {
 
     /// Reads the CPU totals and, when `detail` is true, the per-core times and core classes.
     pub fn sample(&mut self, detail: bool) -> Sampled<CpuReading> {
-        self.read(detail, false).0
+        self.read(detail, false, false).0
     }
 
     /// Reads the CPU totals, then the per-core detail when `detail` is true and the usage of every logical
     /// processor when `usage` is true. Both use the one call of this tick. The second value is `Some` exactly
-    /// when `usage` is true. A failed call is `Err(NoSensor)` in both values.
+    /// when `usage` is true. A failed call is `Err(NoSensor)` in both values. `keep_cores` says that `CPU_CORES` is in
+    /// the keep set: a call that does not read the usage then keeps the previous per-processor reading, so that the
+    /// next usage read has a base. Nothing is computed for a kept source.
     pub fn read(
         &mut self,
         detail: bool,
         usage: bool,
+        keep_cores: bool,
     ) -> (Sampled<CpuReading>, Option<Sampled<CoreReadings>>) {
-        let Some(raw) = read_processor_load() else {
-            self.cores.release();
+        self.read_from(read_processor_load(), detail, usage, keep_cores)
+    }
+
+    /// `read` on the result of the processor-load call, `None` when the call failed. A failed call drops the
+    /// usage base unless `CPU_CORES` is in the keep set (`keep_cores`), as a tick that reads nothing does.
+    fn read_from(
+        &mut self,
+        raw: Option<Vec<[u32; STATES]>>,
+        detail: bool,
+        usage: bool,
+        keep_cores: bool,
+    ) -> (Sampled<CpuReading>, Option<Sampled<CoreReadings>>) {
+        let Some(raw) = raw else {
+            if releases_state(false, keep_cores) {
+                self.cores.release();
+            }
             return (
                 Err(Reason::NoSensor),
                 usage.then_some(Err(Reason::NoSensor)),
@@ -513,20 +564,33 @@ impl CpuSampler {
             cores,
             frequency_mhz: None,
             max_frequency_mhz: None,
+            class_frequency_mhz: Vec::new(),
         };
         let usage_reading = if usage {
             let classes: Vec<CoreClass> = levels.iter().map(|level| level.class).collect();
             Some(Ok(self.cores.observe(processors, &classes)))
         } else {
-            self.cores.release();
+            if releases_state(usage, keep_cores) {
+                self.cores.release();
+            }
             None
         };
         (Ok(totals), usage_reading)
     }
 
-    /// Drops the previous per-processor usage, so that the next `CPU_CORES` reading is a gap.
+    /// Drops the previous per-processor usage, so that the next `CPU_CORES` reading is a gap. Called by a tick that
+    /// reads no CPU source and does not keep `CPU_CORES`, and by a pause.
     pub fn release_cores(&mut self) {
         self.cores.release();
+    }
+
+    /// The performance levels for the CPU clock grouping: `(rank, logical processors)` of each level from the
+    /// lowest rank up, and the rank of the performance class. Call it after a read, which sets the processor
+    /// count.
+    pub(super) fn clock_layout(&mut self) -> (Vec<(u8, usize)>, u8) {
+        let total = self.counters.len();
+        let layout = clock_layout_of(self.topology(), total);
+        (layout.levels, layout.top_rank)
     }
 
     /// The performance levels, read by the first call that needs them.
@@ -638,6 +702,42 @@ mod tests {
     /// The rank and class of every logical processor of the machine that `raw` describes.
     fn levels_of(raw: &[RawLevel], total: usize) -> Vec<CoreLevel> {
         core_levels(&topology_from_raw(raw), total)
+    }
+
+    #[test]
+    fn the_clock_layout_lists_the_levels_from_the_lowest_rank() {
+        let raw = [named("Super", 6), named("Performance", 12)];
+        assert_eq!(
+            clock_layout_of(&topology_from_raw(&raw), 18),
+            ClockLayout {
+                levels: vec![(0, 12), (1, 6)],
+                top_rank: 1,
+            }
+        );
+        let three = [
+            named("Super", 2),
+            named("Performance", 4),
+            named("Efficiency", 6),
+        ];
+        assert_eq!(
+            clock_layout_of(&topology_from_raw(&three), 12),
+            ClockLayout {
+                levels: vec![(0, 6), (1, 4), (2, 2)],
+                top_rank: 2,
+            }
+        );
+    }
+
+    #[test]
+    fn a_symmetric_machine_has_no_levels_and_the_symmetric_rank_as_the_top() {
+        let symmetric = ClockLayout {
+            levels: Vec::new(),
+            top_rank: SYMMETRIC.rank,
+        };
+        assert_eq!(clock_layout_of(&Topology::default(), 8), symmetric);
+        // A split that does not add up to the processor count is symmetric too, as `core_levels` has it.
+        let raw = [named("Performance", 4), named("Efficiency", 2)];
+        assert_eq!(clock_layout_of(&topology_from_raw(&raw), 8), symmetric);
     }
 
     #[test]
@@ -843,7 +943,7 @@ mod tests {
         let mut sampler = CpuSampler::new();
         assert_eq!(sampler.probe(), Ok(()));
 
-        let (first, first_usage) = sampler.read(true, true);
+        let (first, first_usage) = sampler.read(true, true, false);
         let first = first.expect("processor counters");
         assert!(first.idle_ticks + first.kernel_ticks > 0);
         assert!(!first.cores.is_empty(), "one entry per logical processor");
@@ -856,7 +956,7 @@ mod tests {
         );
 
         std::thread::sleep(Duration::from_millis(200));
-        let (second, second_usage) = sampler.read(false, true);
+        let (second, second_usage) = sampler.read(false, true, false);
         let second = second.expect("processor counters");
         assert!(second.cores.is_empty(), "no detail was asked");
         assert!(
@@ -871,8 +971,59 @@ mod tests {
             .iter()
             .all(|core| (0.0..=100.0).contains(&core.usage_percent)));
 
-        let (plain, plain_usage) = sampler.read(false, false);
+        let (plain, plain_usage) = sampler.read(false, false, false);
         assert!(plain.expect("processor counters").cores.is_empty());
         assert_eq!(plain_usage, None);
+    }
+
+    /// A failed processor-load call keeps the usage base while `CPU_CORES` is kept, and drops it otherwise.
+    #[test]
+    fn a_failed_load_read_respects_the_cores_keep() {
+        let raw = |busy: u32| vec![[busy, 0, 100, 0]; 2];
+        let mut sampler = CpuSampler::new();
+        let _ = sampler.read_from(Some(raw(10)), false, true, false);
+        assert!(sampler.cores.previous.is_some(), "the base is taken");
+
+        let (totals, usage) = sampler.read_from(None, false, false, true);
+        assert_eq!(totals, Err(Reason::NoSensor));
+        assert_eq!(usage, None);
+        assert!(
+            sampler.cores.previous.is_some(),
+            "a kept source keeps its base"
+        );
+
+        let (_, usage) = sampler.read_from(None, false, true, false);
+        assert_eq!(usage, Some(Err(Reason::NoSensor)));
+        assert!(
+            sampler.cores.previous.is_none(),
+            "an unkept source drops it"
+        );
+    }
+
+    /// A call that keeps `CPU_CORES` without reading it leaves the base, so the next read has usage. A call that
+    /// neither reads nor keeps it drops the base, so the next read is a gap.
+    #[test]
+    fn a_kept_usage_has_a_value_at_the_next_read() {
+        let mut sampler = CpuSampler::new();
+        let (_, first) = sampler.read(false, true, false);
+        assert_eq!(first, Some(Ok(Vec::new())), "the first usage is a gap");
+
+        let (_, kept) = sampler.read(false, false, true);
+        assert_eq!(kept, None, "a kept source is not read");
+        std::thread::sleep(Duration::from_millis(100));
+        let (_, after_keep) = sampler.read(false, true, false);
+        let after_keep = after_keep
+            .expect("usage was asked")
+            .expect("usage after a keep");
+        assert!(!after_keep.is_empty(), "the kept base gives a value");
+
+        let (_, dropped) = sampler.read(false, false, false);
+        assert_eq!(dropped, None);
+        let (_, after_drop) = sampler.read(false, true, false);
+        assert_eq!(
+            after_drop,
+            Some(Ok(Vec::new())),
+            "a released base makes the next reading a gap"
+        );
     }
 }

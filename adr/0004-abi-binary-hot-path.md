@@ -53,3 +53,23 @@ The default update interval is 3 s on macOS and 1 s on Windows. The text above s
 - **Mechanism.** The default is a compile-time choice in `crates/vitalis-core/src/settings.rs` (`DEFAULT_UPDATE_INTERVAL_S`, line 45, `cfg!(target_os = "macos")`). `Settings::default` and the load path use it when the member is absent, when `settings.json` is corrupt, and on a reset. The ABI is unchanged: the interval is a settings member read on the cold path, and no struct, header field or `VT_CORE_ABI_VERSION` changes.
 - **Trade-off.** Lightness is the first criterion (AGENTS.md), and a longer interval on macOS means fewer menu bar redraws. This is a design choice taken on that criterion. The idle checks are recorded as Pass (`specs/archived/vitalis-system-monitor/validation/macos-checklist.md`, SC-001).
 - **Existing files.** A `settings.json` that already holds `update_interval_s` keeps its value on macOS. Only a file without the member, or a reset, takes the new default. The range stays 1 to 10 s.
+
+## Amendment 2026-12-09: history reply layout and flags
+
+Feature: [popup-history-storage](../specs/popup-history-storage/contracts.md), section 3, with ADR 0019 and ADR 0020. The history reply changes in step with both shells: the macOS `CoreBridge` decoder is updated in the same change. The Windows `HistoryResult` decoder is updated with the Windows shell, which is pending (deferred by the owner); until then it does not accept the new reply. The original text above and the amendment of 2026-12-05 are kept unchanged.
+
+The `vt_history_query` reply is a binary buffer on the cold path, freed with `vt_buffer_free`. Its layout is:
+
+```
+u32 bars, u32 series, i64 start_wall_ms, u32 step_ms, u32 flags      (24 bytes)
+series × bars × (f32 avg, f32 max)
+series × f32 period_peak
+series × f32 period_min      (present when flags & 1)
+series × f32 period_avg      (present when flags & 1)
+```
+
+- `flags` replaces the reserved `u32` of the header, which was always 0 before. Bit 0 means "stats present". The core always sets it. The macOS shell rejects a reply without it, through the exact-size check; the Windows decoder does the same when the Windows shell is updated.
+- `period_min` is the lowest finite source-bucket average in the window, or NaN when there is none. `period_avg` is the mean of the finite source-bucket averages in the window, or NaN when there is none. Both are computed over the source buckets of the chosen tier, not over the downsampled bars.
+- Size: `24 + series × (bars × 8 + 12)` bytes.
+- The blocks keep the order of the amendment of 2026-12-05. All series blocks come first, then one `period_peak` per series, then one `period_min` per series and one `period_avg` per series.
+- No struct size and no field offset change. The header comment of `include/vitalis_core.h`, `api.md` and `tests/header_contract.rs` change in the same commit as the Rust code (AGENTS.md).

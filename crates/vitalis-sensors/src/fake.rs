@@ -90,6 +90,9 @@ pub struct FakeSampler {
     zone_kinds: Option<Vec<ZoneKind>>,
     /// Processor temperature set with `script_cpu_c`, applied to every scripted thermal reading. `None` until set.
     cpu_c: Option<Option<f32>>,
+    /// Per-class clocks set with `script_cpu_class_frequency`, applied to every scripted successful CPU reading of a
+    /// call that requests `CPU_DETAIL`. `None` until set.
+    class_frequency_mhz: Option<Vec<(u8, f32)>>,
     /// Physical disk temperatures returned on every requested `DISK_TEMP` tick.
     disk_temps: Vec<DiskTemp>,
     /// Interfaces removed with `remove_interface` and not yet added back.
@@ -97,6 +100,8 @@ pub struct FakeSampler {
     /// Set by `add_interface` and `remove_interface`; reported on the next network reading.
     interface_changed: bool,
     requests: Vec<SourceSet>,
+    /// The `keep` set of each `sample` call, in call order. It is recorded only; the fake releases nothing.
+    keeps: Vec<SourceSet>,
     latency_target: Option<String>,
     fps_enabled: bool,
     /// Number of `suspend_optional` calls received.
@@ -121,6 +126,17 @@ impl FakeSampler {
     /// Scripts the CPU readings, one entry per requested tick.
     pub fn script_cpu(&mut self, entries: Vec<Sampled<CpuReading>>) -> &mut Self {
         self.cpu.replace(entries);
+        self
+    }
+
+    /// Scripts the per-class clocks, `(class id, MHz)` pairs as `CpuReading::class_frequency_mhz` documents them.
+    /// They replace the value of every scripted successful CPU reading of a call that requests `CPU_DETAIL`, as the
+    /// real samplers read the clocks only for the detail. A non-empty list also sets `frequency_mhz` to the mean of
+    /// the classes and `max_frequency_mhz` to their highest clock, unless the reading has its own, because the list is
+    /// empty whenever `frequency_mhz` is `None`. Without this call each reading keeps its own value, which is empty by
+    /// default.
+    pub fn script_cpu_class_frequency(&mut self, classes: Vec<(u8, f32)>) -> &mut Self {
+        self.class_frequency_mhz = Some(classes);
         self
     }
 
@@ -354,9 +370,14 @@ impl FakeSampler {
         self
     }
 
-    /// Every `wanted` set that `sample` received, in call order.
+    /// Every `read` set that `sample` received, in call order.
     pub fn requests(&self) -> &[SourceSet] {
         &self.requests
+    }
+
+    /// Every `keep` set that `sample` received, in call order.
+    pub fn keeps(&self) -> &[SourceSet] {
+        &self.keeps
     }
 
     /// The last host set with `set_latency_target`, if any.
@@ -410,16 +431,37 @@ impl FakeSampler {
     }
 }
 
+/// Puts scripted class clocks into a CPU reading and keeps the invariant of `CpuReading::class_frequency_mhz`: a
+/// non-empty list comes with `frequency_mhz` (the mean of the classes) and `max_frequency_mhz` (the highest class),
+/// each left alone when the reading already has one.
+fn apply_class_frequency(cpu: &mut CpuReading, classes: &[(u8, f32)]) {
+    cpu.class_frequency_mhz = classes.to_vec();
+    if classes.is_empty() {
+        return;
+    }
+    let mean = classes.iter().map(|(_, mhz)| *mhz).sum::<f32>() / classes.len() as f32;
+    let highest = classes.iter().map(|(_, mhz)| *mhz).fold(f32::MIN, f32::max);
+    cpu.frequency_mhz.get_or_insert(mean);
+    cpu.max_frequency_mhz.get_or_insert(highest);
+}
+
 impl Sampler for FakeSampler {
     fn probe(&mut self) -> ProbeResult {
         self.probe.clone()
     }
 
-    fn sample(&mut self, wanted: SourceSet, _now_mono_ms: u64) -> Sample {
+    fn sample(&mut self, wanted: SourceSet, keep: SourceSet, _now_mono_ms: u64) -> Sample {
         self.requests.push(wanted);
+        self.keeps.push(keep);
         let mut sample = Sample::default();
         if wanted.contains(SourceSet::CPU) || wanted.contains(SourceSet::CPU_DETAIL) {
-            sample.cpu = Some(self.cpu.next_or_unscripted());
+            let mut reading = self.cpu.next_or_unscripted();
+            if wanted.contains(SourceSet::CPU_DETAIL) {
+                if let (Ok(cpu), Some(classes)) = (&mut reading, &self.class_frequency_mhz) {
+                    apply_class_frequency(cpu, classes);
+                }
+            }
+            sample.cpu = Some(reading);
         }
         if wanted.contains(SourceSet::CPU_CORES) {
             sample.cpu_cores = Some(self.cpu_cores.next_or_unscripted());
@@ -531,6 +573,7 @@ mod tests {
             cores: Vec::new(),
             frequency_mhz: None,
             max_frequency_mhz: None,
+            class_frequency_mhz: Vec::new(),
         }
     }
 
@@ -586,13 +629,22 @@ mod tests {
         let mut fake = FakeSampler::new();
         fake.script_cpu(vec![Ok(cpu(1)), Err(Reason::NoHardware), Ok(cpu(3))]);
 
-        assert_eq!(fake.sample(SourceSet::CPU, 0).cpu, Some(Ok(cpu(1))));
         assert_eq!(
-            fake.sample(SourceSet::CPU, 1_000).cpu,
+            fake.sample(SourceSet::CPU, SourceSet::empty(), 0).cpu,
+            Some(Ok(cpu(1)))
+        );
+        assert_eq!(
+            fake.sample(SourceSet::CPU, SourceSet::empty(), 1_000).cpu,
             Some(Err(Reason::NoHardware))
         );
-        assert_eq!(fake.sample(SourceSet::CPU, 2_000).cpu, Some(Ok(cpu(3))));
-        assert_eq!(fake.sample(SourceSet::CPU, 3_000).cpu, Some(Ok(cpu(3))));
+        assert_eq!(
+            fake.sample(SourceSet::CPU, SourceSet::empty(), 2_000).cpu,
+            Some(Ok(cpu(3)))
+        );
+        assert_eq!(
+            fake.sample(SourceSet::CPU, SourceSet::empty(), 3_000).cpu,
+            Some(Ok(cpu(3)))
+        );
     }
 
     #[test]
@@ -600,18 +652,25 @@ mod tests {
         let mut fake = FakeSampler::new();
         fake.script_cpu(vec![Ok(cpu(1)), Ok(cpu(2))]);
 
-        let sample = fake.sample(SourceSet::MEMORY, 0);
+        let sample = fake.sample(SourceSet::MEMORY, SourceSet::empty(), 0);
         assert_eq!(sample.cpu, None);
         assert_eq!(sample.disk, None);
 
-        assert_eq!(fake.sample(SourceSet::CPU, 0).cpu, Some(Ok(cpu(1))));
+        assert_eq!(
+            fake.sample(SourceSet::CPU, SourceSet::empty(), 0).cpu,
+            Some(Ok(cpu(1)))
+        );
     }
 
     #[test]
     fn wanted_source_without_a_script_reports_no_sensor() {
         let mut fake = FakeSampler::new();
 
-        let sample = fake.sample(SourceSet::MEMORY.union(SourceSet::THERMAL), 0);
+        let sample = fake.sample(
+            SourceSet::MEMORY.union(SourceSet::THERMAL),
+            SourceSet::empty(),
+            0,
+        );
 
         assert_eq!(sample.memory, Some(Err(Reason::NoSensor)));
         assert_eq!(sample.thermal, Some(Err(Reason::NoSensor)));
@@ -625,14 +684,40 @@ mod tests {
             .union(SourceSet::CPU_DETAIL)
             .union(SourceSet::PROCESSES);
 
-        fake.sample(SourceSet::CPU, 0);
-        fake.sample(SourceSet::empty(), 1_000);
-        fake.sample(panel, 2_000);
+        fake.sample(SourceSet::CPU, SourceSet::empty(), 0);
+        fake.sample(SourceSet::empty(), SourceSet::empty(), 1_000);
+        fake.sample(panel, SourceSet::empty(), 2_000);
 
         assert_eq!(
             fake.requests().to_vec(),
             vec![SourceSet::CPU, SourceSet::empty(), panel]
         );
+    }
+
+    #[test]
+    fn read_and_keep_sets_are_recorded_in_call_order() {
+        let mut fake = FakeSampler::new();
+        let kept = SourceSet::CPU_DETAIL.union(SourceSet::CPU_CORES);
+
+        fake.sample(SourceSet::CPU, kept, 0);
+        fake.sample(SourceSet::empty(), SourceSet::empty(), 1_000);
+        fake.sample(SourceSet::MEMORY, kept, 2_000);
+
+        assert_eq!(
+            fake.requests().to_vec(),
+            vec![SourceSet::CPU, SourceSet::empty(), SourceSet::MEMORY]
+        );
+        assert_eq!(fake.keeps().to_vec(), vec![kept, SourceSet::empty(), kept]);
+    }
+
+    #[test]
+    fn a_source_only_in_keep_is_not_read() {
+        let mut fake = FakeSampler::new();
+        fake.script_cpu(vec![Ok(cpu(1))]);
+
+        let sample = fake.sample(SourceSet::MEMORY, SourceSet::CPU, 0);
+
+        assert_eq!(sample.cpu, None);
     }
 
     #[test]
@@ -649,15 +734,15 @@ mod tests {
             })])
             .script_gpu(vec![Ok(GpuReading { gpus: Vec::new() })]);
 
-        let cpu_detail = fake.sample(SourceSet::CPU_DETAIL, 0);
+        let cpu_detail = fake.sample(SourceSet::CPU_DETAIL, SourceSet::empty(), 0);
         assert!(cpu_detail.cpu.is_some());
         assert!(cpu_detail.gpu.is_none());
 
-        let io = fake.sample(SourceSet::DISK_IO, 0);
+        let io = fake.sample(SourceSet::DISK_IO, SourceSet::empty(), 0);
         assert!(io.disk.is_some());
         assert!(io.cpu.is_none());
 
-        let gpu_detail = fake.sample(SourceSet::GPU_DETAIL, 0);
+        let gpu_detail = fake.sample(SourceSet::GPU_DETAIL, SourceSet::empty(), 0);
         assert_eq!(gpu_detail.gpu, Some(Ok(GpuReading { gpus: Vec::new() })));
     }
 
@@ -669,7 +754,7 @@ mod tests {
         };
         fake.script_gpu(vec![Ok(reading.clone())]);
 
-        let sample = fake.sample(SourceSet::GPU_VRAM, 0);
+        let sample = fake.sample(SourceSet::GPU_VRAM, SourceSet::empty(), 0);
 
         assert_eq!(sample.gpu, Some(Ok(reading)));
     }
@@ -682,7 +767,7 @@ mod tests {
         };
         fake.script_gpu(vec![Ok(reading.clone())]);
 
-        let sample = fake.sample(SourceSet::GPU_TEMP, 0);
+        let sample = fake.sample(SourceSet::GPU_TEMP, SourceSet::empty(), 0);
 
         assert_eq!(sample.gpu, Some(Ok(reading)));
     }
@@ -692,7 +777,11 @@ mod tests {
         let mut fake = FakeSampler::new();
         fake.script_gpu(vec![Ok(GpuReading { gpus: Vec::new() })]);
 
-        let sample = fake.sample(SourceSet::CPU.union(SourceSet::MEMORY), 0);
+        let sample = fake.sample(
+            SourceSet::CPU.union(SourceSet::MEMORY),
+            SourceSet::empty(),
+            0,
+        );
 
         assert_eq!(sample.gpu, None);
     }
@@ -715,17 +804,24 @@ mod tests {
             Ok(third.clone()),
         ]);
 
-        assert_eq!(fake.sample(SourceSet::GPU_VRAM, 0).gpu, Some(Ok(first)));
         assert_eq!(
-            fake.sample(SourceSet::GPU_TEMP, 1_000).gpu,
+            fake.sample(SourceSet::GPU_VRAM, SourceSet::empty(), 0).gpu,
+            Some(Ok(first))
+        );
+        assert_eq!(
+            fake.sample(SourceSet::GPU_TEMP, SourceSet::empty(), 1_000)
+                .gpu,
             Some(Ok(second))
         );
         let vram_and_temp = SourceSet::GPU_VRAM.union(SourceSet::GPU_TEMP);
         assert_eq!(
-            fake.sample(vram_and_temp, 2_000).gpu,
+            fake.sample(vram_and_temp, SourceSet::empty(), 2_000).gpu,
             Some(Ok(third.clone()))
         );
-        assert_eq!(fake.sample(SourceSet::GPU, 3_000).gpu, Some(Ok(third)));
+        assert_eq!(
+            fake.sample(SourceSet::GPU, SourceSet::empty(), 3_000).gpu,
+            Some(Ok(third))
+        );
     }
 
     #[test]
@@ -786,21 +882,21 @@ mod tests {
             interface_changed: false,
         })]);
 
-        let first = network_of(fake.sample(SourceSet::NETWORK, 0));
+        let first = network_of(fake.sample(SourceSet::NETWORK, SourceSet::empty(), 0));
         assert_eq!(interface_ids(&first), vec![1, 2]);
         assert!(!first.interface_changed);
 
         fake.remove_interface(2);
-        let removed = network_of(fake.sample(SourceSet::NETWORK, 1_000));
+        let removed = network_of(fake.sample(SourceSet::NETWORK, SourceSet::empty(), 1_000));
         assert_eq!(interface_ids(&removed), vec![1]);
         assert!(removed.interface_changed);
 
-        let next = network_of(fake.sample(SourceSet::NETWORK, 2_000));
+        let next = network_of(fake.sample(SourceSet::NETWORK, SourceSet::empty(), 2_000));
         assert_eq!(interface_ids(&next), vec![1]);
         assert!(!next.interface_changed);
 
         fake.add_interface(2);
-        let back = network_of(fake.sample(SourceSet::NETWORK, 3_000));
+        let back = network_of(fake.sample(SourceSet::NETWORK, SourceSet::empty(), 3_000));
         assert_eq!(interface_ids(&back), vec![1, 2]);
         assert!(back.interface_changed);
     }
@@ -816,9 +912,9 @@ mod tests {
         })]);
 
         fake.add_interface(1);
-        fake.sample(SourceSet::CPU, 0);
+        fake.sample(SourceSet::CPU, SourceSet::empty(), 0);
 
-        let reading = network_of(fake.sample(SourceSet::NETWORK, 1_000));
+        let reading = network_of(fake.sample(SourceSet::NETWORK, SourceSet::empty(), 1_000));
         assert!(reading.interface_changed);
     }
 
@@ -840,7 +936,8 @@ mod tests {
 
         let values: Vec<(u64, u64)> = (0..4)
             .map(|tick| {
-                let reading = network_of(fake.sample(SourceSet::NETWORK, tick * 1_000));
+                let reading =
+                    network_of(fake.sample(SourceSet::NETWORK, SourceSet::empty(), tick * 1_000));
                 assert_eq!(interface_ids(&reading), vec![7]);
                 (
                     reading.interfaces[0].rx_bytes,
@@ -860,7 +957,9 @@ mod tests {
 
         let rx: Vec<u64> = (0..3)
             .map(|tick| {
-                network_of(fake.sample(SourceSet::NETWORK, tick * 1_000)).interfaces[0].rx_bytes
+                let reading =
+                    network_of(fake.sample(SourceSet::NETWORK, SourceSet::empty(), tick * 1_000));
+                reading.interfaces[0].rx_bytes
             })
             .collect();
 
@@ -873,11 +972,15 @@ mod tests {
         fake.script_latency(vec![Ok(LatencyReading { ms: 12.5 })])
             .script_fps(vec![Err(Reason::NeedsPerfLogUsers)]);
 
-        let none = fake.sample(SourceSet::CPU, 0);
+        let none = fake.sample(SourceSet::CPU, SourceSet::empty(), 0);
         assert_eq!(none.latency, None);
         assert_eq!(none.fps, None);
 
-        let both = fake.sample(SourceSet::LATENCY.union(SourceSet::FPS), 1_000);
+        let both = fake.sample(
+            SourceSet::LATENCY.union(SourceSet::FPS),
+            SourceSet::empty(),
+            1_000,
+        );
         assert_eq!(both.latency, Some(Ok(LatencyReading { ms: 12.5 })));
         assert_eq!(both.fps, Some(Err(Reason::NeedsPerfLogUsers)));
     }
@@ -908,7 +1011,11 @@ mod tests {
         }];
         fake.script_cpu(vec![Ok(reading.clone())]);
 
-        assert_eq!(fake.sample(SourceSet::CPU_DETAIL, 0).cpu, Some(Ok(reading)));
+        assert_eq!(
+            fake.sample(SourceSet::CPU_DETAIL, SourceSet::empty(), 0)
+                .cpu,
+            Some(Ok(reading))
+        );
     }
 
     #[test]
@@ -925,20 +1032,30 @@ mod tests {
         fake.script_cpu_cores(vec![Ok(Vec::new()), Ok(first.clone()), Ok(second.clone())]);
 
         // CPU_DETAIL alone reads no per-processor usage, and the script does not advance.
-        assert_eq!(fake.sample(SourceSet::CPU_DETAIL, 0).cpu_cores, None);
+        assert_eq!(
+            fake.sample(SourceSet::CPU_DETAIL, SourceSet::empty(), 0)
+                .cpu_cores,
+            None
+        );
         // The first reading after the flag is requested is a gap: an empty list.
         assert_eq!(
-            fake.sample(SourceSet::CPU_CORES, 1_000).cpu_cores,
+            fake.sample(SourceSet::CPU_CORES, SourceSet::empty(), 1_000)
+                .cpu_cores,
             Some(Ok(Vec::new()))
         );
         let both = SourceSet::CPU_DETAIL.union(SourceSet::CPU_CORES);
-        assert_eq!(fake.sample(both, 2_000).cpu_cores, Some(Ok(first)));
         assert_eq!(
-            fake.sample(SourceSet::CPU_CORES, 3_000).cpu_cores,
+            fake.sample(both, SourceSet::empty(), 2_000).cpu_cores,
+            Some(Ok(first))
+        );
+        assert_eq!(
+            fake.sample(SourceSet::CPU_CORES, SourceSet::empty(), 3_000)
+                .cpu_cores,
             Some(Ok(second.clone()))
         );
         assert_eq!(
-            fake.sample(SourceSet::CPU_CORES, 4_000).cpu_cores,
+            fake.sample(SourceSet::CPU_CORES, SourceSet::empty(), 4_000)
+                .cpu_cores,
             Some(Ok(second)),
             "the last entry repeats"
         );
@@ -951,13 +1068,19 @@ mod tests {
             Ok("AMD Ryzen 7 9800X3D".to_owned()),
             Err(Reason::NoSensor),
         ]);
-        assert_eq!(fake.sample(SourceSet::CPU_CORES, 0).cpu_model, None);
         assert_eq!(
-            fake.sample(SourceSet::CPU_MODEL, 1_000).cpu_model,
+            fake.sample(SourceSet::CPU_CORES, SourceSet::empty(), 0)
+                .cpu_model,
+            None
+        );
+        assert_eq!(
+            fake.sample(SourceSet::CPU_MODEL, SourceSet::empty(), 1_000)
+                .cpu_model,
             Some(Ok("AMD Ryzen 7 9800X3D".to_owned()))
         );
         assert_eq!(
-            fake.sample(SourceSet::CPU_MODEL, 2_000).cpu_model,
+            fake.sample(SourceSet::CPU_MODEL, SourceSet::empty(), 2_000)
+                .cpu_model,
             Some(Err(Reason::NoSensor)),
             "the script advances only on a requested tick"
         );
@@ -967,13 +1090,19 @@ mod tests {
     fn scripted_uptime_follows_its_flag() {
         let mut fake = FakeSampler::new();
         fake.script_uptime(vec![Ok(90_061), Err(Reason::NoSensor)]);
-        assert_eq!(fake.sample(SourceSet::CPU, 0).uptime_seconds, None);
         assert_eq!(
-            fake.sample(SourceSet::UPTIME, 1_000).uptime_seconds,
+            fake.sample(SourceSet::CPU, SourceSet::empty(), 0)
+                .uptime_seconds,
+            None
+        );
+        assert_eq!(
+            fake.sample(SourceSet::UPTIME, SourceSet::empty(), 1_000)
+                .uptime_seconds,
             Some(Ok(90_061))
         );
         assert_eq!(
-            fake.sample(SourceSet::UPTIME, 2_000).uptime_seconds,
+            fake.sample(SourceSet::UPTIME, SourceSet::empty(), 2_000)
+                .uptime_seconds,
             Some(Err(Reason::NoSensor)),
             "the script advances only on a requested tick"
         );
@@ -986,13 +1115,18 @@ mod tests {
             speed_bps: Some(1_000_000_000),
         };
         fake.script_net_link(vec![Ok(ethernet), Ok(NetLink::None)]);
-        assert_eq!(fake.sample(SourceSet::CPU, 0).net_link, None);
         assert_eq!(
-            fake.sample(SourceSet::NET_LINK, 1_000).net_link,
+            fake.sample(SourceSet::CPU, SourceSet::empty(), 0).net_link,
+            None
+        );
+        assert_eq!(
+            fake.sample(SourceSet::NET_LINK, SourceSet::empty(), 1_000)
+                .net_link,
             Some(Ok(ethernet))
         );
         assert_eq!(
-            fake.sample(SourceSet::NET_LINK, 2_000).net_link,
+            fake.sample(SourceSet::NET_LINK, SourceSet::empty(), 2_000)
+                .net_link,
             Some(Ok(NetLink::None)),
             "the script advances only on a requested tick"
         );
@@ -1008,13 +1142,16 @@ mod tests {
             max_rpm: Some(6250.0),
         };
         fake.script_fans(vec![Ok(vec![fan.clone()]), Ok(Vec::new())]);
-        assert_eq!(fake.sample(SourceSet::CPU, 0).fans, None);
         assert_eq!(
-            fake.sample(SourceSet::FANS, 1_000).fans,
+            fake.sample(SourceSet::CPU, SourceSet::empty(), 0).fans,
+            None
+        );
+        assert_eq!(
+            fake.sample(SourceSet::FANS, SourceSet::empty(), 1_000).fans,
             Some(Ok(vec![fan]))
         );
         assert_eq!(
-            fake.sample(SourceSet::FANS, 2_000).fans,
+            fake.sample(SourceSet::FANS, SourceSet::empty(), 2_000).fans,
             Some(Ok(Vec::new())),
             "the script advances only on a requested tick"
         );
@@ -1029,13 +1166,19 @@ mod tests {
             pct_used: Some(3),
         };
         fake.script_disk_health(vec![Ok(vec![health]), Ok(Vec::new())]);
-        assert_eq!(fake.sample(SourceSet::CPU, 0).disk_health, None);
         assert_eq!(
-            fake.sample(SourceSet::DISK_HEALTH, 1_000).disk_health,
+            fake.sample(SourceSet::CPU, SourceSet::empty(), 0)
+                .disk_health,
+            None
+        );
+        assert_eq!(
+            fake.sample(SourceSet::DISK_HEALTH, SourceSet::empty(), 1_000)
+                .disk_health,
             Some(Ok(vec![health]))
         );
         assert_eq!(
-            fake.sample(SourceSet::DISK_HEALTH, 2_000).disk_health,
+            fake.sample(SourceSet::DISK_HEALTH, SourceSet::empty(), 2_000)
+                .disk_health,
             Some(Ok(Vec::new())),
             "the script advances only on a requested tick"
         );
@@ -1055,7 +1198,7 @@ mod tests {
         fake.script_energy(vec![Ok(reading.clone())]);
         fake.script_disk_temp(vec![Ok(34.0)]);
         fake.script_memory_temp(vec![Ok(41.5)]);
-        let quiet = fake.sample(SourceSet::CPU, 0);
+        let quiet = fake.sample(SourceSet::CPU, SourceSet::empty(), 0);
         assert_eq!(quiet.energy, None);
         assert_eq!(quiet.disk_temp_c, None);
         assert_eq!(quiet.memory_temp_c, None);
@@ -1063,6 +1206,7 @@ mod tests {
             SourceSet::ENERGY
                 .union(SourceSet::DISK_TEMP)
                 .union(SourceSet::MEM_TEMP),
+            SourceSet::empty(),
             1_000,
         );
         assert_eq!(sample.energy, Some(Ok(reading)));
@@ -1070,7 +1214,11 @@ mod tests {
         assert_eq!(sample.memory_temp_c, Some(Ok(41.5)));
         // Unscripted sources report no sensor.
         let mut bare = FakeSampler::new();
-        let sample = bare.sample(SourceSet::ENERGY.union(SourceSet::MEM_TEMP), 0);
+        let sample = bare.sample(
+            SourceSet::ENERGY.union(SourceSet::MEM_TEMP),
+            SourceSet::empty(),
+            0,
+        );
         assert_eq!(sample.energy, Some(Err(Reason::NoSensor)));
         assert_eq!(sample.memory_temp_c, Some(Err(Reason::NoSensor)));
     }
@@ -1079,14 +1227,14 @@ mod tests {
     fn scripted_wifi_temperature_follows_its_flag() {
         let mut fake = FakeSampler::new();
         fake.script_wifi_temp(vec![Ok(44.0), Err(Reason::NoSensor)]);
-        let quiet = fake.sample(SourceSet::THERMAL, 0);
+        let quiet = fake.sample(SourceSet::THERMAL, SourceSet::empty(), 0);
         assert_eq!(quiet.wifi_temp_c, None);
         // Only WIFI_TEMP fills the field; the flag is not part of the memory or disk temperatures.
-        let sample = fake.sample(SourceSet::WIFI_TEMP, 1_000);
+        let sample = fake.sample(SourceSet::WIFI_TEMP, SourceSet::empty(), 1_000);
         assert_eq!(sample.wifi_temp_c, Some(Ok(44.0)));
         assert_eq!(sample.memory_temp_c, None);
         assert_eq!(sample.disk_temp_c, None);
-        let absent = fake.sample(SourceSet::WIFI_TEMP, 2_000);
+        let absent = fake.sample(SourceSet::WIFI_TEMP, SourceSet::empty(), 2_000);
         assert_eq!(absent.wifi_temp_c, Some(Err(Reason::NoSensor)));
     }
 
@@ -1100,13 +1248,19 @@ mod tests {
             speed_mts: Some(6000),
         };
         fake.script_memory_info(vec![Ok(info.clone()), Err(Reason::NoSensor)]);
-        assert_eq!(fake.sample(SourceSet::MEMORY, 0).memory_info, None);
         assert_eq!(
-            fake.sample(SourceSet::MEMORY_INFO, 1_000).memory_info,
+            fake.sample(SourceSet::MEMORY, SourceSet::empty(), 0)
+                .memory_info,
+            None
+        );
+        assert_eq!(
+            fake.sample(SourceSet::MEMORY_INFO, SourceSet::empty(), 1_000)
+                .memory_info,
             Some(Ok(info))
         );
         assert_eq!(
-            fake.sample(SourceSet::MEMORY_INFO, 2_000).memory_info,
+            fake.sample(SourceSet::MEMORY_INFO, SourceSet::empty(), 2_000)
+                .memory_info,
             Some(Err(Reason::NoSensor)),
             "the script advances only on a requested tick"
         );
@@ -1120,14 +1274,18 @@ mod tests {
             percent: Some(82),
         };
         fake.script_memory_pressure(vec![Ok(pressure), Err(Reason::NoSensor)]);
-        assert_eq!(fake.sample(SourceSet::MEMORY, 0).memory_pressure, None);
         assert_eq!(
-            fake.sample(SourceSet::MEMORY_PRESSURE, 1_000)
+            fake.sample(SourceSet::MEMORY, SourceSet::empty(), 0)
+                .memory_pressure,
+            None
+        );
+        assert_eq!(
+            fake.sample(SourceSet::MEMORY_PRESSURE, SourceSet::empty(), 1_000)
                 .memory_pressure,
             Some(Ok(pressure))
         );
         assert_eq!(
-            fake.sample(SourceSet::MEMORY_PRESSURE, 2_000)
+            fake.sample(SourceSet::MEMORY_PRESSURE, SourceSet::empty(), 2_000)
                 .memory_pressure,
             Some(Err(Reason::NoSensor)),
             "the script advances only on a requested tick"
@@ -1139,7 +1297,8 @@ mod tests {
         let mut fake = FakeSampler::new();
         fake.script_cpu_cores(vec![Err(Reason::NoSensor)]);
         assert_eq!(
-            fake.sample(SourceSet::CPU_CORES, 0).cpu_cores,
+            fake.sample(SourceSet::CPU_CORES, SourceSet::empty(), 0)
+                .cpu_cores,
             Some(Err(Reason::NoSensor))
         );
     }
@@ -1160,7 +1319,7 @@ mod tests {
             .script_thermal(vec![Ok(reading.clone())]);
 
         let thermal = fake
-            .sample(SourceSet::THERMAL, 0)
+            .sample(SourceSet::THERMAL, SourceSet::empty(), 0)
             .thermal
             .expect("thermal was requested")
             .expect("thermal was scripted");
@@ -1175,7 +1334,7 @@ mod tests {
             ..reading
         })]);
         let kept = bare
-            .sample(SourceSet::THERMAL, 0)
+            .sample(SourceSet::THERMAL, SourceSet::empty(), 0)
             .thermal
             .expect("thermal was requested")
             .expect("thermal was scripted");
@@ -1184,11 +1343,80 @@ mod tests {
 
         bare.script_cpu_c(None);
         let cleared = bare
-            .sample(SourceSet::THERMAL, 1_000)
+            .sample(SourceSet::THERMAL, SourceSet::empty(), 1_000)
             .thermal
             .expect("thermal was requested")
             .expect("thermal was scripted");
         assert_eq!(cleared.cpu_c, None);
+    }
+
+    #[test]
+    fn scripted_class_frequencies_replace_the_clock_of_successful_cpu_readings() {
+        let mut fake = FakeSampler::new();
+        fake.script_cpu(vec![Ok(cpu(1)), Err(Reason::NoSensor), Ok(cpu(3))]);
+
+        // Without a script every reading keeps its own, empty, per-class clock.
+        let plain = fake.sample(SourceSet::CPU_DETAIL, SourceSet::empty(), 0);
+        assert!(plain.cpu.unwrap().unwrap().class_frequency_mhz.is_empty());
+
+        fake.script_cpu_class_frequency(vec![(0, 2100.0), (1, 4300.0)]);
+        // A failed reading stays failed.
+        let failed = fake.sample(SourceSet::CPU_DETAIL, SourceSet::empty(), 1_000);
+        assert_eq!(failed.cpu, Some(Err(Reason::NoSensor)));
+        let scripted = fake
+            .sample(SourceSet::CPU_DETAIL, SourceSet::empty(), 2_000)
+            .cpu
+            .unwrap()
+            .unwrap();
+        assert_eq!(scripted.class_frequency_mhz, vec![(0, 2100.0), (1, 4300.0)]);
+        // The list never comes without the clock: the mean and the highest class stand in for the average.
+        assert_eq!(scripted.frequency_mhz, Some(3200.0));
+        assert_eq!(scripted.max_frequency_mhz, Some(4300.0));
+
+        // One class is one entry, and an empty script clears the clocks again.
+        fake.script_cpu_class_frequency(vec![(1, 3000.0)]);
+        let single = fake.sample(SourceSet::CPU_DETAIL, SourceSet::empty(), 3_000);
+        assert_eq!(
+            single.cpu.unwrap().unwrap().class_frequency_mhz,
+            vec![(1, 3000.0)]
+        );
+        fake.script_cpu_class_frequency(Vec::new());
+        let cleared = fake.sample(SourceSet::CPU_DETAIL, SourceSet::empty(), 4_000);
+        assert!(cleared.cpu.unwrap().unwrap().class_frequency_mhz.is_empty());
+    }
+
+    /// A CPU-only read has no detail, so it carries neither the class clocks nor a frequency, as on a real sampler.
+    #[test]
+    fn scripted_class_frequencies_reach_only_a_call_that_requests_the_detail() {
+        let mut fake = FakeSampler::new();
+        fake.script_cpu(vec![Ok(cpu(1)), Ok(cpu(2)), Ok(cpu(3))]);
+        fake.script_cpu_class_frequency(vec![(0, 2000.0), (1, 4000.0)]);
+
+        let plain = fake
+            .sample(SourceSet::CPU, SourceSet::empty(), 0)
+            .cpu
+            .unwrap()
+            .unwrap();
+        assert!(plain.class_frequency_mhz.is_empty());
+        assert_eq!(plain.frequency_mhz, None);
+
+        let detail = fake
+            .sample(SourceSet::CPU_DETAIL, SourceSet::empty(), 1_000)
+            .cpu
+            .unwrap()
+            .unwrap();
+        assert_eq!(detail.class_frequency_mhz.len(), 2);
+
+        // A frequency that the reading already has is kept.
+        let mut own = cpu(4);
+        own.frequency_mhz = Some(1234.0);
+        fake.script_cpu(vec![Ok(own)]);
+        let kept = fake
+            .sample(SourceSet::CPU_DETAIL, SourceSet::empty(), 2_000)
+            .cpu
+            .unwrap()
+            .unwrap();
+        assert_eq!(kept.frequency_mhz, Some(1234.0));
     }
 
     #[test]
@@ -1214,8 +1442,15 @@ mod tests {
         fake.script_disk_temps(temps.clone())
             .script_sensor_statuses(statuses);
 
-        assert!(fake.sample(SourceSet::CPU, 0).disk_temps.is_empty());
-        assert_eq!(fake.sample(SourceSet::DISK_TEMP, 1_000).disk_temps, temps);
+        assert!(fake
+            .sample(SourceSet::CPU, SourceSet::empty(), 0)
+            .disk_temps
+            .is_empty());
+        assert_eq!(
+            fake.sample(SourceSet::DISK_TEMP, SourceSet::empty(), 1_000)
+                .disk_temps,
+            temps
+        );
         assert_eq!(fake.probe().sensors, statuses);
     }
 }

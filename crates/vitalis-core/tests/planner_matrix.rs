@@ -3,7 +3,7 @@
 //! They use only the public API.
 
 use vitalis_core::catalog::{default_indicator_ids, indicator, Module};
-use vitalis_core::planner::{sources_for_indicator, Planner};
+use vitalis_core::planner::{sources_for_indicator, Plan, Planner};
 use vitalis_core::settings::{DiskSetting, IndicatorSetting, Settings};
 use vitalis_sensors::SourceSet;
 
@@ -28,6 +28,47 @@ const PANELS: [Option<Module>; 7] = [
     Some(Module::Tmp),
 ];
 
+/// Set operations that `SourceSet` does not offer, for the assertions below.
+trait SetOps: Sized {
+    /// The sources in both sets.
+    fn intersection(self, other: Self) -> Self;
+    /// The sources in `self` and not in `other`.
+    fn difference(self, other: Self) -> Self;
+}
+
+impl SetOps for SourceSet {
+    fn difference(self, other: SourceSet) -> SourceSet {
+        let mut rest = self;
+        rest.remove(other);
+        rest
+    }
+
+    fn intersection(self, other: SourceSet) -> SourceSet {
+        self.difference(self.difference(other))
+    }
+}
+
+/// The read set of a tick, for the tests that check which sources a tick reads.
+trait PlanRead {
+    fn plan_read(
+        &mut self,
+        settings: &Settings,
+        open_panel: Option<Module>,
+        now_mono_ms: u64,
+    ) -> SourceSet;
+}
+
+impl PlanRead for Planner {
+    fn plan_read(
+        &mut self,
+        settings: &Settings,
+        open_panel: Option<Module>,
+        now_mono_ms: u64,
+    ) -> SourceSet {
+        self.plan(settings, open_panel, now_mono_ms).read
+    }
+}
+
 /// The union of `sources`.
 fn set(sources: &[SourceSet]) -> SourceSet {
     sources
@@ -46,9 +87,14 @@ fn settings_with(visible: &[&str], kept: &[&str]) -> Settings {
     settings
 }
 
-/// The sources that a fresh planner requests on its first tick at time 0.
+/// The sources that a fresh planner requests on its first tick at time 0, leaving out the sources
+/// that only the background read adds: those that the next tick, which is not due, keeps instead of
+/// reading. The first tick is due, so it reads them too (see the background tests at the end).
 fn first_tick(settings: &Settings, panel: Option<Module>) -> SourceSet {
-    Planner::new().plan(settings, panel, 0)
+    let mut planner = Planner::new();
+    let first = planner.plan(settings, panel, 0);
+    let second = planner.plan(settings, panel, 1_000);
+    first.read.difference(second.keep)
 }
 
 /// The value sources of an indicator, as T028 lists them. `disk:0` stands for every disk slot.
@@ -173,7 +219,7 @@ fn hidden_indicators_select_nothing() {
     let mut planner = Planner::new();
     for tick in 0..5u64 {
         assert_eq!(
-            planner.plan(&settings, None, tick * 60_000),
+            planner.plan_read(&settings, None, tick * 60_000),
             SourceSet::empty(),
             "tick {tick}"
         );
@@ -230,12 +276,14 @@ fn cpu_panel_requests_thermal_only_while_open_with_tmp_hidden() {
     // although the Tmp indicator is hidden. Without the panel, a hidden Tmp requests nothing.
     let hidden = settings_with(&[], &[]);
     let mut planner = Planner::new();
-    assert!(!planner.plan(&hidden, None, 0).contains(SourceSet::THERMAL));
+    assert!(!planner
+        .plan_read(&hidden, None, 0)
+        .contains(SourceSet::THERMAL));
     assert!(planner
-        .plan(&hidden, Some(Module::Cpu), 1_000)
+        .plan_read(&hidden, Some(Module::Cpu), 1_000)
         .contains(SourceSet::THERMAL));
     assert!(!planner
-        .plan(&hidden, None, 2_000)
+        .plan_read(&hidden, None, 2_000)
         .contains(SourceSet::THERMAL));
 }
 
@@ -245,12 +293,12 @@ fn closing_the_panel_removes_its_sources() {
     for module in ALL_MODULES {
         let mut planner = Planner::new();
         assert_eq!(
-            planner.plan(&hidden, Some(module), 0),
+            planner.plan_read(&hidden, Some(module), 0),
             expected_panel(module),
             "open {module:?}"
         );
         assert_eq!(
-            planner.plan(&hidden, None, 1_000),
+            planner.plan_read(&hidden, None, 1_000),
             SourceSet::empty(),
             "after closing {module:?}"
         );
@@ -262,7 +310,7 @@ fn open_panel_adds_to_visible_sources_and_leaves_them_when_closed() {
     let visible_cpu = settings_with(&["cpu"], &[]);
     let mut planner = Planner::new();
     assert_eq!(
-        planner.plan(&visible_cpu, Some(Module::Cpu), 0),
+        planner.plan_read(&visible_cpu, Some(Module::Cpu), 0),
         set(&[
             SourceSet::CPU,
             SourceSet::CPU_DETAIL,
@@ -275,7 +323,7 @@ fn open_panel_adds_to_visible_sources_and_leaves_them_when_closed() {
         ])
     );
     assert_eq!(
-        planner.plan(&visible_cpu, None, 1_000),
+        planner.plan_read(&visible_cpu, None, 1_000),
         SourceSet::CPU,
         "closing keeps the visible indicator only"
     );
@@ -347,16 +395,16 @@ fn net_processes_are_requested_only_while_the_network_panel_is_open() {
     let visible = settings_with(&["net.down", "net.up", "cpu"], &[]);
     let mut planner = Planner::new();
     assert!(!planner
-        .plan(&visible, None, 0)
+        .plan_read(&visible, None, 0)
         .contains(SourceSet::NET_PROCESSES));
     assert!(!planner
-        .plan(&visible, Some(Module::Cpu), 1_000)
+        .plan_read(&visible, Some(Module::Cpu), 1_000)
         .contains(SourceSet::NET_PROCESSES));
     assert!(planner
-        .plan(&visible, Some(Module::Net), 2_000)
+        .plan_read(&visible, Some(Module::Net), 2_000)
         .contains(SourceSet::NET_PROCESSES));
     assert!(!planner
-        .plan(&visible, None, 3_000)
+        .plan_read(&visible, None, 3_000)
         .contains(SourceSet::NET_PROCESSES));
 }
 
@@ -368,25 +416,25 @@ fn net_link_is_requested_only_while_the_network_panel_is_open() {
     let mut planner = Planner::new();
     assert!(
         !planner
-            .plan(&visible, None, 0)
+            .plan_read(&visible, None, 0)
             .contains(SourceSet::NET_LINK),
         "no panel"
     );
     assert!(
         !planner
-            .plan(&visible, Some(Module::Cpu), 1_000)
+            .plan_read(&visible, Some(Module::Cpu), 1_000)
             .contains(SourceSet::NET_LINK),
         "another panel is open"
     );
     assert!(
         planner
-            .plan(&visible, Some(Module::Net), 2_000)
+            .plan_read(&visible, Some(Module::Net), 2_000)
             .contains(SourceSet::NET_LINK),
         "the Network panel is open"
     );
     assert!(
         !planner
-            .plan(&visible, None, 3_000)
+            .plan_read(&visible, None, 3_000)
             .contains(SourceSet::NET_LINK),
         "the panel is closed again"
     );
@@ -397,10 +445,15 @@ fn net_link_is_requested_only_while_the_network_panel_is_open() {
 fn fans_are_requested_only_while_the_temperature_panel_is_open() {
     // The fan speeds are panel-only: the SMC connection exists while the Temperature panel is open, and not
     // for another panel, for the visible temperature indicator or with no panel.
+    // The first tick is due for the background read, which takes the fans too, so it comes first and
+    // the checks follow on ticks that are not due.
     let visible = settings_with(&["tmp", "cpu", "mem"], &[]);
     let mut planner = Planner::new();
+    planner.plan_read(&visible, None, 0);
     assert!(
-        !planner.plan(&visible, None, 0).contains(SourceSet::FANS),
+        !planner
+            .plan_read(&visible, None, 500)
+            .contains(SourceSet::FANS),
         "no panel, tmp visible"
     );
     for (tick, module) in [
@@ -415,20 +468,20 @@ fn fans_are_requested_only_while_the_temperature_panel_is_open() {
     {
         assert!(
             !planner
-                .plan(&visible, Some(module), 1_000 + tick as u64)
+                .plan_read(&visible, Some(module), 1_000 + tick as u64)
                 .contains(SourceSet::FANS),
             "{module:?} panel"
         );
     }
     assert!(
         planner
-            .plan(&visible, Some(Module::Tmp), 2_000)
+            .plan_read(&visible, Some(Module::Tmp), 2_000)
             .contains(SourceSet::FANS),
         "the Temperature panel is open"
     );
     assert!(
         !planner
-            .plan(&visible, None, 3_000)
+            .plan_read(&visible, None, 3_000)
             .contains(SourceSet::FANS),
         "the panel is closed again, so the connection is released"
     );
@@ -436,12 +489,14 @@ fn fans_are_requested_only_while_the_temperature_panel_is_open() {
     assert!(sources_for_indicator("tmp", true).contains(SourceSet::FANS));
 }
 
-/// Plans `module` as the open panel, then plans with no panel, and returns the two sets.
+/// Plans `module` as the open panel, then plans with no panel, and returns the two read sets. A
+/// first tick, which is due for the background read, comes before both, so neither is a due tick.
 fn open_then_closed(module: Module) -> (SourceSet, SourceSet) {
     let settings = settings_with(&["tmp", "cpu", "mem", "disk:0"], &[]);
     let mut planner = Planner::new();
-    let open = planner.plan(&settings, Some(module), 1_000);
-    let closed = planner.plan(&settings, None, 2_000);
+    planner.plan_read(&settings, None, 0);
+    let open = planner.plan_read(&settings, Some(module), 1_000);
+    let closed = planner.plan_read(&settings, None, 2_000);
     (open, closed)
 }
 
@@ -557,7 +612,7 @@ fn disk_io_is_requested_on_every_tick_for_a_visible_disk() {
     let settings = settings_with(&["disk:0"], &[]);
     let mut planner = Planner::new();
     for tick in 0..10u64 {
-        let plan = planner.plan(&settings, None, tick * 1_000);
+        let plan = planner.plan_read(&settings, None, tick * 1_000);
         assert!(plan.contains(SourceSet::DISK_IO), "tick {tick}");
     }
 }
@@ -567,22 +622,25 @@ fn disk_space_is_requested_at_most_once_per_minute() {
     let settings = settings_with(&["disk:0"], &[]);
     let mut planner = Planner::new();
     let space = |plan: SourceSet| plan.contains(SourceSet::DISK_SPACE);
-    assert!(space(planner.plan(&settings, None, 0)), "first tick");
-    assert!(!space(planner.plan(&settings, None, 1_000)));
-    assert!(!space(planner.plan(&settings, None, 59_999)));
-    assert!(space(planner.plan(&settings, None, 60_000)), "60 s passed");
-    assert!(!space(planner.plan(&settings, None, 60_001)));
-    assert!(!space(planner.plan(&settings, None, 119_999)));
-    assert!(space(planner.plan(&settings, None, 120_000)));
+    assert!(space(planner.plan_read(&settings, None, 0)), "first tick");
+    assert!(!space(planner.plan_read(&settings, None, 1_000)));
+    assert!(!space(planner.plan_read(&settings, None, 59_999)));
+    assert!(
+        space(planner.plan_read(&settings, None, 60_000)),
+        "60 s passed"
+    );
+    assert!(!space(planner.plan_read(&settings, None, 60_001)));
+    assert!(!space(planner.plan_read(&settings, None, 119_999)));
+    assert!(space(planner.plan_read(&settings, None, 120_000)));
 }
 
 #[test]
 fn disk_space_is_requested_again_when_the_disk_panel_opens() {
     let hidden = settings_with(&[], &[]);
     let mut planner = Planner::new();
-    assert!(planner.plan(&hidden, None, 0).is_empty());
+    assert!(planner.plan_read(&hidden, None, 0).is_empty());
     assert_eq!(
-        planner.plan(&hidden, Some(Module::Disk), 1_000),
+        planner.plan_read(&hidden, Some(Module::Disk), 1_000),
         set(&[
             SourceSet::DISK_SPACE,
             SourceSet::DISK_IO,
@@ -593,7 +651,7 @@ fn disk_space_is_requested_again_when_the_disk_panel_opens() {
         "opening the panel requests disk space at once"
     );
     assert_eq!(
-        planner.plan(&hidden, Some(Module::Disk), 2_000),
+        planner.plan_read(&hidden, Some(Module::Disk), 2_000),
         set(&[
             SourceSet::DISK_IO,
             SourceSet::PROCESSES,
@@ -602,9 +660,9 @@ fn disk_space_is_requested_again_when_the_disk_panel_opens() {
         ]),
         "the open panel does not repeat disk space within a minute"
     );
-    assert!(planner.plan(&hidden, None, 3_000).is_empty());
+    assert!(planner.plan_read(&hidden, None, 3_000).is_empty());
     assert_eq!(
-        planner.plan(&hidden, Some(Module::Disk), 4_000),
+        planner.plan_read(&hidden, Some(Module::Disk), 4_000),
         set(&[
             SourceSet::DISK_SPACE,
             SourceSet::DISK_IO,
@@ -621,21 +679,21 @@ fn notify_volume_change_requests_disk_space_on_the_next_tick() {
     let settings = settings_with(&["disk:0"], &[]);
     let mut planner = Planner::new();
     assert!(planner
-        .plan(&settings, None, 0)
+        .plan_read(&settings, None, 0)
         .contains(SourceSet::DISK_SPACE));
     assert!(!planner
-        .plan(&settings, None, 1_000)
+        .plan_read(&settings, None, 1_000)
         .contains(SourceSet::DISK_SPACE));
     planner.notify_volume_change();
     assert!(
         planner
-            .plan(&settings, None, 2_000)
+            .plan_read(&settings, None, 2_000)
             .contains(SourceSet::DISK_SPACE),
         "requested at once"
     );
     assert!(
         !planner
-            .plan(&settings, None, 3_000)
+            .plan_read(&settings, None, 3_000)
             .contains(SourceSet::DISK_SPACE),
         "the minute restarts from that request"
     );
@@ -646,11 +704,11 @@ fn disk_space_is_requested_again_when_the_clock_goes_back() {
     let settings = settings_with(&["disk:0"], &[]);
     let mut planner = Planner::new();
     assert!(planner
-        .plan(&settings, None, 120_000)
+        .plan_read(&settings, None, 120_000)
         .contains(SourceSet::DISK_SPACE));
     assert!(
         planner
-            .plan(&settings, None, 5_000)
+            .plan_read(&settings, None, 5_000)
             .contains(SourceSet::DISK_SPACE),
         "a clock that went back must not block the request"
     );
@@ -664,7 +722,7 @@ fn all_hidden_and_no_optional_reading_samples_nothing() {
     let mut planner = Planner::new();
     for tick in 0..5u64 {
         assert_eq!(
-            planner.plan(&settings, None, tick * 60_000),
+            planner.plan_read(&settings, None, tick * 60_000),
             SourceSet::empty(),
             "tick {tick}"
         );
@@ -848,15 +906,42 @@ fn every_combination_selects_a_subset_of_what_is_enabled() {
                     needed.insert(SourceSet::FPS);
                 }
 
-                let plan = Planner::new().plan(&settings, panel, 0);
+                // The first tick is due for the background read: it also reads the history
+                // sources of the monitored modules, and keeps nothing.
+                let mut monitored_history = SourceSet::empty();
+                for id in &visible {
+                    monitored_history
+                        .insert(history_of(indicator(id).expect("known indicator").module));
+                }
+                let mut planner = Planner::new();
+                let plan = planner.plan(&settings, panel, 0);
+                let first = needed.union(monitored_history);
                 assert!(
-                    needed.contains(plan),
-                    "visible {visible:?}, panel {panel:?}, flags {flags:#05b}: {plan:?} asks for more than {needed:?}"
+                    first.contains(plan.read),
+                    "visible {visible:?}, panel {panel:?}, flags {flags:#05b}: {:?} asks for more than {first:?}",
+                    plan.read
                 );
                 assert_eq!(
-                    plan, needed,
+                    plan.read, first,
                     "visible {visible:?}, panel {panel:?}, flags {flags:#05b}: a fresh tick misses a source"
                 );
+                assert!(plan.keep.is_empty(), "a due tick keeps nothing extra");
+
+                // The next tick is not due: the history sources that are not read stay open in
+                // keep, and disk space waits for its minute.
+                let mut steady = needed;
+                steady.remove(SourceSet::DISK_SPACE);
+                let next = planner.plan(&settings, panel, 1_000);
+                assert_eq!(
+                    next.read, steady,
+                    "visible {visible:?}, panel {panel:?}, flags {flags:#05b}: second tick"
+                );
+                assert_eq!(
+                    next.keep,
+                    monitored_history.difference(steady),
+                    "visible {visible:?}, panel {panel:?}, flags {flags:#05b}: kept sources"
+                );
+                assert!(next.keep.intersection(next.read).is_empty());
             }
         }
     }
@@ -870,25 +955,25 @@ fn cpu_cores_is_requested_only_while_the_cpu_panel_is_open() {
     let mut planner = Planner::new();
     assert!(
         !planner
-            .plan(&hidden, None, 0)
+            .plan_read(&hidden, None, 0)
             .contains(SourceSet::CPU_CORES),
         "no panel"
     );
     assert!(
         planner
-            .plan(&hidden, Some(Module::Cpu), 1_000)
+            .plan_read(&hidden, Some(Module::Cpu), 1_000)
             .contains(SourceSet::CPU_CORES),
         "the CPU panel is open"
     );
     assert!(
         planner
-            .plan(&hidden, Some(Module::Cpu), 2_000)
+            .plan_read(&hidden, Some(Module::Cpu), 2_000)
             .contains(SourceSet::CPU_CORES),
         "the CPU panel asks on every tick"
     );
     assert!(
         !planner
-            .plan(&hidden, None, 3_000)
+            .plan_read(&hidden, None, 3_000)
             .contains(SourceSet::CPU_CORES),
         "the panel is closed again"
     );
@@ -902,19 +987,19 @@ fn cpu_model_is_requested_only_while_the_cpu_panel_is_open() {
     let mut planner = Planner::new();
     assert!(
         !planner
-            .plan(&hidden, None, 0)
+            .plan_read(&hidden, None, 0)
             .contains(SourceSet::CPU_MODEL),
         "no panel"
     );
     assert!(
         planner
-            .plan(&hidden, Some(Module::Cpu), 1_000)
+            .plan_read(&hidden, Some(Module::Cpu), 1_000)
             .contains(SourceSet::CPU_MODEL),
         "the CPU panel is open"
     );
     assert!(
         !planner
-            .plan(&hidden, None, 2_000)
+            .plan_read(&hidden, None, 2_000)
             .contains(SourceSet::CPU_MODEL),
         "the panel is closed again"
     );
@@ -937,18 +1022,20 @@ fn uptime_is_requested_only_while_the_cpu_panel_is_open() {
     let hidden = settings_with(&[], &[]);
     let mut planner = Planner::new();
     assert!(
-        !planner.plan(&hidden, None, 0).contains(SourceSet::UPTIME),
+        !planner
+            .plan_read(&hidden, None, 0)
+            .contains(SourceSet::UPTIME),
         "no panel"
     );
     assert!(
         planner
-            .plan(&hidden, Some(Module::Cpu), 1_000)
+            .plan_read(&hidden, Some(Module::Cpu), 1_000)
             .contains(SourceSet::UPTIME),
         "the CPU panel is open"
     );
     assert!(
         !planner
-            .plan(&hidden, None, 2_000)
+            .plan_read(&hidden, None, 2_000)
             .contains(SourceSet::UPTIME),
         "the panel is closed again"
     );
@@ -977,19 +1064,19 @@ fn memory_info_is_requested_only_while_the_memory_panel_is_open() {
     let mut planner = Planner::new();
     assert!(
         !planner
-            .plan(&hidden, None, 0)
+            .plan_read(&hidden, None, 0)
             .contains(SourceSet::MEMORY_INFO),
         "no panel"
     );
     assert!(
         planner
-            .plan(&hidden, Some(Module::Mem), 1_000)
+            .plan_read(&hidden, Some(Module::Mem), 1_000)
             .contains(SourceSet::MEMORY_INFO),
         "the Memory panel is open"
     );
     assert!(
         !planner
-            .plan(&hidden, None, 2_000)
+            .plan_read(&hidden, None, 2_000)
             .contains(SourceSet::MEMORY_INFO),
         "the panel is closed again"
     );
@@ -1018,19 +1105,19 @@ fn memory_pressure_is_requested_only_while_the_memory_panel_is_open() {
     let mut planner = Planner::new();
     assert!(
         !planner
-            .plan(&hidden, None, 0)
+            .plan_read(&hidden, None, 0)
             .contains(SourceSet::MEMORY_PRESSURE),
         "no panel"
     );
     assert!(
         planner
-            .plan(&hidden, Some(Module::Mem), 1_000)
+            .plan_read(&hidden, Some(Module::Mem), 1_000)
             .contains(SourceSet::MEMORY_PRESSURE),
         "the Memory panel is open"
     );
     assert!(
         !planner
-            .plan(&hidden, None, 2_000)
+            .plan_read(&hidden, None, 2_000)
             .contains(SourceSet::MEMORY_PRESSURE),
         "the panel is closed again"
     );
@@ -1085,10 +1172,10 @@ fn the_gpu_panel_skips_energy_and_the_temperature_panel_requests_the_memory_temp
     // temperature (MEM_TEMP). Neither comes from the visible indicators alone.
     let hidden = settings_with(&[], &[]);
     let mut planner = Planner::new();
-    let gpu = planner.plan(&hidden, Some(Module::Gpu), 0);
+    let gpu = planner.plan_read(&hidden, Some(Module::Gpu), 0);
     assert!(!gpu.contains(SourceSet::ENERGY), "GPU panel");
     assert!(!gpu.contains(SourceSet::MEM_TEMP), "GPU panel");
-    let temperature = planner.plan(&hidden, Some(Module::Tmp), 1_000);
+    let temperature = planner.plan_read(&hidden, Some(Module::Tmp), 1_000);
     assert!(
         temperature.contains(SourceSet::MEM_TEMP),
         "Temperature panel"
@@ -1097,4 +1184,617 @@ fn the_gpu_panel_skips_energy_and_the_temperature_panel_requests_the_memory_temp
     let plan = first_tick(&visible, None);
     assert!(!plan.contains(SourceSet::ENERGY), "visible indicators");
     assert!(!plan.contains(SourceSet::MEM_TEMP), "visible indicators");
+}
+
+// ---- Background history: the read set, the keep set and the due logic (popup-history-storage T007, T008) ----
+
+/// The history sources of each module, as `contracts.md` section 6 lists them.
+fn history_of(module: Module) -> SourceSet {
+    match module {
+        Module::Cpu => set(&[
+            SourceSet::CPU_DETAIL,
+            SourceSet::CPU_CORES,
+            SourceSet::THERMAL,
+            SourceSet::ENERGY,
+        ]),
+        Module::Mem => set(&[
+            SourceSet::MEMORY,
+            SourceSet::MEM_TEMP,
+            SourceSet::MEMORY_PRESSURE,
+        ]),
+        Module::Disk => set(&[SourceSet::DISK_IO, SourceSet::DISK_TEMP]),
+        Module::Net => set(&[SourceSet::NETWORK, SourceSet::WIFI_TEMP]),
+        Module::Gpu => set(&[
+            SourceSet::GPU,
+            SourceSet::GPU_VRAM,
+            SourceSet::GPU_TEMP,
+            SourceSet::GPU_DETAIL,
+        ]),
+        Module::Tmp => set(&[
+            SourceSet::THERMAL,
+            SourceSet::FANS,
+            SourceSet::ENERGY,
+            SourceSet::WIFI_TEMP,
+            SourceSet::MEM_TEMP,
+        ]),
+    }
+}
+
+/// The sources that never belong to a history set (FR-021, contracts section 6).
+fn never_in_history() -> SourceSet {
+    set(&[
+        SourceSet::PROCESSES,
+        SourceSet::NET_PROCESSES,
+        SourceSet::DISK_HEALTH,
+        SourceSet::NET_LINK,
+        SourceSet::UPTIME,
+        SourceSet::CPU_MODEL,
+        SourceSet::MEMORY_INFO,
+    ])
+}
+
+/// One indicator of `module`, used to make that module monitored.
+fn indicator_of(module: Module) -> &'static str {
+    match module {
+        Module::Cpu => "cpu",
+        Module::Gpu => "gpu",
+        Module::Mem => "mem",
+        Module::Disk => "disk:0",
+        Module::Net => "net.down",
+        Module::Tmp => "tmp",
+    }
+}
+
+/// The history sources of the monitored `modules`.
+fn history_of_all(modules: &[Module]) -> SourceSet {
+    modules.iter().fold(SourceSet::empty(), |all, module| {
+        all.union(history_of(*module))
+    })
+}
+
+#[test]
+fn plan_returns_a_read_set_and_a_keep_set() {
+    let settings = settings_with(&["cpu"], &[]);
+    let plan: Plan = Planner::new().plan(&settings, None, 0);
+    let Plan { read, keep } = plan;
+    assert!(read.contains(SourceSet::CPU));
+    assert!(
+        keep.is_empty(),
+        "a due tick keeps nothing apart from what it reads"
+    );
+}
+
+#[test]
+fn a_closed_panel_keeps_the_history_sources_of_each_monitored_module() {
+    for module in ALL_MODULES {
+        for kept_while_hidden in [false, true] {
+            let id = indicator_of(module);
+            let settings = if kept_while_hidden {
+                settings_with(&[], &[id])
+            } else {
+                settings_with(&[id], &[])
+            };
+            let mut planner = Planner::new();
+            planner.plan(&settings, None, 0);
+            let plan = planner.plan(&settings, None, 1_000);
+            let history = history_of(module);
+            assert_eq!(
+                plan.read.union(plan.keep).intersection(history),
+                history,
+                "{module:?} (kept hidden: {kept_while_hidden}): every history source is read or kept"
+            );
+            assert!(
+                plan.keep.contains(history.difference(plan.read)),
+                "{module:?}: the history sources that are not read stay in keep"
+            );
+            assert!(
+                plan.keep.intersection(plan.read).is_empty(),
+                "{module:?}: a source is in read or in keep, not in both"
+            );
+        }
+    }
+}
+
+#[test]
+fn panel_only_history_sources_are_only_kept_between_background_reads() {
+    // The sources that the indicator does not read every tick are in keep, not in read, on a tick
+    // that is not due. They would be released otherwise (contracts section 6).
+    let panel_only = [
+        (Module::Cpu, SourceSet::CPU_DETAIL),
+        (Module::Cpu, SourceSet::CPU_CORES),
+        (Module::Cpu, SourceSet::ENERGY),
+        (Module::Mem, SourceSet::MEM_TEMP),
+        (Module::Mem, SourceSet::MEMORY_PRESSURE),
+        (Module::Disk, SourceSet::DISK_TEMP),
+        (Module::Net, SourceSet::WIFI_TEMP),
+        (Module::Gpu, SourceSet::GPU_DETAIL),
+        (Module::Tmp, SourceSet::FANS),
+    ];
+    for (module, source) in panel_only {
+        let settings = settings_with(&[indicator_of(module)], &[]);
+        let mut planner = Planner::new();
+        planner.plan(&settings, None, 0);
+        let plan = planner.plan(&settings, None, 1_000);
+        assert!(!plan.read.contains(source), "{module:?} {source:?} read");
+        assert!(plan.keep.contains(source), "{module:?} {source:?} kept");
+    }
+}
+
+#[test]
+fn an_unmonitored_module_adds_nothing_to_either_set() {
+    // Neither visible nor kept: no read, no keep, on any tick (FR-022, "disabled means free").
+    let nothing = settings_with(&[], &[]);
+    let mut planner = Planner::new();
+    for tick in 0..30u64 {
+        let plan = planner.plan(&nothing, None, tick * 1_000);
+        assert!(plan.read.is_empty(), "tick {tick}: {:?}", plan.read);
+        assert!(plan.keep.is_empty(), "tick {tick}: {:?}", plan.keep);
+    }
+    // One monitored module leaves the history sources of the others out.
+    for monitored in ALL_MODULES {
+        let settings = settings_with(&[indicator_of(monitored)], &[]);
+        let own = history_of(monitored);
+        let others = history_of_all(
+            &ALL_MODULES
+                .iter()
+                .copied()
+                .filter(|module| *module != monitored)
+                .collect::<Vec<_>>(),
+        )
+        .difference(own);
+        let mut planner = Planner::new();
+        for tick in 0..30u64 {
+            let plan = planner.plan(&settings, None, tick * 1_000);
+            let all = plan.read.union(plan.keep);
+            assert!(
+                all.intersection(others).is_empty(),
+                "{monitored:?} tick {tick}: {:?} comes from an unmonitored module",
+                all.intersection(others)
+            );
+        }
+    }
+}
+
+#[test]
+fn a_hidden_indicator_with_no_history_kept_is_not_monitored() {
+    let mut settings = settings_with(&["cpu"], &["mem"]);
+    for item in &mut settings.indicators {
+        if item.id == "mem" {
+            item.keep_history_hidden = false;
+        }
+    }
+    let mut planner = Planner::new();
+    for tick in 0..12u64 {
+        let plan = planner.plan(&settings, None, tick * 1_000);
+        let all = plan.read.union(plan.keep);
+        assert!(!all.contains(SourceSet::MEMORY), "tick {tick}");
+        assert!(!all.contains(SourceSet::MEM_TEMP), "tick {tick}");
+    }
+}
+
+#[test]
+fn no_history_set_ever_contains_a_process_or_text_only_source() {
+    // 2^9 indicator masks, the first due tick and one tick that is not due, and the closed panel:
+    // keep never holds one of the excluded sources, and neither does read without an open panel.
+    let ids = default_indicator_ids();
+    let never = never_in_history();
+    for mask in 0u32..(1 << ids.len()) {
+        let visible: Vec<&str> = ids
+            .iter()
+            .enumerate()
+            .filter(|&(bit, _)| mask & (1 << bit) != 0)
+            .map(|(_, id)| *id)
+            .collect();
+        let settings = settings_with(&visible, &[]);
+        let mut planner = Planner::new();
+        for now in [0, 1_000, 10_000] {
+            let plan = planner.plan(&settings, None, now);
+            assert!(
+                plan.read.intersection(never).is_empty(),
+                "visible {visible:?} at {now}: read {:?}",
+                plan.read
+            );
+            assert!(
+                plan.keep.intersection(never).is_empty(),
+                "visible {visible:?} at {now}: keep {:?}",
+                plan.keep
+            );
+        }
+        // With a panel open, those sources reach read only through the panel, never keep.
+        for panel in PANELS {
+            let plan = Planner::new().plan(&settings, panel, 0);
+            assert!(plan.keep.intersection(never).is_empty(), "{panel:?} keep");
+        }
+    }
+}
+
+#[test]
+fn history_sources_are_read_on_the_first_tick() {
+    for module in ALL_MODULES {
+        let settings = settings_with(&[indicator_of(module)], &[]);
+        let plan = Planner::new().plan(&settings, None, 0);
+        assert!(
+            plan.read.contains(history_of(module)),
+            "{module:?}: the first tick is due"
+        );
+        assert!(plan.keep.is_empty(), "{module:?}");
+    }
+}
+
+#[test]
+fn background_reads_come_once_per_history_interval() {
+    let settings = settings_with(&["cpu"], &[]);
+    assert_eq!(settings.history_interval_s, 10, "the default is 10 s");
+    let mut planner = Planner::new();
+    let background = |plan: &Plan| plan.read.contains(SourceSet::CPU_DETAIL);
+    assert!(background(&planner.plan(&settings, None, 0)), "first tick");
+    for now in [1_000, 5_000, 9_000, 9_999] {
+        let plan = planner.plan(&settings, None, now);
+        assert!(!background(&plan), "{now} ms is not due");
+        assert!(plan.keep.contains(SourceSet::CPU_DETAIL), "{now} ms kept");
+    }
+    assert!(
+        background(&planner.plan(&settings, None, 10_000)),
+        "10 s passed"
+    );
+    assert!(!background(&planner.plan(&settings, None, 10_001)));
+    assert!(!background(&planner.plan(&settings, None, 19_999)));
+    assert!(background(&planner.plan(&settings, None, 20_000)));
+}
+
+#[test]
+fn the_interval_comes_from_the_setting() {
+    for interval in [1u32, 2, 30, 60] {
+        let mut settings = settings_with(&["mem"], &[]);
+        settings.history_interval_s = interval;
+        let ms = u64::from(interval) * 1_000;
+        let mut planner = Planner::new();
+        let due = |planner: &mut Planner, now: u64| {
+            planner
+                .plan(&settings, None, now)
+                .read
+                .contains(SourceSet::MEMORY_PRESSURE)
+        };
+        assert!(due(&mut planner, 0), "interval {interval}: first tick");
+        assert!(
+            !due(&mut planner, ms - 1),
+            "interval {interval}: just before"
+        );
+        assert!(due(&mut planner, ms), "interval {interval}: on time");
+        assert!(!due(&mut planner, ms + 1), "interval {interval}: after");
+        assert!(due(&mut planner, 2 * ms), "interval {interval}: second");
+    }
+}
+
+#[test]
+fn a_late_background_read_keeps_the_interval_grid() {
+    // The reads follow marks at 0, 10, 20 s. A read that lands late does not move the next mark.
+    let settings = settings_with(&["cpu"], &[]);
+    let mut planner = Planner::new();
+    let due = |planner: &mut Planner, now: u64| {
+        planner
+            .plan(&settings, None, now)
+            .read
+            .contains(SourceSet::CPU_DETAIL)
+    };
+    assert!(due(&mut planner, 0));
+    assert!(due(&mut planner, 12_000), "late by 2 s");
+    assert!(!due(&mut planner, 19_999));
+    assert!(due(&mut planner, 20_000), "the mark did not move to 22 s");
+    assert!(!due(&mut planner, 29_999));
+}
+
+#[test]
+fn a_3_s_tick_reads_on_every_10_s_mark_and_leaves_no_window_without_a_read() {
+    let settings = settings_with(&["cpu"], &[]);
+    let mut planner = Planner::new();
+    let reads: Vec<u64> = (0..=200u64)
+        .map(|tick| tick * 3_000)
+        .filter(|now| {
+            planner
+                .plan(&settings, None, *now)
+                .read
+                .contains(SourceSet::CPU_DETAIL)
+        })
+        .collect();
+    for (index, read) in reads.iter().enumerate() {
+        let mark = index as u64 * 10_000;
+        assert!(
+            (mark..mark + 3_000).contains(read),
+            "read {index} at {read} ms, mark {mark} ms: {reads:?}"
+        );
+    }
+    assert!(reads.len() >= 60, "{} reads in 10 minutes", reads.len());
+}
+
+#[test]
+fn a_background_read_a_full_interval_late_starts_the_grid_again() {
+    let settings = settings_with(&["cpu"], &[]);
+    let mut planner = Planner::new();
+    let due = |planner: &mut Planner, now: u64| {
+        planner
+            .plan(&settings, None, now)
+            .read
+            .contains(SourceSet::CPU_DETAIL)
+    };
+    assert!(due(&mut planner, 0));
+    assert!(due(&mut planner, 25_000), "late by more than an interval");
+    assert!(!due(&mut planner, 34_999));
+    assert!(due(&mut planner, 35_000), "the grid restarted at 25 s");
+}
+
+#[test]
+fn a_background_read_is_due_again_when_the_clock_goes_back() {
+    let settings = settings_with(&["cpu"], &[]);
+    let mut planner = Planner::new();
+    let due = |planner: &mut Planner, now: u64| {
+        planner
+            .plan(&settings, None, now)
+            .read
+            .contains(SourceSet::CPU_DETAIL)
+    };
+    assert!(due(&mut planner, 120_000));
+    assert!(!due(&mut planner, 121_000));
+    assert!(due(&mut planner, 5_000), "the clock went back");
+    assert!(!due(&mut planner, 6_000));
+    assert!(due(&mut planner, 15_000));
+}
+
+#[test]
+fn the_open_panel_sources_are_read_on_every_tick() {
+    // FR-022a: while the panel is open its sources follow the normal tick, due or not.
+    for module in ALL_MODULES {
+        let settings = settings_with(&[indicator_of(module)], &[]);
+        let mut planner = Planner::new();
+        for tick in 0..25u64 {
+            let plan = planner.plan(&settings, Some(module), tick * 1_000);
+            let mut panel = expected_panel(module);
+            if tick > 0 {
+                panel.remove(SourceSet::DISK_SPACE);
+            }
+            assert!(
+                plan.read.contains(panel),
+                "{module:?} tick {tick}: the panel sources are read"
+            );
+            assert!(
+                plan.keep.intersection(plan.read).is_empty(),
+                "{module:?} tick {tick}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_open_panel_of_a_kept_hidden_module_reads_its_panel_every_tick_and_keeps_no_history_source() {
+    // FR-022a: the module is monitored by its kept history alone. While its panel is open the panel
+    // sources, history sources included, follow the normal tick, so none of them is merely kept.
+    for module in ALL_MODULES {
+        let settings = settings_with(&[], &[indicator_of(module)]);
+        let mut planner = Planner::new();
+        for tick in 0..25u64 {
+            let plan = planner.plan(&settings, Some(module), tick * 1_000);
+            let mut panel = expected_panel(module);
+            if tick > 0 {
+                panel.remove(SourceSet::DISK_SPACE);
+            }
+            assert!(
+                plan.read.contains(panel),
+                "{module:?} tick {tick}: the panel sources are read"
+            );
+            assert!(
+                plan.keep.intersection(history_of(module)).is_empty(),
+                "{module:?} tick {tick}: no history source is only kept while the panel is open"
+            );
+            assert!(
+                plan.read.contains(history_of(module)),
+                "{module:?} tick {tick}: the history sources are read"
+            );
+        }
+        // Closed again, the module stays monitored: its history sources are kept between reads,
+        // apart from the ones that the indicator reads on every tick.
+        let closed = planner.plan(&settings, None, 25_000);
+        let between_reads = history_of(module).difference(expected_value(indicator_of(module)));
+        assert!(
+            closed.keep.contains(between_reads),
+            "{module:?}: kept after the panel closes"
+        );
+    }
+}
+
+#[test]
+fn an_open_panel_of_an_unmonitored_module_is_released_when_it_closes() {
+    let settings = settings_with(&["cpu"], &[]);
+    let mut planner = Planner::new();
+    planner.plan(&settings, None, 0);
+    let open = planner.plan(&settings, Some(Module::Tmp), 1_000);
+    assert!(open.read.contains(SourceSet::FANS));
+    let closed = planner.plan(&settings, None, 2_000);
+    assert!(!closed.read.contains(SourceSet::FANS));
+    assert!(!closed.keep.contains(SourceSet::FANS), "released");
+    assert!(
+        !closed.keep.contains(SourceSet::PROCESSES),
+        "a process source is never kept"
+    );
+}
+
+#[test]
+fn closing_a_monitored_panel_moves_its_sources_from_read_to_keep() {
+    let settings = settings_with(&["cpu"], &[]);
+    let mut planner = Planner::new();
+    planner.plan(&settings, None, 0);
+    let open = planner.plan(&settings, Some(Module::Cpu), 1_000);
+    assert!(open.read.contains(SourceSet::CPU_CORES));
+    let closed = planner.plan(&settings, None, 2_000);
+    assert!(!closed.read.contains(SourceSet::CPU_CORES));
+    assert!(closed.keep.contains(SourceSet::CPU_CORES));
+    assert!(!closed.keep.contains(SourceSet::PROCESSES));
+    assert!(!closed.keep.contains(SourceSet::CPU_MODEL));
+}
+
+#[test]
+fn indicator_sources_are_read_on_every_tick() {
+    // FR-022c: what an indicator reads each tick keeps its cadence, due or not.
+    let cases = [
+        (Module::Cpu, SourceSet::CPU),
+        (Module::Gpu, SourceSet::GPU),
+        (Module::Mem, SourceSet::MEMORY),
+        (Module::Disk, SourceSet::DISK_IO),
+        (Module::Net, SourceSet::NETWORK),
+        (Module::Tmp, SourceSet::THERMAL),
+    ];
+    for (module, source) in cases {
+        let settings = settings_with(&[indicator_of(module)], &[]);
+        let mut planner = Planner::new();
+        for tick in 0..25u64 {
+            let plan = planner.plan(&settings, None, tick * 1_000);
+            assert!(plan.read.contains(source), "{module:?} tick {tick}");
+            assert!(!plan.keep.contains(source), "{module:?} tick {tick}");
+        }
+    }
+}
+
+#[test]
+fn a_hidden_kept_indicator_keeps_the_cadence_of_its_value_sources() {
+    let settings = settings_with(&[], &["gtp", "net.up"]);
+    let mut planner = Planner::new();
+    for tick in 0..25u64 {
+        let plan = planner.plan(&settings, None, tick * 1_000);
+        assert!(plan.read.contains(SourceSet::GPU_TEMP), "tick {tick}");
+        assert!(plan.read.contains(SourceSet::NETWORK), "tick {tick}");
+    }
+}
+
+#[test]
+fn a_gpu_indicator_reads_its_flag_every_tick_and_the_rest_in_the_background() {
+    let settings = settings_with(&["vram"], &[]);
+    let mut planner = Planner::new();
+    let first = planner.plan(&settings, None, 0);
+    assert!(
+        first.read.contains(history_of(Module::Gpu)),
+        "first tick is due"
+    );
+    for tick in 1..10u64 {
+        let plan = planner.plan(&settings, None, tick * 1_000);
+        assert!(plan.read.contains(SourceSet::GPU_VRAM), "tick {tick}");
+        assert!(!plan.read.contains(SourceSet::GPU_DETAIL), "tick {tick}");
+        assert!(plan.keep.contains(SourceSet::GPU_DETAIL), "tick {tick}");
+        assert!(plan.keep.contains(SourceSet::GPU), "tick {tick}");
+        assert!(plan.keep.contains(SourceSet::GPU_TEMP), "tick {tick}");
+    }
+}
+
+#[test]
+fn a_module_that_becomes_monitored_is_read_on_the_next_tick() {
+    let mut settings = settings_with(&["cpu"], &[]);
+    let mut planner = Planner::new();
+    planner.plan(&settings, None, 0);
+    assert!(planner
+        .plan(&settings, None, 1_000)
+        .keep
+        .contains(SourceSet::CPU_DETAIL));
+    for item in &mut settings.indicators {
+        if item.id == "mem" {
+            item.visible = true;
+        }
+    }
+    let plan = planner.plan(&settings, None, 2_000);
+    assert!(
+        plan.read.contains(SourceSet::MEMORY_PRESSURE),
+        "the new module does not wait for the interval"
+    );
+    let next = planner.plan(&settings, None, 3_000);
+    assert!(!next.read.contains(SourceSet::MEMORY_PRESSURE));
+    assert!(next.keep.contains(SourceSet::MEMORY_PRESSURE));
+}
+
+#[test]
+fn a_module_that_stops_being_monitored_is_released() {
+    let mut settings = settings_with(&["cpu", "mem"], &[]);
+    let mut planner = Planner::new();
+    planner.plan(&settings, None, 0);
+    assert!(planner
+        .plan(&settings, None, 1_000)
+        .keep
+        .contains(SourceSet::MEM_TEMP));
+    for item in &mut settings.indicators {
+        if item.id == "mem" {
+            item.visible = false;
+        }
+    }
+    let plan = planner.plan(&settings, None, 2_000);
+    let all = plan.read.union(plan.keep);
+    assert!(!all.contains(SourceSet::MEM_TEMP));
+    assert!(!all.contains(SourceSet::MEMORY_PRESSURE));
+    assert!(!all.contains(SourceSet::MEMORY));
+    assert!(plan.keep.contains(SourceSet::CPU_DETAIL), "cpu stays kept");
+}
+
+#[test]
+fn disk_space_stays_out_of_the_history_sets() {
+    // Disk space keeps its own one-minute limiter; the background interval does not touch it.
+    let settings = settings_with(&["disk:0"], &[]);
+    let mut planner = Planner::new();
+    let mut seen = 0;
+    for tick in 0..130u64 {
+        let plan = planner.plan(&settings, None, tick * 1_000);
+        assert!(!plan.keep.contains(SourceSet::DISK_SPACE));
+        if plan.read.contains(SourceSet::DISK_SPACE) {
+            seen += 1;
+            assert_eq!(tick % 60, 0, "disk space on the minute only");
+        }
+    }
+    assert_eq!(seen, 3);
+}
+
+#[test]
+fn a_disk_setting_without_an_indicator_is_read_and_kept_like_a_kept_hidden_disk() {
+    // T025: the history gate keeps every disk slot (owner decision of 2026-12-06), so the planner reads it.
+    let mut settings = settings_with(&[], &[]);
+    settings.indicators.retain(|item| item.id != "disk:0");
+    assert_eq!(settings.disks.len(), 1, "the default disk setting");
+    let mut planner = Planner::new();
+    let first = planner.plan(&settings, None, 0);
+    assert!(first.read.contains(SourceSet::DISK_IO));
+    assert!(first.read.contains(SourceSet::DISK_TEMP));
+    let second = planner.plan(&settings, None, 1_000);
+    assert!(second.read.contains(SourceSet::DISK_IO), "every tick");
+    assert!(
+        second.keep.contains(SourceSet::DISK_TEMP),
+        "kept between reads"
+    );
+
+    // No disk setting and no indicator: nothing is monitored.
+    settings.disks.clear();
+    let mut planner = Planner::new();
+    let plan = planner.plan(&settings, None, 0);
+    assert!(!plan.read.union(plan.keep).contains(SourceSet::DISK_IO));
+    assert!(!plan.read.union(plan.keep).contains(SourceSet::DISK_TEMP));
+}
+
+#[test]
+fn a_disk_setting_with_a_hidden_unkept_indicator_stays_unmonitored() {
+    let settings = settings_with(&[], &[]);
+    assert!(settings.indicators.iter().any(|item| item.id == "disk:0"));
+    let mut planner = Planner::new();
+    let plan = planner.plan(&settings, None, 0);
+    assert!(!plan.read.union(plan.keep).contains(SourceSet::DISK_IO));
+}
+
+#[test]
+fn energy_comes_with_the_fans_only_in_the_temperature_sets() {
+    // T016: the Windows sampler loads NVML for ENERGY only when FANS is in the same plan (the
+    // Temperature module), because the GPU board power is a rail that the CPU module never shows.
+    let all = |plan: Plan| plan.read.union(plan.keep);
+    let mut cpu_only = Planner::new();
+    let cpu = all(cpu_only.plan(&settings_with(&["cpu"], &[]), None, 0));
+    assert!(cpu.contains(SourceSet::ENERGY));
+    assert!(!cpu.contains(SourceSet::FANS));
+    let mut cpu_panel = Planner::new();
+    let panel = all(cpu_panel.plan(&settings_with(&["cpu"], &[]), Some(Module::Cpu), 0));
+    assert!(panel.contains(SourceSet::ENERGY));
+    assert!(!panel.contains(SourceSet::FANS));
+    let mut tmp = Planner::new();
+    let temperature = all(tmp.plan(&settings_with(&["tmp"], &[]), None, 0));
+    assert!(temperature.contains(SourceSet::ENERGY));
+    assert!(temperature.contains(SourceSet::FANS));
 }

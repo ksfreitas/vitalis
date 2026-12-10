@@ -185,6 +185,7 @@ fn cpu_reading(
         cores,
         frequency_mhz,
         max_frequency_mhz: Some(4700.0),
+        class_frequency_mhz: Vec::new(),
     }
 }
 
@@ -252,17 +253,15 @@ fn cpu_panel_has_the_contract_envelope_in_pt_br() {
     assert_eq!(details["hero"]["unit"], json!(1));
     assert_eq!(details["hero"]["text"], json!("53%"));
     assert_eq!(details["hero"]["state"], json!(0));
-    // On Windows the temperature is a number, not a subtitle entry.
-    assert_eq!(keys_of(&details["subtitle"]), vec!["frequency"]);
-    assert_eq!(
-        text_of(&details["subtitle"], "frequency").as_deref(),
-        Some("3,82 GHz")
-    );
+    // The clock is a number row, not a subtitle entry (FR-030), and on Windows the temperature
+    // is a number too.
+    assert!(keys_of(&details["subtitle"]).is_empty());
     assert_eq!(
         keys_of(&details["numbers"]),
         vec![
             "user",
             "system",
+            "frequency",
             "efficiency_cores",
             "performance_cores",
             "temperature",
@@ -271,6 +270,11 @@ fn cpu_panel_has_the_contract_envelope_in_pt_br() {
     assert_eq!(
         text_of(&details["numbers"], "temperature").as_deref(),
         Some("79°")
+    );
+    // The reading has no per-class clocks, so the row shows the average clock.
+    assert_eq!(
+        text_of(&details["numbers"], "frequency").as_deref(),
+        Some("3,82 GHz")
     );
     assert_eq!(text_of(&details["numbers"], "user").as_deref(), Some("16%"));
     assert_eq!(
@@ -306,8 +310,8 @@ fn cpu_panel_shows_the_temperature_with_the_tmp_indicator_hidden() {
 
     let details = details_after(&mut core, Module::Cpu, 2);
 
-    // On Windows the temperature is the last number and the subtitle keeps only the frequency.
-    assert_eq!(keys_of(&details["subtitle"]), vec!["frequency"]);
+    // On Windows the temperature is the last number and the subtitle is empty.
+    assert!(keys_of(&details["subtitle"]).is_empty());
     assert_eq!(
         keys_of(&details["numbers"]).last().map(String::as_str),
         Some("temperature")
@@ -332,6 +336,7 @@ fn windows_cpu_temperature_is_the_last_number_after_the_uptime() {
         vec![
             "user",
             "system",
+            "frequency",
             "efficiency_cores",
             "performance_cores",
             "uptime",
@@ -370,10 +375,16 @@ fn windows_cpu_panel_has_no_temperature_without_a_thermal_reading() {
 
         assert_eq!(
             keys_of(&details["numbers"]),
-            vec!["user", "system", "efficiency_cores", "performance_cores"],
+            vec![
+                "user",
+                "system",
+                "frequency",
+                "efficiency_cores",
+                "performance_cores"
+            ],
             "{name}"
         );
-        assert_eq!(keys_of(&details["subtitle"]), vec!["frequency"], "{name}");
+        assert!(keys_of(&details["subtitle"]).is_empty(), "{name}");
     }
 }
 
@@ -386,17 +397,20 @@ fn cpu_panel_keeps_the_temperature_in_the_subtitle_on_macos() {
     let mut core = macos_core_in(&dir, &fake);
     let details = details_after(&mut core, Module::Cpu, 2);
 
-    assert_eq!(
-        keys_of(&details["subtitle"]),
-        vec!["frequency", "temperature"]
-    );
+    assert_eq!(keys_of(&details["subtitle"]), vec!["temperature"]);
     assert_eq!(
         text_of(&details["subtitle"], "temperature").as_deref(),
         Some("79°")
     );
     assert_eq!(
         keys_of(&details["numbers"]),
-        vec!["user", "system", "efficiency_cores", "performance_cores"]
+        vec![
+            "user",
+            "system",
+            "frequency",
+            "efficiency_cores",
+            "performance_cores"
+        ]
     );
 }
 
@@ -410,7 +424,7 @@ fn cpu_panel_uses_dot_decimals_in_the_en_locale() {
     let details = details_after(&mut core, Module::Cpu, 2);
 
     assert_eq!(
-        text_of(&details["subtitle"], "frequency").as_deref(),
+        text_of(&details["numbers"], "frequency").as_deref(),
         Some("3.82 GHz")
     );
     assert_eq!(text_of(&details["numbers"], "user").as_deref(), Some("16%"));
@@ -470,12 +484,99 @@ fn cpu_efficiency_and_performance_are_left_out_on_one_kind_of_core() {
     let mut core = core_in(&dir, &fake, ",", ".");
     let details = details_after(&mut core, Module::Cpu, 2);
 
-    assert_eq!(keys_of(&details["numbers"]), vec!["user", "system"]);
+    // The clock row stays with the unavailable text when the reading has no clock.
+    assert_eq!(
+        keys_of(&details["numbers"]),
+        vec!["user", "system", "frequency"]
+    );
+    assert_eq!(
+        text_of(&details["numbers"], "frequency").as_deref(),
+        Some("\u{2014}")
+    );
     assert_eq!(
         details["subtitle"],
         json!([]),
         "no frequency and no thermal reading"
     );
+}
+
+/// A CPU script whose second reading carries the per-class clocks `classes` and the average
+/// `average_mhz`. The cores are the same as in `script_cpu`.
+fn script_cpu_classes(fake: &SharedFake, classes: Vec<(u8, f32)>, average_mhz: Option<f32>) {
+    fake.with(|f| {
+        let mut reading = cpu_reading(1047, 2084, 516, cores((58, 42), (51, 49)), average_mhz);
+        reading.class_frequency_mhz = classes;
+        f.script_cpu(vec![
+            Ok(cpu_reading(1000, 2000, 500, cores((0, 0), (0, 0)), None)),
+            Ok(reading),
+        ]);
+    });
+}
+
+#[test]
+fn cpu_frequency_row_shows_the_performance_class_clock() {
+    // FR-031: with two classes the row is the clock of the class with the highest id, not the
+    // average of the processor.
+    let dir = TempDir::new("panel-cpu-freq-two");
+    let fake = SharedFake::new();
+    script_cpu_classes(&fake, vec![(0, 2100.0), (1, 3200.0)], Some(2650.0));
+    let mut core = core_in(&dir, &fake, ".", ",");
+    let details = details_after(&mut core, Module::Cpu, 2);
+
+    assert!(keys_of(&details["subtitle"]).is_empty());
+    assert_eq!(
+        text_of(&details["numbers"], "frequency").as_deref(),
+        Some("3.20 GHz")
+    );
+}
+
+#[test]
+fn cpu_frequency_row_shows_the_highest_class_of_three() {
+    let dir = TempDir::new("panel-cpu-freq-three");
+    let fake = SharedFake::new();
+    script_cpu_classes(
+        &fake,
+        vec![(0, 1000.0), (1, 2000.0), (2, 4100.0)],
+        Some(2366.0),
+    );
+    let mut core = core_in(&dir, &fake, ".", ",");
+    let details = details_after(&mut core, Module::Cpu, 2);
+
+    assert_eq!(
+        text_of(&details["numbers"], "frequency").as_deref(),
+        Some("4.10 GHz")
+    );
+}
+
+#[test]
+fn cpu_frequency_row_shows_the_single_class_clock() {
+    let dir = TempDir::new("panel-cpu-freq-one");
+    let fake = SharedFake::new();
+    script_cpu_classes(&fake, vec![(0, 3200.0)], Some(3200.0));
+    let mut core = core_in(&dir, &fake, ".", ",");
+    let details = details_after(&mut core, Module::Cpu, 2);
+
+    assert_eq!(
+        text_of(&details["numbers"], "frequency").as_deref(),
+        Some("3.20 GHz")
+    );
+}
+
+#[test]
+fn cpu_frequency_row_is_unavailable_without_a_clock() {
+    let dir = TempDir::new("panel-cpu-freq-none");
+    let fake = SharedFake::new();
+    script_cpu_classes(&fake, Vec::new(), None);
+    let mut core = core_in(&dir, &fake, ".", ",");
+    let details = details_after(&mut core, Module::Cpu, 2);
+
+    // The row stays with the unavailable text and has no chart (FR-032): it does not come and go with the clock.
+    assert_eq!(
+        text_of(&details["numbers"], "frequency").as_deref(),
+        Some("\u{2014}")
+    );
+    assert_eq!(row_history(&details["numbers"], "frequency"), None);
+    assert!(keys_of(&details["subtitle"]).is_empty());
 }
 
 /// One logical processor with the given usage and class, for the per-processor readings.
@@ -679,6 +780,11 @@ fn ring_data_is_produced_and_requested_only_while_the_cpu_panel_is_open() {
     script_cpu_cores(&fake, vec![logical(50.0, CoreClass::Performance)]);
     let mut core = core_in(&dir, &fake, ",", ".");
 
+    // The first tick is due for the background read, which takes the per-processor reading too. The
+    // checks start after it.
+    tick_at(&mut core, 0);
+    let primed = fake.requests().len();
+
     // The memory panel is open: the per-processor reading is not requested and the panel has no rings.
     let memory = details_after(&mut core, Module::Mem, 2);
     assert!(memory.get("cores").is_none());
@@ -687,6 +793,7 @@ fn ring_data_is_produced_and_requested_only_while_the_cpu_panel_is_open() {
     assert!(
         fake.requests()
             .iter()
+            .skip(primed)
             .all(|sources| !sources.contains(SourceSet::CPU_CORES)),
         "no request while another panel is open"
     );
@@ -2664,10 +2771,14 @@ fn the_fans_are_requested_only_while_the_temperature_panel_is_open() {
     });
     script_fans(&fake, Ok(vec![fan(None, 2150.0)]));
     let mut core = macos_core_in(&dir, &fake);
+    // The first tick is due for the background read, which takes the fans too. The checks start after it.
+    tick_at(&mut core, 0);
+    let primed = fake.requests().len();
     details_after(&mut core, Module::Cpu, 2);
     assert!(
         fake.requests()
             .iter()
+            .skip(primed)
             .all(|sources| !sources.contains(SourceSet::FANS)),
         "the CPU panel asks for no fan"
     );
@@ -2900,10 +3011,14 @@ fn memory_pressure_is_requested_only_while_the_memory_panel_is_open() {
         })]);
     });
     let mut core = macos_core_in(&dir, &fake);
+    // The first tick is due for the background read, which takes the pressure too. The checks start after it.
+    tick_at(&mut core, 0);
+    let primed = fake.requests().len();
     details_after(&mut core, Module::Cpu, 2);
     assert!(
         fake.requests()
             .iter()
+            .skip(primed)
             .all(|sources| !sources.contains(SourceSet::MEMORY_PRESSURE)),
         "the CPU panel asks for no pressure"
     );
@@ -3188,27 +3303,45 @@ fn largest_panels_stay_under_8_kib() {
     assert!(text.len() < 8 * 1024, "disk panel is {} bytes", text.len());
     assert_eq!(details(&core)["disks"].as_array().expect("a list").len(), 8);
 
-    // A temperature panel with sixty-four zones.
-    let dir = TempDir::new("panel-size-tmp");
-    let fake = SharedFake::new();
-    fake.with(|f| {
-        f.script_thermal(vec![Ok(ThermalReading {
-            hottest_c: 90.0,
-            zones: (0..64).map(|zone| 40.0 + zone as f32 / 10.0).collect(),
-            zone_names: Vec::new(),
-            zone_kinds: Vec::new(),
-            cpu_c: None,
-        })]);
-    });
-    let mut core = core_in(&dir, &fake, ",", ".");
-    core.set_panel(Some(Module::Tmp));
-    tick_at(&mut core, 1);
-    let text = details_json(&core);
-    assert!(
-        text.len() < 8 * 1024,
-        "temperature panel is {} bytes",
-        text.len()
-    );
+    // A temperature panel with sixty-four zones, and one with 128: each zone row carries its `history` member.
+    for zones in [64usize, 128] {
+        let dir = TempDir::new("panel-size-tmp");
+        let fake = SharedFake::new();
+        fake.with(|f| {
+            f.script_thermal(vec![Ok(ThermalReading {
+                hottest_c: 90.0,
+                zones: (0..zones).map(|zone| 40.0 + zone as f32 / 10.0).collect(),
+                zone_names: Vec::new(),
+                zone_kinds: Vec::new(),
+                cpu_c: None,
+            })]);
+        });
+        let mut core = core_in(&dir, &fake, ",", ".");
+        core.set_panel(Some(Module::Tmp));
+        tick_at(&mut core, 1);
+        let text = details_json(&core);
+        let with_history = text.matches("\"history\"").count();
+        println!(
+            "temperature panel, {zones} zones: {} bytes, {with_history} history members",
+            text.len()
+        );
+        assert!(
+            with_history >= zones,
+            "every zone row charts: {with_history}"
+        );
+        // 64 zones are far beyond a real machine and must stay within the budget with a margin of 15 percent. The
+        // 128 zones are a ceiling for a misbehaving driver: the payload grows linearly and stays below twice the budget.
+        let budget = if zones == 64 {
+            8 * 1024 * 85 / 100
+        } else {
+            16 * 1024
+        };
+        assert!(
+            text.len() < budget,
+            "temperature panel of {zones} zones is {} bytes, budget {budget}",
+            text.len()
+        );
+    }
 }
 
 /// The disk panel of a core whose sampler lists `volumes` and reports `health`, with the monitored `disks`.
@@ -3795,6 +3928,9 @@ fn energy_is_requested_only_while_the_cpu_or_temperature_panel_is_open() {
     script_cpu(&fake);
     script_energy(&fake, energy(vec![component("CPU Energy", 4.5)], None));
     let mut core = macos_core_in(&dir, &fake);
+    // The first tick is due for the background read, which takes the energy too: it comes first, so
+    // the ticks below are not due and read the source only for the panels that ask for it.
+    tick_at(&mut core, 0);
     for (module, wanted) in [
         (Module::Gpu, false),
         (Module::Mem, false),
@@ -3816,7 +3952,14 @@ fn energy_is_requested_only_while_the_cpu_or_temperature_panel_is_open() {
             .last()
             .expect("a tick ran")
             .contains(SourceSet::ENERGY),
-        "closing the panel releases the energy source"
+        "closing the panel stops the reads"
+    );
+    assert!(
+        fake.keeps()
+            .last()
+            .expect("a tick ran")
+            .contains(SourceSet::ENERGY),
+        "the Temperature indicator is visible, so the source stays open for the background read"
     );
 }
 
@@ -3885,6 +4028,8 @@ fn the_memory_temperature_is_requested_only_by_the_memory_and_temperature_panels
         f.script_memory_temp(vec![Ok(41.0)]);
     });
     let mut core = macos_core_in(&dir, &fake);
+    // The first tick is due for the background read: it comes first, so the ticks below are not due.
+    tick_at(&mut core, 0);
     for (module, wanted) in [
         (Module::Cpu, false),
         (Module::Disk, false),
@@ -3980,6 +4125,8 @@ fn the_disk_temperature_is_requested_only_while_the_disk_panel_is_open() {
         f.script_disk_temp(vec![Ok(41.0)]);
     });
     let mut core = macos_core_in(&dir, &fake);
+    // The first tick is due for the background read: it comes first, so the ticks below are not due.
+    tick_at(&mut core, 0);
     for (module, wanted) in [
         (Module::Cpu, false),
         (Module::Mem, false),
@@ -4876,4 +5023,812 @@ fn a_windows_core_lists_no_power_fan_health_or_component_temperature() {
             );
         }
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The `history` member of the rows and of the card instances (popup row history, contracts 1 and 2).
+// ---------------------------------------------------------------------------------------------
+
+/// Makes the indicator `id` monitored (visible, and keeping its history while hidden) or not monitored at all. A fresh
+/// settings file keeps the history of every hidden indicator, so a hidden indicator is not enough.
+fn set_monitored(core: &mut Core, id: &str, monitored: bool) {
+    let mut settings: Value = serde_json::from_str(&core.settings_json()).expect("settings JSON");
+    let indicators = settings["indicators"]
+        .as_array_mut()
+        .expect("indicators array");
+    // A disk indicator has no entry until the settings list one: a disk without an entry is monitored. A new entry
+    // copies the first disk's entry, which has the styles of a disk.
+    if !indicators.iter().any(|item| item["id"] == id) {
+        let mut item = indicators
+            .iter()
+            .find(|item| item["id"] == "disk:0")
+            .expect("the settings list disk:0")
+            .clone();
+        item["id"] = json!(id);
+        indicators.push(item);
+    }
+    for item in indicators.iter_mut().filter(|item| item["id"] == id) {
+        item["visible"] = json!(monitored);
+        item["keep_history_hidden"] = json!(monitored);
+    }
+    patch(core, json!({ "indicators": settings["indicators"] }));
+}
+
+/// A `history` member as `(unit code, [(series key, role)])`.
+type HistoryMember = (u64, Vec<(String, Option<u64>)>);
+
+/// The `history` member of an entry, or `None` without one.
+fn history_member(entry: &Value) -> Option<HistoryMember> {
+    history_at(entry, "history")
+}
+
+/// The member `name` of an entry, read as a `history` member.
+fn history_at(entry: &Value, name: &str) -> Option<HistoryMember> {
+    let member = entry.get(name)?;
+    let unit = member["unit"].as_u64().expect("a unit code");
+    let series = member["series"].as_array().expect("a series list");
+    assert!(
+        (1..=4).contains(&series.len()),
+        "one to four series: {member}"
+    );
+    let series = series
+        .iter()
+        .map(|item| {
+            (
+                item["key"].as_str().expect("a key").to_owned(),
+                item.get("role").map(|role| role.as_u64().expect("a role")),
+            )
+        })
+        .collect();
+    Some((unit, series))
+}
+
+/// The `history` member of the row `key` of a `numbers` list.
+fn row_history(list: &Value, key: &str) -> Option<HistoryMember> {
+    let row = list
+        .as_array()
+        .expect("a list")
+        .iter()
+        .find(|entry| entry["key"] == key)
+        .unwrap_or_else(|| panic!("no row {key} in {list}"));
+    history_member(row)
+}
+
+/// The expected series of a `history` member.
+fn expect_series(unit: u64, series: &[(&str, Option<u64>)]) -> Option<HistoryMember> {
+    Some((
+        unit,
+        series
+            .iter()
+            .map(|(key, role)| ((*key).to_owned(), *role))
+            .collect(),
+    ))
+}
+
+/// True when no row of the list and no entry of `processes` carries a `history` member.
+///
+/// A list that is present must be a list, and at least one must be present, so a panel that lost its rows does not
+/// pass for one that has none with a history.
+fn no_row_has_history(details: &Value) -> bool {
+    let lists: Vec<&Value> = ["numbers", "processes"]
+        .iter()
+        .map(|list| &details[list])
+        .filter(|list| !list.is_null())
+        .collect();
+    assert!(
+        !lists.is_empty(),
+        "the details have no list of rows: {details}"
+    );
+    lists.iter().all(|list| {
+        list.as_array()
+            .unwrap_or_else(|| panic!("a list of rows, not {list}"))
+            .iter()
+            .all(|row| row.get("history").is_none())
+    })
+}
+
+/// A Windows CPU core with two clock classes, the processor power, the uptime and a processor temperature.
+fn cpu_history_core(dir: &TempDir, classes: Vec<(u8, f32)>) -> Core {
+    let fake = SharedFake::new();
+    script_cpu_classes(&fake, classes, Some(2650.0));
+    script_uptime(&fake, Ok(3_600));
+    script_energy(
+        &fake,
+        energy(
+            vec![component("cpu:package", 60.6), component("cpu:cores", 38.2)],
+            None,
+        ),
+    );
+    fake.with(|f| {
+        f.script_thermal(vec![Ok(ThermalReading {
+            hottest_c: 79.0,
+            zones: vec![70.0, 79.0],
+            zone_names: Vec::new(),
+            zone_kinds: Vec::new(),
+            cpu_c: Some(75.0),
+        })]);
+        f.script_processes(vec![Ok(ProcessReading {
+            top: vec![process("Navegador", 17.7, GIB, 4.0)],
+        })]);
+    });
+    core_in(dir, &fake, ",", ".")
+}
+
+#[test]
+fn cpu_rows_name_their_history_series_with_one_clock_per_class() {
+    let dir = TempDir::new("panel-history-cpu");
+    let mut core = cpu_history_core(&dir, vec![(0, 2100.0), (1, 3200.0)]);
+    let details = details_after(&mut core, Module::Cpu, 2);
+    let numbers = &details["numbers"];
+
+    assert_eq!(
+        row_history(numbers, "user"),
+        expect_series(1, &[("cpu.user", None)])
+    );
+    assert_eq!(
+        row_history(numbers, "system"),
+        expect_series(1, &[("cpu.system", None)])
+    );
+    // Two clock classes: one series each, the performance cores first.
+    assert_eq!(
+        row_history(numbers, "frequency"),
+        expect_series(5, &[("cpu.freq.p", Some(1)), ("cpu.freq.e", Some(2))])
+    );
+    assert_eq!(
+        row_history(numbers, "efficiency_cores"),
+        expect_series(1, &[("cpu.class.e", None)])
+    );
+    assert_eq!(
+        row_history(numbers, "performance_cores"),
+        expect_series(1, &[("cpu.class.p", None)])
+    );
+    // The processor rail has the key of the Temperature panel row (its label as the sensor reports it).
+    assert_eq!(
+        row_history(numbers, "power"),
+        expect_series(6, &[("pwr.cpu:package", None)])
+    );
+    assert_eq!(
+        row_history(numbers, "temperature"),
+        expect_series(4, &[("tmp.max", None)])
+    );
+    // The up time and the process rows have no chart (FR-010a, FR-011).
+    assert_eq!(row_history(numbers, "uptime"), None);
+    assert!(
+        !details["processes"].as_array().expect("a list").is_empty(),
+        "the processes are listed"
+    );
+    assert!(no_row_has_history(
+        &json!({"processes": details["processes"]})
+    ));
+}
+
+#[test]
+fn cpu_frequency_has_one_series_without_a_role_for_one_clock() {
+    // A single class, and no class at all (the average of the processor), both use `cpu.freq`.
+    for (name, classes) in [
+        ("one-class", vec![(1u8, 3200.0f32)]),
+        ("no-class", Vec::new()),
+    ] {
+        let dir = TempDir::new(&format!("panel-history-cpu-{name}"));
+        let mut core = cpu_history_core(&dir, classes);
+        let details = details_after(&mut core, Module::Cpu, 2);
+        assert_eq!(
+            row_history(&details["numbers"], "frequency"),
+            expect_series(5, &[("cpu.freq", None)]),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn cpu_rows_have_no_history_when_the_cpu_module_is_not_monitored() {
+    let dir = TempDir::new("panel-history-cpu-hidden");
+    let mut core = cpu_history_core(&dir, vec![(0, 2100.0), (1, 3200.0)]);
+    // A fresh file keeps the history of every hidden indicator, so both are switched off.
+    set_monitored(&mut core, "cpu", false);
+    set_monitored(&mut core, "tmp", false);
+    let details = details_after(&mut core, Module::Cpu, 2);
+    assert!(
+        !keys_of(&details["numbers"]).is_empty(),
+        "the panel still lists its rows"
+    );
+    assert!(no_row_has_history(&details), "{details}");
+
+    // The temperature indicator monitors the temperature and the power rail, not the CPU rows.
+    set_monitored(&mut core, "tmp", true);
+    tick_at(&mut core, 3);
+    let details = crate::details(&core);
+    let numbers = &details["numbers"];
+    assert_eq!(
+        row_history(numbers, "temperature"),
+        expect_series(4, &[("tmp.max", None)])
+    );
+    assert_eq!(
+        row_history(numbers, "power"),
+        expect_series(6, &[("pwr.cpu:package", None)])
+    );
+    assert_eq!(row_history(numbers, "user"), None);
+    assert_eq!(row_history(numbers, "frequency"), None);
+}
+
+#[test]
+fn memory_rows_store_percent_and_name_their_series() {
+    let dir = TempDir::new("panel-history-mem");
+    let fake = SharedFake::new();
+    fake.with(|f| {
+        f.script_memory(vec![Ok(MemoryReading {
+            total_bytes: 20 * GIB,
+            used_bytes: 10 * GIB,
+            available_bytes: 10 * GIB,
+            cached_bytes: 3 * GIB,
+            commit_used_bytes: 22 * GIB,
+            commit_limit_bytes: 40 * GIB,
+            swap_used_bytes: GIB,
+            swap_total_bytes: 2 * GIB,
+        })]);
+        f.script_memory_temp(vec![Ok(41.0)]);
+        f.script_memory_pressure(vec![Ok(MemoryPressure {
+            level: 0,
+            percent: Some(37),
+        })]);
+        f.script_memory_info(vec![Ok(ddr5_two_by_32_gib())]);
+    });
+    let mut core = macos_core_in(&dir, &fake);
+    let details = details_after(&mut core, Module::Mem, 2);
+    let numbers = &details["numbers"];
+
+    // The text of the rows is in bytes, the stored values are a percentage of the total.
+    for (row, key) in [
+        ("app", "mem.used"),
+        ("cached", "mem.cached"),
+        ("free", "mem.free"),
+        ("commit", "mem.commit"),
+        ("swap", "mem.swap"),
+        ("pressure", "mem.pressure"),
+    ] {
+        assert_eq!(
+            row_history(numbers, row),
+            expect_series(1, &[(key, None)]),
+            "{row}"
+        );
+    }
+    assert_eq!(
+        row_history(numbers, "temperature"),
+        expect_series(4, &[("mem.temp", None)])
+    );
+    // The memory type and size are fields of the panel, not rows: nothing carries a history there.
+    assert!(details
+        .get("hardware")
+        .map_or(true, |hardware| hardware.get("history").is_none()));
+    assert!(no_row_has_history(
+        &json!({"processes": details["processes"]})
+    ));
+}
+
+#[test]
+fn memory_pressure_given_as_a_level_only_has_no_history() {
+    let details = memory_details_with_pressure(
+        "panel-history-mem-level",
+        Ok(MemoryPressure {
+            level: 1,
+            percent: None,
+        }),
+    );
+    assert_eq!(row_history(&details["numbers"], "pressure"), None);
+    assert!(row_history(&details["numbers"], "app").is_some());
+}
+
+#[test]
+fn memory_rows_have_no_history_when_the_memory_module_is_not_monitored() {
+    let dir = TempDir::new("panel-history-mem-hidden");
+    let fake = SharedFake::new();
+    script_memory_reading(&fake);
+    let mut core = core_in(&dir, &fake, ",", ".");
+    set_monitored(&mut core, "mem", false);
+    let details = details_after(&mut core, Module::Mem, 2);
+    assert!(!keys_of(&details["numbers"]).is_empty());
+    assert!(no_row_has_history(&details), "{details}");
+}
+
+/// Two volumes and the I/O counters of two ticks: the system volume reads 30 MiB/s and writes 2 MiB/s.
+fn script_disk_history(fake: &SharedFake) {
+    let volumes = vec![
+        volume_on("vol-sys", true, true, 0),
+        volume_on("vol-d", false, true, 1),
+    ];
+    let io = |read_bytes: u64, write_bytes: u64| {
+        vec![
+            DiskIoCounters {
+                physical_disk: 0,
+                read_bytes,
+                write_bytes,
+            },
+            DiskIoCounters {
+                physical_disk: 1,
+                read_bytes,
+                write_bytes,
+            },
+        ]
+    };
+    fake.with(|f| {
+        f.script_disk(vec![
+            Ok(DiskReading {
+                volumes: volumes.clone(),
+                io: io(0, 0),
+            }),
+            Ok(DiskReading {
+                volumes: volumes.clone(),
+                io: io(30 * MIB, 2 * MIB),
+            }),
+        ]);
+        f.script_disk_temp(vec![Ok(44.0)]);
+        f.script_disk_health(vec![Ok(vec![health_of(
+            0,
+            DiskHealthStatus::Verified,
+            Some(3),
+        )])]);
+    });
+}
+
+#[test]
+fn disk_rows_and_cards_name_the_series_of_their_volume() {
+    let dir = TempDir::new("panel-history-disk");
+    let fake = SharedFake::new();
+    script_disk_history(&fake);
+    let mut core = core_in(&dir, &fake, ",", ".");
+    patch(
+        &mut core,
+        json!({"disks": [
+            {"slot": 0, "id": "", "label": "SSD"},
+            {"slot": 1, "id": "vol-d", "label": "HD"}
+        ]}),
+    );
+    // The second disk is monitored once its indicator is visible.
+    set_monitored(&mut core, "disk:1", true);
+    let details = details_after(&mut core, Module::Disk, 2);
+    let numbers = &details["numbers"];
+
+    assert_eq!(
+        row_history(numbers, "read"),
+        expect_series(3, &[("disk.vol-sys.read", None)])
+    );
+    assert_eq!(
+        row_history(numbers, "write"),
+        expect_series(3, &[("disk.vol-sys.write", None)])
+    );
+    assert_eq!(
+        row_history(numbers, "temperature"),
+        expect_series(4, &[("disk.vol-sys.temp", None)])
+    );
+
+    let disks = details["disks"].as_array().expect("a list");
+    assert_eq!(
+        history_at(&disks[0], "history_used"),
+        expect_series(1, &[("disk.vol-sys.used", None)])
+    );
+    assert_eq!(
+        history_at(&disks[0], "history_read"),
+        expect_series(3, &[("disk.vol-sys.read", None)])
+    );
+    assert_eq!(
+        history_at(&disks[0], "history_write"),
+        expect_series(3, &[("disk.vol-sys.write", None)])
+    );
+    assert_eq!(
+        history_at(&disks[0], "history_temp"),
+        expect_series(4, &[("disk.vol-sys.temp", None)])
+    );
+    assert_eq!(
+        history_at(&disks[1], "history_used"),
+        expect_series(1, &[("disk.vol-d.used", None)])
+    );
+    assert_eq!(
+        history_at(&disks[1], "history_read"),
+        expect_series(3, &[("disk.vol-d.read", None)])
+    );
+    // The health, the free space and the label are not numeric history fields.
+    for entry in disks {
+        for name in ["history_health", "history_free", "history_label", "history"] {
+            assert!(entry.get(name).is_none(), "{name} in {entry}");
+        }
+    }
+}
+
+#[test]
+fn a_disk_that_is_not_monitored_has_no_history() {
+    let dir = TempDir::new("panel-history-disk-hidden");
+    let fake = SharedFake::new();
+    script_disk_history(&fake);
+    let mut core = core_in(&dir, &fake, ",", ".");
+    patch(
+        &mut core,
+        json!({"disks": [
+            {"slot": 0, "id": "", "label": "SSD"},
+            {"slot": 1, "id": "vol-d", "label": "HD"}
+        ]}),
+    );
+    set_monitored(&mut core, "disk:1", false);
+    let details = details_after(&mut core, Module::Disk, 2);
+    let disks = details["disks"].as_array().expect("a list");
+    assert!(history_at(&disks[0], "history_used").is_some());
+    for entry in &disks[1..] {
+        let object = entry.as_object().expect("an entry");
+        assert!(
+            object.keys().all(|name| !name.starts_with("history")),
+            "{entry}"
+        );
+    }
+
+    // No monitored disk: the rows of the hero disk have none either.
+    set_monitored(&mut core, "disk:0", false);
+    tick_at(&mut core, 3);
+    let details = crate::details(&core);
+    assert!(no_row_has_history(&details), "{details}");
+}
+
+#[test]
+fn gpu_cards_name_their_series_by_slot_and_the_frame_rate_row_has_one() {
+    let dir = TempDir::new("panel-history-gpu");
+    let fake = SharedFake::new();
+    let integrated = GpuInfo {
+        slot: 0,
+        name: "Integrada".to_owned(),
+        kind: GpuKind::Integrated,
+        usage_pct: Some(12.0),
+        vram_used_bytes: Some(GIB),
+        vram_total_bytes: Some(2 * GIB),
+        temperature_c: Some(52.0),
+        clock_mhz: Some(350.0),
+        power_w: Some(3.0),
+        fan_rpm: None,
+    };
+    let dedicated = GpuInfo {
+        slot: 1,
+        name: "Dedicada".to_owned(),
+        kind: GpuKind::Discrete,
+        usage_pct: Some(74.0),
+        vram_used_bytes: Some(5 * GIB),
+        vram_total_bytes: Some(8 * GIB),
+        temperature_c: Some(71.0),
+        clock_mhz: Some(1850.0),
+        power_w: Some(96.0),
+        fan_rpm: Some(2150.0),
+    };
+    fake.with(|f| {
+        f.script_gpu(vec![Ok(GpuReading {
+            gpus: vec![integrated, dedicated],
+        })]);
+        f.script_fps(vec![Ok(FpsReading { fps: 27.0 })]);
+    });
+    let mut core = core_in(&dir, &fake, ",", ".");
+    patch(&mut core, json!({"fps": {"enabled": true}}));
+    // The video memory and the temperature indicators are hidden by default and keep their history.
+    let details = details_after(&mut core, Module::Gpu, 2);
+
+    assert_eq!(
+        row_history(&details["numbers"], "fps"),
+        expect_series(8, &[("gpu.fps", None)])
+    );
+    let gpus = details["gpus"].as_array().expect("a list");
+    for (slot, gpu) in gpus.iter().enumerate() {
+        for (field, unit, key) in [
+            ("usage", 1, "usage"),
+            ("vram", 1, "vram"),
+            ("temperature", 4, "temp"),
+            ("clock", 5, "clock"),
+            ("power", 6, "power"),
+        ] {
+            assert_eq!(
+                history_at(gpu, &format!("history_{field}")),
+                expect_series(unit, &[(&format!("gpu.{slot}.{key}"), None)]),
+                "gpu {slot} {field}"
+            );
+        }
+    }
+    assert_eq!(
+        history_at(&gpus[1], "history_fan"),
+        expect_series(7, &[("gpu.1.fan", None)])
+    );
+    // The first GPU reports no fan, so its card has no fan field and no history for it.
+    assert!(gpus[0].get("history_fan").is_none());
+    assert!(no_row_has_history(
+        &json!({"processes": details["processes"]})
+    ));
+}
+
+#[test]
+fn gpu_history_follows_the_monitored_gpu_indicators() {
+    let dir = TempDir::new("panel-history-gpu-gate");
+    let fake = SharedFake::new();
+    fake.with(|f| {
+        f.script_gpu(vec![Ok(GpuReading {
+            gpus: vec![GpuInfo {
+                vram_used_bytes: Some(GIB),
+                vram_total_bytes: Some(2 * GIB),
+                temperature_c: Some(60.0),
+                clock_mhz: Some(1500.0),
+                ..gpu_info_for_test(0)
+            }],
+        })]);
+        f.script_fps(vec![Ok(FpsReading { fps: 27.0 })]);
+    });
+    let mut core = core_in(&dir, &fake, ",", ".");
+    patch(&mut core, json!({"fps": {"enabled": true}}));
+    set_monitored(&mut core, "vram", false);
+    set_monitored(&mut core, "gtp", false);
+    let details = details_after(&mut core, Module::Gpu, 2);
+    assert_eq!(
+        row_history(&details["numbers"], "fps"),
+        expect_series(8, &[("gpu.fps", None)]),
+        "the frame rate row charts while a GPU indicator is monitored"
+    );
+    let gpu = &details["gpus"][0];
+    assert!(history_at(gpu, "history_usage").is_some());
+    assert!(history_at(gpu, "history_clock").is_some());
+    assert!(gpu.get("history_vram").is_none(), "vram is off: {gpu}");
+    assert!(
+        gpu.get("history_temperature").is_none(),
+        "gtp is off: {gpu}"
+    );
+
+    // With every GPU indicator off the module is not monitored.
+    set_monitored(&mut core, "gpu", false);
+    tick_at(&mut core, 3);
+    let details = crate::details(&core);
+    let object = details["gpus"][0].as_object().expect("a card");
+    assert!(
+        object.keys().all(|name| !name.starts_with("history")),
+        "{}",
+        details["gpus"][0]
+    );
+    // The frame rate row is still listed, with no chart.
+    assert!(
+        text_of(&details["numbers"], "fps").is_some(),
+        "the fps row stays: {details}"
+    );
+    assert_eq!(row_history(&details["numbers"], "fps"), None);
+}
+
+#[test]
+fn network_rows_name_the_rate_series_and_the_total_has_both_directions() {
+    let dir = TempDir::new("panel-history-net");
+    let fake = SharedFake::new();
+    script_wifi_rates(&fake);
+    fake.with(|f| {
+        f.script_net_link(vec![connected_wifi_link()]);
+        f.script_wifi_temp(vec![Ok(54.0)]);
+        f.script_latency(vec![Ok(LatencyReading { ms: 18.5 })]);
+    });
+    let mut core = macos_core_in(&dir, &fake);
+    patch(&mut core, json!({"latency": {"enabled": true}}));
+    let details = details_after(&mut core, Module::Net, 3);
+    let numbers = &details["numbers"];
+
+    assert_eq!(
+        row_history(numbers, "down"),
+        expect_series(3, &[("net.rx", None)])
+    );
+    assert_eq!(
+        row_history(numbers, "up"),
+        expect_series(3, &[("net.tx", None)])
+    );
+    assert_eq!(
+        row_history(numbers, "total"),
+        expect_series(3, &[("net.rx", Some(3)), ("net.tx", Some(4))])
+    );
+    assert_eq!(
+        row_history(numbers, "latency"),
+        expect_series(9, &[("net.latency", None)])
+    );
+    assert_eq!(
+        row_history(numbers, "wifi_temp"),
+        expect_series(4, &[("net.wifi_temp", None)])
+    );
+    // The day totals have no chart.
+    assert_eq!(row_history(numbers, "today_down"), None);
+    assert_eq!(row_history(numbers, "today_up"), None);
+    assert!(no_row_has_history(
+        &json!({"processes": details["processes"]})
+    ));
+    // The link is a text field: no history there either.
+    assert!(details
+        .get("link")
+        .map_or(true, |link| link.get("history").is_none()));
+}
+
+#[test]
+fn network_history_follows_the_monitored_directions_and_the_latency_setting() {
+    let dir = TempDir::new("panel-history-net-gate");
+    let fake = SharedFake::new();
+    script_wifi_rates(&fake);
+    fake.with(|f| {
+        f.script_latency(vec![Ok(LatencyReading { ms: 18.5 })]);
+    });
+    let mut core = core_in(&dir, &fake, ",", ".");
+    // The latency reading is off: its row is not listed, so it has no chart.
+    set_monitored(&mut core, "net.up", false);
+    let details = details_after(&mut core, Module::Net, 3);
+    let numbers = &details["numbers"];
+    assert_eq!(
+        row_history(numbers, "down"),
+        expect_series(3, &[("net.rx", None)])
+    );
+    assert_eq!(row_history(numbers, "up"), None);
+    // The total charts both directions or none: with the upload not kept, a chart of the download would sit under a
+    // readout of the sum.
+    assert_eq!(row_history(numbers, "total"), None);
+
+    // The same with only the upload monitored: the up row charts, the total does not.
+    set_monitored(&mut core, "net.up", true);
+    set_monitored(&mut core, "net.down", false);
+    tick_at(&mut core, 4);
+    let details = crate::details(&core);
+    let numbers = &details["numbers"];
+    assert_eq!(row_history(numbers, "down"), None);
+    assert_eq!(
+        row_history(numbers, "up"),
+        expect_series(3, &[("net.tx", None)])
+    );
+    assert_eq!(row_history(numbers, "total"), None);
+
+    set_monitored(&mut core, "net.up", false);
+    tick_at(&mut core, 5);
+    let details = crate::details(&core);
+    assert!(no_row_has_history(&details), "{details}");
+}
+
+#[test]
+fn the_memory_temperature_row_does_not_depend_on_the_memory_reading() {
+    // The temperature has its own source and its series is recorded whenever it is read, so its row must be
+    // reachable when the memory reading fails.
+    let dir = TempDir::new("panel-history-mem-temp-no-memory");
+    let fake = SharedFake::new();
+    fake.with(|f| {
+        f.script_memory(vec![Err(Reason::DriverMissingField)]);
+        f.script_memory_temp(vec![Ok(41.0)]);
+    });
+    let mut core = macos_core_in(&dir, &fake);
+    let details = details_after(&mut core, Module::Mem, 3);
+    assert!(text_of(&details["numbers"], "temperature").is_some());
+    assert_eq!(
+        row_history(&details["numbers"], "temperature"),
+        expect_series(4, &[("mem.temp", None)])
+    );
+    assert!(history_has_samples(&core, "mem.temp", 3));
+}
+
+#[test]
+fn the_latency_row_does_not_depend_on_the_network_reading() {
+    let dir = TempDir::new("panel-history-latency-no-network");
+    let fake = SharedFake::new();
+    fake.with(|f| {
+        f.script_network(vec![Err(Reason::NoSensor)]);
+        f.script_latency(vec![Ok(LatencyReading { ms: 18.5 })]);
+    });
+    let mut core = core_in(&dir, &fake, ",", ".");
+    patch(&mut core, json!({"latency": {"enabled": true}}));
+    let details = details_after(&mut core, Module::Net, 3);
+    assert_eq!(
+        row_history(&details["numbers"], "latency"),
+        expect_series(9, &[("net.latency", None)])
+    );
+    assert!(history_has_samples(&core, "net.latency", 3));
+}
+
+#[test]
+fn temperature_rows_name_zone_fan_and_power_series_by_label() {
+    let dir = TempDir::new("panel-history-tmp");
+    let fake = SharedFake::new();
+    fake.with(|f| {
+        f.script_thermal(vec![Ok(ThermalReading {
+            hottest_c: 61.0,
+            zones: vec![52.0, 61.0, 40.0],
+            zone_names: vec!["SoC".to_owned(), String::new(), "SoC".to_owned()],
+            zone_kinds: Vec::new(),
+            cpu_c: None,
+        })]);
+        f.script_wifi_temp(vec![Ok(54.0)]);
+    });
+    script_fans(
+        &fake,
+        Ok(vec![fan(None, 2150.0), fan(Some("Left, side"), 1800.0)]),
+    );
+    script_energy(
+        &fake,
+        energy(
+            vec![
+                component("CPU Energy", 4.5),
+                component("GPU Energy", 0.9),
+                component("total", 1.2),
+            ],
+            Some(18.5),
+        ),
+    );
+    let mut core = macos_core_in(&dir, &fake);
+    set_monitored(&mut core, "tmp", true);
+    let details = details_after(&mut core, Module::Tmp, 2);
+    let numbers = &details["numbers"];
+
+    // Hottest first: Zone 2 (61), SoC (52), the Wi-Fi module (54) sorted among them, SoC#2 (40).
+    let zone = |key: &str| row_history(numbers, key);
+    let order: Vec<String> = keys_of(numbers);
+    assert_eq!(
+        order,
+        vec![
+            "zone_0",
+            "zone_1",
+            "zone_2",
+            "zone_3",
+            "fan_0",
+            "fan_1",
+            "power_system",
+            "power_total",
+            "power_0",
+            "power_1",
+            "power_2"
+        ]
+    );
+    assert_eq!(
+        zone("zone_0"),
+        expect_series(4, &[("tmp.zone.Zone 2", None)])
+    );
+    assert_eq!(zone("zone_1"), expect_series(4, &[("net.wifi_temp", None)]));
+    assert_eq!(zone("zone_2"), expect_series(4, &[("tmp.zone.SoC", None)]));
+    assert_eq!(
+        zone("zone_3"),
+        expect_series(4, &[("tmp.zone.SoC#2", None)])
+    );
+    // The fans are labelled by position in the reading, and a comma in a name becomes an underscore.
+    assert_eq!(zone("fan_0"), expect_series(7, &[("fan.Fan 1", None)]));
+    assert_eq!(zone("fan_1"), expect_series(7, &[("fan.Left_ side", None)]));
+    assert_eq!(
+        zone("power_system"),
+        expect_series(6, &[("pwr.system", None)])
+    );
+    assert_eq!(
+        zone("power_total"),
+        expect_series(6, &[("pwr.total", None)])
+    );
+    // A rail named `total` becomes `total#2`, so it never takes the key of the total.
+    assert_eq!(
+        zone("power_0"),
+        expect_series(6, &[("pwr.CPU Energy", None)])
+    );
+    assert_eq!(zone("power_1"), expect_series(6, &[("pwr.total#2", None)]));
+    assert_eq!(
+        zone("power_2"),
+        expect_series(6, &[("pwr.GPU Energy", None)])
+    );
+}
+
+#[test]
+fn temperature_rows_have_no_history_when_the_temperature_module_is_not_monitored() {
+    let dir = TempDir::new("panel-history-tmp-hidden");
+    let fake = SharedFake::new();
+    fake.with(|f| {
+        f.script_thermal(vec![two_zones()]);
+    });
+    script_fans(&fake, Ok(vec![fan(None, 2150.0)]));
+    script_energy(
+        &fake,
+        energy(
+            vec![component("CPU Energy", 4.5), component("GPU Energy", 0.9)],
+            Some(18.5),
+        ),
+    );
+    let mut core = macos_core_in(&dir, &fake);
+    set_monitored(&mut core, "tmp", false);
+    let details = details_after(&mut core, Module::Tmp, 2);
+    let numbers = details["numbers"].as_array().expect("a list");
+    assert!(numbers.len() > 4);
+    // The processor rail is also kept by the CPU indicator, which is on; no other row is monitored.
+    for row in numbers {
+        let kept = row["label"] == "CPU Energy";
+        assert_eq!(row.get("history").is_some(), kept, "{row}");
+    }
+
+    set_monitored(&mut core, "cpu", false);
+    tick_at(&mut core, 3);
+    let details = crate::details(&core);
+    assert!(no_row_has_history(&details), "{details}");
 }

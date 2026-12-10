@@ -497,7 +497,7 @@ mod imp {
         }
         let start = Instant::now();
         // The first call only stores the cumulative counters, so its line is not printed.
-        let baseline = sampler.sample(wanted, 0);
+        let baseline = sampler.sample(wanted, SourceSet::empty(), 0);
         let _ = tick(&mut state, &baseline, &adapters, 0.0);
 
         let mut previous = start;
@@ -516,7 +516,7 @@ mod imp {
             let elapsed = now.duration_since(start);
             let interval = now.duration_since(previous).as_secs_f64();
             let wall = wall_ms();
-            let sample = sampler.sample(wanted, elapsed.as_millis() as u64);
+            let sample = sampler.sample(wanted, SourceSet::empty(), elapsed.as_millis() as u64);
 
             let mut fields = vec![
                 format!("\"t_s\":{second}"),

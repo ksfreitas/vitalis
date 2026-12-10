@@ -24,6 +24,7 @@
 "settings.error.critical" = "The critical threshold of %@ must be at or above the warning threshold.";
 "settings.error.invalid" = "The %1$@ of %2$@ is not valid.";
 "settings.error.interval" = "The update interval must be between %1$@ and %2$@ seconds.";
+"settings.error.history_interval" = "The background history interval must be between %1$@ and %2$@ seconds.";
 "settings.error.process_rows" = "The number of processes must be between %1$@ and %2$@.";
 "settings.error.label" = "A label has 1 to 4 characters.";
 "settings.error.duplicate" = "That volume is already monitored by another disk.";
@@ -40,7 +41,7 @@
 "settings.general.section.startup" = "Startup";
 "settings.general.section.menu_bar" = "Menu bar";
 "settings.general.reset.name" = "Restore defaults";
-"settings.general.reset.help" = "Resets the update interval, the listed processes, open at login and the graphics cards to their defaults.";
+"settings.general.reset.help" = "Resets the update interval, the background history interval, the listed processes, open at login and the graphics cards to their defaults.";
 "settings.general.start_at_login.name" = "Open at login";
 "settings.general.start_at_login.help" = "Vitalis stays in the menu bar from the start.";
 "settings.general.start_at_login.unavailable" = "The system cannot register this build as a login item.";
@@ -54,6 +55,9 @@
 "settings.general.update_interval.name" = "Update interval";
 "settings.general.update_interval.help" = "Longer intervals make the app lighter.";
 "settings.general.update_interval.unit" = "s";
+"settings.general.history_interval.name" = "Background history interval";
+"settings.general.history_interval.help" = "How often hidden indicators and closed panels are read for the history charts. Shorter intervals draw finer charts and use more CPU.";
+"settings.general.history_interval.unit" = "s";
 "settings.general.gpu_mode.name" = "Multiple graphics cards";
 "settings.general.gpu_mode.help" = "How the GPU item appears when there is more than one.";
 "settings.general.gpu_mode.busiest" = "One item, the busiest";

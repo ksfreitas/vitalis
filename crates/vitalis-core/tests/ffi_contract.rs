@@ -79,6 +79,7 @@ fn fake_sampler() -> Box<dyn Sampler> {
         cores: Vec::new(),
         frequency_mhz: None,
         max_frequency_mhz: None,
+        class_frequency_mhz: Vec::new(),
     })]);
     fake.script_memory(vec![Ok(MemoryReading {
         total_bytes: 8 << 30,
@@ -750,6 +751,21 @@ fn history_query_decodes_the_recorded_samples() {
         decoded.avg[1].iter().all(|value| value.is_nan()),
         "an unknown series reads as gaps"
     );
+    // The reply is exactly 24 + series * (bars * 8 + 12) bytes and sets bit 0 of the flags.
+    assert_eq!(bytes.len(), 24 + 2 * (6 * 8 + 12));
+    assert_eq!(
+        u32::from_le_bytes(bytes[20..24].try_into().expect("four bytes")) & 1,
+        1,
+        "the header flags say that the minimum and average arrays are present"
+    );
+    assert_eq!(decoded.flags & query::FLAG_STATS, query::FLAG_STATS);
+    assert_eq!((decoded.mins.len(), decoded.means.len()), (2, 2));
+    // The CPU series has samples, so its period minimum is at most its period average, and
+    // both lie within the period peak. The unknown series has none of the three.
+    let (min, mean, peak) = (decoded.mins[0], decoded.means[0], decoded.peaks[0]);
+    assert!(min.is_finite() && mean.is_finite() && peak.is_finite());
+    assert!(min <= mean && mean <= peak, "{min} <= {mean} <= {peak}");
+    assert!(decoded.mins[1].is_nan() && decoded.means[1].is_nan());
     unsafe { ffi::vt_destroy(core) };
 }
 
@@ -1024,7 +1040,7 @@ impl Sampler for VolumeSampler {
         }
     }
 
-    fn sample(&mut self, _wanted: SourceSet, _now_mono_ms: u64) -> Sample {
+    fn sample(&mut self, _wanted: SourceSet, _keep: SourceSet, _now_mono_ms: u64) -> Sample {
         Sample::default()
     }
 }

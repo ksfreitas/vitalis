@@ -303,7 +303,7 @@ fn sample_returns_a_value_or_a_reason_for_every_requested_source() {
     let _serial = serial();
     let start = Instant::now();
     let mut sampler = MacSampler::new();
-    let sample = sampler.sample(VALUE_SOURCES, now_ms(start));
+    let sample = sampler.sample(VALUE_SOURCES, SourceSet::empty(), now_ms(start));
 
     assert_shape(&sample, VALUE_SOURCES);
     assert_value_or("cpu", &sample.cpu, NO_SENSOR);
@@ -329,16 +329,16 @@ fn sources_that_were_not_requested_are_not_read() {
     let mut sampler = MacSampler::new();
 
     // A tick that wants no source makes no reading and returns the empty sample.
-    let nothing = sampler.sample(SourceSet::empty(), now_ms(start));
+    let nothing = sampler.sample(SourceSet::empty(), SourceSet::empty(), now_ms(start));
     assert_eq!(nothing, Sample::default(), "an empty request reads nothing");
 
     let cpu_and_memory = SourceSet::CPU.union(SourceSet::MEMORY);
-    let some = sampler.sample(cpu_and_memory, now_ms(start));
+    let some = sampler.sample(cpu_and_memory, SourceSet::empty(), now_ms(start));
     assert_shape(&some, cpu_and_memory);
     assert_reading(&some, SourceSet::CPU);
     assert_reading(&some, SourceSet::MEMORY);
 
-    let thermal = sampler.sample(SourceSet::THERMAL, now_ms(start));
+    let thermal = sampler.sample(SourceSet::THERMAL, SourceSet::empty(), now_ms(start));
     assert_shape(&thermal, SourceSet::THERMAL);
     assert_value_or("thermal", &thermal.thermal, NO_SENSOR);
 }
@@ -352,13 +352,13 @@ fn second_call_of_each_per_tick_source_is_under_50_ms() {
     let mut sampler = MacSampler::new();
 
     for (name, source) in PER_TICK {
-        let first = sampler.sample(source, now_ms(start));
+        let first = sampler.sample(source, SourceSet::empty(), now_ms(start));
         assert_shape(&first, source);
         assert_reading(&first, source);
         sleep(INTERVAL);
 
         let began = Instant::now();
-        let second = sampler.sample(source, now_ms(start));
+        let second = sampler.sample(source, SourceSet::empty(), now_ms(start));
         let elapsed = began.elapsed();
 
         assert_shape(&second, source);
@@ -378,13 +378,13 @@ fn net_link_is_read_only_on_request_and_is_consistent() {
     let start = Instant::now();
     let mut sampler = MacSampler::new();
 
-    let first = sampler.sample(SourceSet::NET_LINK, now_ms(start));
+    let first = sampler.sample(SourceSet::NET_LINK, SourceSet::empty(), now_ms(start));
     assert_shape(&first, SourceSet::NET_LINK);
     assert_value_or("net_link", &first.net_link, NO_SENSOR);
     sleep(INTERVAL);
 
     let began = Instant::now();
-    let second = sampler.sample(SourceSet::NET_LINK, now_ms(start));
+    let second = sampler.sample(SourceSet::NET_LINK, SourceSet::empty(), now_ms(start));
     let elapsed = began.elapsed();
     assert_shape(&second, SourceSet::NET_LINK);
     assert_value_or("net_link", &second.net_link, NO_SENSOR);
@@ -415,7 +415,7 @@ fn net_link_is_read_only_on_request_and_is_consistent() {
         }
     }
 
-    let off = sampler.sample(SourceSet::CPU, now_ms(start));
+    let off = sampler.sample(SourceSet::CPU, SourceSet::empty(), now_ms(start));
     assert!(off.net_link.is_none(), "not requested gives no reading");
     assert_shape(&off, SourceSet::CPU);
 }
@@ -432,10 +432,10 @@ fn counters_never_decrease_between_two_samples() {
         .union(SourceSet::NETWORK)
         .union(SourceSet::DISK_IO);
 
-    let first = sampler.sample(wanted, now_ms(start));
+    let first = sampler.sample(wanted, SourceSet::empty(), now_ms(start));
     assert_shape(&first, wanted);
     sleep(INTERVAL);
-    let second = sampler.sample(wanted, now_ms(start));
+    let second = sampler.sample(wanted, SourceSet::empty(), now_ms(start));
     assert_shape(&second, wanted);
 
     for source in [SourceSet::CPU, SourceSet::NETWORK, SourceSet::DISK_IO] {
@@ -519,7 +519,7 @@ fn frame_rate_reports_unsupported_os() {
     // The frame-rate switch on changes nothing: macOS has no frame-rate source.
     sampler.set_fps_enabled(true);
 
-    let sample = sampler.sample(SourceSet::FPS, now_ms(start));
+    let sample = sampler.sample(SourceSet::FPS, SourceSet::empty(), now_ms(start));
     assert_shape(&sample, SourceSet::FPS);
     assert_eq!(sample.fps, Some(Err(Reason::UnsupportedOs)), "fps");
 }
@@ -532,7 +532,7 @@ fn network_processes_are_a_list_or_unsupported_os() {
     let start = Instant::now();
     let mut sampler = MacSampler::new();
 
-    let first = sampler.sample(SourceSet::NET_PROCESSES, now_ms(start));
+    let first = sampler.sample(SourceSet::NET_PROCESSES, SourceSet::empty(), now_ms(start));
     assert_shape(&first, SourceSet::NET_PROCESSES);
     match first.net_processes {
         Some(Ok(rows)) => assert!(rows.is_empty(), "the first reading is a gap"),
@@ -542,11 +542,15 @@ fn network_processes_are_a_list_or_unsupported_os() {
         }
         None => panic!("net_processes was requested"),
     }
-    let second = sampler.sample(SourceSet::NET_PROCESSES, now_ms(start) + 1_000);
+    let second = sampler.sample(
+        SourceSet::NET_PROCESSES,
+        SourceSet::empty(),
+        now_ms(start) + 1_000,
+    );
     assert_shape(&second, SourceSet::NET_PROCESSES);
     assert!(matches!(second.net_processes, Some(Ok(_))), "{second:?}");
 
-    let idle = sampler.sample(SourceSet::CPU, now_ms(start) + 2_000);
+    let idle = sampler.sample(SourceSet::CPU, SourceSet::empty(), now_ms(start) + 2_000);
     assert_eq!(idle.net_processes, None);
 }
 
@@ -567,11 +571,11 @@ fn latency_with_an_empty_target_is_not_configured() {
         "the empty target is stored"
     );
 
-    let sample = sampler.sample(SourceSet::LATENCY, now_ms(start));
+    let sample = sampler.sample(SourceSet::LATENCY, SourceSet::empty(), now_ms(start));
     assert_shape(&sample, SourceSet::LATENCY);
     assert_eq!(sample.latency, Some(Err(Reason::NotConfigured)), "latency");
 
-    let again = sampler.sample(SourceSet::LATENCY, now_ms(start));
+    let again = sampler.sample(SourceSet::LATENCY, SourceSet::empty(), now_ms(start));
     assert_eq!(
         again.latency,
         Some(Err(Reason::NotConfigured)),
@@ -595,10 +599,10 @@ fn energy_and_the_panel_temperatures_are_plausible_or_unavailable() {
         .union(SourceSet::MEM_TEMP)
         .union(SourceSet::WIFI_TEMP);
     let start = Instant::now();
-    let first = sampler.sample(wanted, now_ms(start));
+    let first = sampler.sample(wanted, SourceSet::empty(), now_ms(start));
     assert_shape(&first, wanted);
     sleep(INTERVAL);
-    let sample = sampler.sample(wanted, now_ms(start));
+    let sample = sampler.sample(wanted, SourceSet::empty(), now_ms(start));
     assert_shape(&sample, wanted);
     match &sample.energy {
         Some(Ok(reading)) => {
@@ -626,6 +630,6 @@ fn energy_and_the_panel_temperatures_are_plausible_or_unavailable() {
         Some(Ok(celsius)) => assert!((0.0..=150.0).contains(&celsius), "{celsius}"),
         other => assert_eq!(other, Some(Err(Reason::NoSensor))),
     }
-    let quiet = sampler.sample(SourceSet::CPU, now_ms(start));
+    let quiet = sampler.sample(SourceSet::CPU, SourceSet::empty(), now_ms(start));
     assert_shape(&quiet, SourceSet::CPU);
 }

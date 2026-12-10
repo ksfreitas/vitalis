@@ -41,6 +41,8 @@ final class SettingsModel: ObservableObject {
     private let usage: VolumeUsageReading
     private let onApplied: () -> Void
     private var rawIndicators: [[String: Any]] = []
+    /// `history_interval_s` as the core stored it. Read from the raw document, so a file from before the member reads as nil.
+    private var storedHistoryInterval: Int?
     private var rawDisks: [[String: Any]] = []
     /// Draws the preview with the same code as the menu bar. The previews build their specs here, so the network
     /// label (`DWN`, `UPL`) is given to the spec directly, from the same table the menu bar uses.
@@ -74,6 +76,7 @@ final class SettingsModel: ObservableObject {
             let data = try core.settingsJSON()
             let decoded = try CoreBridge.makeDecoder().decode(CoreSettings.self, from: data)
             let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+            storedHistoryInterval = (object?["history_interval_s"] as? NSNumber)?.intValue
             settings = decoded
             rawIndicators = (object?["indicators"] as? [[String: Any]]) ?? []
             rawDisks = (object?["disks"] as? [[String: Any]]) ?? []
@@ -216,6 +219,17 @@ final class SettingsModel: ObservableObject {
     func setInterval(_ seconds: Int) {
         guard seconds != settings?.updateIntervalS else { return }
         apply(SettingsPatch.interval(IntervalRule.clamped(seconds)))
+    }
+
+    /// The stored background history interval in seconds, clamped to 1 to 60; the default when the core sends none.
+    var historyInterval: Int {
+        HistoryIntervalRule.clamped(storedHistoryInterval ?? HistoryIntervalRule.defaultValue)
+    }
+
+    func setHistoryInterval(_ seconds: Int) {
+        let clamped = HistoryIntervalRule.clamped(seconds)
+        guard clamped != historyInterval else { return }
+        apply(SettingsPatch.historyInterval(clamped))
     }
 
     /// The stored number of listed processes, clamped to 1 to 50; the default when the core sends none.

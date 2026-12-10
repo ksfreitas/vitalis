@@ -40,6 +40,11 @@ impl SharedFake {
         self.0.borrow().requests().to_vec()
     }
 
+    /// Every `keep` set that the core passed to `sample`, in call order.
+    pub fn keeps(&self) -> Vec<SourceSet> {
+        self.0.borrow().keeps().to_vec()
+    }
+
     /// A handle for the core that shares the fake with this one.
     pub fn handle(&self) -> Option<Box<dyn Sampler>> {
         Some(Box::new(self.clone()))
@@ -51,8 +56,8 @@ impl Sampler for SharedFake {
         self.0.borrow_mut().probe()
     }
 
-    fn sample(&mut self, wanted: SourceSet, now_mono_ms: u64) -> Sample {
-        self.0.borrow_mut().sample(wanted, now_mono_ms)
+    fn sample(&mut self, wanted: SourceSet, keep: SourceSet, now_mono_ms: u64) -> Sample {
+        self.0.borrow_mut().sample(wanted, keep, now_mono_ms)
     }
 
     fn set_latency_target(&mut self, target: &str) {
@@ -126,6 +131,7 @@ pub fn cpu(t: u64) -> Sampled<CpuReading> {
         cores: Vec::new(),
         frequency_mhz: None,
         max_frequency_mhz: None,
+        class_frequency_mhz: Vec::new(),
     })
 }
 

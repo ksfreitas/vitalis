@@ -8,6 +8,8 @@ The feature is specified in `specs/archived/vitalis-system-monitor/` and built i
 
 The first release, v0.1.0 (2026-12-08), is on GitHub with the macOS zip: Apple Silicon, macOS 14 or later, ad-hoc signed and not notarized. On 2026-12-09 the Windows zip was attached to the same release. It is not code-signed.
 
+Version 0.2.0 is prepared on 2026-12-10: row charts, history of every numeric row also while panels are closed, the Frequency row and the background history interval. The core and the macOS shell were built and checked on a Mac. Its Windows shell is built later on a Windows PC (`specs/popup-history-storage/plan.md`, Phase 7). The release is not tagged or published yet, and nothing of it is verified on Windows.
+
 ## Project map
 
 - `crates/vitalis-core/`: settings, catalog, planner, thresholds, formatting, history, the update-check logic and the C ABI.

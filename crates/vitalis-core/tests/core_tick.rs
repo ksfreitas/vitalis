@@ -10,10 +10,12 @@ use std::fs;
 use vitalis_core::capabilities;
 use vitalis_core::catalog::Module;
 use vitalis_core::frame::VT_FRAME_CAPABILITIES_CHANGED;
+use vitalis_core::history::query::decode;
 use vitalis_core::settings::{self, Settings};
 use vitalis_core::{Activity, Core, CoreError};
 use vitalis_sensors::{
-    FpsReading, LatencyReading, ProbeResult, Reason, SensorStatus, SensorStatuses, SourceSet,
+    FpsReading, LatencyReading, MemoryPressure, ProbeResult, Reason, SensorStatus, SensorStatuses,
+    SourceSet,
 };
 
 /// Monotonic milliseconds of test second `second`.
@@ -823,5 +825,165 @@ fn a_per_process_network_list_that_needs_elevation_is_not_logged() {
     assert!(
         !diagnostics.contains("net_processes_failed"),
         "the normal case is not logged: {diagnostics}"
+    );
+}
+
+/// Memory pressure that reads `10 + k` percent on read `k`, and after `reads` reads reports no
+/// sensor. No indicator reads it, so it comes from the background read alone and each read has its
+/// own value.
+fn pressure_script(reads: usize) -> Vec<vitalis_sensors::Sampled<MemoryPressure>> {
+    (0..reads)
+        .map(|k| {
+            Ok(MemoryPressure {
+                level: 0,
+                percent: Some(10 + k as u8),
+            })
+        })
+        .chain(std::iter::once(Err(Reason::NoSensor)))
+        .collect()
+}
+
+/// A resident core with `history_interval_s` set to `interval_s` and a 1 s tick (panel closed, the
+/// default indicators monitored) whose memory pressure follows [`pressure_script`].
+fn pressure_core(dir: &TempDir, fake: &SharedFake, interval_s: u32, reads: usize) -> Core {
+    fake.with(|sampler| {
+        sampler
+            .script_cpu((0..200).map(cpu).collect())
+            .script_memory(vec![memory_half_used()])
+            .script_memory_pressure(pressure_script(reads));
+    });
+    let mut core = resident(dir, fake);
+    set_settings(
+        &mut core,
+        json!({ "history_interval_s": interval_s, "update_interval_s": 1 }),
+    );
+    core
+}
+
+/// The 10 s bars of the memory pressure over `seconds` seconds of the run.
+fn pressure_bars(core: &Core, seconds: u32) -> Vec<f32> {
+    let bytes = core
+        .history_query(
+            "mem.pressure",
+            seconds,
+            seconds / 10,
+            wall(u64::from(seconds)),
+        )
+        .expect("history query");
+    decode(&bytes).expect("decodable response").avg.remove(0)
+}
+
+/// The test seconds at which the sampler was asked for the memory pressure, one request per tick
+/// from second `first`.
+fn pressure_reads(fake: &SharedFake, first: u64) -> Vec<u64> {
+    fake.requests()
+        .iter()
+        .enumerate()
+        .filter(|(_, set)| set.contains(SourceSet::MEMORY_PRESSURE))
+        .map(|(index, _)| first + index as u64)
+        .collect()
+}
+
+#[test]
+fn a_slow_background_interval_leaves_no_empty_window_in_a_series_only_the_background_reads() {
+    // Read `k` publishes 10 + k, so a window that shows the wrong read is seen at once.
+    let cases: [(u32, Vec<f32>); 3] = [
+        (10, (10..20).map(|v| v as f32).collect()),
+        (
+            30,
+            [10.0, 10.0, 10.0, 11.0, 11.0, 11.0, 12.0, 12.0, 12.0, 13.0].to_vec(),
+        ),
+        (
+            60,
+            [10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 11.0, 11.0, 11.0, 11.0].to_vec(),
+        ),
+    ];
+    for (interval, expected) in cases {
+        let dir = TempDir::new("hold-gaps");
+        let fake = SharedFake::new();
+        let mut core = pressure_core(&dir, &fake, interval, 20);
+        for second in 0..100 {
+            tick(&mut core, second);
+        }
+        let bars = pressure_bars(&core, 100);
+        assert_eq!(bars, expected, "interval {interval}");
+    }
+}
+
+#[test]
+fn the_background_read_follows_the_interval_while_the_hold_adds_no_read() {
+    // The memory pressure is a history source that no indicator reads: it is read once per interval.
+    for (interval, reads) in [(10u32, 10usize), (30, 4), (60, 2)] {
+        let dir = TempDir::new("hold-reads");
+        let fake = SharedFake::new();
+        let mut core = pressure_core(&dir, &fake, interval, 20);
+        for second in 0..100 {
+            tick(&mut core, second);
+        }
+        assert_eq!(pressure_reads(&fake, 0).len(), reads, "interval {interval}");
+    }
+}
+
+#[test]
+fn a_changed_interval_applies_on_the_next_read_without_a_restart() {
+    // SC-009: the cadence changes with the setting. Reads at 0 on the 60 s interval; the interval
+    // becomes 10 s before second 31, so the next read is the first tick after the change.
+    let dir = TempDir::new("hold-change");
+    let fake = SharedFake::new();
+    let mut core = pressure_core(&dir, &fake, 60, 20);
+    for second in 0..31 {
+        tick(&mut core, second);
+    }
+    set_settings(&mut core, json!({ "history_interval_s": 10 }));
+    for second in 31..100 {
+        tick(&mut core, second);
+    }
+    let expected: Vec<u64> = std::iter::once(0)
+        .chain((0..7).map(|k| 31 + 10 * k))
+        .collect();
+    assert_eq!(pressure_reads(&fake, 0), expected);
+}
+
+#[test]
+fn resuming_reads_the_background_sources_on_the_first_tick() {
+    // The pause releases the kept sources. A pause shorter than the interval must not wait for the
+    // next mark to read them again: a delta source needs a read to set its baseline.
+    let dir = TempDir::new("hold-resume");
+    let fake = SharedFake::new();
+    let mut core = pressure_core(&dir, &fake, 10, 20);
+    for second in 0..=5 {
+        tick(&mut core, second);
+    }
+    core.set_activity(Activity::Paused);
+    core.set_activity(Activity::Active);
+    tick(&mut core, 8);
+    let reads = pressure_reads(&fake, 0);
+    // Request 0 is the first tick; request 6 is the tick after the resume.
+    assert_eq!(reads, vec![0, 6]);
+}
+
+#[test]
+fn a_pause_leaves_its_gap_in_the_history_even_with_a_slow_interval() {
+    let dir = TempDir::new("hold-pause");
+    let fake = SharedFake::new();
+    // One read at second 0; the read after the pause finds no sensor, so only a held value could
+    // draw the windows after the resume.
+    let mut core = pressure_core(&dir, &fake, 60, 1);
+    for second in 0..=20 {
+        tick(&mut core, second);
+    }
+    core.set_activity(Activity::Paused);
+    core.set_activity(Activity::Active);
+    for second in 40..=69 {
+        tick(&mut core, second);
+    }
+    let row = pressure_bars(&core, 80);
+    assert!(
+        row[..3].iter().all(|value| value.is_finite()),
+        "seconds 0 to 20 were sampled: {row:?}"
+    );
+    assert!(
+        row[3..7].iter().all(|value| value.is_nan()),
+        "the held value does not draw across the pause: {row:?}"
     );
 }

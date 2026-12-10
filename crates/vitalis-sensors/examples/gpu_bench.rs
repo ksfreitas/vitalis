@@ -585,7 +585,9 @@ mod imp {
         let clock = Instant::now();
         for variant in &mut variants {
             let _ = variant.sampler.probe();
-            let warm_up = variant.sampler.sample(variant.wanted, 0);
+            let warm_up = variant
+                .sampler
+                .sample(variant.wanted, SourceSet::empty(), 0);
             black_box(&warm_up);
         }
         let mut thread_total_100ns: u64 = 0;
@@ -595,7 +597,9 @@ mod imp {
                 let cycles_before = thread_cycles();
                 let time_before = thread_time_100ns();
                 let started = Instant::now();
-                let reading = variant.sampler.sample(variant.wanted, now_ms);
+                let reading = variant
+                    .sampler
+                    .sample(variant.wanted, SourceSet::empty(), now_ms);
                 let wall = started.elapsed().as_secs_f64() * 1e6;
                 let time_after = thread_time_100ns();
                 let cycles_after = thread_cycles();

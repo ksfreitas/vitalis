@@ -409,6 +409,38 @@ fn update_interval_is_clamped_on_load() {
 }
 
 #[test]
+fn a_missing_history_interval_reads_as_ten() {
+    // The member is new: a file without it takes the default of 10 s.
+    let scratch = Scratch::new("history-interval-missing");
+    assert_eq!(Settings::default().history_interval_s, 10);
+    assert_eq!(settings::DEFAULT_HISTORY_INTERVAL_S, 10);
+    let mut value = default_value();
+    value
+        .as_object_mut()
+        .expect("the settings are an object")
+        .remove("history_interval_s");
+    assert_eq!(load_value(&scratch, &value).history_interval_s, 10);
+}
+
+#[test]
+fn history_interval_is_clamped_to_1_to_60_on_load() {
+    let scratch = Scratch::new("history-interval-clamp");
+    let cases = [
+        (json!(0), 1),
+        (json!(-3), 1),
+        (json!(61), 60),
+        (json!(5_000_000_000u64), 60),
+        (json!(30), 30),
+    ];
+    for (stored, expected) in cases {
+        let mut value = default_value();
+        value["history_interval_s"] = stored.clone();
+        let loaded = load_value(&scratch, &value);
+        assert_eq!(loaded.history_interval_s, expected, "stored {stored}");
+    }
+}
+
+#[test]
 fn thresholds_are_clamped_to_their_range_on_load() {
     let scratch = Scratch::new("thresholds");
     let mut value = default_value();
@@ -607,6 +639,91 @@ fn interval_out_of_range_is_rejected_not_clamped() {
         accepted(&defaults, &json!({"update_interval_s": 10})).update_interval_s,
         10
     );
+}
+
+#[test]
+fn a_null_or_text_history_interval_on_load_reads_as_ten_and_keeps_the_other_settings() {
+    let scratch = Scratch::new("history-interval-lenient");
+    for stored in [
+        json!(null),
+        json!("10"),
+        json!("ten"),
+        json!(true),
+        json!([5]),
+    ] {
+        let mut value = default_value();
+        value["history_interval_s"] = stored.clone();
+        value["update_interval_s"] = json!(7);
+        let loaded = load_value(&scratch, &value);
+        assert_eq!(loaded.history_interval_s, 10, "stored {stored}");
+        assert_eq!(
+            loaded.update_interval_s, 7,
+            "stored {stored}: the file is not damaged as a whole"
+        );
+    }
+}
+
+#[test]
+fn a_text_history_interval_is_rejected_on_update() {
+    let defaults = Settings::default();
+    for patch in [json!("10"), json!(true), json!([5])] {
+        assert_eq!(
+            rejected(&defaults, &json!({ "history_interval_s": patch })),
+            error("history_interval_s", "invalid_value", None, None),
+            "patch {patch}"
+        );
+    }
+}
+
+#[test]
+fn history_interval_out_of_range_or_fractional_is_rejected_on_update() {
+    // The codes of update_interval_s: out_of_range for 0 and 61, invalid_value for a fraction.
+    let defaults = Settings::default();
+    assert_eq!(
+        rejected(&defaults, &json!({"history_interval_s": 0})),
+        error("history_interval_s", "out_of_range", Some(1.0), Some(60.0))
+    );
+    assert_eq!(
+        rejected(&defaults, &json!({"history_interval_s": 61})),
+        error("history_interval_s", "out_of_range", Some(1.0), Some(60.0))
+    );
+    assert_eq!(
+        rejected(&defaults, &json!({"history_interval_s": 2.5})),
+        error("history_interval_s", "invalid_value", None, None)
+    );
+    // The same codes for the interval of the update check.
+    assert_eq!(
+        rejected(&defaults, &json!({"update_interval_s": 0})).code,
+        "out_of_range"
+    );
+    assert_eq!(
+        rejected(&defaults, &json!({"update_interval_s": 2.5})).code,
+        "invalid_value"
+    );
+}
+
+#[test]
+fn a_null_history_interval_resets_to_ten() {
+    let defaults = Settings::default();
+    let changed = accepted(&defaults, &json!({"history_interval_s": 30}));
+    assert_eq!(changed.history_interval_s, 30);
+
+    let reset = accepted(&changed, &json!({"history_interval_s": null}));
+    assert_eq!(reset.history_interval_s, 10);
+}
+
+#[test]
+fn a_valid_history_interval_round_trips_through_the_file() {
+    let scratch = Scratch::new("history-interval-round-trip");
+    let changed = accepted(&Settings::default(), &json!({"history_interval_s": 30}));
+
+    settings::store(scratch.path(), &changed).expect("store");
+    let written: Value =
+        serde_json::from_slice(&fs::read(scratch.file()).expect("read the file")).expect("JSON");
+    assert_eq!(written["history_interval_s"], json!(30));
+    let outcome = settings::load(scratch.path());
+    assert!(!outcome.corrupt_backup);
+    assert_eq!(outcome.settings, changed);
 }
 
 #[test]
@@ -1461,6 +1578,48 @@ fn held(core: &Core) -> Settings {
 fn directory_in_place_of_the_file(scratch: &Scratch) {
     fs::remove_file(scratch.file()).expect("remove the file");
     fs::create_dir(scratch.file()).expect("create the directory");
+}
+
+#[test]
+fn history_interval_is_in_the_settings_json_and_the_core_accepts_it() {
+    let scratch = Scratch::new("history-interval-core");
+    let mut core = Core::new(settings_core_options(scratch.path()), None).expect("settings core");
+
+    let text: Value =
+        serde_json::from_str(&core.settings_json()).expect("the settings JSON reads back");
+    assert_eq!(
+        text["history_interval_s"],
+        json!(10),
+        "the default is in the JSON"
+    );
+
+    core.settings_update(r#"{"history_interval_s": 30}"#)
+        .expect("30 s is accepted");
+    assert_eq!(held(&core).history_interval_s, 30);
+    assert_eq!(
+        settings::load(scratch.path()).settings.history_interval_s,
+        30
+    );
+
+    let refused = core
+        .settings_update(r#"{"history_interval_s": 61}"#)
+        .expect_err("61 s is refused");
+    match refused {
+        CoreError::Validation(found) => {
+            assert_eq!(found.field, "history_interval_s");
+            assert_eq!(found.code, "out_of_range");
+        }
+        other => panic!("expected a validation error, got {other:?}"),
+    }
+    assert_eq!(
+        held(&core).history_interval_s,
+        30,
+        "a refused update changes nothing"
+    );
+
+    core.settings_update(r#"{"history_interval_s": null}"#)
+        .expect("null resets");
+    assert_eq!(held(&core).history_interval_s, 10);
 }
 
 #[test]

@@ -2388,7 +2388,7 @@ mod mac {
     ) -> (Sample, Duration) {
         let now_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
         let began = Instant::now();
-        let sample = sampler.sample(wanted, now_ms);
+        let sample = sampler.sample(wanted, SourceSet::empty(), now_ms);
         (sample, began.elapsed())
     }
 

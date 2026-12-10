@@ -164,9 +164,15 @@ VtStatus  vt_panel_details(VtCore* core, VtBuffer* out);
  * bars is the number of bars requested.
  *
  * Response layout (byte order as in history.vtr: little-endian):
- *   u32 bars, u32 series, i64 start_wall_ms, u32 step_ms, u32 reserved,
+ *   u32 bars, u32 series, i64 start_wall_ms, u32 step_ms, u32 flags (24 bytes),
  *   then for each series, bars pairs of f32 avg and f32 max (NaN = gap),
- *   then f32 period_peak per series.
+ *   then f32 period_peak per series,
+ *   then f32 period_min per series (lowest finite source-bucket average in the window),
+ *   then f32 period_avg per series (mean of the finite source-bucket averages in the window).
+ * period_min and period_avg are NaN when the window has no valid source bucket.
+ * flags bit 0 (value 1) means the period_min and period_avg arrays are present. The core always
+ * sets it; a reader rejects a reply without it.
+ * Size: 24 + series * (bars * 8 + 12) bytes.
  */
 VtStatus  vt_history_query(VtCore* core, const char* series_csv, uint32_t range_s, uint32_t bars, VtBuffer* out);
 

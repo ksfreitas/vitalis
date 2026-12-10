@@ -69,7 +69,7 @@ final class FakeSettingsCore: SettingsCore {
 
     static func defaultSettings() -> [String: Any] {
         [
-            "schema": 1, "update_interval_s": 3, "start_at_login": true, "crisp_icon": false, "gpu_tray_mode": "busiest",
+            "schema": 1, "update_interval_s": 3, "history_interval_s": 10, "start_at_login": true, "crisp_icon": false, "gpu_tray_mode": "busiest",
             "indicators": [
                 indicator("cpu", style: "chart"), indicator("gpu", style: "chart"), indicator("gtp", visible: false, style: "glyph", warn: 80, crit: 90),
                 indicator("vram", visible: false, style: "bars"), indicator("mem", style: "bars"), indicator("disk:0", style: "read_write"),
@@ -502,13 +502,35 @@ final class SettingsModelTests: XCTestCase {
         XCTAssertEqual(model.settings?.updateIntervalS, 3, "restore gives back the macOS default")
     }
 
+    func testHistoryIntervalPatchIsSentOnceAndRestoreReturnsTheDefault() {
+        let model = makeModel()
+        XCTAssertEqual(model.historyInterval, HistoryIntervalRule.defaultValue, "the default of a new install")
+        model.setHistoryInterval(30)
+        samePatch(core.patches[0], ["history_interval_s": 30])
+        XCTAssertEqual(model.historyInterval, 30, "the model reads the stored value back")
+        model.setHistoryInterval(30)
+        XCTAssertEqual(core.patches.count, 1, "an unchanged value sends nothing")
+        model.setHistoryInterval(500)
+        samePatch(core.patches[1], ["history_interval_s": 60])
+        model.setHistoryInterval(0)
+        samePatch(core.patches[2], ["history_interval_s": 1])
+        model.restoreGeneral()
+        XCTAssertEqual(model.historyInterval, 10, "restore gives back the default")
+    }
+
+    func testAnOlderSettingsFileWithoutTheHistoryIntervalReadsTheDefault() {
+        core.settings["history_interval_s"] = nil
+        let model = makeModel()
+        XCTAssertEqual(model.historyInterval, HistoryIntervalRule.defaultValue)
+    }
+
     // MARK: Restore defaults
 
     func testRestoreGeneralSendsTheNullPatchOfTheGeneralMembersOnly() {
         let model = makeModel()
         model.restoreGeneral()
         samePatch(core.patches[0], [
-            "update_interval_s": NSNull(), "process_rows": NSNull(), "start_at_login": NSNull(),
+            "update_interval_s": NSNull(), "history_interval_s": NSNull(), "process_rows": NSNull(), "start_at_login": NSNull(),
             "crisp_icon": NSNull(), "gpu_tray_mode": NSNull(),
         ])
         for key in ["indicators", "disks", "latency", "fps"] {
@@ -562,7 +584,8 @@ final class SettingsModelTests: XCTestCase {
         let strings = SettingsStrings(language: .enUS, bundle: bundle)
         let localization = Localization(language: .enUS, bundle: bundle)
         let errors: [(String, String)] = [
-            ("update_interval_s", "out_of_range"), ("latency.target", "invalid_value"), ("latency.target", "too_long"),
+            ("update_interval_s", "out_of_range"), ("history_interval_s", "out_of_range"), ("history_interval_s", "invalid_value"),
+            ("latency.target", "invalid_value"), ("latency.target", "too_long"),
             ("disks[0].label", "out_of_range"), ("disks[0].label", "too_long"), ("disks[1].slot", "duplicate"),
             ("indicators[0].style_macos", "invalid_value"), ("indicators[6].unit", "not_supported"), ("indicators[0].id", "duplicate"),
             ("settings", "too_long"), ("patch", "invalid_json"),

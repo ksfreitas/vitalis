@@ -4,8 +4,15 @@ import SwiftUI
 struct ModulePanelRootView: View {
     @ObservedObject var model: PanelModel
     let texts: PanelTexts
+    /// The host of the floating row chart. Nil in tests and previews: the rows then stay plain.
+    var rowGraph: RowGraphHoverHost? = nil
 
     var body: some View {
+        module.environment(\.rowGraphHost, rowGraph)
+    }
+
+    @ViewBuilder
+    private var module: some View {
         switch model.module {
         case "cpu": CpuPanelView(model: model, texts: texts)
         case "gpu": GpuPanelView(model: model, texts: texts)

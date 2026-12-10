@@ -16,6 +16,7 @@ use vitalis_core::ffi::{self, VtActivity, VtBuffer, VtCore, VtStatus};
 use vitalis_core::frame::{
     VtFrame, VtReading, VT_FRAME_CAPABILITIES_CHANGED, VT_FRAME_STATE_DIRTY,
 };
+use vitalis_core::history::query::FLAG_STATS;
 
 const HEADER: &str = include_str!("../../../include/vitalis_core.h");
 const FFI_SOURCE: &str = include_str!("../src/ffi.rs");
@@ -680,6 +681,39 @@ fn reserved_frame_flag_bit_is_documented_and_unused() {
     for flag in [VT_FRAME_CAPABILITIES_CHANGED, VT_FRAME_STATE_DIRTY] {
         assert_eq!(flag & 1, 0, "no flag uses the reserved bit 1");
     }
+}
+
+#[test]
+fn header_documents_the_history_reply_layout_with_the_period_statistics() {
+    // The reply of `vt_history_query` is a byte buffer, so no struct check covers it. The header
+    // comment must name every part, the flags bit and the exact size, and the bit must be the
+    // one the core sets.
+    assert_eq!(
+        FLAG_STATS, 1,
+        "flags bit 0 means the statistics are present"
+    );
+    let comment_start = HEADER
+        .find("Response layout")
+        .expect("the header documents the history reply layout");
+    let comment_end = HEADER[comment_start..]
+        .find("*/")
+        .map(|end| comment_start + end)
+        .expect("the layout comment is closed");
+    let comment = &HEADER[comment_start..comment_end];
+    for part in [
+        "u32 flags",
+        "f32 period_peak per series",
+        "f32 period_min per series",
+        "f32 period_avg per series",
+        "flags bit 0",
+        "24 + series * (bars * 8 + 12)",
+    ] {
+        assert!(comment.contains(part), "the header layout names `{part}`");
+    }
+    assert!(
+        !comment.contains("reserved"),
+        "the header layout no longer calls the flags field reserved"
+    );
 }
 
 #[test]

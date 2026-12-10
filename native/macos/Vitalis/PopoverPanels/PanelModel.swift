@@ -8,9 +8,18 @@ protocol PanelDataSource: AnyObject {
     func setPanel(_ module: String?) throws
     func panelDetails() throws -> PanelDetails
     func historyQuery(series: [String], rangeSeconds: UInt32, bars: UInt32) throws -> HistoryResult
+    /// How the rates of the network rows read, by the rule of the Network panel. A cold call (the settings); the
+    /// panel factory reads it once when a Network panel opens.
+    func networkRateUnit() -> RowRateUnit
 }
 
-extension CoreBridge: PanelDataSource {}
+extension CoreBridge: PanelDataSource {
+    func networkRateUnit() -> RowRateUnit {
+        // Without readable settings the core's own default for an indicator without a unit applies: automatic.
+        guard let indicators = try? settings().indicators else { return .automatic }
+        return RowRateUnit.forNetwork(indicators: indicators)
+    }
+}
 
 /// The monotonic clock of the history cadence, in milliseconds.
 enum PanelClock {

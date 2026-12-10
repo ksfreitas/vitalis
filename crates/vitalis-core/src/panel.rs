@@ -11,19 +11,27 @@ use std::cmp::Ordering;
 
 use serde_json::{json, Value};
 use vitalis_sensors::{
-    net_process_order, ConnectionKind, CoreClass, CoreReading, CoreReadings, CoreTimes, DiskHealth,
-    DiskHealthStatus, EnergyReading, GpuInfo, GpuKind, MemoryInfo, MemoryKind, MemoryPressure,
-    NetLink, NetProcessRow, PowerComponent, ProcessUsage, Reason, Sample, Sampled, SensorStatus,
-    ThermalReading, VolumeInfo, WifiBand, WifiStandard, ZoneKind,
+    net_process_order, ConnectionKind, CoreClass, CoreReading, CoreReadings, CoreTimes, CpuReading,
+    DiskHealth, DiskHealthStatus, EnergyReading, GpuInfo, GpuKind, MemoryInfo, MemoryKind,
+    MemoryPressure, NetLink, NetProcessRow, PowerComponent, ProcessUsage, Reason, Sample, Sampled,
+    SensorStatus, ThermalReading, VolumeInfo, WifiBand, WifiStandard, ZoneKind,
 };
 
 use crate::catalog::{
-    self, Module, State, Unit, SERIES_CPU_SYSTEM, SERIES_CPU_USER, SERIES_MEM_USED, SERIES_NET_RX,
-    SERIES_NET_TX,
+    self, series_fan, series_gpu, series_pwr, series_tmp_zone, Module, State, Unit,
+    SERIES_CPU_CLASS_E, SERIES_CPU_CLASS_P, SERIES_CPU_FREQ, SERIES_CPU_FREQ_E, SERIES_CPU_FREQ_P,
+    SERIES_CPU_SYSTEM, SERIES_CPU_USER, SERIES_GPU_FPS, SERIES_MEM_CACHED, SERIES_MEM_COMMIT,
+    SERIES_MEM_FREE, SERIES_MEM_PRESSURE, SERIES_MEM_SWAP, SERIES_MEM_TEMP, SERIES_MEM_USED,
+    SERIES_NET_LATENCY, SERIES_NET_RX, SERIES_NET_TX, SERIES_NET_WIFI_TEMP, SERIES_PWR_SYSTEM,
+    SERIES_PWR_TOTAL, SERIES_TMP_MAX,
 };
 use crate::engine::Core;
 use crate::format::{self, Locale};
-use crate::frame::{self, KEY_CPU_USAGE};
+use crate::frame::{self, KeptHistory, KEY_CPU_USAGE};
+use crate::history_rows::{
+    reading_labels, RowHistory, RowSeries, ROLE_DOWNLOAD, ROLE_EFFICIENCY, ROLE_PERFORMANCE,
+    ROLE_UPLOAD,
+};
 use crate::settings::{DiskSetting, NetUnit, Settings};
 
 /// The text of a value that is not available. It is the same em dash the tray uses.
@@ -45,10 +53,41 @@ pub(crate) struct PanelState {
 
 /// The cumulative counters of one logical core and its efficiency class.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct CoreCounters {
+pub(crate) struct CoreCounters {
     class: u8,
     busy: u64,
     idle: u64,
+}
+
+/// The counters of `cores`, in core order.
+pub(crate) fn core_counters(cores: &[CoreTimes]) -> Vec<CoreCounters> {
+    cores
+        .iter()
+        .map(|core| CoreCounters {
+            class: core.efficiency_class,
+            busy: core.busy_ticks,
+            idle: core.idle_ticks,
+        })
+        .collect()
+}
+
+/// The usage in percent of the lowest and the highest class of core over the change from `before` to `now`, as
+/// `(lowest, highest)`: the efficiency and the performance cores. It is `None` when there is no earlier reading, when
+/// the number of cores changed, when the processor has one class of core, or when no time passed in either class.
+/// The CPU panel and the history series of the classes share this rule.
+pub(crate) fn class_kinds(before: &[CoreCounters], now: &[CoreCounters]) -> Option<(f32, f32)> {
+    if before.is_empty() || before.len() != now.len() {
+        return None;
+    }
+    let mut classes: Vec<u8> = now.iter().map(|core| core.class).collect();
+    classes.sort_unstable();
+    classes.dedup();
+    if classes.len() < 2 {
+        return None;
+    }
+    let lowest = class_usage(before, now, classes[0])?;
+    let highest = class_usage(before, now, classes[classes.len() - 1])?;
+    Some((lowest, highest))
 }
 
 impl PanelState {
@@ -85,30 +124,8 @@ impl PanelState {
     /// Stores this tick's counters and computes the kinds from the change since the last tick. A
     /// change in the number of cores (a processor that was added or removed) gives no kinds.
     fn observe_cores(&mut self, cores: &[CoreTimes]) {
-        let now: Vec<CoreCounters> = cores
-            .iter()
-            .map(|core| CoreCounters {
-                class: core.efficiency_class,
-                busy: core.busy_ticks,
-                idle: core.idle_ticks,
-            })
-            .collect();
-        let before = std::mem::replace(&mut self.cores, now);
-        self.kinds = None;
-        if before.is_empty() || before.len() != self.cores.len() {
-            return;
-        }
-        let mut classes: Vec<u8> = self.cores.iter().map(|core| core.class).collect();
-        classes.sort_unstable();
-        classes.dedup();
-        if classes.len() < 2 {
-            return;
-        }
-        let lowest = class_usage(&before, &self.cores, classes[0]);
-        let highest = class_usage(&before, &self.cores, classes[classes.len() - 1]);
-        if let (Some(efficiency), Some(performance)) = (lowest, highest) {
-            self.kinds = Some((efficiency, performance));
-        }
+        let before = std::mem::replace(&mut self.cores, core_counters(cores));
+        self.kinds = class_kinds(&before, &self.cores);
     }
 }
 
@@ -188,6 +205,30 @@ fn text_entry(key: &str, text: String) -> Value {
 /// A `{key, code}` entry: a stable code that the shell maps to words.
 fn code_entry(key: &str, code: &str) -> Value {
     json!({ "key": key, "code": code })
+}
+
+/// The `history` builder of the open panel: the history gate of this handle's settings and probe. `volumes` names the
+/// disk series, as the Disk panel lists them. The builder gives no member for a handle without a runtime.
+fn row_history<'a>(core: &'a Core, volumes: &'a [VolumeInfo]) -> RowHistory<'a> {
+    RowHistory::new(
+        core.last_probe()
+            .map(|probe| KeptHistory::of(core.current_settings(), probe, volumes)),
+    )
+}
+
+/// `entry` with its `history` member, when it has one. A row without one has no floating chart.
+fn with_history(mut entry: Value, history: Option<Value>) -> Value {
+    if let Some(history) = history {
+        entry["history"] = history;
+    }
+    entry
+}
+
+/// Adds the `history_<field>` member of a card instance (`gpus[]`, `disks[]`) to `entry`, when it has one.
+fn add_field_history(entry: &mut Value, field: &str, history: Option<Value>) {
+    if let Some(history) = history {
+        entry[format!("history_{field}")] = history;
+    }
 }
 
 /// A process entry: its name, the number that ranks it and the text of that number. A number that is NaN has no rate
@@ -293,6 +334,74 @@ fn finite(value: Option<f32>) -> Option<f32> {
     value.filter(|value| value.is_finite())
 }
 
+/// The clocks of a CPU reading, in the shape the panel row and the history series use (FR-031,
+/// FR-031a).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum CpuClocks {
+    /// The reading has no usable clock.
+    None,
+    /// One clock, in MHz: a single class, or only the average of the processor.
+    One(f32),
+    /// Two or more classes, in MHz: the highest class id is the performance clock and the lowest
+    /// is the efficiency clock. A class in between is ignored.
+    Two { performance: f32, efficiency: f32 },
+}
+
+impl CpuClocks {
+    /// The clocks of `reading`. A reading without per-class clocks falls back to its average.
+    pub(crate) fn of(reading: &CpuReading) -> Self {
+        let mut classes = reading
+            .class_frequency_mhz
+            .iter()
+            .filter(|(_, mhz)| mhz.is_finite());
+        let first = classes.next().copied();
+        let Some(first) = first else {
+            return finite(reading.frequency_mhz).map_or(CpuClocks::None, CpuClocks::One);
+        };
+        let (mut low, mut high) = (first, first);
+        for &entry in classes {
+            if entry.0 < low.0 {
+                low = entry;
+            }
+            if entry.0 > high.0 {
+                high = entry;
+            }
+        }
+        if low.0 == high.0 {
+            CpuClocks::One(first.1)
+        } else {
+            CpuClocks::Two {
+                performance: high.1,
+                efficiency: low.1,
+            }
+        }
+    }
+
+    /// The history series of the clock row: one for a single clock, and the performance and the efficiency clock for two
+    /// classes (FR-031a). The keys are those that `frame.rs` publishes.
+    pub(crate) fn series(self) -> &'static [RowSeries<'static>] {
+        match self {
+            CpuClocks::None => &[],
+            CpuClocks::One(_) => &[(SERIES_CPU_FREQ, None)],
+            CpuClocks::Two { .. } => &[
+                (SERIES_CPU_FREQ_P, Some(ROLE_PERFORMANCE)),
+                (SERIES_CPU_FREQ_E, Some(ROLE_EFFICIENCY)),
+            ],
+        }
+    }
+
+    /// The clock of the panel row in Hertz: the performance class, or the single clock.
+    pub(crate) fn panel_hertz(self) -> Option<f64> {
+        match self {
+            CpuClocks::None => None,
+            CpuClocks::One(mhz)
+            | CpuClocks::Two {
+                performance: mhz, ..
+            } => Some(f64::from(mhz) * 1e6),
+        }
+    }
+}
+
 /// The CPU panel: total usage, user and system, the kinds of core, the system uptime as the `uptime`
 /// number when it is readable, the ring of each logical processor, frequency and temperature. The temperature is
 /// in the subtitle on macOS and the last number, `temperature`, on Windows.
@@ -317,16 +426,8 @@ fn cpu_panel(core: &Core) -> Value {
         None => hero_unavailable(Unit::Percent, Reason::NoSensor),
     };
 
+    // The clock is a number row (FR-030), so the subtitle has the temperature on macOS only.
     let mut subtitle = Vec::new();
-    if let Some(Ok(reading)) = cpu {
-        if let Some(mhz) = finite(reading.frequency_mhz) {
-            let hertz = f64::from(mhz) * 1e6;
-            subtitle.push(text_entry(
-                "frequency",
-                format::format_frequency_hz(hertz, locale),
-            ));
-        }
-    }
     // The processor temperature, when it is a number: the processor reading, else the hottest zone. macOS shows it in
     // the subtitle; Windows lists it below.
     let windows = core.os_is_windows();
@@ -342,30 +443,59 @@ fn cpu_panel(core: &Core) -> Value {
         ));
     }
 
+    // The numbers with a chart name their series (`history`). The up time has none.
+    let rows = row_history(core, &[]);
     let mut numbers = Vec::new();
     if let Some(Ok(_)) = cpu {
         for (key, series) in [("user", SERIES_CPU_USER), ("system", SERIES_CPU_SYSTEM)] {
             if let Some(value) = core.last_series_value(series) {
-                numbers.push(text_entry(key, format::format_percent(value, 0, locale)));
+                numbers.push(with_history(
+                    text_entry(key, format::format_percent(value, 0, locale)),
+                    rows.member(&[(series, None)]),
+                ));
             }
         }
+        // The clock of the performance class, or the single clock, after the usage rows. Without a clock the row
+        // stays, with the unavailable text and no chart: a clock that is read on one tick and not on the next
+        // (the Windows counter needs a second sample) does not make the row come and go.
+        let clocks = cpu
+            .and_then(|reading| reading.as_ref().ok())
+            .map_or(CpuClocks::None, CpuClocks::of);
+        numbers.push(match clocks.panel_hertz() {
+            Some(hertz) => with_history(
+                text_entry("frequency", format::format_frequency_hz(hertz, locale)),
+                rows.member(clocks.series()),
+            ),
+            None => text_entry("frequency", UNAVAILABLE_TEXT.to_owned()),
+        });
         if let Some((efficiency, performance)) = core.panel_state().and_then(|state| state.kinds())
         {
-            numbers.push(text_entry(
-                "efficiency_cores",
-                format::format_percent(efficiency, 0, locale),
+            numbers.push(with_history(
+                text_entry(
+                    "efficiency_cores",
+                    format::format_percent(efficiency, 0, locale),
+                ),
+                rows.member(&[(SERIES_CPU_CLASS_E, None)]),
             ));
-            numbers.push(text_entry(
-                "performance_cores",
-                format::format_percent(performance, 0, locale),
+            numbers.push(with_history(
+                text_entry(
+                    "performance_cores",
+                    format::format_percent(performance, 0, locale),
+                ),
+                rows.member(&[(SERIES_CPU_CLASS_P, None)]),
             ));
         }
     }
     // The processor power is requested only while this panel is open. No reading, or a value that is not a
-    // number, leaves the number out, so it never shows zero for lack of a source.
+    // number, leaves the number out, so it never shows zero for lack of a source. Its series is the processor rail
+    // of the Temperature panel.
     if let Some(Ok(energy)) = sample.and_then(|sample| sample.energy.as_ref()) {
         if let Some(watts) = processor_watts(energy) {
-            numbers.push(text_entry("power", format::format_watts(watts, locale)));
+            let history = processor_rail_key(energy).and_then(|key| rows.rail_member(&key, true));
+            numbers.push(with_history(
+                text_entry("power", format::format_watts(watts, locale)),
+                history,
+            ));
         }
     }
     // The system uptime is requested only while this panel is open. An unreadable or absent uptime
@@ -375,9 +505,9 @@ fn cpu_panel(core: &Core) -> Value {
     }
     // Windows lists the hottest processor temperature as the last number.
     if let Some(celsius) = temperature.filter(|_| windows) {
-        numbers.push(text_entry(
-            "temperature",
-            format::format_celsius(celsius, locale),
+        numbers.push(with_history(
+            text_entry("temperature", format::format_celsius(celsius, locale)),
+            rows.member(&[(SERIES_TMP_MAX, None)]),
         ));
     }
 
@@ -470,6 +600,7 @@ fn gpu_panel(core: &Core) -> Value {
     let settings = core.current_settings();
     let locale = core.current_locale();
     let sample = core.last_sample();
+    let rows = row_history(core, &[]);
     let mut busiest_slot = None;
     let (hero, gpus) = match sample.and_then(|sample| sample.gpu.as_ref()) {
         None => (
@@ -502,7 +633,7 @@ fn gpu_panel(core: &Core) -> Value {
             let gpus = reading
                 .gpus
                 .iter()
-                .map(|gpu| gpu_entry(gpu, locale))
+                .map(|gpu| gpu_entry(gpu, locale, &rows))
                 .collect();
             (hero, gpus)
         }
@@ -514,7 +645,10 @@ fn gpu_panel(core: &Core) -> Value {
         match sample.and_then(|sample| sample.fps.as_ref()) {
             Some(Ok(frames)) => {
                 if frames.fps.is_finite() {
-                    numbers.push(text_entry("fps", format::format_fps(frames.fps, locale)));
+                    numbers.push(with_history(
+                        text_entry("fps", format::format_fps(frames.fps, locale)),
+                        rows.member(&[(SERIES_GPU_FPS, None)]),
+                    ));
                 }
             }
             Some(Err(reason)) => fps_reason = Some(reason.code()),
@@ -547,8 +681,9 @@ fn gpu_panel(core: &Core) -> Value {
 }
 
 /// One GPU of the GPU panel. A field the driver does not report is absent, and `fields` lists the
-/// fields that are present.
-fn gpu_entry(gpu: &GpuInfo, locale: &Locale) -> Value {
+/// fields that are present. Each numeric field that has a stored series also carries `history_<field>`
+/// (`history_usage`, `history_vram`, `history_temperature`, `history_clock`, `history_power`, `history_fan`).
+fn gpu_entry(gpu: &GpuInfo, locale: &Locale, rows: &RowHistory<'_>) -> Value {
     let kind = match gpu.kind {
         GpuKind::Integrated => "integrated",
         GpuKind::Discrete => "discrete",
@@ -586,6 +721,25 @@ fn gpu_entry(gpu: &GpuInfo, locale: &Locale) -> Value {
         fields.push("fan");
     }
     entry["fields"] = json!(fields);
+    // The stored series of the card, under the rule of the series that `frame.rs` publishes for each field.
+    let vram_stored = gpu
+        .vram_used_bytes
+        .zip(gpu.vram_total_bytes)
+        .is_some_and(|(_, total)| total > 0);
+    let stored = [
+        ("usage", "usage", finite(gpu.usage_pct).is_some()),
+        ("vram", "vram", vram_stored),
+        ("temperature", "temp", finite(gpu.temperature_c).is_some()),
+        ("clock", "clock", finite(gpu.clock_mhz).is_some()),
+        ("power", "power", finite(gpu.power_w).is_some()),
+        ("fan", "fan", finite(gpu.fan_rpm).is_some()),
+    ];
+    for (field, series, present) in stored {
+        if present {
+            let key = series_gpu(gpu.slot, series);
+            add_field_history(&mut entry, field, rows.member(&[(&key, None)]));
+        }
+    }
     entry
 }
 
@@ -595,6 +749,7 @@ fn memory_panel(core: &Core) -> Value {
     let settings = core.current_settings();
     let locale = core.current_locale();
     let sample = core.last_sample();
+    let rows = row_history(core, &[]);
     let (hero, numbers) = match sample.and_then(|sample| sample.memory.as_ref()) {
         None => (
             hero_unavailable(Unit::Percent, Reason::NoSensor),
@@ -612,10 +767,25 @@ fn memory_panel(core: &Core) -> Value {
                 ),
                 None => hero_unavailable(Unit::Percent, Reason::DriverMissingField),
             };
+            // The rows are in bytes and their series are a percentage of the total, so a memory without a total has none.
+            let sized = memory.total_bytes > 0;
+            let share =
+                |series: &'static str| sized.then(|| rows.member(&[(series, None)])).flatten();
+            // The app row charts the `mem.used` series: the used memory is the app memory, so a series of its own
+            // would store the same numbers twice.
             let mut numbers = vec![
-                text_entry("app", format::format_bytes(memory.used_bytes, locale)),
-                text_entry("cached", format::format_bytes(memory.cached_bytes, locale)),
-                text_entry("free", format::format_bytes(memory.available_bytes, locale)),
+                with_history(
+                    text_entry("app", format::format_bytes(memory.used_bytes, locale)),
+                    share(SERIES_MEM_USED),
+                ),
+                with_history(
+                    text_entry("cached", format::format_bytes(memory.cached_bytes, locale)),
+                    share(SERIES_MEM_CACHED),
+                ),
+                with_history(
+                    text_entry("free", format::format_bytes(memory.available_bytes, locale)),
+                    share(SERIES_MEM_FREE),
+                ),
             ];
             if memory.commit_limit_bytes > 0 {
                 let text = format!(
@@ -623,7 +793,10 @@ fn memory_panel(core: &Core) -> Value {
                     format::format_bytes(memory.commit_used_bytes, locale),
                     format::format_bytes(memory.commit_limit_bytes, locale)
                 );
-                numbers.push(text_entry("commit", text));
+                numbers.push(with_history(
+                    text_entry("commit", text),
+                    rows.member(&[(SERIES_MEM_COMMIT, None)]),
+                ));
             }
             if memory.swap_total_bytes > 0 {
                 let text = format!(
@@ -631,25 +804,29 @@ fn memory_panel(core: &Core) -> Value {
                     format::format_bytes(memory.swap_used_bytes, locale),
                     format::format_bytes(memory.swap_total_bytes, locale)
                 );
-                numbers.push(text_entry("swap", text));
-            }
-            // The memory temperature is requested only while this panel is open. No sensor, or a value that is
-            // not a number, leaves the number out.
-            if let Some(Ok(celsius)) = sample.and_then(|sample| sample.memory_temp_c.as_ref()) {
-                if celsius.is_finite() {
-                    numbers.push(text_entry(
-                        "temperature",
-                        format::format_celsius(*celsius, locale),
-                    ));
-                }
+                numbers.push(with_history(
+                    text_entry("swap", text),
+                    rows.member(&[(SERIES_MEM_SWAP, None)]),
+                ));
             }
             (hero, numbers)
         }
     };
     let mut numbers = numbers;
+    // The memory temperature has its own source, which the Temperature indicator also keeps, so its row does not
+    // depend on the memory reading (its series does not either). No sensor, or a value that is not a number,
+    // leaves the number out.
+    if let Some(Ok(celsius)) = sample.and_then(|sample| sample.memory_temp_c.as_ref()) {
+        if celsius.is_finite() {
+            numbers.push(with_history(
+                text_entry("temperature", format::format_celsius(*celsius, locale)),
+                rows.member(&[(SERIES_MEM_TEMP, None)]),
+            ));
+        }
+    }
     // The memory pressure, where the platform reads it (macOS), with its state; left out otherwise.
     if let Some(Ok(pressure)) = sample.and_then(|sample| sample.memory_pressure.as_ref()) {
-        numbers.push(pressure_entry(pressure, locale));
+        numbers.push(pressure_entry(pressure, locale, &rows));
     }
     let processes = top_processes(sample, process_list(core), |process| {
         Some(process.memory_bytes as f64)
@@ -678,7 +855,7 @@ fn memory_panel(core: &Core) -> Value {
 /// The `pressure` entry of the Memory panel: the percent text (empty when the platform gives the level only) and
 /// the state code of the level (0 normal, 1 warning, 2 critical, as the hero states). A level above 2 is shown
 /// as critical, and a percent above 100 as 100.
-fn pressure_entry(pressure: &MemoryPressure, locale: &Locale) -> Value {
+fn pressure_entry(pressure: &MemoryPressure, locale: &Locale, rows: &RowHistory<'_>) -> Value {
     let state = match pressure.level {
         0 => State::Normal,
         1 => State::Warning,
@@ -687,7 +864,12 @@ fn pressure_entry(pressure: &MemoryPressure, locale: &Locale) -> Value {
     let text = pressure.percent.map_or_else(String::new, |percent| {
         format::format_percent(f32::from(percent.min(100)), 0, locale)
     });
-    json!({ "key": "pressure", "text": text, "state": state.code() })
+    let entry = json!({ "key": "pressure", "text": text, "state": state.code() });
+    // A level without a percentage has no series, so the row has no chart.
+    let history = pressure
+        .percent
+        .and_then(|_| rows.member(&[(SERIES_MEM_PRESSURE, None)]));
+    with_history(entry, history)
 }
 
 /// Adds the installed-memory fields of the Memory panel. `hardware` holds the module count, and the size,
@@ -740,6 +922,7 @@ fn disk_panel(core: &Core) -> Value {
         Some(state) => state.volumes(),
         None => &[],
     };
+    let rows = row_history(core, volumes);
     let (hero, subtitle, numbers) = match (
         sample.and_then(|sample| sample.disk.as_ref()),
         settings.disks.first(),
@@ -750,7 +933,7 @@ fn disk_panel(core: &Core) -> Value {
             Vec::new(),
         ),
         (Some(Ok(_)), Some(first)) => match volume_of(volumes, &first.id) {
-            Some(volume) if volume.connected => disk_figures(core, first.slot, volume),
+            Some(volume) if volume.connected => disk_figures(core, first.slot, volume, &rows),
             _ => (
                 hero_unavailable(Unit::Percent, Reason::DiskDisconnected),
                 Vec::new(),
@@ -772,7 +955,7 @@ fn disk_panel(core: &Core) -> Value {
         settings
             .disks
             .iter()
-            .map(|setting| disk_entry(core, setting, volumes))
+            .map(|setting| disk_entry(core, setting, volumes, &rows))
             .collect()
     } else {
         Vec::new()
@@ -818,7 +1001,12 @@ fn listed_free_space(settings: &Settings, volumes: &[VolumeInfo]) -> Option<(u64
 }
 
 /// The hero, subtitle and numbers of one connected volume.
-fn disk_figures(core: &Core, slot: u8, volume: &VolumeInfo) -> (Value, Vec<Value>, Vec<Value>) {
+fn disk_figures(
+    core: &Core,
+    slot: u8,
+    volume: &VolumeInfo,
+    rows: &RowHistory<'_>,
+) -> (Value, Vec<Value>, Vec<Value>) {
     let settings = core.current_settings();
     let locale = core.current_locale();
     let indicator = format!("disk:{slot}");
@@ -837,20 +1025,22 @@ fn disk_figures(core: &Core, slot: u8, volume: &VolumeInfo) -> (Value, Vec<Value
         subtitle.push(text_entry("free", format::format_bytes(free, locale)));
     }
     let mut numbers = Vec::new();
-    if let Some(read) = core.last_series_value(&catalog::series_disk(&volume.id, "read")) {
-        numbers.push(text_entry(
-            "read",
-            format::format_rate(f64::from(read), locale),
-        ));
-    }
-    if let Some(write) = core.last_series_value(&catalog::series_disk(&volume.id, "write")) {
-        numbers.push(text_entry(
-            "write",
-            format::format_rate(f64::from(write), locale),
-        ));
+    // The rates and the temperature of the volume are series of that volume (`disk.<id>.<field>`).
+    for (key, field) in [("read", "read"), ("write", "write")] {
+        let series = catalog::series_disk(&volume.id, field);
+        if let Some(rate) = core.last_series_value(&series) {
+            numbers.push(with_history(
+                text_entry(key, format::format_rate(f64::from(rate), locale)),
+                rows.member(&[(&series, None)]),
+            ));
+        }
     }
     if let Some(text) = disk_temperature_text(core, volume) {
-        numbers.push(text_entry("temperature", text));
+        let series = catalog::series_disk(&volume.id, "temp");
+        numbers.push(with_history(
+            text_entry("temperature", text),
+            rows.member(&[(&series, None)]),
+        ));
     }
     (hero, subtitle, numbers)
 }
@@ -894,7 +1084,12 @@ fn disk_temp_text_of(core: &Core, volume: &VolumeInfo) -> Option<String> {
 /// `volume_id` is the id that the history series of the disk use (`disk.<volume_id>.<field>`). The
 /// system disk has the empty id in settings, so the shell cannot build the key from `id`; the core
 /// sends the id of the volume it found. It is left out when no volume matches the setting.
-fn disk_entry(core: &Core, setting: &DiskSetting, volumes: &[VolumeInfo]) -> Value {
+fn disk_entry(
+    core: &Core,
+    setting: &DiskSetting,
+    volumes: &[VolumeInfo],
+    rows: &RowHistory<'_>,
+) -> Value {
     let settings = core.current_settings();
     let locale = core.current_locale();
     let mut entry = json!({ "id": setting.id, "label": setting.label });
@@ -914,6 +1109,8 @@ fn disk_entry(core: &Core, setting: &DiskSetting, volumes: &[VolumeInfo]) -> Val
                 Some(used) => {
                     entry["used_pct"] = json!(round1(f64::from(used)));
                     entry["state"] = json!(state_of(settings, &indicator, used).code());
+                    let series = catalog::series_disk(&volume.id, "used");
+                    add_field_history(&mut entry, "used", rows.member(&[(&series, None)]));
                 }
                 None => {
                     entry["used_pct"] = json!(null);
@@ -936,13 +1133,19 @@ fn disk_entry(core: &Core, setting: &DiskSetting, volumes: &[VolumeInfo]) -> Val
             let read = core.last_series_value(&catalog::series_disk(&volume.id, "read"));
             if let Some(read) = read {
                 entry["read_text"] = json!(format::format_rate(f64::from(read), locale));
+                let series = catalog::series_disk(&volume.id, "read");
+                add_field_history(&mut entry, "read", rows.member(&[(&series, None)]));
             }
             let write = core.last_series_value(&catalog::series_disk(&volume.id, "write"));
             if let Some(write) = write {
                 entry["write_text"] = json!(format::format_rate(f64::from(write), locale));
+                let series = catalog::series_disk(&volume.id, "write");
+                add_field_history(&mut entry, "write", rows.member(&[(&series, None)]));
             }
             if let Some(text) = disk_temp_text_of(core, volume) {
                 entry["temp_text"] = json!(text);
+                let series = catalog::series_disk(&volume.id, "temp");
+                add_field_history(&mut entry, "temp", rows.member(&[(&series, None)]));
             }
         }
     }
@@ -989,6 +1192,7 @@ fn network_panel(core: &Core) -> Value {
     let locale = core.current_locale();
     let sample = core.last_sample();
     let unit = network_unit(settings);
+    let rows = row_history(core, &[]);
     let (hero, subtitle, numbers) = match sample.and_then(|sample| sample.network.as_ref()) {
         None => (
             hero_unavailable(Unit::BytesPerS, Reason::NoSensor),
@@ -1017,13 +1221,33 @@ fn network_panel(core: &Core) -> Value {
                 json!({ "key": "connected", "value": network.connected }),
             ];
             let mut numbers = vec![
-                text_entry("down", network_rate_text(f64::from(down), unit, locale)),
-                text_entry("up", network_rate_text(f64::from(up), unit, locale)),
+                with_history(
+                    text_entry("down", network_rate_text(f64::from(down), unit, locale)),
+                    rows.member(&[(SERIES_NET_RX, None)]),
+                ),
+                with_history(
+                    text_entry("up", network_rate_text(f64::from(up), unit, locale)),
+                    rows.member(&[(SERIES_NET_TX, None)]),
+                ),
             ];
             // The sum of the two rates. The hero above stays the download rate; the macOS shell shows this total in its
-            // place. Added after the rates, and left out when neither rate is known.
+            // place. Added after the rates, and left out when neither rate is known. It charts both directions, and
+            // only both: with one direction hidden and not kept, a chart of the other would sit under a total.
             if let Some(total) = network_total(down_rate.map(f64::from), up_rate.map(f64::from)) {
-                numbers.push(text_entry("total", network_rate_text(total, unit, locale)));
+                let both = rows
+                    .member(&[
+                        (SERIES_NET_RX, Some(ROLE_DOWNLOAD)),
+                        (SERIES_NET_TX, Some(ROLE_UPLOAD)),
+                    ])
+                    .filter(|member| {
+                        member["series"]
+                            .as_array()
+                            .is_some_and(|list| list.len() == 2)
+                    });
+                numbers.push(with_history(
+                    text_entry("total", network_rate_text(total, unit, locale)),
+                    both,
+                ));
             }
             if let Some(today) = core.day_totals() {
                 numbers.push(text_entry(
@@ -1035,16 +1259,32 @@ fn network_panel(core: &Core) -> Value {
                     format::format_bytes(today.tx_bytes, locale),
                 ));
             }
-            if settings.latency.enabled {
-                numbers.push(text_entry("latency", latency_text(sample, locale)));
-            }
-            // Last, so the numbers before it keep their keys and order.
-            if let Some(entry) = network_wifi_temp_entry(sample, locale) {
-                numbers.push(entry);
-            }
             (hero, subtitle, numbers)
         }
     };
+    let mut numbers = numbers;
+    // The latency and the Wi-Fi temperature have their own sources, which are read and recorded whether or not the
+    // network reading of the tick is usable, so their rows do not depend on it either.
+    if settings.latency.enabled {
+        // A latency that is not a number shows the em dash and has no series to chart.
+        let measured = matches!(
+            sample.and_then(|sample| sample.latency.as_ref()),
+            Some(Ok(latency)) if latency.ms.is_finite()
+        );
+        numbers.push(with_history(
+            text_entry("latency", latency_text(sample, locale)),
+            measured
+                .then(|| rows.member(&[(SERIES_NET_LATENCY, None)]))
+                .flatten(),
+        ));
+    }
+    // Last, so the numbers before it keep their keys and order.
+    if let Some(entry) = network_wifi_temp_entry(sample, locale) {
+        numbers.push(with_history(
+            entry,
+            rows.member(&[(SERIES_NET_WIFI_TEMP, None)]),
+        ));
+    }
     let processes = net_process_entries(sample, process_list(core), unit, locale);
     let mut panel = envelope(Module::Net, hero, subtitle, numbers, processes);
     if let Some(Err(reason)) = sample.and_then(|sample| sample.net_processes.as_ref()) {
@@ -1245,13 +1485,13 @@ const WIFI_TEMP_BELOW_C: f32 = 150.0;
 
 /// True when the Wi-Fi module temperature is a number above zero and below 150 degrees Celsius. The Temperature panel's
 /// zone and the Network panel's `wifi_temp` number use this one rule.
-fn wifi_temp_in_range(celsius: f32) -> bool {
+pub(crate) fn wifi_temp_in_range(celsius: f32) -> bool {
     celsius.is_finite() && celsius > WIFI_TEMP_ABOVE_C && celsius < WIFI_TEMP_BELOW_C
 }
 
 /// True when the per-zone lists of a thermal reading agree with its zones: the kinds and the names are either absent
 /// or as many as the zones. A reading that breaks this rule is not shown.
-fn thermal_lists_agree(thermal: &ThermalReading) -> bool {
+pub(crate) fn thermal_lists_agree(thermal: &ThermalReading) -> bool {
     let count = thermal.zones.len();
     (thermal.zone_kinds.is_empty() || thermal.zone_kinds.len() == count)
         && (thermal.zone_names.is_empty() || thermal.zone_names.len() == count)
@@ -1270,11 +1510,13 @@ fn zone_kind_code(kind: ZoneKind) -> &'static str {
 }
 
 /// One reading of a kind of sensor before its row is numbered: the value, the name the platform gave the sensor when
-/// it gave one, and the code of its kind when the row has one (the zones have one, the fans have none).
+/// it gave one, the code of its kind when the row has one (the zones have one, the fans have none) and the key of its
+/// history series.
 struct SensorReading {
     value: f32,
     label: Option<String>,
     kind: Option<&'static str>,
+    series: String,
 }
 
 /// The rows of one kind of sensor, numbered `<prefix>_<n>`. The readings are ordered largest first, the zones from the
@@ -1283,6 +1525,7 @@ struct SensorReading {
 fn sensor_entries(
     prefix: &str,
     mut readings: Vec<SensorReading>,
+    rows: &RowHistory<'_>,
     text: impl Fn(f32) -> String,
 ) -> Vec<Value> {
     readings.sort_by(|a, b| b.value.total_cmp(&a.value));
@@ -1296,6 +1539,9 @@ fn sensor_entries(
             }
             if let Some(kind) = reading.kind {
                 entry["kind"] = json!(kind);
+            }
+            if let Some(history) = rows.member(&[(&reading.series, None)]) {
+                entry["history"] = history;
             }
             entry
         })
@@ -1324,6 +1570,7 @@ fn temperature_panel(core: &Core) -> Value {
     let settings = core.current_settings();
     let locale = core.current_locale();
     let sample = core.last_sample();
+    let rows = row_history(core, &[]);
     let (hero, mut zones) = match sample.and_then(|sample| sample.thermal.as_ref()) {
         None => (
             hero_unavailable(Unit::Celsius, temperature_reason(core, Reason::NoSensor)),
@@ -1352,13 +1599,22 @@ fn temperature_panel(core: &Core) -> Value {
             } else {
                 hero_unavailable(Unit::Celsius, Reason::DriverMissingField)
             };
-            // The processor zones with the sensor's own name, as a code, when the platform gave one for the index.
+            // The processor zones with the sensor's own name, as a code, when the platform gave one for the index. The
+            // series label of each zone is that of the history (`frame.rs`): it counts every zone of the reading, so it
+            // does not move when a neighbour loses its value.
+            let labels = reading_labels(
+                (0..thermal.zones.len())
+                    .map(|position| thermal.zone_names.get(position).map(String::as_str)),
+                "Zone",
+                &[],
+            );
             let zones: Vec<SensorReading> = thermal
                 .zones
                 .iter()
                 .enumerate()
                 .filter(|(_, zone)| zone.is_finite())
                 .map(|(position, zone)| SensorReading {
+                    series: series_tmp_zone(&labels[position]),
                     value: *zone,
                     // A name that is empty or only whitespace gives no label, so the entry has no `label` key.
                     label: thermal
@@ -1389,33 +1645,39 @@ fn temperature_panel(core: &Core) -> Value {
                 label: Some(WIFI_TEMP_NAME.to_owned()),
                 // The Wi-Fi module is neither a processor, a board nor a memory sensor, so it is `other`.
                 kind: Some("other"),
+                // It is the series of the Network panel's Wi-Fi row.
+                series: SERIES_NET_WIFI_TEMP.to_owned(),
             });
         }
     }
-    let mut numbers = sensor_entries("zone", zones, |celsius| {
+    let mut numbers = sensor_entries("zone", zones, &rows, |celsius| {
         format::format_celsius(celsius, locale)
     });
     // The fans are independent of the zones: a machine whose temperatures cannot be read can still show them. A
     // machine without fans, or whose SMC cannot be read, adds nothing, and a value that is not a number is
     // left out, so no fan is ever shown as zero for lack of a reading.
     if let Some(Ok(fans)) = sample.and_then(|sample| sample.fans.as_ref()) {
+        // The labels count every fan of the reading, as the history does.
+        let labels = reading_labels(fans.iter().map(|fan| fan.name.as_deref()), "Fan", &[]);
         let readings: Vec<SensorReading> = fans
             .iter()
-            .filter(|fan| fan.rpm.is_finite())
-            .map(|fan| SensorReading {
+            .zip(&labels)
+            .filter(|(fan, _)| fan.rpm.is_finite())
+            .map(|(fan, label)| SensorReading {
                 value: fan.rpm,
                 label: fan.name.clone(),
                 kind: None,
+                series: series_fan(label),
             })
             .collect();
-        numbers.extend(sensor_entries("fan", readings, |rpm| {
+        numbers.extend(sensor_entries("fan", readings, &rows, |rpm| {
             format::format_rpm(rpm, locale)
         }));
     }
     // The power of the components and of the system, after the fans. Each part is independent: a machine whose
     // processor power cannot be read still shows the components and the system power that it can.
     if let Some(Ok(energy)) = sample.and_then(|sample| sample.energy.as_ref()) {
-        numbers.extend(power_entries(energy, locale));
+        numbers.extend(power_entries(energy, locale, &rows));
     }
     envelope(Module::Tmp, hero, Vec::new(), numbers, Vec::new())
 }
@@ -1433,15 +1695,42 @@ const WINDOWS_GPU_PREFIX: &str = "gpu:";
 
 /// The processor power in watts: the `CPU Energy` component on macOS or the `cpu:package` component on Windows,
 /// when it is a number.
-fn processor_watts(energy: &EnergyReading) -> Option<f32> {
+pub(crate) fn processor_watts(energy: &EnergyReading) -> Option<f32> {
     energy
         .components
         .iter()
-        .find(|component| {
-            component.name == PROCESSOR_COMPONENT || component.name == WINDOWS_PACKAGE
-        })
+        .find(|component| is_processor_component(&component.name))
         .map(|component| component.watts)
         .filter(|watts| watts.is_finite())
+}
+
+/// The history series key of the processor rail of an energy reading, `pwr.<label>`, with the label that the history
+/// gives it among all the rails of the reading. `None` when the reading has no processor component.
+fn processor_rail_key(energy: &EnergyReading) -> Option<String> {
+    let at = energy
+        .components
+        .iter()
+        .position(|component| is_processor_component(&component.name))?;
+    let labels = rail_labels(energy);
+    Some(series_pwr(&labels[at]))
+}
+
+/// The series labels of the rails of an energy reading, one per component in the sampler's order. A rail named `total`
+/// or `system` gets `#2`, so it never takes the key of the total or the system power.
+fn rail_labels(energy: &EnergyReading) -> Vec<String> {
+    reading_labels(
+        energy
+            .components
+            .iter()
+            .map(|component| Some(component.name.as_str())),
+        "Power",
+        &["total", "system"],
+    )
+}
+
+/// True for the component that is the processor power: `CPU Energy` on macOS or `cpu:package` on Windows.
+pub(crate) fn is_processor_component(name: &str) -> bool {
+    name == PROCESSOR_COMPONENT || name == WINDOWS_PACKAGE
 }
 
 /// True for a Windows component id: a processor (`cpu:`) or a GPU (`gpu:`) id.
@@ -1455,12 +1744,45 @@ fn is_total_part(name: &str) -> bool {
     name == WINDOWS_PACKAGE || name == WINDOWS_DRAM || name.starts_with(WINDOWS_GPU_PREFIX)
 }
 
+/// The machine's total power of an energy reading, as `(watts, windows)`, where `windows` marks a sum of parts. The
+/// panel row `power_total` and the `pwr.total` history series share this rule; see [`power_entries`] for it.
+pub(crate) fn power_total(energy: &EnergyReading) -> Option<(f32, bool)> {
+    let components: Vec<&PowerComponent> = energy
+        .components
+        .iter()
+        .filter(|component| component.watts.is_finite())
+        .collect();
+    let windows = components
+        .iter()
+        .any(|component| is_windows_id(&component.name));
+    if windows {
+        let parts: Vec<f64> = components
+            .iter()
+            .filter(|component| is_total_part(&component.name))
+            .map(|component| f64::from(component.watts))
+            .collect();
+        (parts.len() >= 2).then(|| (parts.iter().sum::<f64>() as f32, true))
+    } else {
+        processor_watts(energy).is_some().then(|| {
+            let sum = components
+                .iter()
+                .map(|component| f64::from(component.watts))
+                .sum::<f64>();
+            (sum as f32, false)
+        })
+    }
+}
+
 /// One power number of the Temperature panel before its key is assigned: the system power, the total of the
 /// components, or one component. `windows` marks the total of Windows, which is a sum of parts and carries `sum`.
 enum PowerNumber<'a> {
     System(f32),
-    Total { watts: f32, windows: bool },
-    Component(&'a PowerComponent),
+    Total {
+        watts: f32,
+        windows: bool,
+    },
+    /// A component and its series label among the rails of the reading.
+    Component(&'a PowerComponent, &'a str),
 }
 
 impl PowerNumber<'_> {
@@ -1468,7 +1790,7 @@ impl PowerNumber<'_> {
     fn watts(&self) -> f32 {
         match *self {
             Self::System(watts) | Self::Total { watts, .. } => watts,
-            Self::Component(component) => component.watts,
+            Self::Component(component, _) => component.watts,
         }
     }
 }
@@ -1484,36 +1806,16 @@ impl PowerNumber<'_> {
 /// processor is among them, because a sum that leaves out the processor is not the power of the machine. The system
 /// power is the platform's own figure for the whole machine, and is sent when it is a positive number. On equal watts
 /// the system power comes first, then the total, then the components in the sampler's order.
-fn power_entries(energy: &EnergyReading, locale: &Locale) -> Vec<Value> {
-    let components: Vec<&PowerComponent> = energy
+fn power_entries(energy: &EnergyReading, locale: &Locale, rows: &RowHistory<'_>) -> Vec<Value> {
+    // The labels count every component of the reading, so one does not move when a neighbour has no value.
+    let labels = rail_labels(energy);
+    let components: Vec<(&PowerComponent, &str)> = energy
         .components
         .iter()
-        .filter(|component| component.watts.is_finite())
+        .zip(labels.iter().map(String::as_str))
+        .filter(|(component, _)| component.watts.is_finite())
         .collect();
-    let windows = components
-        .iter()
-        .any(|component| is_windows_id(&component.name));
-    let total: Option<PowerNumber<'_>> = if windows {
-        let parts: Vec<f64> = components
-            .iter()
-            .filter(|component| is_total_part(&component.name))
-            .map(|component| f64::from(component.watts))
-            .collect();
-        (parts.len() >= 2).then(|| PowerNumber::Total {
-            watts: parts.iter().sum::<f64>() as f32,
-            windows: true,
-        })
-    } else {
-        processor_watts(energy)
-            .is_some()
-            .then(|| PowerNumber::Total {
-                watts: components
-                    .iter()
-                    .map(|component| f64::from(component.watts))
-                    .sum::<f64>() as f32,
-                windows: false,
-            })
-    };
+    let total = power_total(energy).map(|(watts, windows)| PowerNumber::Total { watts, windows });
     // The order that breaks ties. The sort below is stable, so equal watts keep it.
     let mut numbers: Vec<PowerNumber> = Vec::new();
     if let Some(system) = energy
@@ -1523,27 +1825,38 @@ fn power_entries(energy: &EnergyReading, locale: &Locale) -> Vec<Value> {
         numbers.push(PowerNumber::System(system));
     }
     numbers.extend(total);
-    numbers.extend(components.into_iter().map(PowerNumber::Component));
+    numbers.extend(
+        components
+            .into_iter()
+            .map(|(component, label)| PowerNumber::Component(component, label)),
+    );
     numbers.sort_by(|a, b| b.watts().total_cmp(&a.watts()));
     // The keys are assigned after the sort, so the components are numbered in their sorted order.
     let mut entries = Vec::with_capacity(numbers.len());
     let mut component_index = 0;
     for number in numbers {
         let entry = match number {
-            PowerNumber::System(watts) => {
-                text_entry("power_system", format::format_watts(watts, locale))
-            }
+            PowerNumber::System(watts) => with_history(
+                text_entry("power_system", format::format_watts(watts, locale)),
+                rows.member(&[(SERIES_PWR_SYSTEM, None)]),
+            ),
             PowerNumber::Total { watts, windows } => {
-                let mut entry = text_entry("power_total", format::format_watts(watts, locale));
+                let mut entry = with_history(
+                    text_entry("power_total", format::format_watts(watts, locale)),
+                    rows.member(&[(SERIES_PWR_TOTAL, None)]),
+                );
                 if windows {
                     entry["sum"] = json!(true);
                 }
                 entry
             }
-            PowerNumber::Component(component) => {
-                let mut entry = text_entry(
-                    &format!("power_{component_index}"),
-                    format::format_watts(component.watts, locale),
+            PowerNumber::Component(component, label) => {
+                let mut entry = with_history(
+                    text_entry(
+                        &format!("power_{component_index}"),
+                        format::format_watts(component.watts, locale),
+                    ),
+                    rows.rail_member(&series_pwr(label), is_processor_component(&component.name)),
                 );
                 entry["label"] = Value::String(component.name.clone());
                 component_index += 1;

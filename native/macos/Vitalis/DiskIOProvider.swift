@@ -114,8 +114,8 @@ final class DiskIOProvider {
                 guard let number = DiskIOProvider.diskSlot(of: slot.indicator), let volume = ids[number],
                       DiskIOProvider.canNameSeries(volume) else { continue }
                 items.append((slot.indicator, keys.count, keys.count + 1))
-                keys.append("disk.\(volume).read")
-                keys.append("disk.\(volume).write")
+                keys.append(DiskSeriesKey.key(volumeID: volume, field: "read"))
+                keys.append(DiskSeriesKey.key(volumeID: volume, field: "write"))
             }
             guard !keys.isEmpty else { return [:] }
             queryCount += 1
@@ -137,10 +137,10 @@ final class DiskIOProvider {
         }
     }
 
-    /// True when a volume id can be used in a series name of the history query. The query separates its names with commas, so a
-    /// comma would split the name in two. An empty id, or one with edge whitespace, does not name the series of its volume either.
+    /// True when a volume id can name the series of its volume. Only an empty id cannot: a comma or a control character is
+    /// replaced by `DiskSeriesKey`, as the core does, so the key still matches the one the core stores.
     static func canNameSeries(_ volume: String) -> Bool {
-        !volume.isEmpty && !volume.contains(",") && volume == volume.trimmingCharacters(in: .whitespacesAndNewlines)
+        !volume.isEmpty
     }
 
     /// Scales bytes per second to 0...1 by the largest value of both series (at least `floor`). A gap (NaN)
@@ -153,5 +153,29 @@ final class DiskIOProvider {
             values.suffix(Int(bars)).map { $0.isFinite ? min(max($0 / scale, 0), 1) : 0 }
         }
         return MenuBarDiskIO(read: scaled(read), write: scaled(write))
+    }
+}
+
+/// The history series key of a disk field, `disk.<id>.<field>`, as the core builds it (`series_disk` and `series_disk_id`
+/// in `crates/vitalis-core/src/catalog.rs`). The history query splits its list on commas, so the core replaces each comma
+/// and each control character (Unicode category Cc, as Rust `char::is_control`) of the volume id with `_`. A shell that has
+/// the panel data reads the key from the `history_<field>` member of the disk card instead; this helper is for the places
+/// that have only the volume id.
+enum DiskSeriesKey {
+    /// The volume id as it is part of a series key.
+    static func sanitizedID(_ volumeID: String) -> String {
+        guard volumeID.unicodeScalars.contains(where: isReplaced) else { return volumeID }
+        var result = String.UnicodeScalarView()
+        for scalar in volumeID.unicodeScalars { result.append(isReplaced(scalar) ? "_" : scalar) }
+        return String(result)
+    }
+
+    /// The series key of `field` (`read`, `write`, `used`, `temp`) of the volume `volumeID`.
+    static func key(volumeID: String, field: String) -> String {
+        "disk.\(sanitizedID(volumeID)).\(field)"
+    }
+
+    private static func isReplaced(_ scalar: Unicode.Scalar) -> Bool {
+        scalar == "," || scalar.properties.generalCategory == .control
     }
 }

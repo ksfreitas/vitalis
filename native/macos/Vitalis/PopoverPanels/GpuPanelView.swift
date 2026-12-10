@@ -40,17 +40,20 @@ struct GpuNumbersCard: View {
 
     var body: some View {
         let theme = PanelTheme(scheme)
+        // A card with a chart row keeps the room of the chart icon on every row, so the values line up.
+        let iconRoom = rows.contains { $0.hasGraph } ? RowGraphChrome.iconSlot : 0
         PanelCard(spacing: 2) {
             ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                 HStack {
                     Text(row.label).font(PanelFont.label).foregroundStyle(theme.inkMuted)
                     Spacer(minLength: 0)
-                    Text(row.value).font(PanelFont.readout).foregroundStyle(theme.ink)
+                    Text(row.value).font(PanelFont.readout).foregroundStyle(theme.ink).padding(.trailing, iconRoom)
                 }
                 .frame(height: 16)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(row.label)
                 .accessibilityValue(row.value)
+                .rowGraphRow(id: row.hasGraph ? row.graphID : nil)
             }
             if let note {
                 Text(note).font(PanelFont.caption).foregroundStyle(theme.inkMuted).lineLimit(1)
@@ -80,11 +83,11 @@ struct GpuTableCard: View {
             VStack(alignment: .leading, spacing: 6) {
                 tableRow(label: nil, theme: theme) { gpu in header(gpu, theme: theme) }
                     .frame(minHeight: 46, alignment: .top)
-                tableRow(label: texts.strings.string("panel.gpu.row.usage"), theme: theme) { gpu in usage(gpu, theme: theme) }
+                tableRow(label: texts.strings.string("panel.gpu.row.usage"), field: "usage", theme: theme) { gpu in usage(gpu, theme: theme) }
                     .frame(height: 24, alignment: .top)
                 ForEach(textRows, id: \.0) { row in
-                    tableRow(label: texts.strings.string(row.0), theme: theme) { gpu in
-                        Text(row.1(gpu) ?? PanelFormat.dash).font(PanelFont.readout).foregroundStyle(theme.ink).lineLimit(1)
+                    tableRow(label: texts.strings.string(row.0), field: row.1, theme: theme) { gpu in
+                        Text(row.2(gpu) ?? PanelFormat.dash).font(PanelFont.readout).foregroundStyle(theme.ink).lineLimit(1)
                     }
                     .frame(height: 16)
                 }
@@ -92,17 +95,18 @@ struct GpuTableCard: View {
         }
     }
 
-    private var textRows: [(String, (GpuEntry) -> String?)] {
+    /// The label key, the field of the card's `history_<field>` members (nil: the row has no chart) and the text.
+    private var textRows: [(String, String?, (GpuEntry) -> String?)] {
         [
-            ("panel.gpu.row.vram_used", { $0.vramUsedText }),
-            ("panel.gpu.row.vram_total", { $0.vramTotalText }),
-            ("panel.gpu.row.temperature", { $0.temperatureText }),
-            ("panel.gpu.row.clock", { $0.clockText }),
-            ("panel.gpu.row.power", { $0.powerText }),
+            ("panel.gpu.row.vram_used", "vram", { $0.vramUsedText }),
+            ("panel.gpu.row.vram_total", nil, { $0.vramTotalText }),
+            ("panel.gpu.row.temperature", "temperature", { $0.temperatureText }),
+            ("panel.gpu.row.clock", "clock", { $0.clockText }),
+            ("panel.gpu.row.power", "power", { $0.powerText }),
         ]
     }
 
-    private func tableRow<Cell: View>(label: String?, theme: PanelTheme, @ViewBuilder cell: @escaping (GpuEntry) -> Cell) -> some View {
+    private func tableRow<Cell: View>(label: String?, field: String? = nil, theme: PanelTheme, @ViewBuilder cell: @escaping (GpuEntry) -> Cell) -> some View {
         HStack(alignment: .top, spacing: PanelLayout.gap) {
             Text(label ?? "")
                 .font(PanelFont.label)
@@ -115,6 +119,8 @@ struct GpuTableCard: View {
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("\(texts.gpuLabel(gpu.slot)), \(label ?? gpu.name)")
                     .accessibilityValue(label == nil ? kindWord(gpu) : "")
+                    // The cell of a field with a history opens the floating chart of that GPU's field.
+                    .rowGraphRow(id: field.flatMap { gpu.graphID(field: $0) }, iconAlignment: .topTrailing)
             }
         }
         .frame(width: PanelLayout.textWidth, alignment: .leading)

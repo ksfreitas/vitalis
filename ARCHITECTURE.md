@@ -68,7 +68,7 @@ ADRs 0001 to 0007 (plan tasks T009 to T013) record decisions 1, 3, 4, 5, 6, 12 a
 
 ## Implementation notes
 
-Status 2026-12-08. Released as v0.1.0 on 2026-12-08 with the macOS zip. The Windows zip was attached to the same release on 2026-12-09. Built: the shared core and the C ABI (`crates/`, `include/`), the Windows resident app and the WinUI 3 settings app (`native/windows/`), the Windows packaging and the CI native job. Implemented on a Mac (2026-12-07), with the automated checks passing there: the macOS samplers, the macOS app (`native/macos/`) and its packaging. Their hands-on checks are done and recorded as Pass. These notes state what the code does. Hardware and resource results are in `specs/archived/vitalis-system-monitor/validation/`.
+Status 2026-12-08. Released as v0.1.0 on 2026-12-08 with the macOS zip. The Windows zip was attached to the same release on 2026-12-09. Built: the shared core and the C ABI (`crates/`, `include/`), the Windows resident app and the WinUI 3 settings app (`native/windows/`), the Windows packaging and the CI native job. Implemented on a Mac (2026-12-07), with the automated checks passing there: the macOS samplers, the macOS app (`native/macos/`) and its packaging. Their hands-on checks are done and recorded as Pass. These notes state what the code does. Hardware and resource results are in `specs/archived/vitalis-system-monitor/validation/`. Version 0.2.0 is prepared on 2026-12-10 (row charts and background history; core and macOS built and checked on a Mac). Its Windows shell is built later on a Windows PC (`specs/popup-history-storage/plan.md`, Phase 7), and the release is not tagged or published yet.
 
 ### Processes and IPC (Windows)
 

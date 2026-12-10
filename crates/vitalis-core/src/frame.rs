@@ -7,11 +7,16 @@
 //! contracts.md ("C ABI") and architecture Decision 6.
 
 use crate::catalog::{
-    self, gpu_label, series_disk, series_gpu, IndicatorDef, Module, State, Unit, SERIES_CPU_SYSTEM,
-    SERIES_CPU_USER, SERIES_GPU_FPS, SERIES_MEM_CACHED, SERIES_MEM_COMMIT, SERIES_MEM_USED,
-    SERIES_NET_LATENCY, SERIES_NET_RX, SERIES_NET_TX, SERIES_TMP_MAX,
+    self, gpu_label, series_disk, series_disk_id, series_fan, series_gpu, series_pwr,
+    series_tmp_zone, IndicatorDef, Module, State, Unit, SERIES_CPU_CLASS_E, SERIES_CPU_CLASS_P,
+    SERIES_CPU_FREQ, SERIES_CPU_FREQ_E, SERIES_CPU_FREQ_P, SERIES_CPU_SYSTEM, SERIES_CPU_USER,
+    SERIES_GPU_FPS, SERIES_MEM_CACHED, SERIES_MEM_COMMIT, SERIES_MEM_FREE, SERIES_MEM_PRESSURE,
+    SERIES_MEM_SWAP, SERIES_MEM_TEMP, SERIES_MEM_USED, SERIES_NET_LATENCY, SERIES_NET_RX,
+    SERIES_NET_TX, SERIES_NET_WIFI_TEMP, SERIES_PWR_SYSTEM, SERIES_PWR_TOTAL, SERIES_TMP_MAX,
 };
 use crate::format::{copy_to_fixed, format_rate_bits, long_text, net_tray_in, tray_text, Locale};
+use crate::history_rows::reading_labels;
+use crate::panel::{self, CoreCounters};
 use crate::settings::{
     DiskSetting, GpuTrayMode, IndicatorSetting, NetUnit, Settings, DEFAULT_SCALE_MAX_C,
     DEFAULT_SCALE_MIN_C,
@@ -20,8 +25,8 @@ use crate::state::Thresholds;
 use serde::Serialize;
 use std::collections::VecDeque;
 use vitalis_sensors::{
-    CpuReading, DiskReading, GpuInfo, MemoryReading, NetworkReading, ProbeResult, Reason, Sample,
-    Sampled, VolumeInfo,
+    CpuReading, DiskReading, EnergyReading, FanReading, GpuInfo, MemoryReading, NetworkReading,
+    ProbeResult, Reason, Sample, Sampled, ThermalReading, VolumeInfo,
 };
 
 // `VtFrame.flags` bit 1 (value 1) is reserved. Do not reuse it without a new contract version.
@@ -154,6 +159,11 @@ pub struct FrameEngine {
     prev_cpu: Option<CpuCounters>,
     prev_net: Option<Snapshot>,
     prev_disk: Option<Snapshot>,
+    /// The per-core counters of the last CPU reading that had them, for the `cpu.class.*` series.
+    prev_cores: Vec<CoreCounters>,
+    /// The sources whose counters were dropped by [`FrameEngine::reset_counters`] and have no fresh rate yet.
+    /// Their carried values still show in the tray, but no series records them (FR-017).
+    resumed: Resumed,
     /// Received and sent bytes between the last two network samples, summed over the interfaces
     /// present in both. Zero when the last tick had no network sample or no previous one.
     net_bytes: (u64, u64),
@@ -166,6 +176,14 @@ struct SlotState {
     reading: Option<VtReading>,
     /// The last values of the slot, raw (percent, degrees or bytes per second), oldest first.
     history: VecDeque<f32>,
+}
+
+/// Which counter sources wait for their first rate after a reset.
+#[derive(Clone, Copy, Debug, Default)]
+struct Resumed {
+    cpu: bool,
+    net: bool,
+    disk: bool,
 }
 
 /// Cumulative CPU counters as `GetSystemTimes` reports them.
@@ -314,6 +332,8 @@ impl FrameEngine {
             prev_cpu: None,
             prev_net: None,
             prev_disk: None,
+            prev_cores: Vec::new(),
+            resumed: Resumed::default(),
             net_bytes: (0, 0),
         }
     }
@@ -359,11 +379,19 @@ impl FrameEngine {
     }
 
     /// Drops the previous counters, so the first tick after a pause produces no rate spike. The
-    /// first tick then shows the previous value, or 0 when there is none.
+    /// first tick then shows the previous value, or 0 when there is none, and records no series
+    /// value for the rates: the values from before the pause are not a reading of that tick, so
+    /// the history keeps its gap until a source has a fresh rate.
     pub fn reset_counters(&mut self) {
         self.prev_cpu = None;
         self.prev_net = None;
         self.prev_disk = None;
+        self.prev_cores.clear();
+        self.resumed = Resumed {
+            cpu: true,
+            net: true,
+            disk: true,
+        };
     }
 
     /// The frame of the last `compute`. Before the first compute it has no readings.
@@ -394,12 +422,20 @@ impl Default for FrameEngine {
 ///
 /// A panel-only source can be sampled while its indicator is hidden, and then the frame publishes
 /// series values that no shown indicator needs. A series is recorded only when the indicator that
-/// shows it is visible or has `keep_history_hidden`: `cpu.*` by `cpu`, `mem.*` by `mem`, `tmp.max`
-/// by `tmp`, `net.rx` by `net.down`, `net.tx` by `net.up`, `gpu.<n>.usage` by `gpu`,
-/// `gpu.<n>.vram` by `vram`, `gpu.<n>.temp` by `gtp`, and `disk.<id>.*` by the `disk:<slot>` of
-/// the disk setting that names the volume `<id>`. No indicator shows `gpu.fps` or `net.latency`:
-/// they are recorded while their optional reading is enabled and a GPU or network indicator is
-/// kept (FR-029).
+/// shows it is visible or has `keep_history_hidden` (contracts.md, section 4):
+///
+/// - `cpu.*` (usage, `cpu.freq*`, `cpu.class.*`) by `cpu`;
+/// - `mem.*` by `mem`, and `mem.temp` also by `tmp`;
+/// - `tmp.max` by `cpu` or `tmp`; `tmp.zone.<label>`, `fan.<label>`, `pwr.total` and `pwr.system`
+///   by `tmp`; `pwr.<label>` (a power rail) by `tmp`, and the processor rail also by `cpu`;
+/// - `net.rx` by `net.down` and `net.tx` by `net.up`; `net.latency` by either, and `net.wifi_temp`
+///   by either or by `tmp`;
+/// - `gpu.<n>.usage` by `gpu`, `gpu.<n>.vram` by `vram`, `gpu.<n>.temp` by `gtp`, and
+///   `gpu.<n>.clock`, `.power`, `.fan` and `gpu.fps` by any of the three;
+/// - `disk.<id>.*` by the `disk:<slot>` of the disk setting that names the volume `<id>`.
+///
+/// No indicator shows `gpu.fps` or `net.latency`: they are also recorded only while their
+/// optional reading is enabled (FR-029). A key outside this list is not recorded.
 #[derive(Clone, Copy)]
 pub(crate) struct KeptHistory<'a> {
     settings: &'a Settings,
@@ -428,17 +464,24 @@ impl<'a> KeptHistory<'a> {
     /// that names no known series is not recorded.
     pub(crate) fn keeps(&self, key: &str) -> bool {
         match key {
-            SERIES_CPU_USER | SERIES_CPU_SYSTEM => self.indicator_kept("cpu"),
-            SERIES_TMP_MAX => self.indicator_kept("tmp"),
+            SERIES_CPU_USER | SERIES_CPU_SYSTEM | SERIES_CPU_FREQ | SERIES_CPU_FREQ_P
+            | SERIES_CPU_FREQ_E | SERIES_CPU_CLASS_P | SERIES_CPU_CLASS_E => {
+                self.indicator_kept("cpu")
+            }
+            SERIES_TMP_MAX => self.indicator_kept("cpu") || self.indicator_kept("tmp"),
+            SERIES_PWR_TOTAL | SERIES_PWR_SYSTEM => self.indicator_kept("tmp"),
+            SERIES_MEM_TEMP => self.indicator_kept("mem") || self.indicator_kept("tmp"),
             SERIES_NET_RX => self.indicator_kept("net.down"),
             SERIES_NET_TX => self.indicator_kept("net.up"),
+            SERIES_NET_WIFI_TEMP => self.network_kept() || self.indicator_kept("tmp"),
             SERIES_GPU_FPS => self.settings.fps.enabled && self.gpu_kept(),
             SERIES_NET_LATENCY => self.settings.latency.enabled && self.network_kept(),
             _ => self.keeps_by_prefix(key),
         }
     }
 
-    /// Series with a family prefix: `mem.*`, `gpu.<n>.<field>` and `disk.<id>.<field>`.
+    /// Series with a family prefix: `mem.*`, `gpu.<n>.<field>`, `disk.<id>.<field>`,
+    /// `tmp.zone.<label>`, `fan.<label>` and `pwr.<label>`. A label is never empty.
     fn keeps_by_prefix(&self, key: &str) -> bool {
         if key.starts_with("mem.") {
             return self.indicator_kept("mem");
@@ -454,6 +497,7 @@ impl<'a> KeptHistory<'a> {
                 "usage" => self.indicator_kept("gpu"),
                 "vram" => self.indicator_kept("vram"),
                 "temp" => self.indicator_kept("gtp"),
+                "clock" | "power" | "fan" => self.gpu_kept(),
                 _ => false,
             };
         }
@@ -462,9 +506,32 @@ impl<'a> KeptHistory<'a> {
             let Some((id, field)) = rest.rsplit_once('.') else {
                 return false;
             };
-            return matches!(field, "used" | "read" | "write") && self.disk_kept(id);
+            return matches!(field, "used" | "read" | "write" | "temp") && self.disk_kept(id);
+        }
+        if let Some(label) = key.strip_prefix("tmp.zone.") {
+            return !label.is_empty() && self.indicator_kept("tmp");
+        }
+        if let Some(label) = key.strip_prefix("fan.") {
+            return !label.is_empty() && self.indicator_kept("tmp");
+        }
+        if let Some(label) = key.strip_prefix("pwr.") {
+            // A rail is kept by `tmp`; the processor rail is also kept by `cpu` (contracts section 4).
+            // The label decides which rail it is, so a held value of another rail leaves the hold
+            // when `tmp` is hidden while `cpu` stays.
+            return !label.is_empty() && self.keeps_power_rail(is_processor_label(label));
         }
         false
+    }
+
+    /// True when the rows of the Temperature panel (zones, fans, power) keep their history.
+    fn keeps_temperature_rows(&self) -> bool {
+        self.indicator_kept("tmp")
+    }
+
+    /// True when a power rail keeps its history: every rail by `tmp`, the processor rail also by
+    /// `cpu`. `cpu_rail` says whether the rail is the processor one.
+    pub(crate) fn keeps_power_rail(&self, cpu_rail: bool) -> bool {
+        self.indicator_kept("tmp") || (cpu_rail && self.indicator_kept("cpu"))
     }
 
     /// True when the indicator `id` is visible or keeps its history while hidden.
@@ -475,7 +542,8 @@ impl<'a> KeptHistory<'a> {
             .any(|item| item.id == id && (item.visible || item.keep_history_hidden))
     }
 
-    /// True when a GPU indicator is kept: usage, video memory or temperature.
+    /// True when a GPU indicator is kept: usage, video memory or temperature. The clock, power and fan of
+    /// the GPUs keep their history under the same rule.
     fn gpu_kept(&self) -> bool {
         ["gpu", "vram", "gtp"]
             .iter()
@@ -494,14 +562,23 @@ impl<'a> KeptHistory<'a> {
         self.settings.disks.iter().any(|setting| {
             let probed = find_volume(&self.probe.volumes, &setting.id)
                 .map_or(setting.id.as_str(), |volume| volume.id.as_str());
-            let sampled = find_volume(self.volumes, probed).map(|volume| volume.id.as_str());
-            sampled == Some(volume_id) && self.disk_indicator_kept(setting.slot)
+            // A tick that reads no disk space lists no volumes, and then the probe names them.
+            let listed = if self.volumes.is_empty() {
+                &self.probe.volumes
+            } else {
+                self.volumes
+            };
+            let sampled = find_volume(listed, probed).map(|volume| volume.id.as_str());
+            // The key holds the sanitized id (`series_disk_id`), so the volumes are compared in that form.
+            sampled.is_some_and(|id| series_disk_id(id) == volume_id)
+                && self.disk_indicator_kept(setting.slot)
         })
     }
 
     /// True when the indicator `disk:<slot>` is visible or keeps its history while hidden. A disk
     /// setting without an indicator entry has no hidden indicator to honor, so its history follows
-    /// the default of `keep_history_hidden`, which is on.
+    /// the default of `keep_history_hidden`, which is on (owner decision of 2026-12-06). The planner
+    /// applies the same rule: it reads and keeps the disk sources for such a disk (T025 of the review).
     fn disk_indicator_kept(&self, slot: u8) -> bool {
         let entry = self.settings.indicators.iter().find(|item| {
             let digits = item.id.strip_prefix("disk:");
@@ -511,6 +588,22 @@ impl<'a> KeptHistory<'a> {
             Some(item) => item.visible || item.keep_history_hidden,
             None => true,
         }
+    }
+}
+
+/// True when the series label of a power rail names the processor rail. The label is the component
+/// name as `series_label` leaves it, with the `#2`, `#3` suffix of a duplicate cut off.
+fn is_processor_label(label: &str) -> bool {
+    if panel::is_processor_component(label) {
+        return true;
+    }
+    match label.rsplit_once('#') {
+        Some((base, number)) => {
+            !number.is_empty()
+                && number.bytes().all(|byte| byte.is_ascii_digit())
+                && panel::is_processor_component(base)
+        }
+        None => false,
     }
 }
 
@@ -607,24 +700,40 @@ impl FrameEngine {
         self.remember(key, value);
     }
 
+    /// Adds the series `key` when `kept` records it and `value` is a number. The check comes before
+    /// the key is copied, so a series that no kept indicator shows costs no allocation.
+    fn publish_kept(&mut self, kept: &KeptHistory<'_>, key: &str, value: f32) {
+        if value.is_finite() && kept.keeps(key) {
+            self.publish_series(key, value);
+        }
+    }
+
     /// Reads every source of `input.sample` once for this tick: updates the counters, publishes the
     /// series values and returns what the slots need.
     fn sample_stage<'s>(&mut self, input: &FrameInput<'s>) -> Stage<'s> {
         let sample = input.sample;
+        // The gate of the series that are published only for a kept indicator. The disk series name
+        // their volumes with `disk_volumes`.
+        let kept = KeptHistory::of(input.settings, input.probe, &[]);
         let cpu = match sample.cpu.as_ref() {
             None => None,
             Some(Ok(reading)) => Some(Ok(self.cpu_step(reading))),
             Some(Err(reason)) => Some(Err(*reason)),
         };
-        if let Some(Ok(values)) = cpu {
+        if let (Some(Ok(values)), false) = (cpu, self.resumed.cpu) {
             self.publish_series(SERIES_CPU_USER, values.user);
             self.publish_series(SERIES_CPU_SYSTEM, values.system);
         }
+        if let Some(Ok(reading)) = sample.cpu.as_ref() {
+            self.cpu_class_series(reading, &kept);
+            self.cpu_frequency_series(reading, &kept);
+        }
         let memory = match sample.memory.as_ref() {
             None => None,
-            Some(Ok(reading)) => Some(self.memory_step(reading)),
+            Some(Ok(reading)) => Some(self.memory_step(reading, &kept)),
             Some(Err(reason)) => Some(Err(*reason)),
         };
+        self.memory_extra_series(sample, &kept);
         let disk = match sample.disk.as_ref() {
             None => None,
             Some(Err(reason)) => Some(Err(*reason)),
@@ -633,6 +742,7 @@ impl FrameEngine {
                 (!reading.volumes.is_empty()).then_some(Ok(reading))
             }
         };
+        self.disk_temperature_series(input);
         let net = match sample.network.as_ref() {
             None => None,
             Some(Err(reason)) => Some(Err(*reason)),
@@ -642,10 +752,11 @@ impl FrameEngine {
             None => None,
             Some(Err(reason)) => Some(Err(*reason)),
             Some(Ok(reading)) => {
-                self.gpu_series(&reading.gpus);
+                self.gpu_series(&reading.gpus, &kept);
                 Some(Ok(reading.gpus.as_slice()))
             }
         };
+        self.network_extra_series(sample, &kept);
         let thermal = match sample.thermal.as_ref() {
             None => None,
             Some(Err(reason)) => Some(Err(*reason)),
@@ -655,6 +766,15 @@ impl FrameEngine {
         };
         if let Some(Ok(hottest)) = thermal {
             self.publish_series(SERIES_TMP_MAX, hottest);
+        }
+        if let Some(Ok(reading)) = sample.thermal.as_ref() {
+            self.zone_series(reading, &kept);
+        }
+        if let Some(Ok(fans)) = sample.fans.as_ref() {
+            self.fan_series(fans, &kept);
+        }
+        if let Some(Ok(energy)) = sample.energy.as_ref() {
+            self.power_series(energy, &kept);
         }
         Stage {
             cpu,
@@ -677,6 +797,7 @@ impl FrameEngine {
         let before = self.prev_cpu.replace(now);
         match before.and_then(|before| cpu_percentages(before, now)) {
             Some(values) => {
+                self.resumed.cpu = false;
                 self.remember(KEY_CPU_USAGE, values.usage);
                 values
             }
@@ -688,22 +809,204 @@ impl FrameEngine {
         }
     }
 
-    /// Memory used percentage. The cached and commit percentages are published as series only
-    /// where the platform has a commit counter (a non-zero commit limit).
-    fn memory_step(&mut self, memory: &MemoryReading) -> Sampled<f32> {
+    /// Memory used percentage, and the series of the memory rows, each as a percentage of its
+    /// total: the used memory (which is also the series of the app row), the cached and free memory
+    /// of the physical total on every platform, the commit
+    /// charge where the platform has a commit counter (a non-zero commit limit), and the swap
+    /// while there is swap.
+    fn memory_step(&mut self, memory: &MemoryReading, kept: &KeptHistory<'_>) -> Sampled<f32> {
         let used = ratio_percent(memory.used_bytes, memory.total_bytes)
             .ok_or(Reason::DriverMissingField)?;
         self.publish_series(SERIES_MEM_USED, used);
-        if memory.commit_limit_bytes > 0 {
-            if let Some(cached) = ratio_percent(memory.cached_bytes, memory.total_bytes) {
-                self.publish_series(SERIES_MEM_CACHED, cached);
+        let rows = [
+            (SERIES_MEM_CACHED, memory.cached_bytes),
+            (SERIES_MEM_FREE, memory.available_bytes),
+        ];
+        for (key, bytes) in rows {
+            if let Some(percent) = ratio_percent(bytes, memory.total_bytes) {
+                self.publish_kept(kept, key, percent);
             }
+        }
+        if memory.commit_limit_bytes > 0 {
             if let Some(commit) = ratio_percent(memory.commit_used_bytes, memory.commit_limit_bytes)
             {
                 self.publish_series(SERIES_MEM_COMMIT, commit);
             }
         }
+        if let Some(swap) = ratio_percent(memory.swap_used_bytes, memory.swap_total_bytes) {
+            self.publish_kept(kept, SERIES_MEM_SWAP, swap);
+        }
         Ok(used)
+    }
+
+    /// Publishes the memory temperature and the memory pressure, which have their own sources. A
+    /// pressure that the platform gives as a level only has no percentage, so it has no series.
+    fn memory_extra_series(&mut self, sample: &Sample, kept: &KeptHistory<'_>) {
+        if let Some(Ok(celsius)) = sample.memory_temp_c.as_ref() {
+            self.publish_kept(kept, SERIES_MEM_TEMP, *celsius);
+        }
+        if let Some(Ok(pressure)) = sample.memory_pressure.as_ref() {
+            if let Some(percent) = pressure.percent {
+                self.publish_kept(kept, SERIES_MEM_PRESSURE, f32::from(percent.min(100)));
+            }
+        }
+    }
+
+    /// Publishes the usage of the lowest and the highest class of core, the efficiency and the
+    /// performance cores, from the busy time of the cores since the last reading that listed them.
+    /// A reading without per-core counters leaves the baseline as it is, so the next reading that
+    /// has them takes its change over the whole span. A processor with one class has no series.
+    fn cpu_class_series(&mut self, reading: &CpuReading, kept: &KeptHistory<'_>) {
+        if !kept.keeps(SERIES_CPU_CLASS_P) {
+            self.prev_cores.clear();
+            return;
+        }
+        if reading.cores.is_empty() {
+            return;
+        }
+        let now = panel::core_counters(&reading.cores);
+        let before = std::mem::replace(&mut self.prev_cores, now);
+        if let Some((efficiency, performance)) = panel::class_kinds(&before, &self.prev_cores) {
+            self.publish_series(SERIES_CPU_CLASS_E, efficiency);
+            self.publish_series(SERIES_CPU_CLASS_P, performance);
+        }
+    }
+
+    /// Publishes the CPU clock in Hertz: `cpu.freq` for one clock, `cpu.freq.p` and `cpu.freq.e`
+    /// for two or more classes (the highest and the lowest class id). A reading without per-class
+    /// clocks publishes its average as `cpu.freq`.
+    fn cpu_frequency_series(&mut self, reading: &CpuReading, kept: &KeptHistory<'_>) {
+        let hertz = |mhz: f32| (f64::from(mhz) * 1e6) as f32;
+        match panel::CpuClocks::of(reading) {
+            panel::CpuClocks::None => {}
+            panel::CpuClocks::One(mhz) => self.publish_kept(kept, SERIES_CPU_FREQ, hertz(mhz)),
+            panel::CpuClocks::Two {
+                performance,
+                efficiency,
+            } => {
+                self.publish_kept(kept, SERIES_CPU_FREQ_P, hertz(performance));
+                self.publish_kept(kept, SERIES_CPU_FREQ_E, hertz(efficiency));
+            }
+        }
+    }
+
+    /// Publishes the temperature of each named zone as `tmp.zone.<label>`. The labels follow the
+    /// reading order of the platform, so a duplicate label gets `#2` and a zone without a name is
+    /// `Zone <n>`. A reading whose lists do not agree is not shown, so it has no series either.
+    fn zone_series(&mut self, thermal: &ThermalReading, kept: &KeptHistory<'_>) {
+        if !kept.keeps_temperature_rows() || !panel::thermal_lists_agree(thermal) {
+            return;
+        }
+        let names = (0..thermal.zones.len())
+            .map(|position| thermal.zone_names.get(position).map(String::as_str));
+        let labels = reading_labels(names, "Zone", &[]);
+        for (label, celsius) in labels.iter().zip(&thermal.zones) {
+            if celsius.is_finite() {
+                self.publish_kept(kept, &series_tmp_zone(label), *celsius);
+            }
+        }
+    }
+
+    /// Publishes the speed of each fan as `fan.<label>`, labelled as the zones are (`Fan <n>` for a
+    /// fan without a name).
+    fn fan_series(&mut self, fans: &[FanReading], kept: &KeptHistory<'_>) {
+        if !kept.keeps_temperature_rows() {
+            return;
+        }
+        let labels = reading_labels(fans.iter().map(|fan| fan.name.as_deref()), "Fan", &[]);
+        for (label, fan) in labels.iter().zip(fans) {
+            if fan.rpm.is_finite() {
+                self.publish_kept(kept, &series_fan(label), fan.rpm);
+            }
+        }
+    }
+
+    /// Publishes the power of each component as `pwr.<label>`, the total of the machine as
+    /// `pwr.total` and the platform's system power as `pwr.system`. Every rail is kept by the
+    /// Temperature indicator and the processor rail also by the CPU indicator. A rail named
+    /// `total` or `system` gets `#2`, so it never takes the key of those two.
+    fn power_series(&mut self, energy: &EnergyReading, kept: &KeptHistory<'_>) {
+        let rows = kept.keeps_temperature_rows();
+        if !rows && !kept.keeps_power_rail(true) {
+            return;
+        }
+        let names = energy
+            .components
+            .iter()
+            .map(|component| Some(component.name.as_str()));
+        let labels = reading_labels(names, "Power", &["total", "system"]);
+        for (label, component) in labels.iter().zip(&energy.components) {
+            let cpu_rail = panel::is_processor_component(&component.name);
+            if component.watts.is_finite() && kept.keeps_power_rail(cpu_rail) {
+                self.publish_kept(kept, &series_pwr(label), component.watts);
+            }
+        }
+        if !rows {
+            return;
+        }
+        if let Some((watts, _)) = panel::power_total(energy) {
+            self.publish_kept(kept, SERIES_PWR_TOTAL, watts);
+        }
+        if let Some(system) = energy.system_w.filter(|watts| *watts > 0.0) {
+            self.publish_kept(kept, SERIES_PWR_SYSTEM, system);
+        }
+    }
+
+    /// Publishes the temperature of the disks as `disk.<id>.temp`, for the volume of each disk
+    /// setting. A volume uses the reading of its own physical disk when the list has one, and the
+    /// system volume otherwise uses the internal disk's value, as the Disk panel does. The volumes
+    /// are those of this tick's disk reading, or the probe's when the tick read no disk space.
+    fn disk_temperature_series(&mut self, input: &FrameInput<'_>) {
+        let sample = input.sample;
+        if sample.disk_temps.is_empty() && sample.disk_temp_c.is_none() {
+            return;
+        }
+        let listed: &[VolumeInfo] = match sample.disk.as_ref() {
+            Some(Ok(reading)) if !reading.volumes.is_empty() => &reading.volumes,
+            _ => &input.probe.volumes,
+        };
+        let kept = KeptHistory::of(input.settings, input.probe, listed);
+        for setting in &input.settings.disks {
+            let id = resolve_volume_id(input.probe, &setting.id);
+            let Some(volume) = find_volume(listed, &id).filter(|volume| volume.connected) else {
+                continue;
+            };
+            let own = volume.physical_disk.and_then(|disk| {
+                sample
+                    .disk_temps
+                    .iter()
+                    .find(|temp| temp.physical_disk == disk)
+            });
+            let celsius = match own {
+                Some(temp) => Some(temp.celsius),
+                None => match sample.disk_temp_c.as_ref() {
+                    Some(Ok(celsius)) if volume.system => Some(*celsius),
+                    _ => None,
+                },
+            };
+            if let Some(celsius) = celsius {
+                if kept.disk_kept(&volume.id) {
+                    self.publish_kept(&kept, &series_disk(&volume.id, "temp"), celsius);
+                }
+            }
+        }
+    }
+
+    /// Publishes the Wi-Fi module temperature, the latency and the frame rate, which have their own
+    /// sources. The Wi-Fi temperature follows the range rule of the panel rows. The latency and the
+    /// frame rate are also recorded only while their reading is enabled.
+    fn network_extra_series(&mut self, sample: &Sample, kept: &KeptHistory<'_>) {
+        if let Some(Ok(celsius)) = sample.wifi_temp_c.as_ref() {
+            if panel::wifi_temp_in_range(*celsius) {
+                self.publish_kept(kept, SERIES_NET_WIFI_TEMP, *celsius);
+            }
+        }
+        if let Some(Ok(latency)) = sample.latency.as_ref() {
+            self.publish_kept(kept, SERIES_NET_LATENCY, latency.ms);
+        }
+        if let Some(Ok(fps)) = sample.fps.as_ref() {
+            self.publish_kept(kept, SERIES_GPU_FPS, fps.fps);
+        }
     }
 
     /// Receive and send rates of this tick, published as the `net.rx` and `net.tx` series. Without
@@ -731,6 +1034,9 @@ impl FrameEngine {
             list.iter()
                 .fold((0.0, 0.0), |(rx, tx), &(_, drx, dtx)| (rx + drx, tx + dtx))
         });
+        if fresh.is_some() {
+            self.resumed.net = false;
+        }
         let (rx, tx) = fresh.map_or_else(
             || {
                 (
@@ -740,13 +1046,17 @@ impl FrameEngine {
             },
             |(rx, tx): (f64, f64)| (rx as f32, tx as f32),
         );
-        self.publish_series(SERIES_NET_RX, rx);
-        self.publish_series(SERIES_NET_TX, tx);
+        // The carried rates of a resumed counter are shown, not recorded.
+        if !self.resumed.net {
+            self.publish_series(SERIES_NET_RX, rx);
+            self.publish_series(SERIES_NET_TX, tx);
+        }
         (rx, tx)
     }
 
-    /// Publishes the usage, video memory and temperature series of every GPU.
-    fn gpu_series(&mut self, gpus: &[GpuInfo]) {
+    /// Publishes the usage, video memory and temperature series of every GPU, and the clock (in
+    /// hertz), power and fan speed of the detail reading while a GPU indicator is kept.
+    fn gpu_series(&mut self, gpus: &[GpuInfo], kept: &KeptHistory<'_>) {
         for gpu in gpus {
             if let Some(usage) = gpu.usage_pct.filter(|value| value.is_finite()) {
                 self.publish_series(&series_gpu(gpu.slot, "usage"), usage);
@@ -756,6 +1066,22 @@ impl FrameEngine {
             }
             if let Some(temperature) = gpu.temperature_c.filter(|value| value.is_finite()) {
                 self.publish_series(&series_gpu(gpu.slot, "temp"), temperature);
+            }
+            if !kept.gpu_kept() {
+                continue;
+            }
+            let detail = [
+                (
+                    "clock",
+                    gpu.clock_mhz.map(|mhz| (f64::from(mhz) * 1e6) as f32),
+                ),
+                ("power", gpu.power_w),
+                ("fan", gpu.fan_rpm),
+            ];
+            for (field, value) in detail {
+                if let Some(value) = value {
+                    self.publish_kept(kept, &series_gpu(gpu.slot, field), value);
+                }
             }
         }
     }
@@ -787,6 +1113,11 @@ impl FrameEngine {
             self.prev_disk = Some(now);
             rates
         };
+        // The rates carried over from before a pause are not recorded; a fresh rate ends the wait.
+        let carried_recorded = !self.resumed.disk;
+        if rates.is_some() {
+            self.resumed.disk = false;
+        }
         for setting in &input.settings.disks {
             let id = resolve_volume_id(input.probe, &setting.id);
             let Some(volume) = find_volume(&reading.volumes, &id) else {
@@ -811,14 +1142,15 @@ impl FrameEngine {
                     self.publish_series(&read_key, read as f32);
                     self.publish_series(&write_key, write as f32);
                 }
-                // No usable delta: the previous rates of this volume stay.
-                None => {
+                // No usable delta: the previous rates of this volume stay, and are recorded unless a pause dropped them.
+                None if carried_recorded => {
                     for key in [&read_key, &write_key] {
                         if let Some(value) = self.last_value(key) {
                             self.publish_series(key, value);
                         }
                     }
                 }
+                None => {}
             }
         }
     }
@@ -1538,6 +1870,7 @@ mod tests {
                 cores: Vec::new(),
                 frequency_mhz: None,
                 max_frequency_mhz: None,
+                class_frequency_mhz: Vec::new(),
             })),
             ..Sample::default()
         }
@@ -1730,6 +2063,89 @@ mod tests {
     }
 
     #[test]
+    fn the_first_tick_after_a_reset_records_no_rate_series_from_before_the_pause() {
+        let settings = Settings::default();
+        let volumes = vec![volume("vol-c", true, true, 1000, Some(400))];
+        let probe = ProbeResult {
+            volumes: volumes.clone(),
+            ..ProbeResult::default()
+        };
+        let layout = Layout::build(&settings, &probe, true, 1);
+        let sample = |used: u64, rx: u64, read: u64| {
+            let mut sample = cpu_sample(1000 + used, 2000 + used, 1000 + used);
+            sample.network = net_sample(&[(7, rx)]).network;
+            sample.disk = Some(Ok(DiskReading {
+                volumes: volumes.clone(),
+                io: vec![vitalis_sensors::DiskIoCounters {
+                    physical_disk: 0,
+                    read_bytes: read,
+                    write_bytes: 0,
+                }],
+            }));
+            sample
+        };
+        let rates = [
+            "cpu.user",
+            "cpu.system",
+            "net.rx",
+            "net.tx",
+            "disk.vol-c.read",
+            "disk.vol-c.write",
+        ];
+        let mut engine = FrameEngine::new();
+        run_in(&mut engine, &settings, &probe, &layout, &sample(0, 0, 0), 0);
+        run_in(
+            &mut engine,
+            &settings,
+            &probe,
+            &layout,
+            &sample(50, 5_000, 4_000),
+            1000,
+        );
+        for key in rates {
+            assert!(
+                series_value(&engine, key).is_some(),
+                "{key} before the pause"
+            );
+        }
+
+        engine.reset_counters();
+        run_in(
+            &mut engine,
+            &settings,
+            &probe,
+            &layout,
+            &sample(100, 9_000, 9_000),
+            60_000,
+        );
+        for key in rates {
+            assert!(
+                series_value(&engine, key).is_none(),
+                "{key} on the first tick after the reset"
+            );
+        }
+        // A level is not a rate: the used space of the volume is a fresh reading.
+        assert!(series_value(&engine, "disk.vol-c.used").is_some());
+
+        // The next tick is measured from the resumed counters, so the gap ends there.
+        run_in(
+            &mut engine,
+            &settings,
+            &probe,
+            &layout,
+            &sample(150, 10_000, 11_000),
+            61_000,
+        );
+        for key in rates {
+            assert!(
+                series_value(&engine, key).is_some(),
+                "{key} on the second tick"
+            );
+        }
+        assert_close(series_value(&engine, "disk.vol-c.read").unwrap(), 2000.0);
+    }
+
+    #[test]
     fn network_rate_is_the_counter_delta_over_the_elapsed_time() {
         let mut fake = FakeSampler::new();
         fake.script_network_counters(7, &[(0, 0), (1_048_576, 0)]);
@@ -1738,11 +2154,16 @@ mod tests {
             slot("net.up", Module::Net, "UP"),
         ]);
         let mut engine = FrameEngine::new();
-        run(&mut engine, &layout, &fake.sample(SourceSet::NETWORK, 0), 0);
+        run(
+            &mut engine,
+            &layout,
+            &fake.sample(SourceSet::NETWORK, SourceSet::empty(), 0),
+            0,
+        );
         let readings = run(
             &mut engine,
             &layout,
-            &fake.sample(SourceSet::NETWORK, 1000),
+            &fake.sample(SourceSet::NETWORK, SourceSet::empty(), 1000),
             1000,
         );
         assert_close(readings[0].value, 1_048_576.0);
@@ -1775,7 +2196,7 @@ mod tests {
             &settings,
             &probe,
             &layout,
-            &fake.sample(SourceSet::NETWORK, 0),
+            &fake.sample(SourceSet::NETWORK, SourceSet::empty(), 0),
             0,
         );
         let readings = run_in(
@@ -1783,7 +2204,7 @@ mod tests {
             &settings,
             &probe,
             &layout,
-            &fake.sample(SourceSet::NETWORK, 1000),
+            &fake.sample(SourceSet::NETWORK, SourceSet::empty(), 1000),
             1000,
         );
         readings[0]
@@ -2491,5 +2912,283 @@ mod tests {
         let raw = unsafe { std::slice::from_raw_parts(pointer, count as usize) };
         assert_eq!(raw[1].slot, 1);
         assert_eq!(engine.compute(&input).revision, 2);
+    }
+
+    /// Settings whose indicator list is exactly `indicators`, each as `(id, visible, kept hidden)`.
+    fn kept_settings(indicators: &[(&str, bool, bool)]) -> Settings {
+        let mut settings = Settings::default();
+        settings.fps.enabled = true;
+        settings.latency.enabled = true;
+        settings.indicators = indicators
+            .iter()
+            .map(|&(id, visible, keep_history_hidden)| IndicatorSetting {
+                id: id.to_owned(),
+                visible,
+                keep_history_hidden,
+                ..IndicatorSetting::default()
+            })
+            .collect();
+        settings
+    }
+
+    fn keeps_key(settings: &Settings, key: &str) -> bool {
+        let probe = ProbeResult::default();
+        KeptHistory::of(settings, &probe, &[]).keeps(key)
+    }
+
+    /// Every indicator id the history gate knows, apart from the disk slots.
+    const KEPT_IDS: [&str; 8] = [
+        "cpu", "mem", "tmp", "net.down", "net.up", "gpu", "vram", "gtp",
+    ];
+
+    /// Checks that `key` is kept exactly when one of `owners` is visible or kept hidden, with the
+    /// other indicators visible-off and not kept.
+    fn assert_kept_by(key: &str, owners: &[&str]) {
+        for id in KEPT_IDS {
+            let expected = owners.contains(&id);
+            let visible = kept_settings(&[(id, true, false)]);
+            assert_eq!(
+                keeps_key(&visible, key),
+                expected,
+                "{key} with {id} visible"
+            );
+            let hidden_kept = kept_settings(&[(id, false, true)]);
+            assert_eq!(
+                keeps_key(&hidden_kept, key),
+                expected,
+                "{key} with {id} hidden and kept"
+            );
+            let hidden = kept_settings(&[(id, false, false)]);
+            assert!(!keeps_key(&hidden, key), "{key} with {id} hidden and free");
+        }
+        let nothing = kept_settings(&[]);
+        assert!(!keeps_key(&nothing, key), "{key} with no indicator");
+    }
+
+    #[test]
+    fn the_cpu_series_are_kept_by_the_cpu_indicator() {
+        for key in [
+            "cpu.user",
+            "cpu.system",
+            "cpu.freq",
+            "cpu.freq.p",
+            "cpu.freq.e",
+            "cpu.class.p",
+            "cpu.class.e",
+        ] {
+            assert_kept_by(key, &["cpu"]);
+        }
+    }
+
+    #[test]
+    fn the_memory_series_are_kept_by_the_mem_indicator() {
+        for key in [
+            "mem.used",
+            "mem.app",
+            "mem.cached",
+            "mem.compressed",
+            "mem.wired",
+            "mem.commit",
+            "mem.free",
+            "mem.swap",
+            "mem.pressure",
+        ] {
+            assert_kept_by(key, &["mem"]);
+        }
+    }
+
+    #[test]
+    fn the_memory_temperature_is_kept_by_mem_or_tmp() {
+        assert_kept_by("mem.temp", &["mem", "tmp"]);
+    }
+
+    #[test]
+    fn the_power_rails_are_kept_by_tmp_and_the_processor_rail_also_by_cpu() {
+        for key in [
+            "pwr.CPU Energy",
+            "pwr.CPU Energy#2",
+            "pwr.cpu:package",
+            "pwr.cpu:package#3",
+        ] {
+            assert_kept_by(key, &["cpu", "tmp"]);
+        }
+        for key in ["pwr.GPU Energy", "pwr.cpu:dram", "pwr.CPU", "pwr.Package#2"] {
+            assert_kept_by(key, &["tmp"]);
+        }
+        assert_kept_by("pwr.total", &["tmp"]);
+        assert_kept_by("pwr.system", &["tmp"]);
+    }
+
+    #[test]
+    fn the_hottest_temperature_is_kept_by_cpu_or_tmp() {
+        assert_kept_by("tmp.max", &["cpu", "tmp"]);
+    }
+
+    #[test]
+    fn zones_and_fans_are_kept_by_the_tmp_indicator() {
+        assert_kept_by("tmp.zone.PCH", &["tmp"]);
+        assert_kept_by("tmp.zone.Zone 1#2", &["tmp"]);
+        assert_kept_by("fan.Fan 1", &["tmp"]);
+        assert_kept_by("fan.Fan#3", &["tmp"]);
+    }
+
+    #[test]
+    fn the_network_series_are_kept_by_the_net_indicators() {
+        assert_kept_by("net.rx", &["net.down"]);
+        assert_kept_by("net.tx", &["net.up"]);
+        assert_kept_by("net.latency", &["net.down", "net.up"]);
+        assert_kept_by("net.wifi_temp", &["net.down", "net.up", "tmp"]);
+    }
+
+    #[test]
+    fn the_latency_is_kept_only_while_the_latency_reading_is_enabled() {
+        let mut settings = kept_settings(&[("net.down", true, false)]);
+        settings.latency.enabled = false;
+        assert!(!keeps_key(&settings, "net.latency"));
+        // The Wi-Fi temperature has no optional reading.
+        assert!(keeps_key(&settings, "net.wifi_temp"));
+    }
+
+    #[test]
+    fn the_gpu_series_are_kept_by_each_gpu_indicator() {
+        let gpu_ids = ["gpu", "vram", "gtp"];
+        assert_kept_by("gpu.0.usage", &["gpu"]);
+        assert_kept_by("gpu.1.vram", &["vram"]);
+        assert_kept_by("gpu.2.temp", &["gtp"]);
+        for key in ["gpu.0.clock", "gpu.1.power", "gpu.3.fan", "gpu.fps"] {
+            assert_kept_by(key, &gpu_ids);
+        }
+    }
+
+    #[test]
+    fn the_frame_rate_is_kept_only_while_the_fps_reading_is_enabled() {
+        let mut settings = kept_settings(&[("gpu", true, false)]);
+        settings.fps.enabled = false;
+        assert!(!keeps_key(&settings, "gpu.fps"));
+        settings.fps.enabled = true;
+        assert!(keeps_key(&settings, "gpu.fps"));
+    }
+
+    #[test]
+    fn a_disk_series_is_kept_by_the_indicator_of_its_slot() {
+        let volumes = vec![
+            volume("vol-c", true, true, 1000, Some(400)),
+            volume("vol-d", false, true, 2000, Some(500)),
+        ];
+        let probe = ProbeResult {
+            volumes: volumes.clone(),
+            ..ProbeResult::default()
+        };
+        let mut settings = kept_settings(&[("disk:0", true, false), ("disk:1", false, false)]);
+        settings.disks = vec![
+            DiskSetting {
+                slot: 0,
+                id: "vol-c".to_owned(),
+                label: "C:".to_owned(),
+                ..DiskSetting::default()
+            },
+            DiskSetting {
+                slot: 1,
+                id: "vol-d".to_owned(),
+                label: "D:".to_owned(),
+                ..DiskSetting::default()
+            },
+        ];
+        let kept = KeptHistory::of(&settings, &probe, &volumes);
+        for field in ["used", "read", "write", "temp"] {
+            assert!(kept.keeps(&format!("disk.vol-c.{field}")), "{field} of c");
+            assert!(!kept.keeps(&format!("disk.vol-d.{field}")), "{field} of d");
+            assert!(!kept.keeps(&format!("disk.vol-x.{field}")), "{field} of x");
+        }
+        assert!(!kept.keeps("disk.vol-c.health"));
+        assert!(!kept.keeps("disk.vol-c"));
+    }
+
+    #[test]
+    fn a_disk_without_an_indicator_entry_follows_the_default_of_keep_history_hidden() {
+        // The gate keeps the series of a disk setting that has no `disk:<slot>` entry, as the default of
+        // `keep_history_hidden` (on) says. The planner reads the disk sources of the indicators only, so such a
+        // disk is sampled while the Disk panel is open and not in the background. This test fixes the gate side.
+        let volumes = vec![volume("vol-c", true, true, 1000, Some(400))];
+        let probe = ProbeResult {
+            volumes: volumes.clone(),
+            ..ProbeResult::default()
+        };
+        let mut settings = kept_settings(&[("cpu", true, false)]);
+        settings.disks = vec![DiskSetting {
+            slot: 0,
+            id: "vol-c".to_owned(),
+            label: "C:".to_owned(),
+            ..DiskSetting::default()
+        }];
+        let kept = KeptHistory::of(&settings, &probe, &volumes);
+        for field in ["used", "read", "write", "temp"] {
+            assert!(kept.keeps(&format!("disk.vol-c.{field}")), "{field}");
+        }
+        // An entry that is hidden and not kept turns the disk off.
+        settings.indicators.push(IndicatorSetting {
+            id: "disk:0".to_owned(),
+            visible: false,
+            keep_history_hidden: false,
+            ..IndicatorSetting::default()
+        });
+        let kept = KeptHistory::of(&settings, &probe, &volumes);
+        assert!(!kept.keeps("disk.vol-c.read"));
+    }
+
+    #[test]
+    fn a_volume_id_with_a_comma_gives_a_key_the_query_can_read() {
+        // The fallback id `mount:<path>` holds the path, and the query splits its list on commas.
+        let id = "mount:/Volumes/Backup, 2024";
+        let volumes = vec![volume(id, false, true, 1000, Some(400))];
+        let probe = ProbeResult {
+            volumes: volumes.clone(),
+            ..ProbeResult::default()
+        };
+        let mut settings = kept_settings(&[("disk:0", true, false)]);
+        settings.disks = vec![DiskSetting {
+            slot: 0,
+            id: id.to_owned(),
+            label: "Backup".to_owned(),
+            ..DiskSetting::default()
+        }];
+        let key = series_disk(id, "read");
+        assert!(!key.contains(','), "{key}");
+        assert_eq!(key, "disk.mount:/Volumes/Backup_ 2024.read");
+        assert!(KeptHistory::of(&settings, &probe, &volumes).keeps(&key));
+        assert!(catalog::series_unit(&key).is_some());
+    }
+
+    #[test]
+    fn unknown_series_keys_are_not_kept() {
+        let all: Vec<(&str, bool, bool)> = KEPT_IDS.iter().map(|&id| (id, true, true)).collect();
+        let settings = kept_settings(&all);
+        for key in [
+            "",
+            "cpu",
+            "cpu.usage",
+            "cpu.freq.x",
+            "cpu.class.x",
+            "cpu.core.0",
+            "mem",
+            "tmp",
+            "tmp.zone.",
+            "tmp.zone",
+            "tmp.other",
+            "fan.",
+            "fan",
+            "pwr.",
+            "pwr",
+            "net.other",
+            "gpu.0.bogus",
+            "gpu.x.clock",
+            "gpu.clock",
+            "gpu.0",
+            "disk.vol-c.bogus",
+            "bat.level",
+            "proc.cpu",
+        ] {
+            assert!(!keeps_key(&settings, key), "{key:?} must not be kept");
+        }
     }
 }

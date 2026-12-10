@@ -34,7 +34,11 @@ Network labels (Windows, from 2026-12-06): the label is `DN` or `UP` and the dir
 
 Fixed unit (`unit` of `net.down` and `net.up`, see the `settings.json` table): `auto`, the default, picks the unit from the rate as above. `kib` forces the letter `K` and the number of whole KiB/s; `mib` forces `M` and the number of whole MiB/s. The number is rounded to the nearest integer as in the automatic tray, so a fixed `M` shows `0` below half a MiB/s. When the rounded number is above 999, the tray would need a fourth digit, so that reading uses the automatic unit (its own letter and number) and no digit is cut. `tray_text` never holds more than three digits. The `long_text` and the panel details keep their own units.
 
+> **Note of 2026-12-09 (ADR 0015):** `bit` is also a value of `unit` for `net.down` and `net.up`. It shows bit/s in decimal steps (`kbit/s`, `Mbit/s`, `Gbit/s`, `Tbit/s`). A fresh settings file writes `bit` for both, and an existing file keeps the unit it has. The `unit` row of the Indicator table has the same change. The text above is kept as written.
+
 **Series** (history keys; one history ring per key): `cpu.user`, `cpu.system`, `gpu.<n>.usage`, `gpu.<n>.vram`, `gpu.<n>.temp`, `gpu.fps`, `mem.used`, `mem.app`, `mem.compressed` (macOS) or `mem.cached` (Windows), `mem.wired` (macOS) or `mem.commit` (Windows), `disk.<id>.used`, `disk.<id>.read`, `disk.<id>.write`, `net.rx`, `net.tx`, `net.latency`, `tmp.max`. The series `bat.charge` of the removed battery is no longer written; a `history.vtr` that still lists it keeps that key unused. `<n>` is the GPU slot 0 to 3; `<id>` is the stable volume id, the `volume_id` of the panel details.
+
+> **Note of 2026-12-09:** the series list above covers the system monitor feature only. Section 2 of `specs/popup-history-storage/contracts.md` adds the keys of the popup row history, such as the clock keys, `mem.free`, `disk.<id>.temp` and `gpu.<n>.clock`. The text above is kept as written.
 
 **Units** (`VtUnit`): `0 none`, `1 percent`, `2 bytes`, `3 bytes_per_s`, `4 celsius`, `5 hertz`, `6 watts`, `7 rpm`, `8 fps`, `9 milliseconds`, `10 seconds`.
 
@@ -60,6 +64,10 @@ Purpose: every user choice. Owned and written only by the core; on Windows only 
 | `fps` | object | `enabled` bool (false) | disabled |
 | `first_run_hint_shown` | — | lives in `state.json`, not here | |
 
+> **Note of 2026-12-09:** the `process_rows` default is per platform: 4 on Windows and 10 on macOS, as the code defines it (`DEFAULT_PROCESS_ROWS` in `settings.rs`). The default column above is kept as written. Its statement that Windows ignores the stored value does not match the Windows **Listed processes** setting (CHANGELOG 0.1.0) or the code, and it is kept as written too.
+
+> **Note of 2026-12-09:** the `history_interval_s` member (background history interval of the popup row history) is not in the table above. Its range is 1 to 60 s, its default is 10 s, a value outside the range is clamped on load, and a `null` in an update resets it to the default. `specs/popup-history-storage/contracts.md`, section 5, has the details.
+
 Indicator:
 
 | Field | Type | Range / values |
@@ -75,6 +83,8 @@ Indicator:
 | `unit` | string, optional | `auto` (the same as absent), `kib` or `mib`; only `net.down` and `net.up`. Absent means `auto`, and `auto` is never written. Any value on another indicator is refused with `not_supported`. Rules in "Network labels" |
 | `scale_min_c` | int, optional | -20 to 100 (°C). Only `tmp` and `gtp` have it; any other indicator refuses it with `not_supported`. Absent means 0. The macOS shell sets it; on Windows the scale is fixed at 20 to 100 °C. Absent means 0. |
 | `scale_max_c` | int, optional | 20 to 150 (°C). Only `tmp` and `gtp`. At least 20 °C above `scale_min_c`, with an absent bound counted as its default. Absent means 95. On Windows the scale is fixed at 20 to 100 °C. |
+
+> **Note of 2026-12-09 (ADR 0015):** the `unit` row above also takes `bit` (bit/s), as the note under the Fixed unit paragraph of the Metric catalog says. The table is kept as written.
 
 Disk:
 

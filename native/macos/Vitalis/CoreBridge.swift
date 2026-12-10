@@ -340,6 +340,80 @@ enum JSONValue: Codable, Equatable {
 
 // MARK: - Panel details
 
+/// One series of the `history` member of a panel row (contracts.md, section 1).
+struct RowHistorySeries: Equatable {
+    /// The history series key, for example `cpu.freq.p`.
+    var key: String
+    /// The legend role: 1 performance cores, 2 efficiency cores, 3 download, 4 upload (`RowHistoryRole`). Nil: the
+    /// legend uses the row label.
+    var role: Int?
+}
+
+/// The codes of `RowHistorySeries.role`.
+enum RowHistoryRole {
+    static let performanceCores = 1
+    static let efficiencyCores = 2
+    static let download = 3
+    static let upload = 4
+}
+
+/// The `history` member of a numeric row or of a card instance field: what its series store and which they are.
+/// It is read only through `init?(json:)`, which validates the shape, so a malformed member is nil and never
+/// throws away the document around it.
+struct RowHistory: Equatable {
+    /// The `VtUnit` code of the stored values (`ReadingUnit` raw value).
+    var unit: Int
+    /// One to four series.
+    var series: [RowHistorySeries]
+
+    init(unit: Int, series: [RowHistorySeries]) {
+        self.unit = unit
+        self.series = series
+    }
+
+    /// Reads the member from the untyped document; nil when it is not an object of the expected shape.
+    init?(json: JSONValue) {
+        guard case .object = json, let unit = json["unit"]?.intValue,
+              let list = json["series"]?.arrayValue, (1...4).contains(list.count) else { return nil }
+        var series: [RowHistorySeries] = []
+        for item in list {
+            guard let key = item["key"]?.stringValue else { return nil }
+            series.append(RowHistorySeries(key: key, role: item["role"]?.intValue))
+        }
+        self.init(unit: unit, series: series)
+    }
+
+    /// The `history_<field>` members of a card instance, by field name (`clock` for `history_clock`).
+    static func fields(of card: JSONValue) -> [String: RowHistory] {
+        guard case .object(let members) = card else { return [:] }
+        let prefix = "history_"
+        var result: [String: RowHistory] = [:]
+        for (key, value) in members where key.hasPrefix(prefix) && key.count > prefix.count {
+            if let history = RowHistory(json: value) { result[String(key.dropFirst(prefix.count))] = history }
+        }
+        return result
+    }
+}
+
+extension PanelDetails.Entry {
+    private enum CodingKeys: String, CodingKey {
+        case key, text, label, state, history
+    }
+
+    /// Reads an entry. The `history` member is read leniently with the validation of `RowHistory.init?(json:)`
+    /// (one to four series, a unit and a key on each): a malformed member gives a row without a chart, and the
+    /// rest of the entry and of the document stay readable.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        key = try container.decode(String.self, forKey: .key)
+        text = try container.decodeIfPresent(String.self, forKey: .text)
+        label = try container.decodeIfPresent(String.self, forKey: .label)
+        state = try container.decodeIfPresent(Int.self, forKey: .state)
+        let member = try? container.decodeIfPresent(JSONValue.self, forKey: .history)
+        history = member.flatMap(RowHistory.init(json:))
+    }
+}
+
 /// The envelope of `vt_panel_details`. Each module fills its own `numbers` keys, and some add
 /// top-level members (`cores`, `disks`, `hardware`, ...), which stay readable through `extra`.
 struct PanelDetails: Equatable {
@@ -362,6 +436,8 @@ struct PanelDetails: Equatable {
         var label: String?
         /// The state code of an entry that has one (`pressure` of the Memory panel on macOS), as `ReadingState`.
         var state: Int?
+        /// The history series behind the row; nil when the row has no chart.
+        var history: RowHistory?
     }
 
     struct Process: Decodable, Equatable {
@@ -413,6 +489,10 @@ struct HistorySeries: Equatable {
     var maximum: [Float]
     /// The highest value of the period.
     var periodPeak: Float
+    /// The lowest finite source-bucket average of the period; NaN when the period has none.
+    var periodMin: Float = .nan
+    /// The mean of the finite source-bucket averages of the period; NaN when the period has none.
+    var periodAvg: Float = .nan
 }
 
 /// The answer of `vt_history_query`, in the order of the requested series.
@@ -422,10 +502,13 @@ struct HistoryResult: Equatable {
     var stepMs: UInt32
     var series: [HistorySeries]
 
-    /// Size of the fixed header: `u32 bars, u32 series, i64 start_wall_ms, u32 step_ms, u32 reserved`.
+    /// Size of the fixed header: `u32 bars, u32 series, i64 start_wall_ms, u32 step_ms, u32 flags`.
     static let headerSize = 24
+    /// Bit 0 of the header flags: the period minimum and average blocks are present. The core always sets it.
+    static let statsFlag: UInt32 = 1
 
-    /// Decodes the little-endian binary response (contracts.md).
+    /// Decodes the little-endian binary response (contracts.md, section 3). The size is exact:
+    /// `24 + series x (bars x 8 + 12)`. A reply without the stats flag is rejected.
     static func decode(_ data: Data) throws -> HistoryResult {
         guard data.count >= headerSize else { throw CoreError.decoding("history header is truncated") }
         return try data.withUnsafeBytes { raw -> HistoryResult in
@@ -439,13 +522,16 @@ struct HistoryResult: Equatable {
             let seriesCount = Int(u32(4))
             let start = Int64(littleEndian: raw.loadUnaligned(fromByteOffset: 8, as: Int64.self))
             let step = u32(16)
+            let flags = u32(20)
+            guard flags & statsFlag != 0 else { throw CoreError.decoding("history response has no period statistics") }
             let (blockBytes, overflow1) = bars.multipliedReportingOverflow(by: 8)
-            let (allBlocks, overflow2) = blockBytes.multipliedReportingOverflow(by: seriesCount)
-            guard !overflow1, !overflow2, allBlocks <= data.count else {
-                throw CoreError.decoding("history response is truncated")
+            let (perSeries, overflow2) = blockBytes.addingReportingOverflow(12)
+            let (allSeries, overflow3) = perSeries.multipliedReportingOverflow(by: seriesCount)
+            let (expected, overflow4) = allSeries.addingReportingOverflow(headerSize)
+            guard !overflow1, !overflow2, !overflow3, !overflow4, data.count == expected else {
+                throw CoreError.decoding("history response has the wrong size")
             }
-            let expected = headerSize + allBlocks + seriesCount * 4
-            guard data.count >= expected else { throw CoreError.decoding("history response is truncated") }
+            let blocksEnd = headerSize + blockBytes * seriesCount
             var series: [HistorySeries] = []
             series.reserveCapacity(seriesCount)
             for index in 0..<seriesCount {
@@ -458,8 +544,13 @@ struct HistoryResult: Equatable {
                     average.append(f32(base + bar * 8))
                     maximum.append(f32(base + bar * 8 + 4))
                 }
-                let peak = f32(headerSize + allBlocks + index * 4)
-                series.append(HistorySeries(average: average, maximum: maximum, periodPeak: peak))
+                series.append(HistorySeries(
+                    average: average,
+                    maximum: maximum,
+                    periodPeak: f32(blocksEnd + index * 4),
+                    periodMin: f32(blocksEnd + (seriesCount + index) * 4),
+                    periodAvg: f32(blocksEnd + (2 * seriesCount + index) * 4)
+                ))
             }
             return HistoryResult(bars: bars, startWallMs: start, stepMs: step, series: series)
         }

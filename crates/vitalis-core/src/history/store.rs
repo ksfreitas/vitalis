@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
 
-use super::file::{BucketWrite, HistoryFile, TIER_SLOTS, TIER_STEPS_S};
+use super::file::{HistoryFile, SlotWrite, TIER_SLOTS, TIER_STEPS_S};
 use super::tiers::{Aggregator, Bucket, TIER_COUNT};
 
 /// Time between two periodic flushes, in seconds.
@@ -103,7 +103,7 @@ impl HistoryStore {
         match self.write_batch(wall_s, open) {
             Ok(()) => {
                 for state in self.series.values_mut() {
-                    state.pending.clear();
+                    clear_pending(&mut state.pending);
                 }
                 Ok(())
             }
@@ -128,8 +128,8 @@ impl HistoryStore {
                 || open.is_some_and(|keeps| keeps(key))
         };
         // Series that the file does not list yet are added first. Only here, when the index
-        // is rewritten anyway, are idle series dropped. The batch is built afterwards, so it
-        // never names a series that was dropped.
+        // is rewritten anyway, are idle series dropped, in the same rewrite. The batch is built
+        // afterwards, so it never names a series that was dropped.
         let new_series: Vec<String> = self
             .series
             .iter()
@@ -139,63 +139,63 @@ impl HistoryStore {
             .map(|(key, _)| key.clone())
             .collect();
         if !new_series.is_empty() {
-            self.drop_idle_series(wall_s)?;
-            for key in &new_series {
-                self.file.ensure_series(key)?;
+            let idle = self.idle_series(wall_s)?;
+            self.file.update_series(&idle, &new_series)?;
+            for key in &idle {
+                self.series.remove(key);
             }
         }
 
-        let mut batch = Vec::new();
+        // One series at a time, so that the batch in memory is one series long and each key
+        // is named once. A resume after a long pause queues up to a ring of gap buckets per
+        // series; building them all into one batch would hold every key per bucket.
+        let mut slots: Vec<SlotWrite> = Vec::new();
         for (key, state) in &self.series {
-            batch.extend(
+            slots.clear();
+            slots.extend(
                 state
                     .pending
                     .iter()
                     .filter(|bucket| bucket.start_s <= now)
-                    .map(|bucket| bucket_write(key, *bucket)),
+                    .map(|bucket| slot_write(*bucket)),
             );
             if open.is_some_and(|keeps| keeps(key.as_str())) {
-                batch.extend(
+                slots.extend(
                     (0..TIER_COUNT)
                         .filter_map(|tier| state.aggregator.partial(tier))
                         .filter(|bucket| bucket.start_s <= now)
-                        .map(|bucket| bucket_write(key, bucket)),
+                        .map(slot_write),
                 );
             }
-        }
-        if !batch.is_empty() {
-            self.file.write_buckets(&batch)?;
+            self.file.write_series_buckets(key, &slots)?;
         }
         Ok(())
     }
 
-    /// Drops the series that the file lists but that were not seen within
-    /// [`SERIES_IDLE_LIMIT_S`] of `wall_s`. A series from an earlier session is judged by
-    /// the newest bucket it has in the file.
-    fn drop_idle_series(&mut self, wall_s: i64) -> io::Result<()> {
+    /// The series that the file lists but that were not seen within [`SERIES_IDLE_LIMIT_S`] of
+    /// `wall_s`. A series from an earlier session is judged by the newest bucket it has in the
+    /// file; those are read in one pass over the file (see [`HistoryFile::newest_stamps`]).
+    fn idle_series(&self, wall_s: i64) -> io::Result<Vec<String>> {
         let cutoff = wall_s - SERIES_IDLE_LIMIT_S;
         let mut idle = Vec::new();
+        let mut from_file = Vec::new();
         for key in self.file.series_keys() {
-            let last_seen = match self.series.get(&key) {
-                Some(state) => Some(state.last_seen_s),
-                None => self
-                    .file
-                    .newest_stamp_s(&key)?
-                    .map(|stamp| i64::try_from(stamp).unwrap_or(i64::MAX)),
-            };
-            let recent = matches!(last_seen, Some(seen) if seen >= cutoff);
-            if !recent {
+            match self.series.get(&key) {
+                Some(state) if state.last_seen_s >= cutoff => {}
+                Some(_) => idle.push(key),
+                None => from_file.push(key),
+            }
+        }
+        let stamps = self
+            .file
+            .newest_stamps(&from_file, u64::try_from(cutoff).unwrap_or(0))?;
+        for (key, stamp) in from_file.into_iter().zip(stamps) {
+            let seen = stamp.map(|stamp| i64::try_from(stamp).unwrap_or(i64::MAX));
+            if !matches!(seen, Some(seen) if seen >= cutoff) {
                 idle.push(key);
             }
         }
-        if idle.is_empty() {
-            return Ok(());
-        }
-        self.file.drop_series(&idle)?;
-        for key in &idle {
-            self.series.remove(key);
-        }
-        Ok(())
+        Ok(idle)
     }
 
     /// True when [`FLUSH_INTERVAL_S`] has passed since the last flush. A clock that moved
@@ -262,14 +262,21 @@ impl SeriesState {
     }
 }
 
-fn bucket_write(series: &str, bucket: Bucket) -> BucketWrite {
-    BucketWrite {
-        series: series.to_owned(),
+fn slot_write(bucket: Bucket) -> SlotWrite {
+    SlotWrite {
         tier: bucket.tier,
         bucket_start_s: bucket.start_s,
         avg: bucket.avg,
         max: bucket.max,
     }
+}
+
+/// Empties a pending list after a write. A list that grew far past what a flush interval
+/// needs, as after a long pause, gives its memory back instead of keeping it for good.
+fn clear_pending(pending: &mut Vec<Bucket>) {
+    const KEEP_CAPACITY: usize = 64;
+    pending.clear();
+    pending.shrink_to(KEEP_CAPACITY);
 }
 
 /// Drops pending buckets that are more than one ring behind the newest pending bucket of
@@ -296,6 +303,7 @@ mod tests {
     use crate::history::file::{BucketWrite, HistoryFile, HISTORY_FILE};
     use std::fs;
     use std::path::PathBuf;
+    use std::sync::atomic::Ordering;
 
     const DAY_S: i64 = 24 * 60 * 60;
     /// Pending buckets allowed per series between two flushes. In 300 s at most 31
@@ -392,6 +400,73 @@ mod tests {
         assert_eq!(store.pending_len(), 0);
         assert!(store.file().has_series(key));
         assert_eq!(stored(&store, key, 0, 1_000), Some((2.0, 2.0)));
+    }
+
+    #[test]
+    fn a_flush_with_forty_new_keys_rewrites_the_index_once() {
+        let dir = TempDir::new("batched-index");
+        let mut store = open(&dir, 1_000);
+        let keys: Vec<String> = (0..40).map(|i| format!("row.test{i}")).collect();
+        for key in &keys {
+            for t in 1_000..1_020 {
+                store.record(key, t, 3.0);
+            }
+        }
+        let before = store.file().test_stats();
+        store.flush(1_300).expect("flush");
+        let after = store.file().test_stats();
+        assert_eq!(after.index_rewrites - before.index_rewrites, 1);
+        // 40 completed ten-second buckets, one per series, each in its own ring.
+        assert_eq!(after.bucket_writes - before.bucket_writes, 40);
+        for key in &keys {
+            assert!(store.file().has_series(key));
+            assert_eq!(stored(&store, key, 0, 1_000), Some((3.0, 3.0)), "{key}");
+        }
+
+        // A later flush with no new key does not rewrite the index.
+        for key in &keys {
+            for t in 1_020..1_040 {
+                store.record(key, t, 4.0);
+            }
+        }
+        store.flush(1_600).expect("second flush");
+        assert_eq!(
+            store.file().test_stats().index_rewrites,
+            after.index_rewrites
+        );
+    }
+
+    #[test]
+    fn a_flush_with_150_new_keys_rewrites_the_index_once() {
+        // The popup row history (T031) can hold about 150 series; one flush still costs one index
+        // rewrite, and the next flush with no new key costs none.
+        let dir = TempDir::new("batched-index-150");
+        let mut store = open(&dir, 1_000);
+        let keys: Vec<String> = (0..150)
+            .map(|i| format!("tmp.zone.Sensor {i:03}"))
+            .collect();
+        for key in &keys {
+            for t in 1_000..1_020 {
+                store.record(key, t, 3.0);
+            }
+        }
+        let before = store.file().test_stats();
+        store.flush(1_300).expect("flush");
+        let after = store.file().test_stats();
+        assert_eq!(after.index_rewrites - before.index_rewrites, 1);
+        assert_eq!(after.bucket_writes - before.bucket_writes, 150);
+        assert_eq!(store.file().series_keys().len(), 150);
+
+        for key in &keys {
+            for t in 1_020..1_040 {
+                store.record(key, t, 4.0);
+            }
+        }
+        store.flush(1_600).expect("second flush");
+        assert_eq!(
+            store.file().test_stats().index_rewrites,
+            after.index_rewrites
+        );
     }
 
     #[test]
@@ -513,11 +588,155 @@ mod tests {
             .0;
         store.record("fresh.series", now, 2.0);
         store.record("fresh.series", now + 10, 2.0);
+        let before = store.file().test_stats();
         store.flush(now + 20).expect("flush fresh");
 
         let mut keys = store.file().series_keys();
         keys.sort();
         assert_eq!(keys, vec!["fresh.series", "recent.series"]);
+        assert_eq!(
+            store.file().test_stats().index_rewrites - before.index_rewrites,
+            1,
+            "dropping the idle series and adding the new one is one index rewrite"
+        );
+    }
+
+    #[test]
+    fn the_idle_check_opens_the_file_once_and_reads_the_coarse_tier_first() {
+        let dir = TempDir::new("idle-reads");
+        let now: i64 = 20 * DAY_S;
+        let ten_min = |age_s: i64| (now - age_s) as u64 / 600 * 600;
+        {
+            let mut file = HistoryFile::open(dir.path(), 1_000).expect("create").file;
+            for key in ["coarse", "fine", "stale-coarse", "idle"] {
+                file.ensure_series(key).expect("add");
+            }
+            let write = |series: &str, tier: usize, start_s: u64| BucketWrite {
+                series: series.to_owned(),
+                tier,
+                bucket_start_s: start_s,
+                avg: 1.0,
+                max: 1.0,
+            };
+            file.write_buckets(&[
+                // Recent in the coarse tier: one ring read is enough.
+                write("coarse", 2, ten_min(2 * DAY_S)),
+                // No coarse bucket, but a recent fine one: all three rings are read, and it stays.
+                write("fine", 0, (now - 3 * DAY_S) as u64),
+                // The coarse bucket is just past the limit, a finer one is inside it: it stays.
+                write("stale-coarse", 2, ten_min(SERIES_IDLE_LIMIT_S + 300)),
+                write("stale-coarse", 1, (now - 6 * DAY_S) as u64),
+                // Nothing within seven days: it goes.
+                write("idle", 2, ten_min(9 * DAY_S)),
+                write("idle", 0, (now - 9 * DAY_S) as u64),
+            ])
+            .expect("write");
+        }
+        let mut store = open(&dir, now as u64);
+        store.record("fresh", now, 2.0);
+        store.record("fresh", now + 10, 2.0);
+        let before_rewrites = store.file().test_stats().index_rewrites;
+        store.flush(now + 20).expect("flush");
+
+        let mut keys = store.file().series_keys();
+        keys.sort();
+        assert_eq!(keys, vec!["coarse", "fine", "fresh", "stale-coarse"]);
+        assert_eq!(
+            store.file().test_stats().index_rewrites - before_rewrites,
+            1
+        );
+        let reads = store.file().test_read_stats();
+        assert_eq!(reads.stamp_opens.load(Ordering::Relaxed), 1, "one open");
+        // coarse: 1 ring; fine and idle: 3 rings; stale-coarse: 2 (coarse, then minute).
+        assert_eq!(
+            reads.stamp_ring_reads.load(Ordering::Relaxed),
+            1 + 3 + 2 + 3
+        );
+    }
+
+    #[test]
+    fn a_resume_after_a_long_pause_writes_the_gap_buckets_one_series_at_a_time() {
+        // T033: 150 series paused for eight hours queue one gap bucket per paused slot: about
+        // 360 (10 s tier), 480 (1 min) and 48 (10 min) each. The write names each series once
+        // and holds one series in memory at a time, not the whole queue.
+        const SERIES: usize = 150;
+        let dir = TempDir::new("gap-burst");
+        let t0: i64 = 1_800_000_000;
+        let resume = t0 + 8 * 3_600;
+        let mut store = open(&dir, t0 as u64);
+        let keys: Vec<String> = (0..SERIES).map(|i| format!("row.pause{i:03}")).collect();
+        for key in &keys {
+            for t in t0..t0 + 40 {
+                store.record(key, t, 1.0);
+            }
+        }
+        store.flush(t0 + 40).expect("first flush");
+        store.mark_gap(t0 + 60);
+        for key in &keys {
+            store.record(key, resume, 2.0);
+        }
+        let queued = store.pending_len();
+        let per_series = queued / SERIES;
+        assert!(
+            (850..=1_000).contains(&per_series),
+            "{per_series} pending buckets per series"
+        );
+
+        let before = store.file().test_stats();
+        store.flush(resume + 1).expect("flush after the resume");
+        let after = store.file().test_stats();
+        // Before the change the batch held every queued bucket with its own copy of the key,
+        // about (size_of::<BucketWrite>() + key bytes) * queued; now it holds one series.
+        let peak = after.peak_batch_records;
+        assert!(
+            peak <= per_series + 8,
+            "peak batch of {peak} records for {per_series} per series"
+        );
+        assert!(peak * SERIES <= queued + 8 * SERIES);
+        assert_eq!(after.index_rewrites, before.index_rewrites);
+        for state in store.series.values() {
+            assert!(
+                state.pending.capacity() <= 64,
+                "pending gives its memory back"
+            );
+        }
+        // The gap reads as a gap, and the data around it is intact.
+        let key = keys[0].as_str();
+        let resume = resume as u64;
+        // The eight hours fill the whole ten-second ring, so the data from before the pause is
+        // only left in the ten-minute tier, which keeps seven days.
+        assert_eq!(stored(&store, key, 2, t0 as u64), Some((1.0, 1.0)));
+        assert_eq!(stored(&store, key, 0, resume - 1_800), None);
+        assert_eq!(stored(&store, key, 1, resume - 7_200), None);
+        assert_eq!(stored(&store, key, 2, resume - 3_600), None);
+    }
+
+    #[test]
+    fn a_write_that_fails_halfway_keeps_the_pending_buckets_and_the_next_flush_writes_them() {
+        let dir = TempDir::new("write-fault");
+        let key = catalog::SERIES_CPU_USER;
+        let mut store = open(&dir, 1_000);
+        // Buckets 1000, 1010 and 1020 are complete; 1030 is open.
+        for t in (1_000..=1_030).step_by(10) {
+            store.record(key, t, (t / 10 % 100) as f32);
+        }
+        let pending = store.pending_len();
+        assert!(pending >= 3);
+        // The first write after the index rewrite stops inside the third 12-byte record.
+        store.file.fail_next_write_after(2 * 12 + 4);
+        assert!(store.flush(1_040).is_err(), "the write fails");
+        assert_eq!(store.pending_len(), pending, "the buckets stay pending");
+        assert_eq!(stored(&store, key, 0, 1_000), Some((0.0, 0.0)));
+        assert_eq!(stored(&store, key, 0, 1_010), Some((1.0, 1.0)));
+        assert_eq!(
+            stored(&store, key, 0, 1_020),
+            None,
+            "a torn record is a gap"
+        );
+
+        store.flush(1_050).expect("the next flush works");
+        assert_eq!(store.pending_len(), 0);
+        assert_eq!(stored(&store, key, 0, 1_020), Some((2.0, 2.0)));
     }
 
     #[test]

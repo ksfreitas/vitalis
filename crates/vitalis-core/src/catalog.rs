@@ -115,7 +115,8 @@ pub const SERIES_CPU_SYSTEM: &str = "cpu.system";
 pub const SERIES_GPU_FPS: &str = "gpu.fps";
 /// Series key `mem.used`.
 pub const SERIES_MEM_USED: &str = "mem.used";
-/// Series key `mem.app`.
+/// Series key `mem.app`. No longer published: the app row of the Memory panel charts `mem.used`, which holds the same
+/// values. The key stays listed so that a history file written by an earlier version keeps its series.
 pub const SERIES_MEM_APP: &str = "mem.app";
 /// Series key `mem.compressed` (macOS; Windows uses `mem.cached`).
 pub const SERIES_MEM_COMPRESSED: &str = "mem.compressed";
@@ -135,6 +136,31 @@ pub const SERIES_NET_LATENCY: &str = "net.latency";
 /// Intel package, read in elevated mode, ADR 0018), else the hottest zone. macOS sets no processor temperature, so
 /// there the value is always the hottest zone.
 pub const SERIES_TMP_MAX: &str = "tmp.max";
+
+/// Series key `cpu.freq`: the clock of all cores, in hertz, where the platform reports no core classes.
+pub const SERIES_CPU_FREQ: &str = "cpu.freq";
+/// Series key `cpu.freq.p`: the clock of the performance cores, in hertz.
+pub const SERIES_CPU_FREQ_P: &str = "cpu.freq.p";
+/// Series key `cpu.freq.e`: the clock of the efficiency cores, in hertz.
+pub const SERIES_CPU_FREQ_E: &str = "cpu.freq.e";
+/// Series key `cpu.class.p`: the usage of the performance cores, in percent.
+pub const SERIES_CPU_CLASS_P: &str = "cpu.class.p";
+/// Series key `cpu.class.e`: the usage of the efficiency cores, in percent.
+pub const SERIES_CPU_CLASS_E: &str = "cpu.class.e";
+/// Series key `mem.free`, in percent of the total memory.
+pub const SERIES_MEM_FREE: &str = "mem.free";
+/// Series key `mem.swap`, in percent of the swap total.
+pub const SERIES_MEM_SWAP: &str = "mem.swap";
+/// Series key `mem.temp`, the memory temperature in degrees Celsius.
+pub const SERIES_MEM_TEMP: &str = "mem.temp";
+/// Series key `mem.pressure` (macOS), in percent.
+pub const SERIES_MEM_PRESSURE: &str = "mem.pressure";
+/// Series key `net.wifi_temp` (macOS), the Wi-Fi chip temperature in degrees Celsius.
+pub const SERIES_NET_WIFI_TEMP: &str = "net.wifi_temp";
+/// Series key `pwr.total`, the sum of the power rails in watts.
+pub const SERIES_PWR_TOTAL: &str = "pwr.total";
+/// Series key `pwr.system`, the whole-system power in watts.
+pub const SERIES_PWR_SYSTEM: &str = "pwr.system";
 
 /// Catalog definition of an indicator id, or `None` for an unknown id.
 /// Accepts `disk:0` to `disk:7` as well as the fixed ids of contracts.md.
@@ -289,15 +315,126 @@ pub fn disk_default_label(is_system: bool, mount: &str) -> String {
     "SSD".to_string()
 }
 
-/// History key of a GPU series, `gpu.<n>.<field>`; `field` is `usage`, `vram` or `temp`.
+/// History key of a GPU series, `gpu.<n>.<field>`; `field` is `usage`, `vram`, `temp`, `clock`,
+/// `power` or `fan`.
 pub fn series_gpu(slot: u8, field: &str) -> String {
     debug_assert!(slot < 4, "GPU slot must be 0 to 3");
     format!("gpu.{slot}.{field}")
 }
 
-/// History key of a disk series, `disk.<id>.<field>`; `field` is `used`, `read` or `write`.
+/// History key of a disk series, `disk.<id>.<field>`; `field` is `used`, `read`, `write` or `temp`.
+/// `id` is the volume id as the sensor gives it, and goes through [`series_disk_id`].
 pub fn series_disk(id: &str, field: &str) -> String {
-    format!("disk.{id}.{field}")
+    format!("disk.{}.{field}", series_disk_id(id))
+}
+
+/// The form of a volume id that is part of a series key. The id can be the fallback `mount:<path>`, and a path can
+/// hold any character. The history query splits its list on commas, so each `,` becomes `_`, and so does each control
+/// character, which a key must not hold. An id without either is returned as it is.
+pub fn series_disk_id(id: &str) -> std::borrow::Cow<'_, str> {
+    if !id.chars().any(|c| c == ',' || c.is_control()) {
+        return std::borrow::Cow::Borrowed(id);
+    }
+    std::borrow::Cow::Owned(
+        id.chars()
+            .map(|c| if c == ',' || c.is_control() { '_' } else { c })
+            .collect(),
+    )
+}
+
+/// History key of a temperature zone, `tmp.zone.<label>`. `label` is already sanitized with
+/// [`crate::history_rows::LabelSet`].
+pub fn series_tmp_zone(label: &str) -> String {
+    format!("tmp.zone.{label}")
+}
+
+/// History key of a fan, `fan.<label>`. `label` is already sanitized.
+pub fn series_fan(label: &str) -> String {
+    format!("fan.{label}")
+}
+
+/// History key of a power rail, `pwr.<label>`. `label` is already sanitized.
+pub fn series_pwr(label: &str) -> String {
+    format!("pwr.{label}")
+}
+
+/// The unit in which the history of series `key` is stored, or `None` for a key that names no
+/// known series. Memory series store a percentage of their total, and clocks store hertz.
+pub fn series_unit(key: &str) -> Option<Unit> {
+    let unit = match key {
+        SERIES_CPU_USER | SERIES_CPU_SYSTEM | SERIES_CPU_CLASS_P | SERIES_CPU_CLASS_E => {
+            Unit::Percent
+        }
+        SERIES_CPU_FREQ | SERIES_CPU_FREQ_P | SERIES_CPU_FREQ_E => Unit::Hertz,
+        SERIES_GPU_FPS => Unit::Fps,
+        SERIES_NET_RX | SERIES_NET_TX => Unit::BytesPerS,
+        SERIES_NET_LATENCY => Unit::Milliseconds,
+        SERIES_NET_WIFI_TEMP | SERIES_MEM_TEMP | SERIES_TMP_MAX => Unit::Celsius,
+        SERIES_PWR_TOTAL | SERIES_PWR_SYSTEM => Unit::Watts,
+        _ => return series_unit_by_prefix(key),
+    };
+    Some(unit)
+}
+
+/// [`series_unit`] for the families that have a prefix: `mem.*`, `gpu.<n>.*`, `disk.<id>.*`,
+/// `tmp.zone.*`, `fan.*` and `pwr.*`.
+fn series_unit_by_prefix(key: &str) -> Option<Unit> {
+    if key.starts_with("mem.") {
+        return Some(Unit::Percent);
+    }
+    if let Some(rest) = key.strip_prefix("gpu.") {
+        let (slot, field) = rest.split_once('.')?;
+        if slot.is_empty() || !slot.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        return match field {
+            "usage" | "vram" => Some(Unit::Percent),
+            "temp" => Some(Unit::Celsius),
+            "clock" => Some(Unit::Hertz),
+            "power" => Some(Unit::Watts),
+            "fan" => Some(Unit::Rpm),
+            _ => None,
+        };
+    }
+    if let Some(rest) = key.strip_prefix("disk.") {
+        // The volume id may hold dots, so the field is the part after the last one.
+        let (_, field) = rest.rsplit_once('.')?;
+        return match field {
+            "used" => Some(Unit::Percent),
+            "read" | "write" => Some(Unit::BytesPerS),
+            "temp" => Some(Unit::Celsius),
+            _ => None,
+        };
+    }
+    if key.strip_prefix("tmp.zone.").is_some_and(|l| !l.is_empty()) {
+        return Some(Unit::Celsius);
+    }
+    if key.strip_prefix("fan.").is_some_and(|l| !l.is_empty()) {
+        return Some(Unit::Rpm);
+    }
+    if key.strip_prefix("pwr.").is_some_and(|l| !l.is_empty()) {
+        return Some(Unit::Watts);
+    }
+    None
+}
+
+/// The static series keys that the history of panel readings adds to [`all_static_series`]. They
+/// are listed apart because they are published only when their reading is sampled.
+pub fn all_panel_static_series() -> Vec<&'static str> {
+    vec![
+        SERIES_CPU_FREQ,
+        SERIES_CPU_FREQ_P,
+        SERIES_CPU_FREQ_E,
+        SERIES_CPU_CLASS_P,
+        SERIES_CPU_CLASS_E,
+        SERIES_MEM_FREE,
+        SERIES_MEM_SWAP,
+        SERIES_MEM_TEMP,
+        SERIES_MEM_PRESSURE,
+        SERIES_NET_WIFI_TEMP,
+        SERIES_PWR_TOTAL,
+        SERIES_PWR_SYSTEM,
+    ]
 }
 
 /// Every series key without a per-GPU or per-disk part, including both the macOS and the
@@ -726,5 +863,127 @@ mod tests {
         assert_eq!(series_disk("d7", "used"), "disk.d7.used");
         assert_eq!(series_disk("d7", "read"), "disk.d7.read");
         assert_eq!(series_disk("d7", "write"), "disk.d7.write");
+    }
+
+    #[test]
+    fn panel_series_keys_match_contract() {
+        assert_eq!(SERIES_CPU_FREQ, "cpu.freq");
+        assert_eq!(SERIES_CPU_FREQ_P, "cpu.freq.p");
+        assert_eq!(SERIES_CPU_FREQ_E, "cpu.freq.e");
+        assert_eq!(SERIES_CPU_CLASS_P, "cpu.class.p");
+        assert_eq!(SERIES_CPU_CLASS_E, "cpu.class.e");
+        assert_eq!(SERIES_MEM_FREE, "mem.free");
+        assert_eq!(SERIES_MEM_SWAP, "mem.swap");
+        assert_eq!(SERIES_MEM_TEMP, "mem.temp");
+        assert_eq!(SERIES_MEM_PRESSURE, "mem.pressure");
+        assert_eq!(SERIES_NET_WIFI_TEMP, "net.wifi_temp");
+        assert_eq!(SERIES_PWR_TOTAL, "pwr.total");
+        assert_eq!(SERIES_PWR_SYSTEM, "pwr.system");
+        assert_eq!(all_panel_static_series().len(), 12);
+        // Nothing here repeats a key of the older list.
+        let older = all_static_series();
+        assert!(all_panel_static_series()
+            .iter()
+            .all(|key| !older.contains(key)));
+    }
+
+    #[test]
+    fn panel_dynamic_series_keys() {
+        assert_eq!(series_gpu(0, "clock"), "gpu.0.clock");
+        assert_eq!(series_gpu(2, "power"), "gpu.2.power");
+        assert_eq!(series_gpu(1, "fan"), "gpu.1.fan");
+        assert_eq!(series_disk("d7", "temp"), "disk.d7.temp");
+        assert_eq!(series_tmp_zone("CPU Package"), "tmp.zone.CPU Package");
+        assert_eq!(series_fan("Fan#2"), "fan.Fan#2");
+        assert_eq!(series_pwr("CPU"), "pwr.CPU");
+    }
+
+    #[test]
+    fn every_series_key_has_its_unit() {
+        let hertz = [SERIES_CPU_FREQ, SERIES_CPU_FREQ_P, SERIES_CPU_FREQ_E];
+        for key in hertz {
+            assert_eq!(series_unit(key), Some(Unit::Hertz), "unit of {key}");
+        }
+        let percent = [
+            SERIES_CPU_USER,
+            SERIES_CPU_SYSTEM,
+            SERIES_CPU_CLASS_P,
+            SERIES_CPU_CLASS_E,
+            SERIES_MEM_USED,
+            SERIES_MEM_APP,
+            SERIES_MEM_COMPRESSED,
+            SERIES_MEM_CACHED,
+            SERIES_MEM_WIRED,
+            SERIES_MEM_COMMIT,
+            SERIES_MEM_FREE,
+            SERIES_MEM_SWAP,
+            SERIES_MEM_PRESSURE,
+        ];
+        for key in percent {
+            assert_eq!(series_unit(key), Some(Unit::Percent), "unit of {key}");
+        }
+        let celsius = [SERIES_TMP_MAX, SERIES_MEM_TEMP, SERIES_NET_WIFI_TEMP];
+        for key in celsius {
+            assert_eq!(series_unit(key), Some(Unit::Celsius), "unit of {key}");
+        }
+        assert_eq!(series_unit(SERIES_PWR_TOTAL), Some(Unit::Watts));
+        assert_eq!(series_unit(SERIES_PWR_SYSTEM), Some(Unit::Watts));
+        assert_eq!(series_unit(SERIES_GPU_FPS), Some(Unit::Fps));
+        assert_eq!(series_unit(SERIES_NET_RX), Some(Unit::BytesPerS));
+        assert_eq!(series_unit(SERIES_NET_TX), Some(Unit::BytesPerS));
+        assert_eq!(series_unit(SERIES_NET_LATENCY), Some(Unit::Milliseconds));
+        // Every key of both static lists has a unit.
+        for key in all_static_series()
+            .into_iter()
+            .chain(all_panel_static_series())
+        {
+            assert!(series_unit(key).is_some(), "unit of {key}");
+        }
+    }
+
+    #[test]
+    fn dynamic_series_units() {
+        assert_eq!(series_unit(&series_gpu(0, "usage")), Some(Unit::Percent));
+        assert_eq!(series_unit(&series_gpu(0, "vram")), Some(Unit::Percent));
+        assert_eq!(series_unit(&series_gpu(0, "temp")), Some(Unit::Celsius));
+        assert_eq!(series_unit(&series_gpu(0, "clock")), Some(Unit::Hertz));
+        assert_eq!(series_unit(&series_gpu(0, "power")), Some(Unit::Watts));
+        assert_eq!(series_unit(&series_gpu(0, "fan")), Some(Unit::Rpm));
+        assert_eq!(series_unit(&series_disk("d7", "used")), Some(Unit::Percent));
+        assert_eq!(
+            series_unit(&series_disk("d7", "read")),
+            Some(Unit::BytesPerS)
+        );
+        assert_eq!(
+            series_unit(&series_disk("d7", "write")),
+            Some(Unit::BytesPerS)
+        );
+        assert_eq!(
+            series_unit(&series_disk("d.7", "temp")),
+            Some(Unit::Celsius)
+        );
+        assert_eq!(series_unit(&series_tmp_zone("PCH")), Some(Unit::Celsius));
+        assert_eq!(series_unit(&series_fan("Fan 1")), Some(Unit::Rpm));
+        assert_eq!(series_unit(&series_pwr("CPU")), Some(Unit::Watts));
+    }
+
+    #[test]
+    fn unknown_keys_have_no_unit() {
+        for key in [
+            "",
+            "cpu.usage",
+            "cpu.class.x",
+            "gpu.x.usage",
+            "gpu.0.bogus",
+            "gpu.0",
+            "disk.d7",
+            "disk.d7.bogus",
+            "tmp.zone.",
+            "fan.",
+            "pwr.",
+            "tmp.bogus",
+        ] {
+            assert_eq!(series_unit(key), None, "unit of {key:?}");
+        }
     }
 }

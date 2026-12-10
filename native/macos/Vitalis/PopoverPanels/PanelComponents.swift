@@ -403,7 +403,9 @@ struct NumbersCard: View {
     }
 
     private func rowList(_ theme: PanelTheme) -> some View {
-        VStack(spacing: Self.rowSpacing) {
+        // A card with a chart row keeps the room of the chart icon on every row, so the values line up.
+        let iconRoom = rows.contains { $0.hasGraph } ? RowGraphChrome.iconSlot : 0
+        return VStack(spacing: Self.rowSpacing) {
             ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                 HStack(spacing: PanelLayout.gap) {
                     Text(row.label)
@@ -426,12 +428,15 @@ struct NumbersCard: View {
                         .lineLimit(1)
                         // The longest Wi-Fi link text (802.11a/b/g, 2,4 GHz, canal 11) shrinks a little instead of being cut.
                         .minimumScaleFactor(0.8)
+                        .padding(.trailing, iconRoom)
                         .layoutPriority(2)
                 }
                 .frame(height: Self.rowHeight)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(row.spokenLabel)
                 .accessibilityValue(row.spokenValue)
+                // Rows with a history open the floating chart; the others stay plain (FR-010a, FR-011).
+                .rowGraphRow(id: row.hasGraph ? row.graphID : nil)
             }
         }
     }

@@ -33,7 +33,7 @@ use super::hid_temps;
 use super::ioreport::{self, sys};
 use super::smc::SmcTempSampler;
 use super::thermal;
-use crate::{GpuInfo, GpuKind, GpuReading, Reason, Sampled, SourceSet};
+use crate::{releases_state, GpuInfo, GpuKind, GpuReading, Reason, Sampled, SourceSet};
 
 /// The registry class that the GPU accelerators register under.
 pub(in crate::macos) const ACCELERATOR_CLASS: &std::ffi::CStr = c"IOAccelerator";
@@ -102,8 +102,15 @@ impl GpuSampler {
     /// Reads the GPU, and only what `wanted` asks for: usage (`GPU`), memory (`GPU_VRAM`), temperature
     /// (`GPU_TEMP`), and clock and power (`GPU_DETAIL`). A source that fails leaves its field `None`.
     /// `NoHardware` when the machine has no Apple GPU. `now_mono_ms` is not needed here: the clock and
-    /// power use the time between the two IOReport samples.
-    pub fn sample(&mut self, wanted: SourceSet, _now_mono_ms: u64) -> Sampled<GpuReading> {
+    /// power use the time between the two IOReport samples. `keep` holds the sources that stay open without being
+    /// read: the temperature client and the IOReport subscription are released only when their source is in
+    /// neither `wanted` nor `keep`.
+    pub fn sample(
+        &mut self,
+        wanted: SourceSet,
+        keep: SourceSet,
+        _now_mono_ms: u64,
+    ) -> Sampled<GpuReading> {
         if !self.ensure_accelerator() {
             self.release_private();
             return Err(Reason::NoHardware);
@@ -135,8 +142,8 @@ impl GpuSampler {
         }
 
         if wanted.contains(SourceSet::GPU_TEMP) {
-            info.temperature_c = self.temperature_c(wanted);
-        } else {
+            info.temperature_c = self.temperature_c(wanted, keep);
+        } else if releases_state(false, keep.contains(SourceSet::GPU_TEMP)) {
             self.release_temperature();
         }
 
@@ -146,7 +153,7 @@ impl GpuSampler {
                 info.clock_mhz = reading.clock_mhz;
                 info.power_w = reading.power_w;
             }
-        } else if self.detail_open {
+        } else if self.detail_open && releases_state(false, keep.contains(SourceSet::GPU_DETAIL)) {
             self.detail_open = false;
             ioreport::release_gpu();
         }
@@ -158,6 +165,18 @@ impl GpuSampler {
     /// wanted. With nothing open it only checks two flags, so it makes no system call and may be repeated.
     pub fn release(&mut self) {
         self.release_private();
+    }
+
+    /// Frees what a tick that reads no GPU source does not keep: the temperature client unless `GPU_TEMP` is in
+    /// `keep`, and the IOReport subscription unless `GPU_DETAIL` is. Reads nothing.
+    pub fn release_unkept(&mut self, keep: SourceSet) {
+        if self.detail_open && releases_state(false, keep.contains(SourceSet::GPU_DETAIL)) {
+            self.detail_open = false;
+            ioreport::release_gpu();
+        }
+        if releases_state(false, keep.contains(SourceSet::GPU_TEMP)) {
+            self.release_temperature();
+        }
     }
 
     /// Finds the accelerator if it is not known yet. Returns whether one is known.
@@ -190,12 +209,17 @@ impl GpuSampler {
 
     /// The GPU temperature in Celsius: the HID `GPU*` sensors when the machine has any, otherwise the SMC `Tg*`
     /// keys. `None` when the source that applies gives no value. The first call looks for the HID sensors once
-    /// and, on a machine without them, frees the HID client unless the die temperature needs it.
-    fn temperature_c(&mut self, wanted: SourceSet) -> Option<f32> {
+    /// and, on a machine without them, frees the HID client unless the die temperature needs it, that is, unless
+    /// `THERMAL` is read or kept.
+    fn temperature_c(&mut self, wanted: SourceSet, keep: SourceSet) -> Option<f32> {
         if self.hid_gpu_sensor.is_none() {
             self.temperature_open = true;
             self.hid_gpu_sensor = thermal::gpu_sensor_present();
-            if self.hid_gpu_sensor == Some(false) && !wanted.contains(SourceSet::THERMAL) {
+            if closes_shared_hid(
+                self.hid_gpu_sensor,
+                wanted.contains(SourceSet::THERMAL),
+                keep.contains(SourceSet::THERMAL),
+            ) {
                 self.temperature_open = false;
                 hid_temps::close();
             }
@@ -286,6 +310,13 @@ fn read_stats(object: &sys::IoObject) -> Option<Stats> {
     }
 }
 
+/// True when the GPU temperature path frees the shared HID client after it looked for the HID GPU sensors: the
+/// machine has none (`sensor` is `Some(false)`) and the die temperature (`THERMAL`) neither reads nor keeps the
+/// client.
+fn closes_shared_hid(sensor: Option<bool>, thermal_wanted: bool, thermal_kept: bool) -> bool {
+    sensor == Some(false) && releases_state(thermal_wanted, thermal_kept)
+}
+
 /// A busy percentage, or `None` when it is missing or outside 0 to 100.
 fn utilization_pct(value: Option<f64>) -> Option<f32> {
     value
@@ -326,6 +357,15 @@ fn installed_memory_bytes() -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_shared_hid_client_closes_only_when_thermal_neither_reads_nor_keeps_it() {
+        assert!(closes_shared_hid(Some(false), false, false));
+        assert!(!closes_shared_hid(Some(false), true, false));
+        assert!(!closes_shared_hid(Some(false), false, true));
+        assert!(!closes_shared_hid(Some(true), false, false));
+        assert!(!closes_shared_hid(None, false, false));
+    }
 
     #[test]
     fn only_agx_classes_are_apple_gpus() {
@@ -383,7 +423,9 @@ mod tests {
             assert_eq!(reason, Reason::NoHardware);
             assert!(infos.is_empty());
             assert_eq!(
-                sampler.sample(SourceSet::GPU, 0).unwrap_err(),
+                sampler
+                    .sample(SourceSet::GPU, SourceSet::empty(), 0)
+                    .unwrap_err(),
                 Reason::NoHardware
             );
             return;
@@ -403,9 +445,13 @@ mod tests {
         ] {
             all.insert(flag);
         }
-        let first = sampler.sample(all, 0).expect("the GPU was probed");
+        let first = sampler
+            .sample(all, SourceSet::empty(), 0)
+            .expect("the GPU was probed");
         std::thread::sleep(std::time::Duration::from_millis(200));
-        let second = sampler.sample(all, 1_000).expect("the GPU was probed");
+        let second = sampler
+            .sample(all, SourceSet::empty(), 1_000)
+            .expect("the GPU was probed");
         for reading in [first, second] {
             assert_eq!(reading.gpus.len(), 1);
             let gpu = &reading.gpus[0];
@@ -424,7 +470,9 @@ mod tests {
         }
 
         // Only the asked-for fields are filled.
-        let only_usage = sampler.sample(SourceSet::GPU, 2_000).unwrap();
+        let only_usage = sampler
+            .sample(SourceSet::GPU, SourceSet::empty(), 2_000)
+            .unwrap();
         let gpu = &only_usage.gpus[0];
         assert!(gpu.vram_used_bytes.is_none() && gpu.vram_total_bytes.is_none());
         assert!(gpu.temperature_c.is_none() && gpu.clock_mhz.is_none() && gpu.power_w.is_none());

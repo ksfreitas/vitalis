@@ -9,6 +9,7 @@ import Foundation
 /// the indicators and the disks always travel as complete lists, copied from what the core stored.
 enum SettingsPatch {
     static func interval(_ seconds: Int) -> [String: Any] { ["update_interval_s": seconds] }
+    static func historyInterval(_ seconds: Int) -> [String: Any] { ["history_interval_s": seconds] }
     static func processRows(_ rows: Int) -> [String: Any] { ["process_rows": rows] }
     static func startAtLogin(_ enabled: Bool) -> [String: Any] { ["start_at_login": enabled] }
     static func gpuMode(perGpu: Bool) -> [String: Any] { ["gpu_tray_mode": perGpu ? "per_gpu" : "busiest"] }
@@ -25,7 +26,7 @@ enum SettingsPatch {
     /// "Reset a section"). `crisp_icon` is a Windows member; the patch still names it so the section is the one of the contract.
     static var resetGeneral: [String: Any] {
         [
-            "update_interval_s": NSNull(), "process_rows": NSNull(), "start_at_login": NSNull(),
+            "update_interval_s": NSNull(), "history_interval_s": NSNull(), "process_rows": NSNull(), "start_at_login": NSNull(),
             "crisp_icon": NSNull(), "gpu_tray_mode": NSNull(),
         ]
     }
@@ -131,6 +132,30 @@ enum IntervalRule {
 
     static func clamped(_ stored: Int) -> Int {
         min(max(stored, TickTimerRule.intervalRange.lowerBound), TickTimerRule.intervalRange.upperBound)
+    }
+}
+
+// MARK: - Background history interval
+
+/// The interval of the background history readings (`history_interval_s`): how often hidden indicators and closed panels are
+/// sampled for the history charts. The core keeps whole seconds from 1 to 60 and defaults to 10 on both platforms.
+enum HistoryIntervalRule {
+    static let range: ClosedRange<Int> = 1...60
+    static let defaultValue = 10
+
+    /// The fixed choices of the picker. A stored value outside the list (a hand-edited file) is added at its place, so the
+    /// picker always shows what is stored.
+    static let fixedChoices = [1, 2, 5, 10, 30, 60]
+
+    static func choices(stored: Int) -> [Int] {
+        let value = clamped(stored)
+        var values = fixedChoices
+        if !values.contains(value) { values.append(value) }
+        return values.sorted()
+    }
+
+    static func clamped(_ stored: Int) -> Int {
+        min(max(stored, range.lowerBound), range.upperBound)
     }
 }
 
@@ -347,6 +372,8 @@ enum SettingsErrorText {
             switch (error.field, error.code) {
             case ("update_interval_s", _):
                 message = strings.string("settings.error.interval", strings.number(error.min ?? 1), strings.number(error.max ?? 10))
+            case ("history_interval_s", _):
+                message = strings.string("settings.error.history_interval", strings.number(error.min ?? 1), strings.number(error.max ?? 60))
             case ("process_rows", _):
                 message = strings.string("settings.error.process_rows", strings.number(error.min ?? 1), strings.number(error.max ?? 50))
             case ("latency.target", _):
