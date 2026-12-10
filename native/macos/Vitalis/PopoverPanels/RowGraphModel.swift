@@ -1,11 +1,27 @@
 import Combine
 import Foundation
 
+/// The range the user chose last in a floating row chart, kept in memory for the rest of the app run. It is one
+/// value shared by every floating chart, not one per row, and it is separate from `PanelRangeMemory`: a pick here
+/// never reaches a panel. Until a pick it is nil and a new chart starts at the panel's range. Nothing is written
+/// to disk, so each start begins at the panel's range again. It has no timer. Main thread only.
+final class RowGraphRangeMemory {
+    static let shared = RowGraphRangeMemory()
+
+    /// The last range picked in a floating chart; nil until the first pick.
+    private(set) var range: PanelRange?
+
+    func remember(_ range: PanelRange) {
+        self.range = range
+    }
+}
+
 /// The state of one floating row chart while it is open (architecture decision 9, FR-012 to FR-014): the row's
 /// series, its own range and the history of that range.
 ///
-/// The range starts at the range the panel has when the chart opens and never goes back: choosing another range
-/// here does not touch the panel's `PanelModel` or `PanelRangeMemory`. The history is asked when the chart opens,
+/// The range starts at the range last picked in a floating chart (`RowGraphRangeMemory`), or at the range the panel
+/// has when the chart opens while nothing was picked. It never goes back to the panel: choosing another range here
+/// does not touch the panel's `PanelModel` or `PanelRangeMemory`. The history is asked when the chart opens,
 /// when the range changes and then at most every `historyPeriodMs` (10 s) while it is open. A closed model asks for
 /// nothing and holds no history; it needs no timer, because the host calls `refresh` on its own tick, as it does for
 /// `PanelModel`. A new model is made for each row that opens. Main thread only.
@@ -33,6 +49,7 @@ final class RowGraphModel: ObservableObject, HistorySource {
     private let source: PanelDataSource
     private let bars: UInt32
     private let historyPeriodMs: UInt64
+    private let rangeMemory: RowGraphRangeMemory?
     private var historyDirty = true
     private var lastHistoryMs: UInt64?
     /// The range the stored result answers; a different range drops it from the chart.
@@ -44,9 +61,12 @@ final class RowGraphModel: ObservableObject, HistorySource {
     /// - Parameters:
     ///   - title: the row name.
     ///   - history: the `history` member of the row.
-    ///   - range: the range the panel has now. It is read once and never written back.
+    ///   - range: the range the panel has now. It is read once and never written back. It is used only when
+    ///     `rangeMemory` holds no pick.
     ///   - colorSlot: the color of a series without a role (the panel color of the row).
     ///   - rate: how a rate (unit 3) is written; the caller must choose, there is no default.
+    ///   - rangeMemory: the last range picked in a floating chart. It is read once here and written by every
+    ///     `select(range:)`; nil (the default) keeps the model independent of it.
     init(
         title: String,
         history: RowHistory,
@@ -55,7 +75,8 @@ final class RowGraphModel: ObservableObject, HistorySource {
         colorSlot: Int = 0,
         rate: RowRateUnit,
         bars: UInt32 = ChartMath.barCount,
-        historyPeriodMs: UInt64 = RowGraphModel.defaultHistoryPeriodMs
+        historyPeriodMs: UInt64 = RowGraphModel.defaultHistoryPeriodMs,
+        rangeMemory: RowGraphRangeMemory? = nil
     ) {
         self.title = title
         self.rowHistory = history
@@ -64,8 +85,10 @@ final class RowGraphModel: ObservableObject, HistorySource {
         self.source = source
         self.bars = bars
         self.historyPeriodMs = historyPeriodMs
-        self.range = range
-        self.resultRange = range
+        self.rangeMemory = rangeMemory
+        let start = rangeMemory?.range ?? range
+        self.range = start
+        self.resultRange = start
     }
 
     // MARK: Lifecycle
@@ -94,10 +117,12 @@ final class RowGraphModel: ObservableObject, HistorySource {
         queryHistoryIfDue(nowMs: nowMs)
     }
 
-    /// Selects the range of this chart. The history is asked at once while the chart is open.
+    /// Selects the range of this chart and remembers it for the charts that open next. The history is asked at once
+    /// while the chart is open.
     func select(range newRange: PanelRange, nowMs: UInt64 = PanelClock.nowMs()) {
         guard newRange != range else { return }
         range = newRange
+        rangeMemory?.remember(newRange)
         historyDirty = true
         if isOpen {
             queryHistoryIfDue(nowMs: nowMs)

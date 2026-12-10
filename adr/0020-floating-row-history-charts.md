@@ -88,3 +88,9 @@ The decisions below are architecture Decisions 9 to 11 of the feature, and they 
 **Date:** 2026-12-09.
 
 On macOS the chart window never becomes key, so VoiceOver on a focused row cannot read the chart from the window. Instead of adding the summary to the row's accessible description (item 6), the shell announces the summary (range, peak, minimum and average) through `NSAccessibility` (`.announcementRequested`) when the chart opens or moves to another row and when its range changes. The row keeps its hint, "Shows the history chart".
+
+## Amendment
+
+**Date:** 2026-12-10.
+
+The range item of the decision changes in one respect. The chart no longer starts on the panel's range every time it opens. Until the user picks a range in a floating chart, it starts on the panel's range, as decided. After a pick, every floating chart that opens, on any row, starts on the range picked last. One value is shared by all floating charts, not one per row, and it is kept in memory until the app restarts. Nothing is written to disk and no timer is added. The rule that the chart never writes back to the panel stays: the value is separate from the panel's range and from `PanelRangeMemory`. On macOS it is `RowGraphRangeMemory`, read by `RowGraphModel` when it is created and written by `select(range:)`, so the range buttons and the Left and Right keys both store it. The Windows shell is intended to behave the same way when it is built. Reason: a user who chose 6 hours found the chart back on 1 hour each time the pointer left the chart and returned.

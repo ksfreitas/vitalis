@@ -5,7 +5,7 @@ The consumer supplies, for each row, the name, the optional subtitle, the curren
 **Sub-graph**
 
 - Same look as the History card of the panel, at a smaller size: a header with the row name and the current value in bold, range buttons (1 hour, 6 hours, 12 hours, 24 hours, 7 days), a legend with the series color, bars, an axis "… ago / now", and "Period peak" in mono, plus Minimum and Average.
-- Starts on the range selected in the panel. Changing the range in the sub-graph does not change the range of the panel.
+- Starts on the range selected in the panel until a range is picked in a sub-graph. After that, every sub-graph starts on the range picked last, until the app restarts. Changing the range in the sub-graph does not change the range of the panel.
 - The bar color is the row's series color (for example User `series-a`, System `series-b`, Fans `series-a`, Power `series-c`); rows without a series use the panel color.
 - Hovering over a bar highlights its column and replaces the peak text with the time and value of that bar.
 

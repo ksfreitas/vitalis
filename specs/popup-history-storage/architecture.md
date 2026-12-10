@@ -157,7 +157,7 @@ Every numeric row of the six module panels gets a history series in the existing
 
 **US-001 Floating chart on hover or focus.** Files: `panel.rs`, `history_rows.rs`, shell row views, `RowGraphRules`, `RowGraphWindow`/`RowGraphPanel`, `HistoryCardView`/`RowGraphCard`. Depends on Decisions 1, 9 and 10. Tests: core JSON tests for `history` on every row kind and none on processes; shell rule tests for hover timing, placement and one-at-a-time; render tests of the card at the small size; hands-on checklist.
 
-**US-002 Independent range.** Files: `RowGraphRules` range state; Windows `RangeSelection` (per-instance state that does not write the module memory); macOS `RowGraphModel` (own `PanelRange`, never `PanelRangeMemory.shared`). Tests: a range change in the chart leaves the panel's remembered range unchanged.
+**US-002 Independent range.** Files: `RowGraphRules` range state; Windows `RangeSelection` (per-instance state that does not write the module memory); macOS `RowGraphModel` (own `PanelRange`, never `PanelRangeMemory.shared`) with `RowGraphRangeMemory` (the range last picked in a floating chart, shared by all floating charts and kept until the app restarts; spec Decision D10). Tests: a range change in the chart leaves the panel's remembered range unchanged, and the next chart opens on the range last picked.
 
 **US-003 History while closed.** Files: `planner.rs`, `background.rs`, `engine.rs`, `frame.rs`, sensors keep-set handling, `settings.rs`. Tests: planner matrix extended with background due and keep sets for every module and gate combination; fake-sampler tests showing a read every interval and none for unmonitored modules; hold tests at intervals 10, 30 and 60 s; sensors tests that a kept source is not released.
 

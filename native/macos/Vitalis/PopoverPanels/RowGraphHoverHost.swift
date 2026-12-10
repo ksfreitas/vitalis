@@ -226,6 +226,7 @@ final class RowGraphHoverHost: ObservableObject {
     private let timer: RowGraphTimer
     private let presenterFactory: ((RowGraphHoverHost) -> RowGraphPresenting)?
     private let texts: PanelTexts
+    private let rangeMemory: RowGraphRangeMemory
 
     private(set) var hover = RowGraphHover()
     private(set) var model: RowGraphModel?
@@ -244,6 +245,8 @@ final class RowGraphHoverHost: ObservableObject {
     ///   - texts: the panel texts, for the chart window and the hint.
     ///   - clock: monotonic milliseconds; tests drive it by hand.
     ///   - presenterFactory: makes the chart window on the first hover; nil for the real one.
+    ///   - rangeMemory: the range last picked in a floating chart, shared by all charts of the app run; tests
+    ///     pass their own.
     init(
         resolver: @escaping (String) -> RowGraphRowInfo?,
         panelRange: @escaping () -> PanelRange,
@@ -251,7 +254,8 @@ final class RowGraphHoverHost: ObservableObject {
         texts: PanelTexts,
         clock: @escaping () -> Int = { Int(PanelClock.nowMs()) },
         timer: RowGraphTimer = DispatchRowGraphTimer(),
-        presenterFactory: ((RowGraphHoverHost) -> RowGraphPresenting)? = nil
+        presenterFactory: ((RowGraphHoverHost) -> RowGraphPresenting)? = nil,
+        rangeMemory: RowGraphRangeMemory = .shared
     ) {
         self.resolver = resolver
         self.panelRange = panelRange
@@ -260,6 +264,7 @@ final class RowGraphHoverHost: ObservableObject {
         self.clock = clock
         self.timer = timer
         self.presenterFactory = presenterFactory
+        self.rangeMemory = rangeMemory
         self.accessibilityHint = texts.strings.string("panel.rowgraph.a11y.hint")
         self.range = RowGraphRange(panelRange: panelRange())
     }
@@ -394,7 +399,8 @@ final class RowGraphHoverHost: ObservableObject {
                 hidePresenter()
                 return
             }
-            // Each row opens on the panel's range, and the chart's range never writes back (FR-013).
+            // Each row opens on the range last picked in a floating chart, or on the panel's range while nothing was
+            // picked (the model decides). The chart's range never writes back to the panel (FR-013).
             range.reset(to: panelRange())
             present(info, frame: pendingFrame ?? anchors[id]?.screenFrame() ?? .zero, chartRange: range.current)
             announceSummary()
@@ -405,7 +411,7 @@ final class RowGraphHoverHost: ObservableObject {
     private func present(_ info: RowGraphRowInfo, frame: CGRect, chartRange: PanelRange) {
         let opened = RowGraphModel(
             title: info.title, history: info.history, range: chartRange, source: source,
-            colorSlot: info.colorSlot, rate: info.rate
+            colorSlot: info.colorSlot, rate: info.rate, rangeMemory: rangeMemory
         )
         // A range change of the open chart, from the keys or from its own buttons, speaks the new summary.
         opened.onRangeChanged = { [weak self, weak opened] in

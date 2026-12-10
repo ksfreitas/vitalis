@@ -186,9 +186,9 @@ enum RowGraphPlacement {
 
 // MARK: - Range
 
-/// The range state of one chart (FR-013). It starts at the range of the panel, changes on its own and never
-/// writes back: it holds no reference to `PanelRangeMemory` or to the panel's range, so a change cannot
-/// reach the panel by construction.
+/// The range stepping of one chart (FR-013). It starts at the range it is given (the panel's, or the one last picked
+/// in a floating chart, which `RowGraphModel` decides), changes on its own and never writes back: it holds no
+/// reference to `PanelRangeMemory` or to the panel's range, so a change cannot reach the panel by construction.
 struct RowGraphRange: Equatable {
     private(set) var current: PanelRange
 
@@ -207,7 +207,8 @@ struct RowGraphRange: Equatable {
         return true
     }
 
-    /// Back to the panel's current range, each time a chart opens on a row (on `RowGraphEffect.open`).
+    /// Back to the panel's current range, each time a chart opens on a row (on `RowGraphEffect.open`). The model
+    /// then replaces it with the remembered floating range when there is one.
     mutating func reset(to panelRange: PanelRange) {
         current = panelRange
     }

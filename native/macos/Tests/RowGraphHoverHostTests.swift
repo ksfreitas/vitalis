@@ -91,6 +91,7 @@ final class RowGraphHoverHostTests: XCTestCase {
     private var timer = FakeTimer()
     private var presenterCount = 0
     private var host: RowGraphHoverHost!
+    private var rangeMemory = RowGraphRangeMemory()
 
     private let history = RowHistory(unit: 1, series: [RowHistorySeries(key: "cpu.user", role: nil)])
     private let rowA = CGRect(x: 1_092, y: 600, width: 316, height: 16)
@@ -108,7 +109,11 @@ final class RowGraphHoverHostTests: XCTestCase {
         RowGraphRowInfo(id: id, title: title ?? id, valueText: value, history: history ?? self.history, colorSlot: 0, rate: .automatic)
     }
 
-    private func makeHost(panelRange: @escaping () -> PanelRange, source: PanelDataSource? = nil) -> RowGraphHoverHost {
+    private func makeHost(
+        panelRange: @escaping () -> PanelRange,
+        source: PanelDataSource? = nil,
+        rangeMemory: RowGraphRangeMemory? = nil
+    ) -> RowGraphHoverHost {
         RowGraphHoverHost(
             resolver: { [unowned self] id in infos[id] },
             panelRange: panelRange,
@@ -119,7 +124,8 @@ final class RowGraphHoverHostTests: XCTestCase {
             presenterFactory: { [unowned self] _ in
                 presenterCount += 1
                 return presenter
-            }
+            },
+            rangeMemory: rangeMemory ?? self.rangeMemory
         )
     }
 
@@ -131,6 +137,7 @@ final class RowGraphHoverHostTests: XCTestCase {
         presenter = FakePresenter()
         timer = FakeTimer()
         presenterCount = 0
+        rangeMemory = RowGraphRangeMemory()
         host = makeHost(panelRange: { [unowned self] in panelRange })
     }
 
@@ -219,15 +226,58 @@ final class RowGraphHoverHostTests: XCTestCase {
         XCTAssertTrue(presenter.isShown)
     }
 
-    func testEachOpenStartsOnThePanelsCurrentRange() {
+    func testWithoutAPickEachOpenStartsOnThePanelsCurrentRange() {
         host.rowHovered("cpu.user", frame: rowA, entered: true)
-        XCTAssertFalse(host.handleKey(.right), "a hovered row without focus does not take the keys")
-        host.rowFocused("cpu.user", frame: rowA, entered: true)
-        XCTAssertTrue(host.handleKey(.right))
-        XCTAssertEqual(host.model?.range, .hours6)
+        XCTAssertEqual(host.model?.range, .hour1)
         panelRange = .days7
         host.rowHovered("cpu.system", frame: rowB, entered: true)
-        XCTAssertEqual(host.model?.range, .days7, "another row resets to the panel's range")
+        XCTAssertEqual(host.model?.range, .days7, "nothing was picked: another row starts on the panel's range")
+        XCTAssertNil(rangeMemory.range)
+    }
+
+    func testAPickedRangeSurvivesClosingAndReopeningAndOtherRows() {
+        host.rowFocused("cpu.user", frame: rowA, entered: true)
+        XCTAssertTrue(presenter.isShown)
+        host.model?.select(range: .hours6)
+        XCTAssertEqual(rangeMemory.range, .hours6)
+        // The pointer leaves and comes back: the chart opens on the pick, not on the panel's hour.
+        host.rowFocused("cpu.user", frame: .zero, entered: false)
+        XCTAssertFalse(presenter.isShown)
+        host.rowHovered("cpu.user", frame: rowA, entered: true)
+        XCTAssertEqual(host.model?.range, .hours6)
+        // Another row opens on it too, although the panel itself stays on 1 hour.
+        host.rowHovered("cpu.system", frame: rowB, entered: true)
+        XCTAssertEqual(host.model?.range, .hours6)
+        XCTAssertEqual(panelRange, .hour1)
+    }
+
+    func testAKeyStepIsRememberedToo() {
+        host.rowFocused("cpu.user", frame: rowA, entered: true)
+        XCTAssertTrue(host.handleKey(.right))
+        XCTAssertEqual(rangeMemory.range, .hours6)
+        host.rowFocused("cpu.user", frame: .zero, entered: false)
+        panelRange = .days7
+        host.rowFocused("cpu.system", frame: rowB, entered: true)
+        XCTAssertEqual(host.model?.range, .hours6)
+    }
+
+    func testTheRememberedRangeIsTheOneTheChartQueriesAndHighlights() throws {
+        let source = FakePanelSource(details: PanelSamples.details(PanelSamples.cpu), history: HistoryResult(
+            bars: 60, startWallMs: 1_765_000_000_000, stepMs: 60_000,
+            series: [HistorySeries(average: Array(repeating: 1, count: 60), maximum: Array(repeating: 2, count: 60), periodPeak: 2, periodMin: 1, periodAvg: 1)]
+        ))
+        let wired = makeHost(panelRange: { [unowned self] in panelRange }, source: source)
+        wired.rowHovered("cpu.user", frame: rowA, entered: true)
+        wired.model?.select(range: .hours6)
+        wired.rowHovered("cpu.user", frame: .zero, entered: false)
+        now += RowGraphHover.closeDelayMs
+        timer.fire()
+        XCTAssertFalse(presenter.isShown, "the chart closed")
+        wired.rowHovered("cpu.user", frame: rowA, entered: true)
+        let model = try XCTUnwrap(wired.model)
+        // The buttons highlight the model's range (the card reads `range` from the model).
+        XCTAssertEqual(model.range, .hours6)
+        XCTAssertEqual(source.historyRequests.last?.range, 21_600, "the history query uses the remembered range")
     }
 
     // MARK: Popover close
@@ -316,6 +366,7 @@ final class RowGraphHoverHostTests: XCTestCase {
         XCTAssertEqual(memory.range(for: "cpu"), .hours12, "nothing is remembered for the module")
         XCTAssertEqual(panelSource.historyRequests.count, 0, "the panel's history is not asked")
         XCTAssertEqual(panelSource.detailsCalls, 0)
+        XCTAssertEqual(rangeMemory.range, .hour1, "the floating pick is kept in its own memory")
     }
 
     // MARK: Announcement (T011)

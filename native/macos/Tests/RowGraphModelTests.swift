@@ -52,6 +52,58 @@ final class RowGraphModelTests: XCTestCase {
         return (RowGraphModel(title: "Zone", history: history, range: range, source: fake, rate: rate, historyPeriodMs: 10_000), fake)
     }
 
+    // MARK: Remembered range
+
+    func testAPickIsRememberedAndTheNextChartStartsOnIt() {
+        let memory = RowGraphRangeMemory()
+        let first = RowGraphModel(
+            title: "Zone", history: RowSamples.temperature, range: .hour1,
+            source: FakePanelSource(details: PanelSamples.details(PanelSamples.cpu), history: RowSamples.history(series: 1)),
+            rate: .automatic, rangeMemory: memory
+        )
+        XCTAssertEqual(first.range, .hour1, "nothing was picked: the panel's range")
+        XCTAssertNil(memory.range)
+        first.open(nowMs: 1_000)
+        first.select(range: .hours6, nowMs: 2_000)
+        XCTAssertEqual(memory.range, .hours6)
+        first.close()
+
+        let source = FakePanelSource(details: PanelSamples.details(PanelSamples.cpu), history: RowSamples.history(series: 1))
+        let again = RowGraphModel(
+            title: "Other", history: RowSamples.memory, range: .hour1, source: source,
+            rate: .automatic, rangeMemory: memory
+        )
+        XCTAssertEqual(again.range, .hours6, "the pick wins over the panel's range, for any row")
+        again.open(nowMs: 3_000)
+        XCTAssertEqual(source.historyRequests.first?.range, 21_600, "the history is asked at the remembered range")
+        XCTAssertTrue(again.historyIsCurrent)
+    }
+
+    func testAPickOfAClosedChartIsRememberedToo() {
+        let memory = RowGraphRangeMemory()
+        let model = RowGraphModel(
+            title: "Zone", history: RowSamples.temperature, range: .hour1,
+            source: FakePanelSource(details: PanelSamples.details(PanelSamples.cpu)),
+            rate: .automatic, rangeMemory: memory
+        )
+        model.selectRange(.days7)
+        XCTAssertEqual(memory.range, .days7)
+    }
+
+    func testTheRangeMemoryIsNotThePanelsMemory() {
+        let panelMemory = PanelRangeMemory()
+        panelMemory.remember(.hours12, for: "cpu")
+        let memory = RowGraphRangeMemory()
+        let model = RowGraphModel(
+            title: "Zone", history: RowSamples.temperature, range: panelMemory.range(for: "cpu"),
+            source: FakePanelSource(details: PanelSamples.details(PanelSamples.cpu)),
+            rate: .automatic, rangeMemory: memory
+        )
+        model.select(range: .hours6)
+        XCTAssertEqual(memory.range, .hours6)
+        XCTAssertEqual(panelMemory.range(for: "cpu"), .hours12, "a floating pick never reaches the panel's memory")
+    }
+
     func testTheRangeStartsAtThePanelsAndTheChartIsClosed() {
         let (model, source) = make(range: .hours12)
         XCTAssertEqual(model.range, .hours12)

@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file. The format foll
 
 ## Unreleased
 
+### Changed
+
+- Row charts: a floating chart opens on the range you chose last in a floating chart, kept until the app restarts, instead of going back to the panel's range. On macOS; the Windows shell is intended to follow.
+
 ## 0.1.1 - 2026-12-10
 
 ### Added

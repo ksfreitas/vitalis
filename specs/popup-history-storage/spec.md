@@ -46,7 +46,7 @@ Floating row chart (RowHoverGraph)
 - **FR-010a**: These rows have no floating chart and no history: process rows, the per-core rings of the cores card, text rows (disk health, link name and speed, memory type), the up time and the network "Today" totals.
 - **FR-011**: Process rows MUST NOT open the chart. They are not highlighted, show no chart icon and take no focus for it.
 - **FR-012**: The chart MUST follow the package: row name and current value in the header; the five range buttons; a legend in the row's series colour (the panel colour when the row has none); bars; the "… ago / now" axis; the period peak in mono; minimum and average. Hovering a bar highlights the column and shows its time and value instead of the peak.
-- **FR-013**: The chart MUST start on the range selected in the panel. Changing its range MUST NOT change the panel's range.
+- **FR-013**: The chart MUST start on the range selected in the panel until the user picks a range in a floating chart. After a pick, every chart that opens starts on the range picked last, until the app restarts (Decision D10). Changing its range MUST NOT change the panel's range.
 - **FR-014**: Only one chart is open at a time. It MUST stay open while the pointer is on the row or on the chart, and close 200 ms after the pointer leaves both. It MUST open on the left of the panel, centred on the row and kept on screen, and on the right when the left has no room.
 - **FR-015**: The active row MUST be highlighted and show a small chart icon right of its value.
 - **FR-016**: The chart window MUST be a system window that does not take focus from the panel: a borderless topmost window on Windows and a non-activating `NSPanel` on macOS.
@@ -101,6 +101,8 @@ Answered by the owner on 2026-12-09. Nothing is left open for `/codeadvisor-dev:
 - **D7. macOS CPU temperature (recorded 2026-12-09).** On macOS the CPU temperature stays in the Processor subtitle, as the design package shows it. The subtitle is not a row, so it has no floating chart (FR-010). The row rule of FR-002 and Decision D1 applies to Windows only.
 - **D8. Hero values (recorded 2026-12-09).** FR-010 covers the `numbers` rows and the numeric card fields of each panel. The hero value of a card (CPU usage, memory in use and the like) carries no `history` member and has no floating chart.
 - **D9. Wi-Fi signal (recorded 2026-12-09).** FR-010 does not list Wi-Fi signal, because no signal reading or series exists (`crates/vitalis-sensors/src/lib.rs:417-421`). Wi-Fi temperature stays listed. The RowHoverGraph preview no longer shows a Wi-Fi signal sample.
+
+- **D10. Range of the floating chart (recorded 2026-12-10).** The floating charts share one in-memory "last picked range", not one per row. Until the user picks a range (buttons or Left and Right) in a floating chart, a new chart starts on the panel's range. After a pick, every chart that opens, on any row, starts on that range. It is kept until the app restarts and is never written to disk. It is separate from the panels' own memory: a pick in a floating chart never changes a panel's range or `PanelRangeMemory`. This refines FR-013, which asked only for the panel's range. macOS implements it with `RowGraphRangeMemory`; the Windows shell is intended to do the same when it is built.
 
 ## Notes
 
