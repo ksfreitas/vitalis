@@ -1,6 +1,6 @@
 # Vitalis user guide
 
-This guide describes the Windows app as it is in this repository. The macOS app is implemented, and the last section of this guide lists what differs or is new on macOS. The hands-on macOS checks are done and recorded as Pass. The macOS app is released as v0.1.0 for Apple Silicon and macOS 14 or later. Since 2026-12-09 the Windows zip is attached to the same release. Version 0.2.0 adds the row charts, the history of every numeric row and the Frequency row on both platforms. The Windows install and uninstall steps are in [Install on Windows](#install-on-windows) and [Uninstall on Windows](#uninstall-on-windows), and the macOS steps are in the [macOS section](#macos) at the end of this guide.
+This guide describes the Windows app as it is in this repository. The macOS app is implemented, and the last section of this guide lists what differs or is new on macOS. The hands-on macOS checks are done and recorded as Pass. The macOS app is released as v0.1.0 for Apple Silicon and macOS 14 or later. Since 2026-12-09 the Windows zip is attached to the same release. Version 0.1.1 adds the row charts, the history of every numeric row and the Frequency row on both platforms. The Windows install and uninstall steps are in [Install on Windows](#install-on-windows) and [Uninstall on Windows](#uninstall-on-windows), and the macOS steps are in the [macOS section](#macos) at the end of this guide.
 
 **Status.** The Windows app is implemented, and its hands-on checks are done and recorded as Pass. The validation records in [`specs/archived/vitalis-system-monitor/validation/`](../specs/archived/vitalis-system-monitor/validation/) show which checks have run and what they found.
 
@@ -382,7 +382,7 @@ Vitalis writes its diagnostics to the unified log, under the subsystem `com.vita
 
 ### Row charts and history on macOS
 
-The row charts, the Frequency row and the background history interval are new in version 0.2.0. This section describes them on macOS. Windows has the same features, see [Panels](#panels) and [General](#general).
+The row charts, the Frequency row and the background history interval are new in version 0.1.1. This section describes them on macOS. Windows has the same features, see [Panels](#panels) and [General](#general).
 
 **Row charts.** When the pointer rests on a value row of a panel, or the row gets keyboard focus, a small chart opens beside the panel with the history of that row. Its header shows the row name and the current value. Its range buttons are **1 hour**, **6 hours**, **12 hours**, **24 hours** and **7 days**. The chart starts on the range of the panel, and changing its range does not change the range of the panel. It shows the **Period peak**, the **Minimum** and the **Average** of its range. Hovering over a bar highlights it and shows its time and value.
 

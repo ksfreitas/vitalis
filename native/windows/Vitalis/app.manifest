@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Application manifest for Vitalis.exe. The version must equal the single version source, the version field of [workspace.package] in the root Cargo.toml, in four-part form; tests/version_consistency.rs checks it. -->
 <assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
-  <assemblyIdentity version="0.2.0.0" name="Vitalis.Resident"/>
+  <assemblyIdentity version="0.1.1.0" name="Vitalis.Resident"/>
 
   <!-- Never elevate: the resident process only needs the user's own token. -->
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
