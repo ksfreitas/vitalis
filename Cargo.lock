@@ -102,7 +102,7 @@ checksum = "98de4bbd547a563b716d8dfa9aad1cb19bfab00f4fa09a6a4ed21dbcf44ce9c4"
 
 [[package]]
 name = "gen-assets"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "resvg",
  "serde",
@@ -111,7 +111,7 @@ dependencies = [
 
 [[package]]
 name = "gen-tokens"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "imagesize"
@@ -414,7 +414,7 @@ dependencies = [
 
 [[package]]
 name = "vitalis-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -423,7 +423,7 @@ dependencies = [
 
 [[package]]
 name = "vitalis-sensors"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libc",
  "mach2",

@@ -7,10 +7,10 @@
 // Application icon, generated from the branding artwork. Forward slashes: backslashes escape in RC strings.
 IDI_APP ICON "Vitalis.ico"
 
-// Version 0.1.0.0 is the four-part form of the version in the root Cargo.toml ([workspace.package], the single source).
+// Version 0.2.0.0 is the four-part form of the version in the root Cargo.toml ([workspace.package], the single source).
 // crates/vitalis-core/tests/version_consistency.rs checks these macros and app.manifest against it.
-#define VITALIS_VERSION_FILE 0,1,0,0
-#define VITALIS_VERSION_TEXT "0.1.0.0"
+#define VITALIS_VERSION_FILE 0,2,0,0
+#define VITALIS_VERSION_TEXT "0.2.0.0"
 
 VS_VERSION_INFO VERSIONINFO
  FILEVERSION VITALIS_VERSION_FILE

@@ -4,6 +4,22 @@ All notable changes to this project are documented in this file. The format foll
 
 ## Unreleased
 
+## 0.2.0 - 2026-12-10
+
+### Added
+
+- Row charts: when the pointer rests on a value row of a panel, or the row gets keyboard focus, a floating chart opens with the history of that row. It has its own ranges, from 1 hour to 7 days, and shows the period peak, the minimum and the average. Process rows have no chart. On Windows and macOS.
+- History for every numeric row of the monitored modules, also while their panels are closed. No process data is stored. On Windows, the readings that need the elevated mode are stored only while that mode is on.
+- Background history interval setting, from 1 to 60 seconds and 10 seconds by default, in Settings, General, on Windows and macOS.
+- Frequency row in the Processor panel on Windows and macOS, with one clock series for each core class that the platform reports.
+- The history query reply gives the period minimum and average of each series.
+- Design package: the `RowHoverGraph` component, with its README and preview, in en-US.
+
+### Changed
+
+- Processor panel: the CPU clock left the panel header on Windows and macOS. The header shows the processor model only.
+- History file: the index is rewritten once per flush, and contiguous records are written as one run. The file format and the fixed size per series do not change (ADR 0005, amendment of 2026-12-09).
+
 ## 0.1.0 - 2026-12-08
 
 The macOS zip was published on 2026-12-08. The Windows zip was attached to the same release on 2026-12-09.

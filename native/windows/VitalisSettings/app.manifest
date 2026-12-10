@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Application manifest for VitalisSettings.exe. The version must equal the version in the root Cargo.toml ([workspace.package], the single source) in four-part form, as app.manifest of Vitalis.exe. crates/vitalis-core/tests/version_consistency.rs checks it. -->
 <assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
-  <assemblyIdentity version="0.1.0.0" name="Vitalis.Settings"/>
+  <assemblyIdentity version="0.2.0.0" name="Vitalis.Settings"/>
 
   <!-- Common Controls 6 for SetWindowSubclass: the settings window chains its window procedure with the subclass API,
        so it stays compatible with the subclasses that the XAML framework installs on the same window. -->
