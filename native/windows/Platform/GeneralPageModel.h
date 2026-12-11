@@ -33,6 +33,30 @@ int IntervalAt(const std::vector<int>& choices, int index);
 // must be filled again.
 bool NeedsRepopulate(const std::vector<int>& currentChoices, int storedSeconds);
 
+// The history interval choices of the General page, in seconds. history_interval_s is a whole number from 1 to 60, and its
+// default is 10. The choices are fixed; a stored value outside them is added at its place, as for the update interval.
+inline constexpr int kHistoryIntervalChoicesS[] = {1, 2, 5, 10, 30, 60};
+inline constexpr int kHistoryIntervalMinS = 1;
+inline constexpr int kHistoryIntervalMaxS = 60;
+inline constexpr int kHistoryIntervalDefaultS = 10;
+
+// The choices shown for a stored history interval, in seconds. The stored value is clamped to 1 to 60 first. A stored value
+// that is not in the fixed list is added at its place in the order, so 7 gives {1, 2, 5, 7, 10, 30, 60}.
+std::vector<int> HistoryIntervalChoices(int storedSeconds);
+
+// The index of the stored history interval (clamped as above) in HistoryIntervalChoices(storedSeconds).
+int SelectedHistoryIntervalIndex(int storedSeconds);
+
+// The choice at index, or -1 when index is outside choices.
+int HistoryIntervalAt(const std::vector<int>& choices, int index);
+// True when the list built for storedSeconds differs from the list now in the control (currentChoices), so the control
+// must be filled again.
+bool NeedsHistoryRepopulate(const std::vector<int>& currentChoices, int storedSeconds);
+
+// The stored history interval as the core reads it: a fraction is truncated toward zero (the core reads the number as u32), then
+// the value is kept in 1 to 60. NaN and the infinities give kHistoryIntervalDefaultS. A missing value is the caller's default.
+int StoredHistoryIntervalSeconds(double stored);
+
 // The Listed processes row (process_rows): the core keeps the count from 1 to 50 and defaults to 4 (ProcessRows.h).
 inline constexpr int kProcessRowsMin = static_cast<int>(kMinProcessRows);
 inline constexpr int kProcessRowsMax = static_cast<int>(kMaxProcessRows);
@@ -57,9 +81,10 @@ bool PerGpuSupported(std::optional<std::size_t> gpuCount);
 // JSON merge patches the page sends (contracts.md, settings.json). Field names and value tokens are plain ASCII.
 std::string BoolPatch(std::string_view field, bool value);
 std::string IntervalPatch(int seconds);
+std::string HistoryIntervalPatch(int seconds);
 std::string ProcessRowsPatch(int rows);
 std::string GpuModePatch(bool perGpu);
-// Resets the five General members. A null member is removed by the merge, so the core gives it its default (settings.rs,
+// Resets the six General members. A null member is removed by the merge, so the core gives it its default (settings.rs,
 // apply_patch). indicators, disks, latency, fps and the elevated mode are not part of it.
 std::string ResetGeneralPatch();
 

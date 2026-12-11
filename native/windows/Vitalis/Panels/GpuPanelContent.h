@@ -27,6 +27,9 @@ public:
     std::optional<PanelHistoryRequest> HistoryDue(std::uint64_t monoMs) override;
 
 protected:
+    // The table cells that have a history (FR-010): the usage, the video memory, the temperature, the clock, the power and the fan of each GPU.
+    void AppendExtraHistoryRows(std::vector<RowHit>& rows, const HistoryRowCounts& before, bool withText,
+                                std::optional<std::size_t> onlyId) const override;
     float ExtraCardHeight() const override;
     void DrawExtraCard(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const panel::TextStyles& styles,
                        const tokens::ThemeColors& theme, const D2D1_RECT_F& rect) override;

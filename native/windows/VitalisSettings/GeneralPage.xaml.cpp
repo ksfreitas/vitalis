@@ -163,6 +163,17 @@ int IntervalMember(json::JsonObject const& object)
                                        static_cast<double>(kIntervalMax)));
 }
 
+// The stored background history interval, truncated and kept in the 1 to 60 range as the core keeps it. The default when it is
+// missing or not a finite number (general::StoredHistoryIntervalSeconds).
+int HistoryIntervalMember(json::JsonObject const& object)
+{
+    const std::optional<json::IJsonValue> value = FindMember(object, L"history_interval_s");
+    if (!value || value->ValueType() != json::JsonValueType::Number) {
+        return general::kHistoryIntervalDefaultS;
+    }
+    return general::StoredHistoryIntervalSeconds(value->GetNumber());
+}
+
 // The stored process rows, rounded and kept in the 1 to 50 range. The default when it is missing or not a number.
 int ProcessRowsMember(json::JsonObject const& object)
 {
@@ -304,7 +315,7 @@ namespace winrt::VitalisSettings::implementation
         saveBar_.IsClosable(true);
         saveBar_.IsOpen(false);
 
-        // Startup: start with Windows, and the update interval.
+        // Startup: start with Windows, the update interval and the background history interval.
         startAtLoginToggle_ = xc::ToggleSwitch();
         NameControl(startAtLoginToggle_, Loc(vitalis::strings::IDS_SETTINGS_GENERAL_START_AT_LOGIN_NAME),
                     Loc(vitalis::strings::IDS_SETTINGS_GENERAL_START_AT_LOGIN_HELP));
@@ -316,6 +327,14 @@ namespace winrt::VitalisSettings::implementation
                     Loc(vitalis::strings::IDS_SETTINGS_GENERAL_UPDATE_INTERVAL_HELP));
         intervalBox_.SelectionChanged([this](auto const&, xc::SelectionChangedEventArgs const&) {
             OnIntervalSelected(intervalBox_.SelectedIndex());
+        });
+
+        historyIntervalBox_ = xc::ComboBox();
+        historyIntervalBox_.MinWidth(160);
+        NameControl(historyIntervalBox_, Loc(vitalis::strings::IDS_SETTINGS_GENERAL_HISTORY_INTERVAL_NAME),
+                    Loc(vitalis::strings::IDS_SETTINGS_GENERAL_HISTORY_INTERVAL_HELP));
+        historyIntervalBox_.SelectionChanged([this](auto const&, xc::SelectionChangedEventArgs const&) {
+            OnHistoryIntervalSelected(historyIntervalBox_.SelectedIndex());
         });
 
         // Listed processes: a whole number of processes per panel card, 1 to 50. Other input is refused (OnProcessRowsChanged).
@@ -385,6 +404,9 @@ namespace winrt::VitalisSettings::implementation
         children.push_back(Card(HeaderIcon(pageResources, L"Icon.Clock", L"Icon.Clock.StrokeWidth", L""),
                                 Loc(vitalis::strings::IDS_SETTINGS_GENERAL_UPDATE_INTERVAL_NAME),
                                 Loc(vitalis::strings::IDS_SETTINGS_GENERAL_UPDATE_INTERVAL_HELP), intervalBox_));
+        children.push_back(Card(HeaderIcon(pageResources, L"Icon.Clock", L"Icon.Clock.StrokeWidth", L""),
+                                Loc(vitalis::strings::IDS_SETTINGS_GENERAL_HISTORY_INTERVAL_NAME),
+                                Loc(vitalis::strings::IDS_SETTINGS_GENERAL_HISTORY_INTERVAL_HELP), historyIntervalBox_));
         children.push_back(Card(HeaderIcon(pageResources, L"", L"", L""),
                                 Loc(vitalis::strings::IDS_SETTINGS_GENERAL_PROCESS_ROWS_NAME),
                                 Loc(vitalis::strings::IDS_SETTINGS_GENERAL_PROCESS_ROWS_HELP), processRowsBox_));
@@ -436,6 +458,7 @@ namespace winrt::VitalisSettings::implementation
         stored_.startAtLogin = BoolMember(*settings, L"start_at_login", true);
         stored_.crispIcon = BoolMember(*settings, L"crisp_icon", false);
         stored_.updateIntervalS = IntervalMember(*settings);
+        stored_.historyIntervalS = HistoryIntervalMember(*settings);
         stored_.processRows = ProcessRowsMember(*settings);
         stored_.perGpu = PerGpuMember(*settings);
 
@@ -444,6 +467,7 @@ namespace winrt::VitalisSettings::implementation
         startAtLoginToggle_.IsOn(stored_.startAtLogin);
         crispIconToggle_.IsOn(stored_.crispIcon);
         PopulateIntervalChoices(stored_.updateIntervalS);
+        PopulateHistoryIntervalChoices(stored_.historyIntervalS);
         ShowProcessRows(stored_.processRows);
         gpuModeBox_.SelectedIndex(general::GpuModeIndex(stored_.perGpu));
         UpdateGpuAvailability();
@@ -471,6 +495,28 @@ namespace winrt::VitalisSettings::implementation
         intervalBox_.SelectedIndex(general::SelectedIntervalIndex(storedSeconds));
     }
 
+    void GeneralPage::PopulateHistoryIntervalChoices(int storedSeconds)
+    {
+        const ScopedFlag populating(populating_, true);
+        // Same rule as PopulateIntervalChoices: the list is not rebuilt inside its own SelectionChanged event. A list that
+        // still matches the stored value is kept, and only the selection moves.
+        const bool sameList = !general::NeedsHistoryRepopulate(historyIntervalChoices_, storedSeconds) &&
+                              static_cast<std::size_t>(historyIntervalBox_.Items().Size()) == historyIntervalChoices_.size();
+        if (sameList) {
+            historyIntervalBox_.SelectedIndex(general::SelectedHistoryIntervalIndex(storedSeconds));
+            return;
+        }
+
+        historyIntervalChoices_ = general::HistoryIntervalChoices(storedSeconds);
+        historyIntervalBox_.Items().Clear();
+        for (const int seconds : historyIntervalChoices_) {
+            xc::ComboBoxItem item;
+            item.Content(winrt::box_value(IntervalText(seconds)));
+            historyIntervalBox_.Items().Append(item);
+        }
+        historyIntervalBox_.SelectedIndex(general::SelectedHistoryIntervalIndex(storedSeconds));
+    }
+
     void GeneralPage::ShowProcessRows(int rows)
     {
         const ScopedFlag populating(populating_, true);
@@ -483,6 +529,7 @@ namespace winrt::VitalisSettings::implementation
         startAtLoginToggle_.IsEnabled(available);
         crispIconToggle_.IsEnabled(available);
         intervalBox_.IsEnabled(available);
+        historyIntervalBox_.IsEnabled(available);
         processRowsBox_.IsEnabled(available);
         gpuModeBox_.IsEnabled(available);
         resetButton_.IsEnabled(available);
@@ -590,6 +637,26 @@ namespace winrt::VitalisSettings::implementation
             if (general::NeedsRepopulate(intervalChoices_, seconds)) {
                 const auto strong = get_strong();
                 DispatcherQueue().TryEnqueue([strong, seconds] { strong->PopulateIntervalChoices(seconds); });
+            }
+        }
+    }
+
+    void GeneralPage::OnHistoryIntervalSelected(int index)
+    {
+        if (populating_) {
+            return;
+        }
+        const int seconds = general::HistoryIntervalAt(historyIntervalChoices_, index);
+        if (seconds < 0 || seconds == stored_.historyIntervalS) {
+            return;
+        }
+        if (SavePatch(general::HistoryIntervalPatch(seconds))) {
+            stored_.historyIntervalS = seconds;
+            // Same rule as OnIntervalSelected: a list that no longer shows the stored value is filled again after this handler
+            // returns, not inside its own SelectionChanged event.
+            if (general::NeedsHistoryRepopulate(historyIntervalChoices_, seconds)) {
+                const auto strong = get_strong();
+                DispatcherQueue().TryEnqueue([strong, seconds] { strong->PopulateHistoryIntervalChoices(seconds); });
             }
         }
     }

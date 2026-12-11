@@ -1,7 +1,7 @@
 #pragma once
-// CPU panel (design ModuleDetails, "Processador"): the header shows the processor name and the clock, a card of rings with
-// one ring per logical processor (the efficiency cores first) and the legend of the core groups, the numbers are user and
-// system, the chart stacks cpu.user and cpu.system, and the processes are ranked by CPU. The layout is ModulePanelContent;
+// CPU panel (design ModuleDetails, "Processador"): the header shows the processor name, a card of rings with
+// one ring per logical processor (the efficiency cores first) and the legend of the core groups, the numbers are user,
+// system and the clock, the chart stacks cpu.user and cpu.system, and the processes are ranked by CPU. The layout is ModulePanelContent;
 // this class is its configuration and the cores card (Platform/CpuCoresLayout holds its rules).
 
 #include "ModulePanelContent.h"

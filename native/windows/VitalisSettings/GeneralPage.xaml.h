@@ -33,6 +33,7 @@ namespace winrt::VitalisSettings::implementation
             bool startAtLogin = true;
             bool crispIcon = false;
             int updateIntervalS = 1;
+            int historyIntervalS = vitalis::general::kHistoryIntervalDefaultS;
             int processRows = vitalis::general::kProcessRowsDefault;
             bool perGpu = false;
         };
@@ -46,6 +47,8 @@ namespace winrt::VitalisSettings::implementation
         void ShowStoredSettings();
         // Fills the interval list for the stored value and selects it. The list keeps a stored value outside the fixed choices.
         void PopulateIntervalChoices(int storedSeconds);
+        // Fills the background history interval list for the stored value and selects it. Same rules as PopulateIntervalChoices.
+        void PopulateHistoryIntervalChoices(int storedSeconds);
         // Shows a process count in the Listed processes box. Its change event is not saved.
         void ShowProcessRows(int rows);
         // Enables or disables the settings controls. The per-GPU option also stays disabled with fewer than two GPUs.
@@ -60,6 +63,7 @@ namespace winrt::VitalisSettings::implementation
         void OnStartAtLoginToggled();
         void OnCrispIconToggled();
         void OnIntervalSelected(int index);
+        void OnHistoryIntervalSelected(int index);
         void OnProcessRowsChanged(double value);
         void OnGpuModeSelected(int index);
         void OnResetClicked();
@@ -81,6 +85,8 @@ namespace winrt::VitalisSettings::implementation
         StoredValues stored_;
         // The interval choices in the order of the list, so a selected index maps to seconds.
         std::vector<int> intervalChoices_;
+        // The background history interval choices in the order of the list, so a selected index maps to seconds.
+        std::vector<int> historyIntervalChoices_;
         // Set while the controls are written from settings.json, so their change events are not saved.
         bool populating_ = false;
         // False while settings.json cannot be read.
@@ -95,6 +101,7 @@ namespace winrt::VitalisSettings::implementation
         winrt::Microsoft::UI::Xaml::Controls::InfoBar saveBar_{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch startAtLoginToggle_{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::ComboBox intervalBox_{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::ComboBox historyIntervalBox_{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::NumberBox processRowsBox_{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::Button resetButton_{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::ComboBox gpuModeBox_{ nullptr };

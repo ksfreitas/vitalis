@@ -18,7 +18,7 @@
 // fps_reason; free_total_partial; a process's gpu_slot; the GPU texts; a disk's reason, health, health_pct_used and
 // temp_text; the members of the link (a link
 // that is not valid is left out); the text, code or value of a subtitle or numbers entry while one of them is valid; and the label,
-// kind and sum of such an entry.
+// kind and sum of such an entry; and the history of a numbers entry, of a GPU field or of a disk field.
 // Unknown members are
 // ignored, so a newer core can add fields without breaking this shell (additive changes keep the
 // contract version).
@@ -101,6 +101,20 @@ struct PanelHero {
     std::optional<double> crit;   // critical limit, same rules as warn
 };
 
+// One series of a history chart: its key, and its role when the row has series of several kinds (1 performance cores,
+// 2 efficiency cores, 3 download, 4 upload; absent when none). The role is any integer: a role outside 1 to 4 is kept,
+// and the shells ignore the roles they do not know.
+struct RowHistorySeries {
+    std::string key;
+    std::optional<int> role;
+};
+
+// The history of a numbers row or of a card field: the VtUnit of its values and 1 to 4 series.
+struct RowHistory {
+    int unit = 0;  // VtUnit
+    std::vector<RowHistorySeries> series;
+};
+
 // A key and its formatted text: subtitle and numbers of a panel, e.g. {"user", "16%"}. An entry may carry a
 // code instead of text (e.g. {"mode", "boost"}); the shell maps the code to its words, so text is
 // empty for such an entry. A subtitle entry may also carry a boolean flag instead, e.g. {"connected", true}.
@@ -112,6 +126,7 @@ struct PanelText {
     std::string label;         // the raw source name some entries carry (e.g. a sensor name); empty when absent or not a string
     std::string kind;          // a zone's kind: cpu, cpu_die, board, memory, acpi or other; empty when absent or not a string
     bool sum = false;          // power_total: true when the total is the sum of the measured parts; false when absent
+    std::optional<RowHistory> history;  // the history of a numbers row; absent when the core sends none or it is malformed
 };
 
 // One monitored disk of the "disks" list of a disk panel. The system disk has the empty id.
@@ -128,6 +143,11 @@ struct PanelDisk {
     int health = 0;            // health code: 1 verified, 2 failing; 0 when the disk reports none (health)
     int healthPctUsed = -1;    // endurance used, 0 to 100 percent; -1 when unknown (health_pct_used)
     std::string tempText;      // formatted temperature of this disk; empty when absent (temp_text)
+    // The histories of the fields, each absent when the core sends none or it is malformed (history_<field>).
+    std::optional<RowHistory> historyUsed;
+    std::optional<RowHistory> historyRead;
+    std::optional<RowHistory> historyWrite;
+    std::optional<RowHistory> historyTemp;
 };
 
 // One row of the process list of a panel, e.g. {"Navegador", 17.7, "17,7%"}.
@@ -195,6 +215,13 @@ struct PanelGpu {
     std::string clockText;
     std::string powerText;
     std::string fanText;
+    // The histories of the fields, each absent when the core sends none or it is malformed (history_<field>).
+    std::optional<RowHistory> historyUsage;
+    std::optional<RowHistory> historyVram;
+    std::optional<RowHistory> historyTemperature;
+    std::optional<RowHistory> historyClock;
+    std::optional<RowHistory> historyPower;
+    std::optional<RowHistory> historyFan;
 };
 
 // vt_panel_details: the envelope of the open panel (contracts.md, "vt_panel_details").
@@ -236,6 +263,9 @@ struct PanelData {
 // the disk's "free_total_bytes" and "free_total_partial" and the memory's "total_bytes" are optional, and "processes" marks the
 // network list as sent (processListSent). The link is read for the module "net" only: a link that is not an object or has no
 // kind is left out, a speed_text, standard or band of another type is left empty, and a channel outside 1 to 233 is left out.
+// The "history" of a numbers entry, and each "history_<field>" member of a GPU or a disk, is optional and lenient: a history
+// is {"unit": integer, "series": 1 to 4 objects, each with a string key and an optional integer role}. A malformed history is
+// left out; the entry, GPU or disk keeps its other fields and the list and panel still parse.
 std::optional<PanelData> ParsePanelDetails(std::string_view json);
 
 // The typed error of a rejected settings patch, e.g.

@@ -103,6 +103,93 @@ TEST(general_interval_list_needs_no_repopulate_when_the_extra_value_is_already_l
     CHECK(!vitalis::general::NeedsRepopulate(withFour, 4));
 }
 
+TEST(general_history_interval_range_is_one_to_sixty_and_defaults_to_ten)
+{
+    CHECK_EQ(vitalis::general::kHistoryIntervalMinS, 1);
+    CHECK_EQ(vitalis::general::kHistoryIntervalMaxS, 60);
+    CHECK_EQ(vitalis::general::kHistoryIntervalDefaultS, 10);
+}
+
+TEST(general_history_interval_choices_are_1_2_5_10_30_and_60_seconds)
+{
+    const std::vector<int> expected{1, 2, 5, 10, 30, 60};
+    CHECK(vitalis::general::HistoryIntervalChoices(1) == expected);
+    CHECK(vitalis::general::HistoryIntervalChoices(10) == expected);
+    CHECK(vitalis::general::HistoryIntervalChoices(60) == expected);
+}
+
+TEST(general_history_interval_choice_adds_a_stored_value_outside_the_list_in_order)
+{
+    // 7 s is not in the fixed list, so it goes between 5 and 10. 20 s goes between 10 and 30.
+    CHECK(vitalis::general::HistoryIntervalChoices(7) == (std::vector<int>{1, 2, 5, 7, 10, 30, 60}));
+    CHECK(vitalis::general::HistoryIntervalChoices(20) == (std::vector<int>{1, 2, 5, 10, 20, 30, 60}));
+}
+
+TEST(general_history_interval_choice_clamps_a_stored_value_to_one_to_sixty)
+{
+    const std::vector<int> fixed{1, 2, 5, 10, 30, 60};
+    CHECK(vitalis::general::HistoryIntervalChoices(0) == fixed);
+    CHECK(vitalis::general::HistoryIntervalChoices(-4) == fixed);
+    CHECK(vitalis::general::HistoryIntervalChoices(100) == fixed);
+}
+
+TEST(general_selected_history_interval_index_points_at_the_stored_value)
+{
+    CHECK_EQ(vitalis::general::SelectedHistoryIntervalIndex(1), 0);
+    CHECK_EQ(vitalis::general::SelectedHistoryIntervalIndex(2), 1);
+    CHECK_EQ(vitalis::general::SelectedHistoryIntervalIndex(5), 2);
+    CHECK_EQ(vitalis::general::SelectedHistoryIntervalIndex(10), 3);
+    CHECK_EQ(vitalis::general::SelectedHistoryIntervalIndex(30), 4);
+    CHECK_EQ(vitalis::general::SelectedHistoryIntervalIndex(60), 5);
+    // A stored value outside the fixed list sits in its own place in the list, and a value outside 1 to 60 is clamped first.
+    CHECK_EQ(vitalis::general::SelectedHistoryIntervalIndex(7), 3);
+    CHECK_EQ(vitalis::general::SelectedHistoryIntervalIndex(0), 0);
+    CHECK_EQ(vitalis::general::SelectedHistoryIntervalIndex(100), 5);
+}
+
+TEST(general_history_interval_at_returns_the_choice_or_minus_one)
+{
+    const std::vector<int> choices{1, 2, 5, 10, 30, 60};
+    CHECK_EQ(vitalis::general::HistoryIntervalAt(choices, 0), 1);
+    CHECK_EQ(vitalis::general::HistoryIntervalAt(choices, 5), 60);
+    CHECK_EQ(vitalis::general::HistoryIntervalAt(choices, 6), -1);
+    CHECK_EQ(vitalis::general::HistoryIntervalAt(choices, -1), -1);
+}
+
+TEST(general_stored_history_interval_truncates_a_fraction_toward_zero)
+{
+    // The core reads the stored number as u32, so a fraction is cut and not rounded: 2.5 and 2.99 both give 2.
+    CHECK_EQ(vitalis::general::StoredHistoryIntervalSeconds(2.5), 2);
+    CHECK_EQ(vitalis::general::StoredHistoryIntervalSeconds(2.99), 2);
+    CHECK_EQ(vitalis::general::StoredHistoryIntervalSeconds(0.4), 1);
+    CHECK_EQ(vitalis::general::StoredHistoryIntervalSeconds(10.0), 10);
+}
+
+TEST(general_stored_history_interval_clamps_to_one_to_sixty)
+{
+    CHECK_EQ(vitalis::general::StoredHistoryIntervalSeconds(61.0), 60);
+    CHECK_EQ(vitalis::general::StoredHistoryIntervalSeconds(-3.0), 1);
+    CHECK_EQ(vitalis::general::StoredHistoryIntervalSeconds(1e300), 60);
+}
+
+TEST(general_stored_history_interval_not_finite_gives_the_default)
+{
+    CHECK_EQ(vitalis::general::StoredHistoryIntervalSeconds(std::numeric_limits<double>::quiet_NaN()), 10);
+    CHECK_EQ(vitalis::general::StoredHistoryIntervalSeconds(std::numeric_limits<double>::infinity()), 10);
+    CHECK_EQ(vitalis::general::StoredHistoryIntervalSeconds(-std::numeric_limits<double>::infinity()), 10);
+}
+
+TEST(general_history_interval_list_needs_repopulate_only_when_the_list_differs)
+{
+    const std::vector<int> fixed{1, 2, 5, 10, 30, 60};
+    // The fixed list already shows a stored 10 s, so the control needs no fill.
+    CHECK(!vitalis::general::NeedsHistoryRepopulate(fixed, 10));
+    // A stored 7 s is not in the fixed list, so the list {1, 2, 5, 7, 10, 30, 60} must be built again.
+    CHECK(vitalis::general::NeedsHistoryRepopulate(fixed, 7));
+    const std::vector<int> withSeven{1, 2, 5, 7, 10, 30, 60};
+    CHECK(!vitalis::general::NeedsHistoryRepopulate(withSeven, 7));
+}
+
 TEST(general_gpu_mode_index_maps_both_ways)
 {
     CHECK_EQ(vitalis::general::GpuModeIndex(false), vitalis::general::kGpuModeBusiestIndex);
@@ -135,6 +222,13 @@ TEST(general_interval_patch_text)
     CHECK(vitalis::general::IntervalPatch(10) == "{\"update_interval_s\": 10}");
 }
 
+TEST(general_history_interval_patch_text)
+{
+    CHECK(vitalis::general::HistoryIntervalPatch(1) == "{\"history_interval_s\": 1}");
+    CHECK(vitalis::general::HistoryIntervalPatch(10) == "{\"history_interval_s\": 10}");
+    CHECK(vitalis::general::HistoryIntervalPatch(60) == "{\"history_interval_s\": 60}");
+}
+
 TEST(general_gpu_mode_patch_text)
 {
     CHECK(vitalis::general::GpuModePatch(true) == "{\"gpu_tray_mode\": \"per_gpu\"}");
@@ -147,14 +241,15 @@ TEST(general_bool_patch_text)
     CHECK(vitalis::general::BoolPatch("crisp_icon", false) == "{\"crisp_icon\": false}");
 }
 
-TEST(general_reset_patch_sets_the_five_general_members_to_null)
+TEST(general_reset_patch_sets_the_six_general_members_to_null)
 {
     // null removes each member, so the core restores its default (settings.rs, apply_patch). The listed processes are one of
-    // the five, so the reset sets process_rows to null too.
+    // the six, so the reset sets process_rows to null too.
     CHECK(vitalis::general::ResetGeneralPatch() ==
-          "{\"update_interval_s\": null, \"start_at_login\": null, \"crisp_icon\": null, \"gpu_tray_mode\": null, "
-          "\"process_rows\": null}");
+          "{\"update_interval_s\": null, \"history_interval_s\": null, \"start_at_login\": null, "
+          "\"crisp_icon\": null, \"gpu_tray_mode\": null, \"process_rows\": null}");
     CHECK(vitalis::general::ResetGeneralPatch().find("\"process_rows\": null") != std::string::npos);
+    CHECK(vitalis::general::ResetGeneralPatch().find("\"history_interval_s\": null") != std::string::npos);
 }
 
 TEST(general_process_rows_patch_text)

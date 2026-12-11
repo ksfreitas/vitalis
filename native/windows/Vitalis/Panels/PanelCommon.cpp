@@ -47,19 +47,26 @@ constexpr int kLocaleBufferSize = 16;
 // Dash and gap of the dashed guide of a line chart, in DIP.
 constexpr float kChartDashes[] = {2.0f, 3.0f};
 
-// The drawing resources kept between paints (F-D07, F-F12). A brush belongs to the render target that made it, so the brushes
-// are kept for one target at a time. A stroke style belongs to its factory, and the tabular typography to its DirectWrite
-// factory. Each owner is held here, so the address the cache compares cannot be reused while its entry is kept.
+// The drawing resources kept between paints (F-D07, F-F12). A brush and a stroke style belong to the render target that made
+// them, so they are kept per target. Two targets are kept at a time: the panel window and its floating row chart, which paint
+// one after the other. A third target takes the slot of the older one. The tabular typography belongs to its DirectWrite
+// factory and is kept on its own. Each owner is held here, so the address the cache compares cannot be reused while its
+// entry is kept.
+constexpr std::size_t kTargetSlots = 2;
+
 struct BrushEntry {
     D2D1_COLOR_F color;
     ComPtr<ID2D1SolidColorBrush> brush;
 };
-struct DrawingCache {
+struct TargetResources {
     ComPtr<ID2D1RenderTarget> target;
     std::vector<BrushEntry> brushes;
-    ComPtr<ID2D1Factory> factory;
     ComPtr<ID2D1StrokeStyle> roundStroke;
     ComPtr<ID2D1StrokeStyle> dashedStroke;
+};
+struct DrawingCache {
+    TargetResources targets[kTargetSlots];
+    std::size_t nextSlot = 0;  // the slot that the next new target takes
     ComPtr<IDWriteFactory> dwrite;
     ComPtr<IDWriteTypography> typography;
 };
@@ -68,6 +75,22 @@ DrawingCache& Cache()
 {
     static DrawingCache cache;
     return cache;
+}
+
+// The resources of rt. A target without a slot takes the next slot, and the resources of the slot it replaces are dropped.
+TargetResources& ResourcesOf(ID2D1RenderTarget* rt)
+{
+    DrawingCache& cache = Cache();
+    for (TargetResources& kept : cache.targets) {
+        if (kept.target.Get() == rt) {
+            return kept;
+        }
+    }
+    TargetResources& slot = cache.targets[cache.nextSlot];
+    slot = TargetResources{};
+    slot.target = rt;
+    cache.nextSlot = (cache.nextSlot + 1) % kTargetSlots;
+    return slot;
 }
 
 // A text format of the design: family, size and weight, no wrap, leading alignment and character trimming
@@ -206,13 +229,8 @@ ComPtr<ID2D1SolidColorBrush> MakeBrush(ID2D1RenderTarget* rt, const D2D1_COLOR_F
     if (rt == nullptr) {
         return nullptr;
     }
-    DrawingCache& cache = Cache();
-    if (cache.target.Get() != rt) {
-        // The brushes of another target are not valid for this one.
-        cache.brushes.clear();
-        cache.target = rt;
-    }
-    for (const BrushEntry& entry : cache.brushes) {
+    TargetResources& resources = ResourcesOf(rt);
+    for (const BrushEntry& entry : resources.brushes) {
         if (entry.color.r == color.r && entry.color.g == color.g && entry.color.b == color.b && entry.color.a == color.a) {
             return entry.brush;
         }
@@ -221,7 +239,7 @@ ComPtr<ID2D1SolidColorBrush> MakeBrush(ID2D1RenderTarget* rt, const D2D1_COLOR_F
     if (FAILED(rt->CreateSolidColorBrush(color, brush.ReleaseAndGetAddressOf()))) {
         return nullptr;
     }
-    cache.brushes.push_back(BrushEntry{color, brush});
+    resources.brushes.push_back(BrushEntry{color, brush});
     return brush;
 }
 
@@ -230,20 +248,14 @@ ID2D1StrokeStyle* ChartStrokeStyle(ID2D1RenderTarget* rt, bool dashed)
     if (rt == nullptr) {
         return nullptr;
     }
-    ComPtr<ID2D1Factory> factory;
-    rt->GetFactory(factory.ReleaseAndGetAddressOf());
-    if (factory.Get() == nullptr) {
-        return nullptr;
-    }
-    DrawingCache& cache = Cache();
-    if (cache.factory.Get() != factory.Get()) {
-        // The stroke styles of another factory are not valid for this one.
-        cache.roundStroke.Reset();
-        cache.dashedStroke.Reset();
-        cache.factory = factory;
-    }
-    ComPtr<ID2D1StrokeStyle>& style = dashed ? cache.dashedStroke : cache.roundStroke;
+    TargetResources& resources = ResourcesOf(rt);
+    ComPtr<ID2D1StrokeStyle>& style = dashed ? resources.dashedStroke : resources.roundStroke;
     if (style.Get() == nullptr) {
+        ComPtr<ID2D1Factory> factory;
+        rt->GetFactory(factory.ReleaseAndGetAddressOf());
+        if (factory.Get() == nullptr) {
+            return nullptr;
+        }
         const D2D1_STROKE_STYLE_PROPERTIES roundProps = D2D1::StrokeStyleProperties(
             D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND);
         const D2D1_STROKE_STYLE_PROPERTIES dashedProps = D2D1::StrokeStyleProperties(
@@ -262,11 +274,10 @@ ID2D1StrokeStyle* ChartStrokeStyle(ID2D1RenderTarget* rt, bool dashed)
 void ReleaseDrawingCache()
 {
     DrawingCache& cache = Cache();
-    cache.brushes.clear();
-    cache.target.Reset();
-    cache.factory.Reset();
-    cache.roundStroke.Reset();
-    cache.dashedStroke.Reset();
+    for (TargetResources& resources : cache.targets) {
+        resources = TargetResources{};
+    }
+    cache.nextSlot = 0;
     cache.dwrite.Reset();
     cache.typography.Reset();
 }

@@ -144,6 +144,75 @@ const PanelGpu* FindGpu(const PanelData& data, unsigned slot)
     return nullptr;
 }
 
+// The table cells that have a history, in the order of the table: the usage (row -1) and the text rows, by index of kTableRows. The
+// ids of their rows (ModulePanelContent::HistoryRows) follow this order, GPU column by GPU column.
+struct HistoryCell {
+    int row = -1;
+    std::optional<RowHistory> PanelGpu::*history = nullptr;
+};
+constexpr HistoryCell kHistoryCells[] = {
+    {-1, &PanelGpu::historyUsage},
+    {0, &PanelGpu::historyVram},
+    {2, &PanelGpu::historyTemperature},
+    {3, &PanelGpu::historyClock},
+    {4, &PanelGpu::historyPower},
+    {5, &PanelGpu::historyFan},
+};
+
+// The id of the history row of a table cell of gpu (cellRow as in kHistoryCells, -1 for the usage) when the cell has a history. The
+// cells with a history of this GPU take the ids from firstId in the order of kHistoryCells. Empty when the cell has no history.
+std::optional<std::size_t> CellHistoryId(const PanelGpu& gpu, int cellRow, std::size_t firstId)
+{
+    std::size_t id = firstId;
+    for (const HistoryCell& cell : kHistoryCells) {
+        if (!(gpu.*cell.history)) {
+            continue;
+        }
+        if (cell.row == cellRow) {
+            return id;
+        }
+        ++id;
+    }
+    return std::nullopt;
+}
+
+// The number of the cells of gpu that have a history.
+std::size_t HistoryCellCount(const PanelGpu& gpu)
+{
+    std::size_t count = 0;
+    for (const HistoryCell& cell : kHistoryCells) {
+        if (gpu.*cell.history) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+// The top of a table cell: the usage at usageTop, and each text row one table pitch below the usage bar.
+float CellTop(float usageTop, int row)
+{
+    return row < 0 ? usageTop : usageTop + kTableUsagePitch + panel::kNumberRowPitch * static_cast<float>(row);
+}
+
+// The rectangle of a table cell with a chart: the cell and the gap after it, where the chart icon sits.
+D2D1_RECT_F CellRect(float left, float right, float top)
+{
+    return D2D1::RectF(left, top, right + kColumnGap, top + panel::kReadoutHeight);
+}
+
+// The title of the chart of a cell: the GPU's slot label, a comma and the row's label, as the macOS chart writes it ("GPU0, Usage").
+std::wstring CellTitle(unsigned slot, int row)
+{
+    const unsigned labelId = row < 0 ? strings::IDS_PANEL_GPU_ROW_USAGE : kTableRows[static_cast<std::size_t>(row)].labelId;
+    return panel::Text(SlotLabelId(slot)) + L", " + panel::Text(labelId);
+}
+
+// The text of a cell: the usage or the field of a text row.
+const std::string& CellText(const PanelGpu& gpu, int row)
+{
+    return row < 0 ? gpu.usageText : gpu.*kTableRows[static_cast<std::size_t>(row)].text;
+}
+
 // The header subtitle of the GPU panel, which the core does not send: the GPU count, then the GPU with the highest
 // use. The base joins the entries with a middle dot.
 std::vector<PanelText> SubtitleOf(const PanelData& data, std::size_t gpuCount)
@@ -245,6 +314,47 @@ std::optional<PanelHistoryRequest> GpuPanelContent::HistoryDue(std::uint64_t mon
     return ModulePanelContent::HistoryDue(monoMs);
 }
 
+void GpuPanelContent::AppendExtraHistoryRows(std::vector<RowHit>& rows, const HistoryRowCounts& before, bool withText,
+                                             std::optional<std::size_t> onlyId) const
+{
+    if (!gpuData_ || gpuSlots_.empty()) {
+        return;
+    }
+    // The same table geometry as DrawGpuTable (the card's top is the same as there).
+    const D2D1_RECT_F card = ExtraCardRect();
+    const float usageTop = card.top + panel::kPad + kTableHeaderHeight + kTableHeaderGap;
+    const float count = static_cast<float>(gpuSlots_.size());
+    const float columnWidth = (kTextRight - kColumnsLeft - kColumnGap * (count - 1.0f)) / count;
+    std::size_t extraIndex = 0;
+    for (std::size_t column = 0; column < gpuSlots_.size(); ++column) {
+        const unsigned slot = gpuSlots_[column];
+        const PanelGpu* gpu = FindGpu(*gpuData_, slot);
+        if (gpu == nullptr) {
+            continue;
+        }
+        const float left = kColumnsLeft + static_cast<float>(column) * (columnWidth + kColumnGap);
+        const float right = left + columnWidth;
+        for (const HistoryCell& cell : kHistoryCells) {
+            if (!(gpu->*cell.history)) {
+                continue;
+            }
+            const D2D1_RECT_F rect = CellRect(left, right, CellTop(usageTop, cell.row));
+            RowHit hit;
+            hit.id = ExtraRowId(before, extraIndex++);
+            hit.left = rect.left;
+            hit.top = rect.top;
+            hit.right = rect.right;
+            hit.bottom = rect.bottom;
+            if (RowTextWanted(withText, onlyId, hit.id)) {
+                hit.title = CellTitle(slot, cell.row);
+                hit.valueText = panel::Utf16(FieldOrDash(CellText(*gpu, cell.row)));
+                hit.history = *(gpu->*cell.history);
+            }
+            rows.push_back(std::move(hit));
+        }
+    }
+}
+
 float GpuPanelContent::ExtraCardHeight() const
 {
     const bool hasTable = !gpuSlots_.empty();
@@ -291,6 +401,9 @@ void GpuPanelContent::DrawGpuTable(ID2D1RenderTarget* rt, IDWriteFactory* dwrite
                         theme.kInkMuted);
     }
 
+    // The ids of the cells with a history are the extra rows, column by column (AppendExtraHistoryRows).
+    std::size_t extraIndex = 0;
+
     // One column per GPU: the header (series swatch, slot label, kind and device name), the usage with its bar, and
     // the text rows. A field the core left out shows the em dash.
     for (std::size_t column = 0; column < gpuSlots_.size(); ++column) {
@@ -302,6 +415,24 @@ void GpuPanelContent::DrawGpuTable(ID2D1RenderTarget* rt, IDWriteFactory* dwrite
         const float left = kColumnsLeft + static_cast<float>(column) * (columnWidth + kColumnGap);
         const float right = left + columnWidth;
         const tokens::Rgba series = panel::SeriesColor(theme, GpuSeriesSlot(slot));
+
+        // The cells of this GPU with a chart: the highlight and the chart icon of an active one, the focus ring of the focused one (FR-015).
+        for (const HistoryCell& cell : kHistoryCells) {
+            if (!(gpu->*cell.history)) {
+                continue;
+            }
+            const std::size_t id = ExtraRowId(HistoryCounts(), extraIndex++);
+            if (!HistoryRowActive(id)) {
+                continue;
+            }
+            const float top = CellTop(usageTop, cell.row);
+            const D2D1_RECT_F cellBox = CellRect(left, right, top);
+            DrawHistoryHighlight(rt, theme, cellBox);
+            DrawHistoryIcon(rt, theme, HistoryIconBox(right + 1.0f, top));
+            if (FocusedHistoryRow() == id) {
+                panel::DrawFocusRing(rt, cellBox, theme, panel::kSmallRadius);
+            }
+        }
 
         panel::FillRect(rt, D2D1::RectF(left, headerTop + kSwatchTop, left + kSwatchSize, headerTop + kSwatchTop + kSwatchSize),
                         series, kSwatchRadius);
@@ -412,12 +543,17 @@ std::wstring GpuPanelContent::SeriesLiveText(std::size_t index, const PanelData&
 void GpuPanelContent::AppendAccessibleCards(PanelA11yBuilder& builder, const A11yRect& extraCard, float) const
 {
     // The GPU table: per GPU, its header (slot, device name and kind), its usage and its text rows. Each name has the
-    // GPU in front, so that the rows of different GPUs stay apart.
+    // GPU in front, so that the rows of different GPUs stay apart. A cell with a history is a focus stop of the history, with the
+    // chart hint; its id is the one DrawGpuTable and AppendExtraHistoryRows give it.
     if (gpuData_ && !gpuSlots_.empty()) {
         const float count = static_cast<float>(gpuSlots_.size());
         const float columnWidth = (kTextRight - kColumnsLeft - kColumnGap * (count - 1.0f)) / count;
         const float headerTop = extraCard.top + panel::kPad;
         const float usageTop = headerTop + kTableHeaderHeight + kTableHeaderGap;
+        const std::wstring historyHint = panel::Text(strings::IDS_PANEL_ROWGRAPH_A11Y_HINT);
+        const std::optional<std::size_t> focusedRow = FocusedHistoryRow();
+        // The ids of the cells with a history are the extra rows, column by column: the first one is the first extra row.
+        std::size_t firstId = ExtraRowId(HistoryCounts(), std::size_t{0});
         for (std::size_t column = 0; column < gpuSlots_.size(); ++column) {
             const unsigned slot = gpuSlots_[column];
             const PanelGpu* gpu = FindGpu(*gpuData_, slot);
@@ -428,6 +564,16 @@ void GpuPanelContent::AppendAccessibleCards(PanelA11yBuilder& builder, const A11
             const float right = left + columnWidth;
             const std::wstring slotLabel = panel::Text(SlotLabelId(slot));
 
+            // A table cell: a history focus stop with its chart hint when it has a history, otherwise a plain text.
+            const auto addCell = [&](int cellRow, const std::wstring& label, const std::wstring& value, const A11yRect& cellRect) {
+                const std::optional<std::size_t> cellId = CellHistoryId(*gpu, cellRow, firstId);
+                if (cellId) {
+                    builder.AddHistoryText(label, value, L"", cellRect, historyHint, focusedRow && *focusedRow == *cellId);
+                } else {
+                    builder.AddText(label, value, L"", cellRect);
+                }
+            };
+
             std::wstring header = panel::Utf16(gpu->name);
             const std::wstring kind = panel::Text(KindWordId(gpu->kind));
             if (!kind.empty()) {
@@ -435,15 +581,16 @@ void GpuPanelContent::AppendAccessibleCards(PanelA11yBuilder& builder, const A11
             }
             builder.AddText(slotLabel, header, L"",
                             A11yRect{left, headerTop, right, headerTop + kTableHeaderHeight});
-            builder.AddText(slotLabel + L", " + panel::Text(strings::IDS_PANEL_GPU_ROW_USAGE),
-                            panel::Utf16(FieldOrDash(gpu->usageText)), L"",
-                            A11yRect{left, usageTop, right, usageTop + panel::kReadoutHeight});
+            addCell(-1, slotLabel + L", " + panel::Text(strings::IDS_PANEL_GPU_ROW_USAGE),
+                    panel::Utf16(FieldOrDash(gpu->usageText)),
+                    A11yRect{left, usageTop, right, usageTop + panel::kReadoutHeight});
             for (std::size_t row = 0; row < kTableTextRows; ++row) {
                 const float y = usageTop + kTableUsagePitch + panel::kNumberRowPitch * static_cast<float>(row);
-                builder.AddText(slotLabel + L", " + panel::Text(kTableRows[row].labelId),
-                                panel::Utf16(FieldOrDash(gpu->*kTableRows[row].text)), L"",
-                                A11yRect{left, y, right, y + panel::kReadoutHeight});
+                addCell(static_cast<int>(row), slotLabel + L", " + panel::Text(kTableRows[row].labelId),
+                        panel::Utf16(FieldOrDash(gpu->*kTableRows[row].text)),
+                        A11yRect{left, y, right, y + panel::kReadoutHeight});
             }
+            firstId += HistoryCellCount(*gpu);
         }
     }
 

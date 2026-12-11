@@ -704,6 +704,15 @@ void App::OnPanelInteraction()
     RefreshHistory();
 }
 
+std::optional<HistoryResult> App::OnPanelQueryHistory(const std::string& seriesCsv, std::uint32_t rangeS, std::uint32_t bars)
+{
+    // The same query as the panel's history (RefreshHistory), for a floating row chart. The core is used from the UI thread only.
+    if (!core_) {
+        return std::nullopt;
+    }
+    return core_->HistoryQuery(seriesCsv, rangeS, bars);
+}
+
 void App::OnPanelFocusDenied(bool fallbackGranted)
 {
     // The Log class has no warning level; Notice is the level kept for support.

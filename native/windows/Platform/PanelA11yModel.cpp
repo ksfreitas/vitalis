@@ -109,6 +109,12 @@ A11yFingerprint FingerprintOf(const std::wstring& rootName, const std::vector<A1
     for (const A11yItem& item : items) {
         text.MixText(item.name);
         text.Mix(item.selected ? 2 : 1);
+        // A row with a description (a row with a history chart) also covers its description, so that a change of the
+        // help text is a change of the text. Keyboard focus is left out for every item: the focus event covers it.
+        // The other items hash as they did before.
+        if (!item.description.empty()) {
+            text.MixText(item.description);
+        }
     }
     A11yFingerprint fingerprint;
     fingerprint.structure = structure.Value();
@@ -222,8 +228,25 @@ void PanelA11yBuilder::AddText(const std::wstring& label, const std::wstring& va
     items_.push_back(item);
 }
 
+void PanelA11yBuilder::AddHistoryText(const std::wstring& label, const std::wstring& value, const std::wstring& state,
+                                      const A11yRect& rect, const std::wstring& description, bool focused)
+{
+    if (label.empty() && value.empty()) {
+        return;
+    }
+    A11yItem item;
+    item.role = A11yRole::Text;
+    item.name = Join({LabelledValue(label, value), state}, L", ");
+    item.rect = Clamp(rect);
+    item.focusable = true;
+    item.focused = focused;
+    item.description = description;
+    items_.push_back(item);
+}
+
 void PanelA11yBuilder::AddRow(const std::wstring& label, const std::wstring& value, const std::wstring& state,
-                              bool selected, std::size_t rowIndex, const A11yRect& rect, bool focused)
+                              bool selected, std::size_t rowIndex, const A11yRect& rect, bool focused,
+                              const std::wstring& description)
 {
     if (label.empty() && value.empty()) {
         return;
@@ -236,6 +259,7 @@ void PanelA11yBuilder::AddRow(const std::wstring& label, const std::wstring& val
     item.focusable = true;
     item.focused = focused;
     item.rowIndex = rowIndex;
+    item.description = description;
     items_.push_back(item);
 }
 

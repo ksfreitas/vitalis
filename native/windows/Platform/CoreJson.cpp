@@ -422,10 +422,59 @@ bool ReadList(const json::JsonObject& object, const wchar_t* name, std::vector<E
     return true;
 }
 
+// The history object of a numbers row or of a card field: {"unit": integer, "series": [...]}. unit is required. series is
+// required and holds 1 to 4 objects, each with a string key and an optional integer role. Any other shape gives nullopt.
+std::optional<RowHistory> ParseRowHistory(const json::JsonObject& object)
+{
+    const std::optional<std::int64_t> unit = IntegerMember(object, L"unit", 0, std::numeric_limits<int>::max());
+    const std::optional<json::JsonArray> series = ArrayMember(object, L"series");
+    if (!unit || !series || series->Size() == 0 || series->Size() > 4) {
+        return std::nullopt;
+    }
+
+    RowHistory history;
+    history.unit = static_cast<int>(*unit);
+    for (std::uint32_t i = 0; i < series->Size(); ++i) {
+        const json::IJsonValue item = series->GetAt(i);
+        if (!item || item.ValueType() != json::JsonValueType::Object) {
+            return std::nullopt;
+        }
+        const json::JsonObject entry = item.GetObject();
+        const std::optional<std::string> key = StringMember(entry, L"key");
+        if (!key) {
+            return std::nullopt;
+        }
+        RowHistorySeries part;
+        part.key = *key;
+        if (Member(entry, L"role").has_value()) {
+            const std::optional<std::int64_t> role =
+                IntegerMember(entry, L"role", std::numeric_limits<int>::min(), std::numeric_limits<int>::max());
+            if (!role) {
+                return std::nullopt;
+            }
+            part.role = static_cast<int>(*role);
+        }
+        history.series.push_back(part);
+    }
+    return history;
+}
+
+// An optional history member, such as "history" or "history_clock". Absent, null and malformed histories give nullopt
+// for this member only: the caller keeps its other fields, so a malformed history never refuses the entry.
+std::optional<RowHistory> HistoryMember(const json::JsonObject& object, const wchar_t* name)
+{
+    const std::optional<json::JsonObject> history = ObjectMember(object, name);
+    if (!history) {
+        return std::nullopt;
+    }
+    return ParseRowHistory(*history);
+}
+
 // An entry needs its key and one of text, code or a boolean value. The shell shows the text when there is one, maps
 // the code otherwise, and reads the flag for a boolean value. The optional label names the raw source (e.g. a sensor); a
 // label of another type is left empty and does not refuse the entry. The optional kind names the kind of a zone, and sum
-// marks the total of the power parts; a kind of another type is left empty and a sum of another type is false.
+// marks the total of the power parts; a kind of another type is left empty and a sum of another type is false. The optional
+// history is read as a whole: a malformed history is left out, and the entry stays.
 std::optional<PanelText> ParsePanelText(const json::JsonObject& object)
 {
     const std::optional<std::string> key = StringMember(object, L"key");
@@ -443,10 +492,12 @@ std::optional<PanelText> ParsePanelText(const json::JsonObject& object)
     entry.label = StringMember(object, L"label").value_or(std::string());
     entry.kind = StringMember(object, L"kind").value_or(std::string());
     entry.sum = BoolMember(object, L"sum").value_or(false);
+    entry.history = HistoryMember(object, L"history");
     return entry;
 }
 
-// One disk of the "disks" list. id, label and state are required; used_pct may be null; the strings are optional.
+// One disk of the "disks" list. id, label and state are required; used_pct may be null; the strings are optional. The
+// history_<field> members are optional and lenient: a malformed one is left out and the disk stays.
 std::optional<PanelDisk> ParsePanelDisk(const json::JsonObject& object)
 {
     const std::optional<std::string> id = StringMember(object, L"id");
@@ -475,6 +526,10 @@ std::optional<PanelDisk> ParsePanelDisk(const json::JsonObject& object)
         disk.healthPctUsed = static_cast<int>(*used);
     }
     disk.tempText = StringMember(object, L"temp_text").value_or(std::string());
+    disk.historyUsed = HistoryMember(object, L"history_used");
+    disk.historyRead = HistoryMember(object, L"history_read");
+    disk.historyWrite = HistoryMember(object, L"history_write");
+    disk.historyTemp = HistoryMember(object, L"history_temp");
     disk.id = *id;
     disk.label = *label;
     disk.state = static_cast<uint8_t>(*state);
@@ -500,7 +555,7 @@ std::optional<PanelProcess> ParsePanelProcess(const json::JsonObject& object)
 }
 
 // One GPU of the gpus list. slot (0 to 3), name and kind are required. The usage is optional, and each text is
-// empty when the core left it out.
+// empty when the core left it out. The history_<field> members are optional and lenient, as for a disk.
 std::optional<PanelGpu> ParsePanelGpu(const json::JsonObject& object)
 {
     const std::optional<std::int64_t> slot = IntegerMember(object, L"slot", 0, 3);
@@ -522,6 +577,12 @@ std::optional<PanelGpu> ParsePanelGpu(const json::JsonObject& object)
     gpu.clockText = StringMember(object, L"clock_text").value_or(std::string());
     gpu.powerText = StringMember(object, L"power_text").value_or(std::string());
     gpu.fanText = StringMember(object, L"fan_text").value_or(std::string());
+    gpu.historyUsage = HistoryMember(object, L"history_usage");
+    gpu.historyVram = HistoryMember(object, L"history_vram");
+    gpu.historyTemperature = HistoryMember(object, L"history_temperature");
+    gpu.historyClock = HistoryMember(object, L"history_clock");
+    gpu.historyPower = HistoryMember(object, L"history_power");
+    gpu.historyFan = HistoryMember(object, L"history_fan");
     return gpu;
 }
 

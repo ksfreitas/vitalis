@@ -1,9 +1,11 @@
 #pragma once
-// Command line of the offscreen panel renderer, Vitalis.exe --render-panel (Host/PanelSnapshot.h). Pure: no Win32, so
-// tests.exe checks the parsing (Tests/panel_snapshot_tests.cpp).
+// Command line of the offscreen renderer, Vitalis.exe --render-panel and --render-row-graph (Host/PanelSnapshot.h). Pure: no
+// Win32, so tests.exe checks the parsing (Tests/panel_snapshot_tests.cpp).
 //
 //   Vitalis.exe --render-panel <module> --out <file.png> [--dpi 96|120|144|192] [--theme dark|light]
 //               [--fixture <name|file.json>] [--range 0..4] [--locale pt-BR|en-US] [--lang pt-BR|en-US]
+//   Vitalis.exe --render-row-graph <module> --row <n> --out <file.png> [--dpi 96|120|144|192] [--theme dark|light]
+//               [--fixture <name|file.json>] [--locale pt-BR|en-US] [--lang pt-BR|en-US]
 //
 // <module> is cpu, mem, gpu, disk, net or tmp. --fixture names a built-in fixture (Host/PanelSnapshotFixtures.h), or gives a
 // .json file with a vt_panel_details document of that module; the default is the built-in fixture of the module. --range picks
@@ -11,8 +13,13 @@
 // the number style and --lang the string language, for renders that do not depend on the machine; without them the system's
 // are used. Each flag is given at most once, and each takes one value.
 //
-// Exit codes: 0 when the PNG is written; 1 when the panel cannot be rendered or the file cannot be written; 3 for a command
-// line error (the elevated task helper uses 3 for its usage error too).
+// --render-row-graph draws the floating row chart of one row of the panel instead of the panel. --row <n> is the index of the row
+// among the rows of the panel that have a history (IPanelContent::HistoryRows: the numbers rows first). The chart is fed a
+// synthetic history of 60 buckets over the range the panel shows, so the same options always give the same bytes. It takes no
+// --range: the chart opens on the panel's range, as a floating chart does.
+//
+// Exit codes: 0 when the PNG is written; 1 when the panel or the row cannot be rendered (a row past the rows with a history
+// counts) or the file cannot be written; 3 for a command line error (the elevated task helper uses 3 for its usage error too).
 
 #include "PanelSnapshotFixtures.h"
 
@@ -40,13 +47,15 @@ struct PanelSnapshotOptions {
     bool light = false;                // the theme: light when set, dark otherwise
     std::wstring fixture;              // a built-in fixture name, or a file path when fixtureIsFile; empty: the module's own
     bool fixtureIsFile = false;
-    std::optional<int> range;          // a history range button, 0 to 4; absent: the default range, 1 hour
+    std::optional<int> range;          // a history range button, 0 to 4; absent: the default range, 1 hour (the panel only)
     std::string locale;                // "", "pt-BR" or "en-US"
     std::string language;              // "", "pt-BR" or "en-US"
+    bool rowGraph = false;             // --render-row-graph: one floating row chart instead of the panel
+    std::optional<unsigned> row;       // --row: the index of the row among the rows with a history (the row graph only)
 };
 
 struct PanelSnapshotRequest {
-    bool present = false;                         // --render-panel is on the command line
+    bool present = false;                         // --render-panel or --render-row-graph is on the command line
     std::optional<PanelSnapshotOptions> options;  // set when the command line is valid
     std::string error;                            // the reason the command line is refused, for the log line
 };
@@ -112,7 +121,7 @@ inline bool HasJsonExtension(std::wstring_view text)
 inline bool IsKnownFlag(std::wstring_view flag)
 {
     return flag == L"--out" || flag == L"--dpi" || flag == L"--theme" || flag == L"--fixture" || flag == L"--range" ||
-           flag == L"--locale" || flag == L"--lang";
+           flag == L"--locale" || flag == L"--lang" || flag == L"--row";
 }
 
 inline PanelSnapshotRequest Refuse(std::string reason)
@@ -125,13 +134,13 @@ inline PanelSnapshotRequest Refuse(std::string reason)
 
 }  // namespace detail
 
-// The request of the command line arguments (those after the program name). present is false unless --render-panel is one of
-// them; then options is set when every argument is valid, and error holds the first problem otherwise.
+// The request of the command line arguments (those after the program name). present is false unless --render-panel or
+// --render-row-graph is one of them; then options is set when every argument is valid, and error holds the first problem otherwise.
 inline PanelSnapshotRequest ParsePanelSnapshotArguments(const std::vector<std::wstring>& arguments)
 {
     PanelSnapshotRequest request;
     for (const std::wstring& argument : arguments) {
-        if (argument == L"--render-panel") {
+        if (argument == L"--render-panel" || argument == L"--render-row-graph") {
             request.present = true;
         }
     }
@@ -144,19 +153,21 @@ inline PanelSnapshotRequest ParsePanelSnapshotArguments(const std::vector<std::w
     bool haveModule = false;
     for (std::size_t i = 0; i < arguments.size(); ++i) {
         const std::wstring& flag = arguments[i];
-        if (flag == L"--render-panel") {
+        if (flag == L"--render-panel" || flag == L"--render-row-graph") {
             if (haveModule) {
-                return detail::Refuse("--render-panel is given more than once");
+                return detail::Refuse("give one of --render-panel and --render-row-graph, once");
             }
             if (i + 1 >= arguments.size() || !detail::IsLayoutModule(arguments[i + 1])) {
-                return detail::Refuse("--render-panel needs a module: cpu, mem, gpu, disk, net or tmp");
+                return detail::Refuse(flag == L"--render-panel" ? "--render-panel needs a module: cpu, mem, gpu, disk, net or tmp"
+                                                                : "--render-row-graph needs a module: cpu, mem, gpu, disk, net or tmp");
             }
             options.module = detail::NarrowAscii(arguments[++i]);
+            options.rowGraph = flag == L"--render-row-graph";
             haveModule = true;
             continue;
         }
         if (!detail::IsKnownFlag(flag)) {
-            return detail::Refuse("unknown argument for --render-panel: " + detail::NarrowAscii(flag));
+            return detail::Refuse("unknown argument for --render-panel or --render-row-graph: " + detail::NarrowAscii(flag));
         }
         for (const std::wstring& seen : given) {
             if (seen == flag) {
@@ -202,6 +213,12 @@ inline PanelSnapshotRequest ParsePanelSnapshotArguments(const std::vector<std::w
                 return detail::Refuse("--range must be 0 to 4");
             }
             options.range = static_cast<int>(*range);
+        } else if (flag == L"--row") {
+            const std::optional<unsigned> row = detail::ParseDecimal(value);
+            if (!row) {
+                return detail::Refuse("--row must be a row number: 0 or more, counted from 0 among the rows with a history");
+            }
+            options.row = *row;
         } else if (flag == L"--locale") {
             if (value != L"pt-BR" && value != L"en-US") {
                 return detail::Refuse("--locale must be pt-BR or en-US");
@@ -220,6 +237,16 @@ inline PanelSnapshotRequest ParsePanelSnapshotArguments(const std::vector<std::w
     }
     if (options.outPath.empty()) {
         return detail::Refuse("--out <file.png> is required");
+    }
+    if (options.rowGraph) {
+        if (!options.row) {
+            return detail::Refuse("--render-row-graph needs --row <n>: the index of the row among the rows with a history");
+        }
+        if (options.range) {
+            return detail::Refuse("--range is not for --render-row-graph: the chart opens on the panel's range");
+        }
+    } else if (options.row) {
+        return detail::Refuse("--row is only for --render-row-graph");
     }
     request.options = options;
     return request;

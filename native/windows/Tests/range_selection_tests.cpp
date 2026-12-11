@@ -1,8 +1,8 @@
 // Tests for the history range selector state (Platform/RangeSelection.{h,cpp}; design ModuleDetails).
 //
 // Pure state: no window and no Direct2D. The five ranges are 1 h (default), 6 h, 12 h, 24 h and 7 days.
-// Focus stops 0 to 4 are the range buttons, 5 is the chart, 6 is the row group (only while it has rows) and
-// kNoFocus means no stop has focus.
+// Focus stops 0 to 4 are the range buttons, 5 is the chart, 6 is the row group (only while it has rows), 7 is
+// kNoFocus, meaning no stop has focus, and kHistoryRowStopBase + row (8 and up) is a history row.
 
 #include "TestHarness.h"
 
@@ -10,12 +10,14 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 
 namespace {
 
 using vitalis::kChartStop;
 using vitalis::kDefaultRangeIndex;
 using vitalis::kGroupStop;
+using vitalis::kHistoryRowStopBase;
 using vitalis::kNoFocus;
 using vitalis::kNoRow;
 using vitalis::kRangeCount;
@@ -31,6 +33,7 @@ using vitalis::kVkUp;
 using vitalis::RangeSelection;
 using vitalis::RememberedRange;
 using vitalis::RememberRange;
+using vitalis::ResetRememberedRangesForTests;
 
 }  // namespace
 
@@ -238,8 +241,9 @@ TEST(range_selection_remembers_per_module)
 TEST(range_selection_initial_history_range_is_one_hour_for_every_panel)
 {
     // Each panel (Vitalis/Panels/PanelContentFactory.cpp) builds its RangeSelection from RememberedRange, and the
-    // first history query asks for that selection's seconds. Nothing is remembered at the start of a run, so every
-    // module starts at the default, 1 hour. These names are used by no other test.
+    // first history query asks for that selection's seconds. Other tests write the process-wide memory, including
+    // "cpu", so it is cleared first: every module then starts at the default, 1 hour.
+    ResetRememberedRangesForTests();
     const char* const modules[] = {"cpu", "mem", "tmp", "disk", "net", "gpu"};
     for (const char* module : modules) {
         CHECK_EQ(RememberedRange(module), kDefaultRangeIndex);
@@ -522,4 +526,308 @@ TEST(range_group_shrinking_the_rows_clamps_the_focused_row)
     CHECK_EQ(selection.FocusedRow(), std::size_t{2});
     selection.SetRowGroup(2, 0);
     CHECK_EQ(selection.FocusedRow(), std::size_t{1});
+}
+
+// History rows: one focus stop per row that has a history chart, kHistoryRowStopBase + row. They come after the chart
+// and the row group, so Tab walks through them after the group and then returns to the first button. Left and Right
+// ask the caller to step the range of the chart. Up, Down, Home, End, Space, Enter and Escape are not handled here.
+
+namespace {
+
+// Presses Tab (Shift+Tab when backward is true) steps times and returns the focus after each press.
+std::vector<std::size_t> PressTab(RangeSelection& selection, bool backward, std::size_t steps)
+{
+    std::vector<std::size_t> focus;
+    for (std::size_t step = 0; step < steps; ++step) {
+        selection.MoveFocus(backward);
+        focus.push_back(selection.Focus());
+    }
+    return focus;
+}
+
+}  // namespace
+
+TEST(range_history_tab_order_zero_rows_without_group)
+{
+    // Without history rows and without a group the order is the old one: the buttons, the chart, then the first button.
+    RangeSelection forward;
+    forward.SetHistoryRows(0);
+    const std::vector<std::size_t> forwardOrder = {0, 1, 2, 3, 4, kChartStop, 0};
+    CHECK(PressTab(forward, false, forwardOrder.size()) == forwardOrder);
+
+    RangeSelection backward;
+    backward.SetHistoryRows(0);
+    const std::vector<std::size_t> backwardOrder = {kChartStop, 4, 3, 2, 1, 0, kChartStop};
+    CHECK(PressTab(backward, true, backwardOrder.size()) == backwardOrder);
+}
+
+TEST(range_history_tab_order_one_row_without_group)
+{
+    RangeSelection forward;
+    forward.SetHistoryRows(1);
+    const std::vector<std::size_t> forwardOrder = {0, 1, 2, 3, 4, kChartStop, kHistoryRowStopBase, 0};
+    CHECK(PressTab(forward, false, forwardOrder.size()) == forwardOrder);
+
+    RangeSelection backward;
+    backward.SetHistoryRows(1);
+    const std::vector<std::size_t> backwardOrder = {kHistoryRowStopBase, kChartStop, 4, 3, 2, 1, 0, kHistoryRowStopBase};
+    CHECK(PressTab(backward, true, backwardOrder.size()) == backwardOrder);
+}
+
+TEST(range_history_tab_order_three_rows_without_group)
+{
+    RangeSelection forward;
+    forward.SetHistoryRows(3);
+    const std::vector<std::size_t> forwardOrder = {0, 1, 2, 3, 4, kChartStop, kHistoryRowStopBase,
+                                                   kHistoryRowStopBase + 1, kHistoryRowStopBase + 2, 0};
+    CHECK(PressTab(forward, false, forwardOrder.size()) == forwardOrder);
+
+    RangeSelection backward;
+    backward.SetHistoryRows(3);
+    const std::vector<std::size_t> backwardOrder = {kHistoryRowStopBase + 2, kHistoryRowStopBase + 1,
+                                                    kHistoryRowStopBase, kChartStop, 4, 3, 2, 1, 0,
+                                                    kHistoryRowStopBase + 2};
+    CHECK(PressTab(backward, true, backwardOrder.size()) == backwardOrder);
+}
+
+TEST(range_history_tab_order_zero_rows_with_group)
+{
+    // The group keeps its place after the chart; with no history rows the first button follows it.
+    RangeSelection forward;
+    forward.SetRowGroup(3, 1);
+    forward.SetHistoryRows(0);
+    const std::vector<std::size_t> forwardOrder = {0, 1, 2, 3, 4, kChartStop, kGroupStop, 0};
+    CHECK(PressTab(forward, false, forwardOrder.size()) == forwardOrder);
+
+    RangeSelection backward;
+    backward.SetRowGroup(3, 1);
+    backward.SetHistoryRows(0);
+    const std::vector<std::size_t> backwardOrder = {kGroupStop, kChartStop, 4, 3, 2, 1, 0, kGroupStop};
+    CHECK(PressTab(backward, true, backwardOrder.size()) == backwardOrder);
+}
+
+TEST(range_history_tab_order_one_row_with_group)
+{
+    RangeSelection forward;
+    forward.SetRowGroup(3, 1);
+    forward.SetHistoryRows(1);
+    const std::vector<std::size_t> forwardOrder = {0, 1, 2, 3, 4, kChartStop, kGroupStop, kHistoryRowStopBase, 0};
+    CHECK(PressTab(forward, false, forwardOrder.size()) == forwardOrder);
+
+    RangeSelection backward;
+    backward.SetRowGroup(3, 1);
+    backward.SetHistoryRows(1);
+    const std::vector<std::size_t> backwardOrder = {kHistoryRowStopBase, kGroupStop, kChartStop, 4, 3, 2, 1, 0,
+                                                    kHistoryRowStopBase};
+    CHECK(PressTab(backward, true, backwardOrder.size()) == backwardOrder);
+}
+
+TEST(range_history_tab_order_three_rows_with_group)
+{
+    RangeSelection forward;
+    forward.SetRowGroup(3, 1);
+    forward.SetHistoryRows(3);
+    const std::vector<std::size_t> forwardOrder = {0, 1, 2, 3, 4, kChartStop, kGroupStop, kHistoryRowStopBase,
+                                                   kHistoryRowStopBase + 1, kHistoryRowStopBase + 2, 0};
+    CHECK(PressTab(forward, false, forwardOrder.size()) == forwardOrder);
+
+    RangeSelection backward;
+    backward.SetRowGroup(3, 1);
+    backward.SetHistoryRows(3);
+    const std::vector<std::size_t> backwardOrder = {kHistoryRowStopBase + 2, kHistoryRowStopBase + 1,
+                                                    kHistoryRowStopBase, kGroupStop, kChartStop, 4, 3, 2, 1, 0,
+                                                    kHistoryRowStopBase + 2};
+    CHECK(PressTab(backward, true, backwardOrder.size()) == backwardOrder);
+}
+
+TEST(range_history_group_entered_backward_from_first_row)
+{
+    // Shift+Tab from the first history row goes to the group and focuses the row that Tab enters, row 1.
+    RangeSelection selection;
+    selection.SetRowGroup(3, 1);
+    selection.SetHistoryRows(2);
+    PressTab(selection, false, 8);  // 0 to 4, the chart, the group, then history row 0
+    CHECK_EQ(selection.FocusedHistoryRow(), std::size_t{0});
+
+    selection.MoveFocus(true);
+    CHECK_EQ(selection.Focus(), kGroupStop);
+    CHECK_EQ(selection.FocusedRow(), std::size_t{1});
+    CHECK_EQ(selection.FocusedHistoryRow(), kNoRow);
+}
+
+TEST(range_history_shrink_below_focused_row_moves_focus_to_chart)
+{
+    RangeSelection selection;
+    selection.SetHistoryRows(3);
+    PressTab(selection, false, 9);  // 0 to 4, the chart, history rows 0 and 1, then row 2
+    CHECK_EQ(selection.FocusedHistoryRow(), std::size_t{2});
+
+    selection.SetHistoryRows(2);
+    CHECK_EQ(selection.Focus(), kChartStop);
+    CHECK_EQ(selection.FocusedHistoryRow(), kNoRow);
+}
+
+TEST(range_history_shrink_keeps_focus_on_a_row_still_present)
+{
+    RangeSelection selection;
+    selection.SetHistoryRows(3);
+    PressTab(selection, false, 8);  // history row 1
+    CHECK_EQ(selection.FocusedHistoryRow(), std::size_t{1});
+
+    selection.SetHistoryRows(2);
+    CHECK_EQ(selection.FocusedHistoryRow(), std::size_t{1});
+    CHECK_EQ(selection.Focus(), kHistoryRowStopBase + 1);
+}
+
+TEST(range_history_shrink_to_zero_moves_row_focus_to_chart)
+{
+    RangeSelection selection;
+    selection.SetHistoryRows(1);
+    PressTab(selection, false, 7);  // 0 to 4, the chart, then history row 0
+    CHECK_EQ(selection.FocusedHistoryRow(), std::size_t{0});
+
+    selection.SetHistoryRows(0);
+    CHECK_EQ(selection.Focus(), kChartStop);
+    CHECK_EQ(selection.FocusedHistoryRow(), kNoRow);
+}
+
+TEST(range_history_count_changes_leave_other_focus_alone)
+{
+    // Growing the count keeps a focus on the chart; shrinking it keeps a focus on a button or on the group.
+    RangeSelection chart;
+    chart.SetHistoryRows(1);
+    chart.SetFocus(kChartStop);
+    chart.SetHistoryRows(3);
+    CHECK_EQ(chart.Focus(), kChartStop);
+
+    RangeSelection button;
+    button.SetHistoryRows(3);
+    button.SetFocus(2);
+    button.SetHistoryRows(0);
+    CHECK_EQ(button.Focus(), std::size_t{2});
+
+    RangeSelection group;
+    group.SetRowGroup(2, 0);
+    group.SetHistoryRows(2);
+    group.FocusRow(1);
+    group.SetHistoryRows(0);
+    CHECK_EQ(group.Focus(), kGroupStop);
+    CHECK_EQ(group.FocusedRow(), std::size_t{1});
+}
+
+TEST(range_history_focused_row_values)
+{
+    // Without history rows, or with the focus on a button, the chart or the group, no history row has focus.
+    RangeSelection none;
+    CHECK_EQ(none.FocusedHistoryRow(), kNoRow);
+    none.SetFocus(0);
+    CHECK_EQ(none.FocusedHistoryRow(), kNoRow);
+
+    RangeSelection rows;
+    rows.SetHistoryRows(3);
+    CHECK_EQ(rows.FocusedHistoryRow(), kNoRow);
+    rows.SetFocus(kChartStop);
+    CHECK_EQ(rows.FocusedHistoryRow(), kNoRow);
+
+    // Tab from the chart enters the rows in order, and the Tab after the last row returns to the first button.
+    rows.MoveFocus(false);
+    CHECK_EQ(rows.FocusedHistoryRow(), std::size_t{0});
+    rows.MoveFocus(false);
+    CHECK_EQ(rows.FocusedHistoryRow(), std::size_t{1});
+    rows.MoveFocus(false);
+    CHECK_EQ(rows.FocusedHistoryRow(), std::size_t{2});
+    rows.MoveFocus(false);
+    CHECK_EQ(rows.FocusedHistoryRow(), kNoRow);
+    CHECK_EQ(rows.Focus(), std::size_t{0});
+
+    // The row group is not a history row.
+    RangeSelection grouped;
+    grouped.SetRowGroup(2, 0);
+    grouped.SetHistoryRows(1);
+    grouped.FocusRow(1);
+    CHECK_EQ(grouped.FocusedHistoryRow(), kNoRow);
+    CHECK_EQ(grouped.FocusedRow(), std::size_t{1});
+}
+
+TEST(range_history_left_right_ask_for_a_range_step)
+{
+    RangeSelection selection(2);
+    selection.SetHistoryRows(3);
+    PressTab(selection, false, 8);  // history row 1
+    CHECK_EQ(selection.FocusedHistoryRow(), std::size_t{1});
+
+    const RangeSelection::KeyOutcome left = selection.OnKey(kVkLeft);
+    CHECK(left.handled);
+    CHECK(!left.changed);
+    CHECK_EQ(left.rangeStep, -1);
+    CHECK_EQ(selection.Selected(), std::size_t{2});
+    CHECK_EQ(selection.FocusedHistoryRow(), std::size_t{1});
+
+    const RangeSelection::KeyOutcome right = selection.OnKey(kVkRight);
+    CHECK(right.handled);
+    CHECK(!right.changed);
+    CHECK_EQ(right.rangeStep, 1);
+    CHECK_EQ(selection.Selected(), std::size_t{2});
+    CHECK_EQ(selection.FocusedHistoryRow(), std::size_t{1});
+}
+
+TEST(range_history_button_and_group_left_right_keep_their_behaviour)
+{
+    // A range button still moves the selection and reports no range step.
+    RangeSelection buttons;
+    buttons.SetFocus(2);
+    const RangeSelection::KeyOutcome right = buttons.OnKey(kVkRight);
+    CHECK(right.handled);
+    CHECK(right.changed);
+    CHECK_EQ(right.rangeStep, 0);
+    CHECK_EQ(buttons.Selected(), std::size_t{3});
+    CHECK_EQ(buttons.Focus(), std::size_t{3});
+
+    // The row group does not handle Left and Right and reports no range step.
+    RangeSelection group;
+    group.SetRowGroup(3, 0);
+    group.SetHistoryRows(2);
+    group.FocusRow(1);
+    const RangeSelection::KeyOutcome left = group.OnKey(kVkLeft);
+    CHECK(!left.handled);
+    CHECK_EQ(left.rangeStep, 0);
+    CHECK_EQ(group.Focus(), kGroupStop);
+    CHECK_EQ(group.FocusedRow(), std::size_t{1});
+}
+
+TEST(range_history_other_keys_not_handled)
+{
+    RangeSelection selection(1);
+    selection.SetHistoryRows(3);
+    PressTab(selection, false, 8);  // history row 1
+    CHECK_EQ(selection.FocusedHistoryRow(), std::size_t{1});
+
+    // Up, Down, Home, End, Space, Enter and Escape (0x1B) belong to the panel: none of them is handled here.
+    const unsigned int keys[] = {kVkUp, kVkDown, kVkHome, kVkEnd, kVkSpace, kVkReturn, 0x1Bu};
+    for (const unsigned int key : keys) {
+        const RangeSelection::KeyOutcome outcome = selection.OnKey(key);
+        CHECK(!outcome.handled);
+        CHECK(!outcome.changed);
+        CHECK_EQ(outcome.rangeStep, 0);
+        CHECK_EQ(outcome.selectRow, kNoRow);
+    }
+    CHECK_EQ(selection.FocusedHistoryRow(), std::size_t{1});
+    CHECK_EQ(selection.Selected(), std::size_t{1});
+}
+
+TEST(range_history_keys_leave_selection_unchanged)
+{
+    RangeSelection selection(3);
+    selection.SetHistoryRows(3);
+    PressTab(selection, false, 8);  // history row 1
+
+    // Row keys never change the selected range. RangeSelection has no module and writes no memory, so the remembered
+    // range is not checked here: the memory rules are tested in range_memory_policy_tests.cpp.
+    selection.OnKey(kVkLeft);
+    selection.OnKey(kVkRight);
+    selection.OnKey(kVkUp);
+    selection.OnKey(kVkDown);
+    selection.OnKey(kVkSpace);
+    selection.OnKey(kVkReturn);
+    CHECK_EQ(selection.Selected(), std::size_t{3});
 }

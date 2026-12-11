@@ -23,6 +23,8 @@ struct ChartSeriesSpec {
     int colorSlot = 0;        // 0..5 = series-a .. series-f
     std::string liveKey;      // numbers key that holds the series' current value, e.g. "user"; empty when there is none
     bool liveIsHero = false;  // the hero value of the panel is the series' current value (the series is the module's own)
+    // Kept last: some panel contents build this struct by position. Legend text used when nameId is 0, e.g. the row title.
+    std::wstring nameText;    // empty when there is none
 };
 
 struct ChartSpec {
@@ -46,6 +48,10 @@ public:
     // Stores a response (its series are in spec order) and the range it covers, in seconds.
     void SetHistory(const HistoryResult& result, std::uint32_t rangeSeconds);
     bool HasData() const { return hasData_; }
+    // True when the chart draws its legend, which is the case when some series has a name (nameId or nameText). A chart whose
+    // series all lack a name has none, and its parts below the legend row move up by it (HistoryCardView). A chart without
+    // series keeps the legend row.
+    bool HasLegend() const;
     // The unit mode of the values: Binary (the default, the spec's unit suffix) or Bits (the values are bytes per second,
     // written as bit/s in the peak text and the hover readout). The caller gives the history again in the new unit.
     void SetRateUnit(ChartRateUnit unit);
@@ -53,7 +59,7 @@ public:
     // the largest core peak. The em dash when there is none.
     std::wstring PeakText() const;
 
-    // Plot rectangle: left x, top plotTop, width width, kPlotHeight high. The legend sits kLegendPitch above it.
+    // Plot rectangle: left x, top plotTop, width width, kPlotHeight high. The legend, when HasLegend, sits kLegendPitch above it.
     void Layout(float x, float plotTop, float width);
     // Paints the legend, the chart, the hover readout box and, when keyboardFocus is set, the focus ring of the plot.
     void Draw(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const TextStyles& styles, const tokens::ThemeColors& theme,

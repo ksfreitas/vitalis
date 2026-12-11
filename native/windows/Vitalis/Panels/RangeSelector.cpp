@@ -11,6 +11,16 @@ RangeSelector::RangeSelector(std::string module)
 {
 }
 
+RangeSelector::RangeSelector(std::size_t initialIndex)
+    : selection_(initialIndex), memory_(RangeMemoryKind::None)
+{
+}
+
+void RangeSelector::SetOnSelect(std::function<void(std::size_t)> onSelect)
+{
+    onSelect_ = std::move(onSelect);
+}
+
 unsigned RangeSelector::LabelId(std::size_t index)
 {
     return RangeLabelId(index);
@@ -99,7 +109,7 @@ bool RangeSelector::OnClick(float x, float y)
     }
     const bool changed = selection_.Select(index);
     if (changed) {
-        RememberRange(module_, selection_.Selected());
+        NotifySelected();
     }
     return changed;
 }
@@ -108,7 +118,7 @@ bool RangeSelector::Select(std::size_t index)
 {
     const bool changed = selection_.Select(index);
     if (changed) {
-        RememberRange(module_, selection_.Selected());
+        NotifySelected();
     }
     return changed;
 }
@@ -117,9 +127,17 @@ bool RangeSelector::OnKey(unsigned int virtualKey)
 {
     const RangeSelection::KeyOutcome outcome = selection_.OnKey(virtualKey);
     if (outcome.changed) {
-        RememberRange(module_, selection_.Selected());
+        NotifySelected();
     }
     return outcome.handled;
+}
+
+void RangeSelector::NotifySelected()
+{
+    RememberPick(memory_, module_, selection_.Selected());
+    if (onSelect_) {
+        onSelect_(selection_.Selected());
+    }
 }
 
 std::size_t RangeSelector::HitIndex(float x, float y) const

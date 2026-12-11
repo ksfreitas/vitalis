@@ -178,6 +178,8 @@ PanelWindow::~PanelWindow()
 
 void PanelWindow::Destroy()
 {
+    // The chart closes with the panel (FR-014): it is told before the window goes.
+    ClosePanelRowGraph();
     if (hwnd_ != nullptr) {
         DestroyWindow(hwnd_);
     }
@@ -191,6 +193,11 @@ void PanelWindow::Update(const PanelData& data)
         return;
     }
     Relayout();
+    // The rows may have moved the keyboard focus (a row went away): the change is reported to the chart (T010).
+    SyncRowGraphFocus();
+    // The chart of a shown row follows its row's history and place; the highlight follows the rows (no timer: this is the tick).
+    RefreshRowGraph();
+    SyncHighlight();
     InvalidateRect(hwnd_, nullptr, FALSE);
     NotifyAccessibility();
 }
@@ -200,7 +207,11 @@ void PanelWindow::SetContent(std::unique_ptr<IPanelContent> content)
     if (!content) {
         return;
     }
+    // The rows of the old content are gone with it, so its chart closes first (FR-014).
+    ClosePanelRowGraph();
     content_ = std::move(content);
+    // The focus of the new content is reported from the start: the focus of the old content went with it.
+    lastFocusedRow_.reset();
     ++contentGeneration_;
     if (hwnd_ != nullptr) {
         Relayout();
@@ -216,6 +227,174 @@ void PanelWindow::ResetScroll()
     scroll_.offset = 0.0f;
     // The bars follow, the window repaints and the accessible structure is told (no-op without a window).
     OnScrollChanged();
+}
+
+// The floating row chart (FR-010 to FR-016, ADR 0020). The chart is a non-activating window that this panel owns, made when a row
+// is first hovered or focused. The panel keeps no timer for it: the chart has its own 200 ms close delay, and the tick (Update)
+// refreshes it.
+
+panel::RowGraphWindow* PanelWindow::EnsureRowGraph()
+{
+    if (!rowGraph_ && hwnd_ != nullptr) {
+        rowGraph_ = std::make_unique<panel::RowGraphWindow>(hwnd_, *this);
+    }
+    return rowGraph_.get();
+}
+
+bool PanelWindow::TrackHoveredRow(float x, float y)
+{
+    if (!content_) {
+        return false;
+    }
+    // A move compares the ids only. The row with its texts is built once, when the hovered id changes, for the chart's anchor.
+    const std::optional<std::size_t> row = content_->RowIdAt(x, y);
+    if (row == hoveredRow_) {
+        return false;
+    }
+    if (hoveredRow_ && rowGraph_) {
+        rowGraph_->PointerLeftRow(*hoveredRow_);
+    }
+    hoveredRow_ = row;
+    if (row) {
+        if (const std::optional<RowHit> hit = content_->HistoryRow(*row)) {
+            if (panel::RowGraphWindow* graph = EnsureRowGraph()) {
+                graph->PointerEnteredRow(AnchorOf(*hit));
+            }
+        }
+    }
+    SyncHighlight();
+    return true;
+}
+
+void PanelWindow::SyncHighlight()
+{
+    if (!content_) {
+        return;
+    }
+    std::optional<std::size_t> row = hoveredRow_;
+    // The row of a chart that is still shown keeps its highlight while the pointer is on the chart, as the row and its chart are one region.
+    if (!row && rowGraph_) {
+        row = rowGraph_->ShownRow();
+    }
+    content_->SetHighlightedHistoryRow(row);
+}
+
+void PanelWindow::SyncRowGraphFocus()
+{
+    if (!content_) {
+        return;
+    }
+    const std::optional<std::size_t> before = lastFocusedRow_;
+    const std::optional<std::size_t> after = content_->FocusedHistoryRow();
+    lastFocusedRow_ = after;
+    if (after == before) {
+        return;
+    }
+    if (before && rowGraph_) {
+        rowGraph_->RowBlurred(*before);
+    }
+    if (after) {
+        panel::RowGraphWindow* graph = EnsureRowGraph();
+        if (graph) {
+            if (const std::optional<RowHit> hit = content_->HistoryRow(*after)) {
+                graph->RowFocused(AnchorOf(*hit));
+            }
+        }
+    }
+}
+
+void PanelWindow::FollowContentMove()
+{
+    if (lastPointer_) {
+        // The pointer stayed still while the content moved under it: the row under the pointer is found again, as a move finds it.
+        TrackHoveredRow(PixelsToDips(static_cast<int>(lastPointer_->x)),
+                        PixelsToDips(static_cast<int>(lastPointer_->y)) + scroll_.offset);
+    }
+    RefreshRowGraph();
+    SyncHighlight();
+}
+
+void PanelWindow::StepRowGraphRange()
+{
+    // The content reports a step once: it is taken even when no chart is open, so it never lingers.
+    const int step = content_ ? content_->ConsumeChartRangeStep() : 0;
+    if (step != 0 && rowGraph_) {
+        rowGraph_->StepRange(step);
+    }
+}
+
+void PanelWindow::RefreshRowGraph()
+{
+    if (!content_ || !rowGraph_ || !rowGraph_->IsOpen()) {
+        return;
+    }
+    std::optional<panel::RowGraphAnchor> anchor;
+    if (const std::optional<std::size_t> shown = rowGraph_->ShownRow()) {
+        // Only the shown row is built, with its texts (HistoryRow), not the whole list.
+        if (const std::optional<RowHit> hit = content_->HistoryRow(*shown)) {
+            anchor = AnchorOf(*hit);
+        }
+    }
+    rowGraph_->Refresh(anchor ? &*anchor : nullptr, GetTickCount64());
+}
+
+void PanelWindow::ClosePanelRowGraph()
+{
+    if (rowGraph_) {
+        rowGraph_->PanelClosed();
+    }
+    hoveredRow_.reset();
+}
+
+bool PanelWindow::IsRowGraphWindow(LPARAM lParam) const
+{
+    const HWND other = reinterpret_cast<HWND>(lParam);
+    return rowGraph_ && other != nullptr && other == rowGraph_->Handle();
+}
+
+panel::RowGraphAnchor PanelWindow::AnchorOf(const RowHit& hit) const
+{
+    panel::RowGraphAnchor anchor;
+    anchor.id = hit.id;
+    anchor.rowScreenPx = ScreenRectOf(hit);
+    anchor.title = hit.title;
+    anchor.valueText = hit.valueText;
+    anchor.history = hit.history;
+    return anchor;
+}
+
+RECT PanelWindow::ScreenRectOf(const RowHit& hit) const
+{
+    // The content is drawn at the body's offset, so the offset comes off y before the DIPs become client pixels (ADR 0016).
+    POINT topLeft{DipsToPixelsRounded(hit.left), DipsToPixelsRounded(hit.top - scroll_.offset)};
+    POINT bottomRight{DipsToPixelsRounded(hit.right), DipsToPixelsRounded(hit.bottom - scroll_.offset)};
+    if (hwnd_ != nullptr) {
+        ClientToScreen(hwnd_, &topLeft);
+        ClientToScreen(hwnd_, &bottomRight);
+    }
+    return RECT{topLeft.x, topLeft.y, bottomRight.x, bottomRight.y};
+}
+
+std::optional<HistoryResult> PanelWindow::QueryRowHistory(const std::string& seriesCsv, std::uint32_t rangeSeconds,
+                                                          std::uint32_t bars)
+{
+    return delegate_.OnPanelQueryHistory(seriesCsv, rangeSeconds, bars);
+}
+
+std::size_t PanelWindow::PanelRangeIndex() const
+{
+    if (!content_) {
+        return std::size_t{0};
+    }
+    return content_->HistoryRangeIndex();
+}
+
+ChartRateUnit PanelWindow::RowRateUnit() const
+{
+    if (!content_) {
+        return ChartRateUnit::Binary;
+    }
+    return content_->RowChartRateUnit();
 }
 
 std::optional<PanelHistoryRequest> PanelWindow::HistoryDue(std::uint64_t monoMs)
@@ -383,6 +562,8 @@ void PanelWindow::OnScrollChanged()
     UpdateInnerScrollBar();  // the list's bar is placed in the body, so it moves with the body
     InvalidateRect(hwnd_, nullptr, FALSE);
     NotifyAccessibility();  // the offset is part of the accessible structure, so a client is told (ADR 0016)
+    // The rows moved under the pointer: the row under it, its chart and the highlight follow them (T009).
+    FollowContentMove();
 }
 
 void PanelWindow::UpdateInnerScrollBar()
@@ -498,6 +679,8 @@ void PanelWindow::OnInnerScrolled()
     UpdateInnerScrollBar();
     InvalidateRect(hwnd_, nullptr, FALSE);
     NotifyAccessibility();  // the offset of the list is part of the accessible structure (ADR 0016)
+    // The list moved under the pointer: the row under it, its chart and the highlight follow the rows (T009).
+    FollowContentMove();
 }
 
 bool PanelWindow::RevealFocused()
@@ -812,10 +995,16 @@ LRESULT PanelWindow::Dispatch(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPa
             // The content is in its own coordinates: the pointer is moved by the offset of the body (ADR 0016).
             const float x = PixelsToDips(GET_X_LPARAM(lParam));
             const float y = PixelsToDips(GET_Y_LPARAM(lParam)) + scroll_.offset;
+            // The client position is kept, so that a scroll under a pointer that does not move can find its row again (T009).
+            lastPointer_ = POINT{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
             // Repaint when the picture changed, and on the first move of an enter (the tracking state changes).
             const bool entering = !pointerInside_;
             const bool changed = content_->OnMouseMove(x, y);
-            if (changed || entering) {
+            // A pointer move takes the keyboard focus ring away, so a row with a chart may lose its focus (its chart follows).
+            SyncRowGraphFocus();
+            // The row under the pointer: its chart follows it, and its highlight is drawn (FR-015).
+            const bool rowChanged = TrackHoveredRow(x, y);
+            if (changed || entering || rowChanged) {
                 InvalidateRect(hwnd, nullptr, FALSE);
             }
             if (changed) {
@@ -874,52 +1063,82 @@ LRESULT PanelWindow::Dispatch(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPa
             return 0;
         case WM_MOUSELEAVE:
             pointerInside_ = false;
+            lastPointer_.reset();  // no pointer position to follow until it comes back (T009)
             content_->OnMouseLeave();
+            // The pointer left the panel: its row is left. The row and its chart are one hover region, so the chart's own
+            // 200 ms delay decides when it closes (FR-014).
+            if (hoveredRow_) {
+                if (rowGraph_) {
+                    rowGraph_->PointerLeftRow(*hoveredRow_);
+                }
+                hoveredRow_.reset();
+            }
+            SyncHighlight();
             InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
-        case WM_LBUTTONDOWN:
+        case WM_LBUTTONDOWN: {
             content_->OnMouseDown(PixelsToDips(GET_X_LPARAM(lParam)),
                                   PixelsToDips(GET_Y_LPARAM(lParam)) + scroll_.offset);
+            SyncRowGraphFocus();
             InvalidateRect(hwnd, nullptr, FALSE);
             NotifyAccessibility();  // a press takes the keyboard focus ring away (F-F03)
             return 0;
-        case WM_LBUTTONUP:
+        }
+        case WM_LBUTTONUP: {
             content_->OnClick(PixelsToDips(GET_X_LPARAM(lParam)), PixelsToDips(GET_Y_LPARAM(lParam)) + scroll_.offset);
+            SyncRowGraphFocus();
             InvalidateRect(hwnd, nullptr, FALSE);
             delegate_.OnPanelInteraction();
             NotifyAccessibility();
             return 0;
-        case WM_KEYDOWN:
+        }
+        case WM_KEYDOWN: {
             if (wParam == VK_ESCAPE) {
+                // The first Esc closes an open row chart and keeps the panel; the second Esc closes the panel (ADR 0020, item 6).
+                if (rowGraph_ && rowGraph_->Escape()) {
+                    SyncHighlight();
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                    return 0;
+                }
                 delegate_.OnPanelEscape();
                 return 0;
             }
-            if (content_->OnKey(static_cast<unsigned int>(wParam))) {
+            const bool used = content_->OnKey(static_cast<unsigned int>(wParam));
+            // Left and Right of a focused row step its chart. The key may also move the focus to another row, whose chart follows.
+            StepRowGraphRange();
+            if (used) {
                 // The focus may have moved to an item outside the viewport: the item is scrolled into view (ADR 0016).
                 if (RevealFocused()) {
                     UpdateScrollBar();
                 }
                 // The list may have scrolled to the focused row, and the body may have moved: the list's bar follows both.
                 UpdateInnerScrollBar();
+                // The focus is reported after the reveal, so the chart of a row that was below the fold opens at its place (T009).
+                SyncRowGraphFocus();
+                FollowContentMove();
                 InvalidateRect(hwnd, nullptr, FALSE);
                 delegate_.OnPanelInteraction();
                 NotifyAccessibility();
                 return 0;
             }
             // The content did not use the key: Up, Down, Page Up, Page Down, Home and End scroll the body.
+            SyncRowGraphFocus();
             if (ApplyScrollKey(scroll_, KeyToScroll(static_cast<unsigned int>(wParam)), kScrollLineDip)) {
                 OnScrollChanged();
             }
             return 0;
+        }
         case WM_SETFOCUS:
             content_->OnKeyboardFocus(true);
             InvalidateRect(hwnd, nullptr, FALSE);
             break;
-        case WM_KILLFOCUS:
+        case WM_KILLFOCUS: {
             content_->OnKeyboardFocus(false);
+            SyncRowGraphFocus();
             InvalidateRect(hwnd, nullptr, FALSE);
             NotifyAccessibility();  // the keyboard left the panel: the focus stops lose their focus (F-F03)
             break;
+        }
         case WM_ACTIVATE:
             // The panel lost the keyboard to another window: a click outside it, the taskbar or a menu. The owner's rule
             // closes the panel then. The default processing runs first, so the window is still valid for the delegate.
@@ -927,7 +1146,13 @@ LRESULT PanelWindow::Dispatch(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPa
             // WA_INACTIVE, so the panel stays open (ADR 0016). This is a hands-on check, Not run; if it fails, the fix is
             // decided then (WM_NCACTIVATE or WM_MOUSEACTIVATE).
             if (LOWORD(wParam) == WA_INACTIVE) {
+                // The chart window never activates, so it takes no keyboard from the panel. A deactivation whose new active window
+                // is the chart is not a loss of the panel, so it is ignored (ADR 0020, item 4). Every other deactivation is unchanged.
+                if (IsRowGraphWindow(lParam)) {
+                    break;
+                }
                 DefWindowProcW(hwnd, message, wParam, lParam);
+                ClosePanelRowGraph();
                 delegate_.OnPanelDeactivated();
                 return 0;
             }
@@ -952,6 +1177,8 @@ LRESULT PanelWindow::Dispatch(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPa
             }
             break;
         case WM_DESTROY:
+            // The chart closes with the panel (FR-014).
+            ClosePanelRowGraph();
             // The window leaves UI Automation while it still exists, so the references of the clients are released (F-F14).
             if (a11y_) {
                 a11y_->Disconnect();

@@ -1,8 +1,8 @@
 # Vitalis user guide
 
-This guide describes the Windows app as it is in this repository. The macOS app is implemented, and the last section of this guide lists what differs or is new on macOS. The hands-on macOS checks are done and recorded as Pass. The macOS app is released as v0.1.0 for Apple Silicon and macOS 14 or later. Since 2026-12-09 the Windows zip is attached to the same release. Version 0.1.1 adds the row charts, the history of every numeric row and the Frequency row on both platforms. The Windows install and uninstall steps are in [Install on Windows](#install-on-windows) and [Uninstall on Windows](#uninstall-on-windows), and the macOS steps are in the [macOS section](#macos) at the end of this guide.
+This guide describes the Windows app as it is in this repository. The macOS app is implemented, and the last section of this guide lists what differs or is new on macOS. The hands-on macOS checks of version 0.1.0 are done and recorded as Pass. The hands-on macOS checks of version 0.1.1 are Not run until their validation records say otherwise. The macOS app is released as v0.1.0 for Apple Silicon and macOS 14 or later. Since 2026-12-09 the Windows zip is attached to the same release. Version 0.1.1 adds the row charts, the history of every numeric row and the Frequency row on both platforms. The Windows install and uninstall steps are in [Install on Windows](#install-on-windows) and [Uninstall on Windows](#uninstall-on-windows), and the macOS steps are in the [macOS section](#macos) at the end of this guide.
 
-**Status.** The Windows app is implemented, and its hands-on checks are done and recorded as Pass. The validation records in [`specs/archived/vitalis-system-monitor/validation/`](../specs/archived/vitalis-system-monitor/validation/) show which checks have run and what they found.
+**Status.** The Windows app is implemented. The hands-on checks of version 0.1.0 are done and recorded as Pass. The row charts, the Frequency row and the background history interval of version 0.1.1 are built on Windows. The Windows build ran as follows. It built clean at warning level 4. `tests.exe` ran with 19 known failures that also fail on the tree before this work (tray golden pixel differences of the tray font on that machine). The offscreen panel renders were compared. `render-panels.ps1` and `run-panel-check.ps1` were not run. Their hands-on checks are Not run on both platforms until their validation records in [`specs/popup-history-storage/validation/`](../specs/popup-history-storage/validation/) say otherwise. The validation records in [`specs/archived/vitalis-system-monitor/validation/`](../specs/archived/vitalis-system-monitor/validation/) show which checks have run and what they found.
 
 ## What Vitalis is
 
@@ -112,7 +112,7 @@ Byte units are binary (KiB, MiB, GiB). Bit units are decimal, in steps of 1000 (
 
 ## Panels
 
-Click an indicator to open its panel, or press Enter or Space on a focused indicator. Hovering over an indicator shows only its tooltip. The panel closes when you click outside it, press Esc, or click the same indicator again. Moving the pointer away from the panel does not close it. A panel taller than the work area of the screen scrolls. Use its scroll bar, the mouse wheel or the keys listed under [Keyboard](#keyboard).
+Click an indicator to open its panel, or press Enter or Space on a focused indicator. Hovering over an indicator shows only its tooltip. The panel closes when you click outside it, press Esc, or click the same indicator again. An open row chart closes first when you press Esc, see [Keyboard](#keyboard). Moving the pointer away from the panel does not close it. A panel taller than the work area of the screen scrolls. Use its scroll bar, the mouse wheel or the keys listed under [Keyboard](#keyboard).
 
 Every panel has:
 
@@ -132,7 +132,7 @@ The CPU, graphics, memory and disk panels also list the processes that use the r
 | Network | Download and upload rates, the connection type (Wi-Fi, Ethernet, Cellular or Other connection), the connected state, **Today** received and sent totals, and **Latency** when that reading is on. The processes that use the network are listed when the elevated mode is on. While the panel is open, a **Link speed** row shows the link speed of an Ethernet connection, for example `1 Gbps`, and a **Wireless** row shows the Wi-Fi standard, band and channel, for example `Wi-Fi 6E · 6 GHz · channel 37`. A row is left out when Vitalis has nothing to show for it. | mirrored bars: received above, sent below |
 | Temperature | The hero shows the processor temperature when Windows reports it, otherwise the hottest zone. Below it, the zones are listed from the hottest, with up to 14 rows and then a scroll. A **Fans** card lists the fans, fastest first, when they report a speed. A **Power** card lists the power of each measured component and the total, largest first. A card appears only when it has data, and the Power card appears even when no temperature is reported. See [Hardware sensors on Windows](#hardware-sensors-on-windows). | stacked bars |
 
-**Row charts.** When the pointer rests on a value row of a panel, or the row gets keyboard focus, a small chart opens beside the panel with the history of that row. It has the range buttons **1 hour**, **6 hours**, **12 hours**, **24 hours** and **7 days**, starts on the range of the panel until you choose a range in a floating chart and then on the range you chose last, kept until Vitalis restarts (on Windows this is intended and not yet built), and shows the **Period peak**, the **Minimum** and the **Average**. Process rows have no chart, and neither have the per-core rings, the up time, the text rows and the network **Today** totals. A period without data shows as a gap, never as zero. The chart opens to the left of the panel, or to the right when there is no room, and it does not take focus from the panel. It stays open while the pointer is on the row or on the chart, and closes 200 ms after the pointer leaves both. The minimum is the lowest of the averages that Vitalis stores for the range, and the average is the mean of those averages. More on the chart, including the keyboard use, is in [Row charts and history on macOS](#row-charts-and-history-on-macos).
+**Row charts.** When the pointer rests on a value row of a panel, or the row gets keyboard focus, a small chart opens beside the panel with the history of that row. It has the range buttons **1 hour**, **6 hours**, **12 hours**, **24 hours** and **7 days**, starts on the range of the panel until you choose a range in a floating chart and then on the range you chose last, kept until Vitalis restarts (in memory only, never on disk), and shows the **Period peak**, the **Minimum** and the **Average**. The value rows of the Processor, Memory, Disk, Network, Graphics and Temperature panels have a chart when they carry history, including the zone, fan and power rows of the Temperature panel. The Graphics table fields (usage, video memory, temperature, clock, power and fan) and the disk list rows (used space) have a chart too. A highlighted row shows a small chart icon at its right end. Process rows have no chart, and neither have the per-core rings, the up time, the text rows (such as the link and the health rows) and the network **Today** totals. A period without data shows as a gap, never as zero. The chart opens to the left of the panel, or to the right when there is no room, and it does not take focus from the panel. It stays open while the pointer is on the row or on the chart, and closes 200 ms after the pointer leaves both, unless the row has keyboard focus (a focused row keeps its chart open until Esc, another row or the panel closes). The minimum is the lowest of the averages that Vitalis stores for the range, and the average is the mean of those averages. The keys are in [Keyboard](#keyboard). The section [Row charts and history on macOS](#row-charts-and-history-on-macos) describes the chart on macOS, which has the same features.
 
 **History while a panel is closed.** Vitalis stores the history of every numeric row of the modules it monitors, also while their panels are closed, and stores no process data. The readings that only an open panel showed before are taken once per background history interval, set in **Settings > General**. Readings that need the elevated mode, such as power, fans and the hardware sensors, are stored only while that mode is on. Otherwise their rows show the unavailable state and their charts show gaps.
 
@@ -153,18 +153,19 @@ Process rates are shown in full, such as 1.023,9 MiB/s, and the labels and value
 ### Keyboard
 
 - Move focus to an indicator and press Enter or Space to open its panel.
-- **Tab** moves between the range buttons and the chart. In the Disk panel, it also reaches the disk list. **Shift+Tab** moves backward.
+- **Tab** moves through the range buttons, the chart, the disk list of the Disk panel, and then each row that has a chart. **Shift+Tab** moves backward.
 - **Left** and **Right** move between the range buttons. **Home** and **End** go to the first and the last one.
 - **Space** or **Enter** selects the range button that has focus.
-- **Esc** closes the panel.
+- On a row that has a chart, **Left** and **Right** change the range of its chart. A row that has a chart gives screen readers the help text "Shows the history chart".
+- **Esc** closes an open row chart first. A second **Esc** closes the panel.
 - In the Disk panel, the disk list is a keyboard stop too: Tab enters it at the selected disk, Up and Down move between the disks, Home and End go to the first and the last, and Enter or Space selects the focused disk.
-- When the panel is taller than the work area, **Page Up**, **Page Down**, **Home**, **End** and the arrow keys scroll it, unless the focused item uses the key. The mouse wheel scrolls it too.
+- When the panel is taller than the work area, **Page Up**, **Page Down**, **Home**, **End** and the arrow keys scroll it, unless the focused item uses the key. On a row that has a chart, **Up**, **Down**, **Home** and **End** still scroll the panel. The mouse wheel scrolls it too.
 
 ### Hardware sensors on Windows
 
 Vitalis reads the temperatures, fans and power of the hardware itself. It reads nothing from another program. A reading that the machine does not report is left out of its panel. It is never shown as zero or estimated.
 
-**These readings are done and recorded as Pass in the validation records.**
+**These readings are done and recorded as Pass in the validation records (version 0.1.0).**
 
 Where the readings appear:
 
@@ -199,17 +200,17 @@ A **System** row appears only when the machine reports power for the whole syste
 
 ## Settings
 
-The UI checks of the Settings pages are done and recorded as Pass (SC-011 in the [Windows checklist](../specs/archived/vitalis-system-monitor/validation/windows-checklist.md)).
+The UI checks of the Settings pages of version 0.1.0 are done and recorded as Pass (SC-011 in the [Windows checklist](../specs/archived/vitalis-system-monitor/validation/windows-checklist.md)), except the background history interval of version 0.1.1, which is Not run until its validation record says otherwise.
 
 Open Settings from the tray menu: right-click the Vitalis icon and choose **Settings**. Settings is a separate window with five pages: **General**, **Indicators**, **Disks**, **Optional** and **About**. The window can be resized. It runs only while it is open.
 
 ### General
 
-The page has three sections: **Startup**, **Tray** and **Administrator mode**. **Restore defaults** (next to the Startup section title) resets the update interval, start with Windows, the GPU tray mode, the crisp icon and the listed processes. It does not change administrator mode.
+The page has three sections: **Startup**, **Tray** and **Administrator mode**. **Restore defaults** (next to the Startup section title) resets the update interval, the background history interval, start with Windows, the GPU tray mode, the crisp icon and the listed processes. It does not change administrator mode.
 
 - **Start with Windows**: start at sign-in. See [Install](#install-on-windows).
 - **Update interval**: 1 s, 2 s, 3 s, 5 s or 10 s, 1 s by default. The app never samples more often than once per second. A higher interval makes the app lighter, and the tray values refresh at this rate. A value stored by hand outside this list (for example 4 s) stays in the list as an extra choice. While the panel is open, the app updates once per second whatever the setting, and it returns to the setting when the panel closes.
-- **Background history interval**: how often Vitalis takes the readings that only an open panel shows, while the panel is closed, from 1 to 60 seconds, 10 seconds by default. A shorter interval reads more often and uses more CPU, and a longer interval uses less. Only the modules that are shown, or that keep history while hidden, are read. While a panel is open, its readings follow the update interval.
+- **Background history interval**: how often Vitalis takes the readings that only an open panel shows, while the panel is closed. The choices are 1, 2, 5, 10, 30 and 60 seconds, and the default is 10 seconds. A shorter interval reads more often and uses more CPU, and a longer interval uses less. Only the modules that are shown, or that keep history while hidden, are read. While a panel is open, its readings follow the update interval. When the background history interval plus the update interval is more than 11 seconds, the last reading is held for each 10-second window between two readings, for up to the background history interval plus 10 seconds. After that the chart shows a gap. For example, the 10-second interval with a 3-second update interval holds the last reading, and the same interval with a 1-second update interval does not. The same rule applies on macOS, see the **Hold** paragraph of [Row charts and history on macOS](#row-charts-and-history-on-macos).
 - **Listed processes**: how many processes each detail panel lists, from 1 to 50, 4 by default on Windows. More rows make the panels taller, and a panel taller than the work area scrolls.
 - **GPU tray mode** (in **Tray**): **One icon, the busiest** (the default), or **One icon per GPU**. The second option needs two or more GPUs.
 - **Crisp icon (100% scale)**: draws the icon numbers with a hand-set pixel font at 100% scale, which is sharper at that size. It applies only at 100% scale. Values with three digits use the vector drawing.
@@ -277,8 +278,8 @@ Vitalis follows one rule: a disabled indicator or optional reading costs nothing
 - A hidden indicator is not sampled when **Keep history while hidden** is off. That option is on by default for every indicator.
 - The process lists are collected only while a panel that shows them is open.
 - The optional readings are off by default and have no timer or session while off.
-- The app asks Windows to run it in efficiency mode while no panel is open. The check for the closed-panel state passed on the development PC. The check for the open-panel state is done and recorded as Pass.
-- While the session is locked, the screens are off or the PC sleeps, Vitalis pauses sampling and drawing, and it resumes without catching up. The pause logic is built and covered by unit tests. The screens-off trigger, and the wakeup count during a lock, are done and recorded as Pass.
+- The app asks Windows to run it in efficiency mode while no panel is open. The check for the closed-panel state passed on the development PC. The check for the open-panel state is done and recorded as Pass (version 0.1.0).
+- While the session is locked, the screens are off or the PC sleeps, Vitalis pauses sampling and drawing, and it resumes without catching up. The pause logic is built and covered by unit tests. The screens-off trigger, and the wakeup count during a lock, are done and recorded as Pass (version 0.1.0).
 
 Vitalis also asks Windows to run it on the integrated (power-saving) GPU, not on a discrete one. Its panels, tray menu and Settings window are small, and a discrete GPU would wake up for them. To use another GPU, open **Settings > System > Display > Graphics**, select `Vitalis.exe` or `VitalisSettings.exe` in the app list, choose **Options** and pick the GPU you want, for example **High performance**. Vitalis keeps that choice and never overwrites it. Windows applies the choice when a Vitalis process starts, so a change takes effect the next time Vitalis starts. A PC with a single GPU is not affected.
 
@@ -295,7 +296,7 @@ Vitalis runs without administrator rights. Two things need them: the per-process
 - **The risk.** While the mode is on, Vitalis runs with administrator rights. A program that runs as you could use that to act with the same rights. Turn the mode on only if you accept that. The sensor driver is a kernel driver. It is read only, and some anti-cheat software blocks it; see [Hardware sensors on Windows](#hardware-sensors-on-windows).
 - **Turn it off.** Open **Settings > General** and turn the elevated mode off. Turning it off asks for the administrator approval once more, deletes the task and starts Vitalis again without administrator rights. The sensor driver stays installed. The uninstaller deletes the task too, removes the sensor driver if Vitalis installed it, and asks for the approval only when it needs it.
 
-This mode is built and covered by tests with fake Windows services. Its flow on a real machine and the sensor driver install are done and recorded as Pass. [ADR 0010](../adr/0010-optional-elevated-mode.md) lists the decision, its alternatives and its consequences.
+This mode is built and covered by tests with fake Windows services. Its flow on a real machine and the sensor driver install are done and recorded as Pass (version 0.1.0). [ADR 0010](../adr/0010-optional-elevated-mode.md) lists the decision, its alternatives and its consequences.
 
 ## Privacy and network use
 
@@ -304,7 +305,7 @@ Vitalis makes network requests in two cases only.
 1. **Update check.** When About opens, and when you choose **Check now**. Vitalis asks GitHub for the latest release of `ksfreitas/vitalis`. The request has only a generic `User-Agent` with the app version. It carries no account, token or device identifier. As with any request, GitHub sees your IP address. On macOS the check also runs by itself, at most every 6 hours, until you turn off **Check for updates automatically** in About.
 2. **Latency**, only while it is on. The echoes go to the default gateway or to the host you typed. For a host name, your DNS servers resolve the name first, and they see it. An echo to a host outside your network leaves your network.
 
-Vitalis has no other network use. A new one would need a new decision record first. [ADR 0006](../adr/0006-network-uses.md) lists the two uses. A network capture of a full session confirms this (SC-014 in the validation checklist).
+Vitalis has no other network use. A new one would need a new decision record first. [ADR 0006](../adr/0006-network-uses.md) lists the two uses. A network capture of a full session on version 0.1.0 confirms this (SC-014 in the validation checklist).
 
 ### Files on your PC
 
@@ -323,10 +324,10 @@ On Windows, to remove your data, quit Vitalis and delete the folder, or run the 
 
 ## Accessibility
 
-- Each panel exposes its content to UI Automation, so a screen reader can read its items. The panel header reads the module name, the value and the state word. The charts state their time window. This is implemented. A panel that scrolls also has the UI Automation scroll pattern, and a screen reader check of it is done and recorded as Pass.
+- Each panel exposes its content to UI Automation, so a screen reader can read its items. The panel header reads the module name, the value and the state word. The charts state their time window. This is implemented. A panel that scrolls also has the UI Automation scroll pattern, and a screen reader check of it is Not run until a validation record says so.
 - The tray tooltip gives each indicator its name, its value and its state word.
 - The keyboard use of the panels is described in [Keyboard](#keyboard).
-- The Narrator and Accessibility Insights checks are done and recorded as Pass.
+- The Narrator and Accessibility Insights checks of version 0.1.0 are done and recorded as Pass.
 
 ## Troubleshooting
 
@@ -352,7 +353,7 @@ On Windows, to remove your data, quit Vitalis and delete the folder, or run the 
 
 ## macOS
 
-The macOS app is implemented, and its hands-on checks are done and recorded as Pass. It uses the same core and settings as the Windows app. The sections before this one describe Windows only. The subsections below give the install, uninstall, file and log steps for macOS.
+The macOS app is implemented, and the hands-on checks of version 0.1.0 are done and recorded as Pass. The hands-on checks of version 0.1.1 on macOS are Not run until their validation records say otherwise. It uses the same core and settings as the Windows app. The sections before this one describe Windows only. The subsections below give the install, uninstall, file and log steps for macOS.
 
 ### Install on macOS
 
@@ -397,7 +398,7 @@ The row charts, the Frequency row and the background history interval are new in
 
 **Minimum and average.** The **Minimum** is the lowest of the averages that Vitalis stores for the range, not the lowest single reading. The **Average** is the mean of those averages.
 
-**Hold.** Background readings run on a fixed grid at the background history interval. When that interval is longer than 10 seconds, or the update interval is longer than that interval, the last reading is held for each 10-second window between two readings, for up to the background history interval plus 10 seconds. After that the chart shows a gap.
+**Hold.** Background readings run on a fixed grid at the background history interval. When the background history interval plus the update interval is more than 11 seconds, the last reading is held for each 10-second window between two readings, for up to the background history interval plus 10 seconds. After that the chart shows a gap. For example, the 10-second interval with a 3-second update interval holds the last reading, and the same interval with a 1-second update interval does not.
 
 **Frequency.** On the Mac, the CPU clock is a **Frequency** row of the Processor panel, and the panel header shows the processor model only. The history keeps one clock series for each core class that the Mac reports, such as performance cores and efficiency cores. The row's chart shows every series, each with its own color and legend entry.
 
@@ -407,7 +408,7 @@ The row charts, the Frequency row and the background history interval are new in
 
 ### What differs on macOS
 
-The items below are the settings that differ or are new on macOS. Their hands-on checks are done and recorded as Pass.
+The items below are the settings that differ or are new on macOS. Their hands-on checks of version 0.1.0 are recorded as Pass for the update interval, the listed processes, the temperature scale and the Wi-Fi temperature. Show in Dock, the processor rings and Check for updates automatically are Not run until a validation record says so.
 
 - **Update interval**: 3 s by default on macOS, where Windows starts at 1 s. A longer interval keeps the menu bar app lighter. A settings file that already has an interval keeps its value. The range is 1 to 10 s. While a popover is open, the app updates once per second whatever the setting, and it returns to the setting when the popover closes.
 - **Show in Dock** (**Settings > General > Startup**): off by default, and the app lives in the menu bar only. When it is on, Vitalis also shows an icon in the Dock; the menu bar item stays either way. The setting applies at once.

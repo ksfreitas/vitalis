@@ -18,6 +18,10 @@
 //                       PNG of a panel and exits. It needs no window, display, core or data folder, and it runs
 //                       before the single-instance check. Options and exit codes: Host/PanelSnapshotOptions.h (3 for a
 //                       command line error, 1 when the render fails).
+//   --render-row-graph <module> --row <n> --out <file.png> [--dpi N] [--theme dark|light] [--fixture <name|file.json>]
+//                       [--locale pt-BR|en-US] [--lang pt-BR|en-US]  offscreen floating row chart: writes the PNG of one
+//                       row of the panel (the rows with a history, numbers first) with a synthetic history, and exits.
+//                       The same rules and exit codes as --render-panel: Host/PanelSnapshotOptions.h.
 //
 // Environment:
 //   VITALIS_NO_LOGIN_ITEM=1  the Run value HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Vitalis is

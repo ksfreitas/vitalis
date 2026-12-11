@@ -46,6 +46,12 @@
   <data name="settings.general.update_interval.seconds" xml:space="preserve">
     <value>{0} s</value>
   </data>
+  <data name="settings.general.history_interval.name" xml:space="preserve">
+    <value>Background history interval</value>
+  </data>
+  <data name="settings.general.history_interval.help" xml:space="preserve">
+    <value>How often hidden indicators and closed panels are read for the history charts. Shorter intervals draw finer charts and use more CPU.</value>
+  </data>
   <data name="settings.general.process_rows.name" xml:space="preserve">
     <value>Listed processes</value>
   </data>

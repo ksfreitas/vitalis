@@ -16,7 +16,9 @@
 #include "Platform/ScrollModel.h"
 
 #include <cstddef>
+#include <optional>
 #include <string>
+#include <vector>
 
 namespace vitalis {
 
@@ -31,8 +33,17 @@ public:
     // The disk list scrolls when there are more than three disks (ADR 0016).
     bool InnerScroll(InnerScrollInfo* info) const override;
     void SetInnerOffset(float offset) override;
+    // The rows of the list with a history: the rows with the keyboard focus of the list take the chart of their disk (FR-010, FR-013).
+    std::optional<std::size_t> FocusedHistoryRow() const override;
 
 protected:
+    // The disk rows with a history: the used percentage of each disk, scrolled in the list (a row scrolled out is kept but not hit).
+    void AppendExtraHistoryRows(std::vector<RowHit>& rows, const HistoryRowCounts& before, bool withText,
+                                std::optional<std::size_t> onlyId) const override;
+    // The list's viewport: a row outside it gives no hit (ADR 0016).
+    bool RowHitArea(D2D1_RECT_F* area) const override;
+    // The disk rows are focused through the disk list, not as history stops.
+    bool ExtraHistoryRowsAreFocusStops() const override { return false; }
     float ExtraCardHeight() const override;
     void DrawExtraCard(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const panel::TextStyles& styles,
                        const tokens::ThemeColors& theme, const D2D1_RECT_F& card) override;
@@ -49,6 +60,8 @@ private:
     std::size_t SelectedIndex() const;
     // Scrolls the list so that row index is wholly in its viewport (the smallest move; ADR 0016).
     void RevealRow(std::size_t index);
+    // The id of the chart of the disk at index in the history rows: the used space of a disk that has a history. nullopt otherwise.
+    std::optional<std::size_t> DiskHistoryId(std::size_t index) const;
 
     PanelData raw_;             // the data as the core sent it
     std::string selectedId_;    // id of the selected disk; the empty id is the system disk, the first one by default

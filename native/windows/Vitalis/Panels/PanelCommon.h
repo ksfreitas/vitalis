@@ -65,15 +65,18 @@ TextStyles MakeTextStyles(IDWriteFactory* dwrite);
 enum class Align { Left, Center, Right };
 
 D2D1_COLOR_F ToColor(const tokens::Rgba& color);
-// Solid brush of a color for rt, kept by the drawing cache: the same color gives the same brush until ReleaseDrawingCache.
+// Solid brush of a color for rt, kept by the drawing cache: the same color gives the same brush until ReleaseDrawingCache
+// or until the cache drops the slot of rt (two targets are kept: the panel window and its row chart).
 // Null when rt is null or the brush cannot be created.
 ComPtr<ID2D1SolidColorBrush> MakeBrush(ID2D1RenderTarget* rt, const tokens::Rgba& color);
 ComPtr<ID2D1SolidColorBrush> MakeBrush(ID2D1RenderTarget* rt, const D2D1_COLOR_F& color);
 // Stroke style of the chart drawer, kept by the drawing cache: round caps and joins, or the dashed flat guide. Null when
-// rt is null or the style cannot be created. The pointer stays valid until ReleaseDrawingCache.
+// rt is null or the style cannot be created. The pointer stays valid until ReleaseDrawingCache or until the cache drops the
+// slot of rt, so it is used within the paint of rt.
 ID2D1StrokeStyle* ChartStrokeStyle(ID2D1RenderTarget* rt, bool dashed);
 // Drops the brushes, stroke styles and tabular typography kept between paints. A brush belongs to the render target that
-// made it, so the panel window calls this whenever it releases its target (also on D2DERR_RECREATE_TARGET).
+// made it, so each window that keeps a target calls this whenever it releases the target (the panel window and the row
+// chart window, also on D2DERR_RECREATE_TARGET).
 void ReleaseDrawingCache();
 // Series color by slot: 0 .. 5 are series-a .. series-f; other values give series-a.
 tokens::Rgba SeriesColor(const tokens::ThemeColors& theme, int slot);

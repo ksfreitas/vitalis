@@ -130,6 +130,16 @@ void ChartView::Layout(float x, float plotTop, float width)
     Rebuild();
 }
 
+bool ChartView::HasLegend() const
+{
+    // A chart without series keeps its legend row. Otherwise the legend is drawn unless no series has a name, an id or a text.
+    if (spec_.series.empty()) {
+        return true;
+    }
+    return std::any_of(spec_.series.begin(), spec_.series.end(),
+                       [](const ChartSeriesSpec& series) { return series.nameId != 0 || !series.nameText.empty(); });
+}
+
 void ChartView::Draw(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const TextStyles& styles,
                      const tokens::ThemeColors& theme, bool keyboardFocus)
 {
@@ -137,19 +147,23 @@ void ChartView::Draw(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const TextSt
         return;
     }
 
-    // Legend: a swatch and the name of each series, left to right, above the plot.
-    const float legendTop = plotTop_ - kLegendPitch;
-    float legendX = plotX_;
-    for (const ChartSeriesSpec& series : spec_.series) {
-        const float swatchTop = legendTop + kLegendSwatchInset;
-        FillRect(rt, D2D1::RectF(legendX, swatchTop, legendX + kLegendSwatchSize, swatchTop + kLegendSwatchSize),
-                 SeriesColor(theme, series.colorSlot), 2.0f);
-        const std::wstring name = Text(series.nameId);
-        const float nameWidth = MeasureLine(dwrite, styles.caption.Get(), name) + kLegendTextPad;
-        const float textLeft = legendX + kLegendTextOffset;
-        DrawLine(rt, dwrite, styles.caption.Get(), name,
-                 D2D1::RectF(textLeft, legendTop, textLeft + nameWidth, legendTop + kCaptionHeight), theme.kInkMuted);
-        legendX = textLeft + nameWidth + kLegendItemGap;
+    // Legend: a swatch and the name of each series, left to right, above the plot. A chart without a legend draws none.
+    if (HasLegend()) {
+        const float legendTop = plotTop_ - kLegendPitch;
+        float legendX = plotX_;
+        for (const ChartSeriesSpec& series : spec_.series) {
+            const float swatchTop = legendTop + kLegendSwatchInset;
+            FillRect(rt, D2D1::RectF(legendX, swatchTop, legendX + kLegendSwatchSize, swatchTop + kLegendSwatchSize),
+                     SeriesColor(theme, series.colorSlot), 2.0f);
+            // The string id's text, or the literal nameText when the series has no id.
+            const std::wstring name = series.nameId != 0 ? Text(series.nameId) : series.nameText;
+            const float nameWidth = MeasureLine(dwrite, styles.caption.Get(), name) + kLegendTextPad;
+            const float textLeft = legendX + kLegendTextOffset;
+            DrawLine(rt, dwrite, styles.caption.Get(), name,
+                     D2D1::RectF(textLeft, legendTop, textLeft + nameWidth, legendTop + kCaptionHeight),
+                     theme.kInkMuted);
+            legendX = textLeft + nameWidth + kLegendItemGap;
+        }
     }
 
     // The cursor counts only while it points at a bucket of the current geometry.

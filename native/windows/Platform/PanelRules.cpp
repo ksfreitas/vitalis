@@ -253,14 +253,21 @@ std::string RemainingPercentText(int remainingPercent, const NumberStyle& style)
 std::vector<PanelText> DiskNumberEntries(const PanelDisk& disk, const NumberStyle& style, const std::string& failingWord)
 {
     std::vector<PanelText> entries;
+    // Each rate and the temperature carry the history of their field (history_<field>), so the rows open a chart (FR-010).
     if (!disk.readText.empty()) {
-        entries.push_back(PanelText{"read", disk.readText});
+        PanelText read{"read", disk.readText};
+        read.history = disk.historyRead;
+        entries.push_back(read);
     }
     if (!disk.writeText.empty()) {
-        entries.push_back(PanelText{"write", disk.writeText});
+        PanelText write{"write", disk.writeText};
+        write.history = disk.historyWrite;
+        entries.push_back(write);
     }
     if (!disk.tempText.empty()) {
-        entries.push_back(PanelText{"temperature", disk.tempText});
+        PanelText temperature{"temperature", disk.tempText};
+        temperature.history = disk.historyTemp;
+        entries.push_back(temperature);
     }
     const DiskHealthRow health = DiskHealthRowFor(disk.health, disk.healthPctUsed);
     if (health.show) {

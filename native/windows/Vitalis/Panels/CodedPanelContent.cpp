@@ -206,6 +206,12 @@ bool CodedPanelContent::Unavailable() const
     return panels::ViewFor(current_.hero.state) == panels::PanelView::Unavailable;
 }
 
+bool CodedPanelContent::DynamicRowsInLayout() const
+{
+    // An unavailable module has no chart (HistoryDue asks for none), so its cards take no pointer and no focus.
+    return !Unavailable();
+}
+
 float CodedPanelContent::UnavailableHeight() const
 {
     float bottom = kReasonCardBottom;

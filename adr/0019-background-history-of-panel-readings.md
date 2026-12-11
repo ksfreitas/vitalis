@@ -94,3 +94,9 @@ The decisions below are architecture Decisions 2 to 8 of the feature. The full k
 - The first flush after the upgrade adds the new keys in one index rewrite (Decision 7).
 - The per-class clock depends on two checks that have not run yet: the IOReport channel-to-level mapping on each Apple chip (architecture R2), and the Windows wildcard counter on a hybrid processor (architecture R3). Without a hybrid machine, the hybrid check is recorded as not run.
 - Claims. Intended: the decisions above. Implemented: the core and the macOS shell in this branch; the Windows shell is pending (deferred by the owner). The unit tests with fake samplers prove the logic, not the hardware behavior. Verified: only as `specs/popup-history-storage/validation/macos-2026-12-09.md` shows (automated checks Pass; hands-on checks Not run; Windows Not run). The measured results of SC-003, SC-004 and SC-005 go into the validation records of each platform after a run. This record holds no measured value.
+
+## Amendment
+
+**Date:** 2026-12-10.
+
+The Windows shell is implemented in this branch, so the Windows part that the Claims line of Consequences lists as pending is done. That line describes the state on 2026-12-09 and stays as written. The decisions above are not changed. The automated checks of the Windows shell ran on the development machine on 2026-12-10. The shell built clean at warning level 4. `tests.exe` ran with 19 known failures that also fail on the tree before this work (tray golden pixel differences of the tray font on that machine). The offscreen panel renders were compared. `render-panels.ps1` and `run-panel-check.ps1` were not run. Its hands-on checks have not run, and no Windows validation record is written yet.

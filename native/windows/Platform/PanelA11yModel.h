@@ -45,11 +45,14 @@ struct A11yItem {
     std::wstring name;           // accessible name: label and value, with the state word when the row has one
     A11yRect rect;               // inside the panel
     bool selected = false;       // RadioButton: this is the selected range; ListItem: this is the selected row
-    bool focusable = false;      // a keyboard focus stop: the range buttons, the chart and the list rows
+    bool focusable = false;      // a keyboard focus stop: the range buttons, the chart, the list rows and the rows with a history
     bool focused = false;        // the keyboard focus is on this stop now (the panel holds the keyboard and the stop has it)
     std::size_t rangeIndex = 0;  // RadioButton: the range it selects (Invoke and Select)
     std::size_t rowIndex = 0;    // ListItem: the row it selects (Invoke, Select) and focuses.
     bool offscreen = false;      // ViewItems: the item has no visible part in the viewport. Items() leaves it false.
+    // Help text (UIA HelpText and FullDescription): the chart hint of a row with a history. Not part of the name; empty for the
+    // items that have none.
+    std::wstring description;
 };
 
 // The parts of the chart summary, e.g. "Time window: 12 h. Latest value: User 16%. Peak in period: 69%.". The words are
@@ -98,11 +101,16 @@ public:
     // One value row, e.g. "User: 16%", with ", " and the state word when one is given. A row with neither a label nor a
     // value is not exposed (a process row without a process, for example).
     void AddText(const std::wstring& label, const std::wstring& value, const std::wstring& state, const A11yRect& rect);
+    // One value row with a history chart: as AddText, and a keyboard focus stop. description is its help text (the chart hint),
+    // kept out of the name; focused says that the keyboard focus is on this row.
+    void AddHistoryText(const std::wstring& label, const std::wstring& value, const std::wstring& state, const A11yRect& rect,
+                        const std::wstring& description, bool focused = false);
     // One selectable row of a list, such as a disk. Its name is built as the name of a text row, and it is a focus stop.
     // selected marks the selected row; rowIndex is the row it selects (Invoke, Select) and focuses; focused says that the
-    // keyboard focus is on this row.
+    // keyboard focus is on this row. description is the help text of a row with a history (empty for none).
     void AddRow(const std::wstring& label, const std::wstring& value, const std::wstring& state, bool selected,
-                std::size_t rowIndex, const A11yRect& rect, bool focused = false);
+                std::size_t rowIndex, const A11yRect& rect, bool focused = false,
+                const std::wstring& description = std::wstring());
 
     // The items with their rectangles in content coordinates, as they were added.
     const std::vector<A11yItem>& Items() const { return items_; }
@@ -126,8 +134,9 @@ private:
 
 // The change fingerprint of the accessible items (T094). structure covers the number of items and their roles in reading
 // order, and the viewport (its offset and its height), so a scroll is a structure change (ADR 0016). text covers the root
-// name and, per item, its name and its selection. Both are 64-bit FNV-1a hashes: the same in every run, and one pass over
-// the names.
+// name and, per item, its name and its selection; an item with a description (a row with a history) also covers its
+// description. Keyboard focus is in neither, since the focus event covers it. Both are 64-bit FNV-1a hashes: the same in
+// every run, and one pass over the names.
 struct A11yFingerprint {
     std::uint64_t structure = 0;
     std::uint64_t text = 0;

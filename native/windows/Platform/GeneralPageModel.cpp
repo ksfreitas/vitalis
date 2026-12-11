@@ -8,10 +8,15 @@
 
 namespace vitalis::general {
 
-std::vector<int> IntervalChoices(int storedSeconds)
+namespace {
+
+// The choices for a stored interval: the stored value clamped to minS to maxS, added to the fixed list at its place in the
+// order when the list does not have it. Shared by the update interval and the history interval.
+template <std::size_t N>
+std::vector<int> ChoicesWithStored(const int (&fixedChoices)[N], int minS, int maxS, int storedSeconds)
 {
-    const int stored = std::clamp(storedSeconds, kIntervalMinS, kIntervalMaxS);
-    std::vector<int> choices(std::begin(kIntervalChoicesS), std::end(kIntervalChoicesS));
+    const int stored = std::clamp(storedSeconds, minS, maxS);
+    std::vector<int> choices(std::begin(fixedChoices), std::end(fixedChoices));
     if (std::find(choices.begin(), choices.end(), stored) == choices.end()) {
         // The list is sorted, so the stored value goes in front of the first larger choice.
         choices.insert(std::upper_bound(choices.begin(), choices.end(), stored), stored);
@@ -19,12 +24,26 @@ std::vector<int> IntervalChoices(int storedSeconds)
     return choices;
 }
 
-int SelectedIntervalIndex(int storedSeconds)
+// The index of the stored value (clamped as above) in ChoicesWithStored(fixedChoices, minS, maxS, storedSeconds).
+template <std::size_t N>
+int IndexOfStored(const int (&fixedChoices)[N], int minS, int maxS, int storedSeconds)
 {
-    const int stored = std::clamp(storedSeconds, kIntervalMinS, kIntervalMaxS);
-    const std::vector<int> choices = IntervalChoices(stored);
+    const int stored = std::clamp(storedSeconds, minS, maxS);
+    const std::vector<int> choices = ChoicesWithStored(fixedChoices, minS, maxS, stored);
     const auto found = std::find(choices.begin(), choices.end(), stored);
     return static_cast<int>(std::distance(choices.begin(), found));
+}
+
+}  // namespace
+
+std::vector<int> IntervalChoices(int storedSeconds)
+{
+    return ChoicesWithStored(kIntervalChoicesS, kIntervalMinS, kIntervalMaxS, storedSeconds);
+}
+
+int SelectedIntervalIndex(int storedSeconds)
+{
+    return IndexOfStored(kIntervalChoicesS, kIntervalMinS, kIntervalMaxS, storedSeconds);
 }
 
 int IntervalAt(const std::vector<int>& choices, int index)
@@ -38,6 +57,38 @@ int IntervalAt(const std::vector<int>& choices, int index)
 bool NeedsRepopulate(const std::vector<int>& currentChoices, int storedSeconds)
 {
     return IntervalChoices(storedSeconds) != currentChoices;
+}
+
+std::vector<int> HistoryIntervalChoices(int storedSeconds)
+{
+    return ChoicesWithStored(kHistoryIntervalChoicesS, kHistoryIntervalMinS, kHistoryIntervalMaxS, storedSeconds);
+}
+
+int SelectedHistoryIntervalIndex(int storedSeconds)
+{
+    return IndexOfStored(kHistoryIntervalChoicesS, kHistoryIntervalMinS, kHistoryIntervalMaxS, storedSeconds);
+}
+
+int HistoryIntervalAt(const std::vector<int>& choices, int index)
+{
+    return IntervalAt(choices, index);
+}
+
+bool NeedsHistoryRepopulate(const std::vector<int>& currentChoices, int storedSeconds)
+{
+    return HistoryIntervalChoices(storedSeconds) != currentChoices;
+}
+
+int StoredHistoryIntervalSeconds(double stored)
+{
+    if (!std::isfinite(stored)) {
+        return kHistoryIntervalDefaultS;
+    }
+    // Truncate toward zero first, then clamp, so the value is in range before it is converted to int.
+    const double truncated = std::trunc(stored);
+    const double clamped = std::clamp(truncated, static_cast<double>(kHistoryIntervalMinS),
+                                      static_cast<double>(kHistoryIntervalMaxS));
+    return static_cast<int>(clamped);
 }
 
 int GpuModeIndex(bool perGpu)
@@ -74,6 +125,11 @@ std::string IntervalPatch(int seconds)
     return "{\"update_interval_s\": " + std::to_string(seconds) + "}";
 }
 
+std::string HistoryIntervalPatch(int seconds)
+{
+    return "{\"history_interval_s\": " + std::to_string(seconds) + "}";
+}
+
 std::string ProcessRowsPatch(int rows)
 {
     return "{\"process_rows\": " + std::to_string(rows) + "}";
@@ -86,8 +142,8 @@ std::string GpuModePatch(bool perGpu)
 
 std::string ResetGeneralPatch()
 {
-    return "{\"update_interval_s\": null, \"start_at_login\": null, \"crisp_icon\": null, \"gpu_tray_mode\": null, "
-           "\"process_rows\": null}";
+    return "{\"update_interval_s\": null, \"history_interval_s\": null, \"start_at_login\": null, "
+           "\"crisp_icon\": null, \"gpu_tray_mode\": null, \"process_rows\": null}";
 }
 
 ElevatedOutcome ElevatedOutcomeFor(bool enableRequested, const elevated::ElevatedResult& result)

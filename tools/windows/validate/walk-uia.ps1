@@ -4,7 +4,8 @@ Dumps the UI Automation tree of the Vitalis panel window of one process (read-on
 
 .DESCRIPTION
 Finds the top-level windows of the given process whose class is Vitalis.Panel, prints every element with
-its control type, name, bounding rectangle and focusability, and checks each element: a radio button must
+its control type, name, bounding rectangle, focusability and help text (HelpText, and FullDescription when the element has
+one), and checks each element: a radio button must
 expose InvokePattern, no element may have an empty name, and every element must lie inside its window.
 The last line is a SUMMARY line. When the process has no Vitalis.Panel window, the last line is a FAIL line and the
 exit code is 1. With -InvokeFirst the first radio button of the panel is invoked and the tree is printed again.
@@ -38,6 +39,11 @@ $script:selected = 0
 $script:panelName = ''
 $script:panelWindows = 0
 $script:radioNames = @()
+# Keyboard focusable elements with a HelpText: the rows that have a history chart.
+$script:focusableHelp = 0
+# UIA_FullDescriptionPropertyId (30159) has no named property in the .NET wrapper, so it is looked up by its id.
+$script:fullDescription = $null
+try { $script:fullDescription = [System.Windows.Automation.AutomationProperty]::LookupById(30159) } catch { $script:fullDescription = $null }
 
 function Test-Inside($r, $w) {
     return ($r.X -ge ($w.X - 1)) -and ($r.Y -ge ($w.Y - 1)) -and (($r.X + $r.Width) -le ($w.X + $w.Width + 1)) -and (($r.Y + $r.Height) -le ($w.Y + $w.Height + 1))
@@ -48,6 +54,16 @@ function Show-Node($el, [int]$depth, $winRect) {
     $script:elements++
     $type = $c.ControlType.ProgrammaticName -replace '^ControlType\.', ''
     $r = $c.BoundingRectangle
+    $help = [string]$c.HelpText
+    $full = ''
+    if ($null -ne $script:fullDescription) {
+        try {
+            $fullValue = $el.GetCurrentPropertyValue($script:fullDescription, $true)
+            if ($fullValue -is [string]) { $full = $fullValue }
+        }
+        catch { $full = '' }
+    }
+    if ($c.IsKeyboardFocusable -and $help -ne '') { $script:focusableHelp++ }
     $patterns = @()
     foreach ($p in $el.GetSupportedPatterns()) { $patterns += $p.ProgrammaticName }
     $extra = ''
@@ -65,7 +81,10 @@ function Show-Node($el, [int]$depth, $winRect) {
     if ([string]::IsNullOrEmpty($c.Name)) { $script:problems++; $extra += ' [empty name]' }
     if (-not (Test-Inside $r $winRect)) { $script:problems++; $extra += ' [outside window]' }
     $rect = '{0},{1} {2}x{3}' -f [int]$r.X, [int]$r.Y, [int]$r.Width, [int]$r.Height
-    Write-Output ('{0}{1} | {2} | {3}{4} | focusable={5}' -f ('  ' * $depth), $type, $c.Name, $rect, $extra, $c.IsKeyboardFocusable)
+    $helpText = ''
+    if ($help -ne '') { $helpText += " | help='$help'" }
+    if ($full -ne '') { $helpText += " | full='$full'" }
+    Write-Output ('{0}{1} | {2} | {3}{4} | focusable={5}{6}' -f ('  ' * $depth), $type, $c.Name, $rect, $extra, $c.IsKeyboardFocusable, $helpText)
     $child = $walker.GetFirstChild($el)
     while ($null -ne $child) {
         Show-Node $child ($depth + 1) $winRect
@@ -101,7 +120,7 @@ foreach ($w in $tops) {
                 $inv.Invoke()
                 Start-Sleep -Milliseconds 600
                 Write-Output "after Invoke of '$($first.Current.Name)':"
-                $script:radios = 0; $script:selected = 0; $script:radioNames = @(); $script:elements = 0
+                $script:radios = 0; $script:selected = 0; $script:radioNames = @(); $script:elements = 0; $script:focusableHelp = 0
                 Show-Node $w 0 $winRect
             }
         }
@@ -111,4 +130,4 @@ if ($script:panelWindows -eq 0) {
     Write-Output "FAIL no Vitalis.Panel window for pid $ProcessId"
     exit 1
 }
-Write-Output "SUMMARY panel='$script:panelName' elements=$script:elements radioButtons=$script:radios selectedRadio=$script:selected problems=$script:problems"
+Write-Output "SUMMARY panel='$script:panelName' elements=$script:elements radioButtons=$script:radios selectedRadio=$script:selected problems=$script:problems focusableWithHelp=$script:focusableHelp"

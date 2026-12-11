@@ -11,9 +11,8 @@
 namespace vitalis {
 namespace {
 
-// The layout of the CPU panel: the chart stacks the user and system use, the numbers are user, system, up time, temperature and
-// power (the uptime, temperature and power rows are left out when the core sends none). The core groups are on the cores card,
-// not in the numbers.
+// The layout of the CPU panel: the chart stacks the user and system use, the numbers are user, system, clock, up time,
+// temperature and power (a row the core does not send is left out). The core groups are on the cores card, not in the numbers.
 ModulePanelSpec MakeCpuSpec()
 {
     ModulePanelSpec spec;
@@ -28,9 +27,11 @@ ModulePanelSpec MakeCpuSpec()
     };
     spec.chart.unitSuffix = L"%";
     spec.chart.decimals = 0;
+    // The clock comes right after the usage rows, as on macOS.
     spec.numbers = {
         {"user", strings::IDS_PANEL_NUMBER_USER},
         {"system", strings::IDS_PANEL_NUMBER_SYSTEM},
+        {"frequency", strings::IDS_PANEL_NUMBER_FREQUENCY},
         {"uptime", strings::IDS_PANEL_NUMBER_UPTIME},
         {"temperature", strings::IDS_PANEL_NUMBER_TEMPERATURE},
         {"power", strings::IDS_PANEL_NUMBER_POWER},
@@ -56,17 +57,6 @@ CoreCardStrings CardStrings()
     strings.single = panel::Text(strings::IDS_PANEL_CPU_CORES_SINGLE);
     strings.ring = panel::Text(strings::IDS_PANEL_CPU_CORES_RING);
     return strings;
-}
-
-// The text of a subtitle entry with the given key, or empty when the data has none.
-std::wstring SubtitleEntry(const PanelData& data, const char* key)
-{
-    for (const PanelText& entry : data.subtitle) {
-        if (entry.key == key) {
-            return panel::Utf16(entry.text);
-        }
-    }
-    return {};
 }
 
 }  // namespace
@@ -138,11 +128,12 @@ void CpuPanelContent::AppendAccessibleLeadCard(PanelA11yBuilder& builder, const 
     AppendCoreCardA11y(builder, layout, CardStrings().group);
 }
 
-std::wstring CpuPanelContent::SubtitleFor(const PanelData& data, float maxWidth, const TextWidth& measure) const
+std::wstring CpuPanelContent::SubtitleFor(const PanelData& /*data*/, float maxWidth, const TextWidth& measure) const
 {
-    // The header line: the model, then the clock. The temperature is a row of the numbers card, so the line has no tail.
+    // The header line is the processor model alone. The clock and the temperature are rows of the numbers card, so the line
+    // has no tail.
     const std::wstring model = model_ ? panel::Utf16(*model_) : std::wstring();
-    return ComposeCpuSubtitle(model, SubtitleEntry(data, "frequency"), std::wstring(), maxWidth, measure);
+    return ComposeCpuSubtitle(model, std::wstring(), maxWidth, measure);
 }
 
 }  // namespace vitalis

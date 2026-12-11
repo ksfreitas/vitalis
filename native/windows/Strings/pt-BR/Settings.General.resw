@@ -46,6 +46,12 @@
   <data name="settings.general.update_interval.seconds" xml:space="preserve">
     <value>{0} s</value>
   </data>
+  <data name="settings.general.history_interval.name" xml:space="preserve">
+    <value>Intervalo do histórico em segundo plano</value>
+  </data>
+  <data name="settings.general.history_interval.help" xml:space="preserve">
+    <value>Com que frequência os indicadores ocultos e os painéis fechados são lidos para os gráficos de histórico. Intervalos menores desenham gráficos mais finos e usam mais CPU.</value>
+  </data>
   <data name="settings.general.process_rows.name" xml:space="preserve">
     <value>Processos listados</value>
   </data>

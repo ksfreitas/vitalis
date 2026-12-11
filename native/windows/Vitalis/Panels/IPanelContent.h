@@ -9,6 +9,7 @@
 // Coordinates are DIPs, relative to the top-left corner of the content rectangle.
 // Threading: every call comes from the UI thread that owns the panel window.
 
+#include "Platform/ChartReadout.h"
 #include "Platform/CoreJson.h"
 #include "Platform/HistoryResult.h"
 #include "Platform/PanelA11yModel.h"
@@ -21,6 +22,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace vitalis {
 
@@ -37,6 +39,20 @@ struct InnerScrollInfo {
     D2D1_RECT_F rect{};
     float contentHeight = 0.0f;
     float offset = 0.0f;
+};
+
+// A row with a floating chart (FR-010, ADR 0020): a numeric row that has a history. The rectangle is in content DIP with the
+// scroll of the body not subtracted (the window subtracts it when it converts the rectangle to screen pixels). id is the index
+// of the row in HistoryRows, so it names the row while the list keeps its order.
+struct RowHit {
+    std::size_t id = 0;
+    float left = 0.0f;
+    float top = 0.0f;
+    float right = 0.0f;
+    float bottom = 0.0f;
+    std::wstring title;      // the row's name, e.g. the label of a numbers row or "GPU0, Usage" in the GPU table
+    std::wstring valueText;  // the value as the row shows it
+    RowHistory history;      // the series behind the row's chart
 };
 
 class IPanelContent {
@@ -103,6 +119,34 @@ public:
     virtual bool InnerScroll(InnerScrollInfo*) const { return false; }
     // Moves the inner list to offset, in DIP. The content keeps it in range.
     virtual void SetInnerOffset(float) {}
+
+    // The rows with a floating chart (FR-010, ADR 0020). A content without such rows keeps the defaults.
+    // The id of the row at (x, y), in content DIP with the scroll offset of the body already added to y (as OnMouseMove gets them);
+    // nullopt when no such row is there. It gives the id only, so a pointer move builds no text; HistoryRow gives the row itself.
+    virtual std::optional<std::size_t> RowIdAt(float, float) const { return std::nullopt; }
+    // All the rows with a history, in focus order. The id of a row is its index in this list.
+    virtual std::vector<RowHit> HistoryRows() const { return {}; }
+    // One row with a history, with its texts, by id: the row of a shown chart. A content overrides it to build that row alone.
+    // The default takes it from HistoryRows.
+    virtual std::optional<RowHit> HistoryRow(std::size_t id) const
+    {
+        const std::vector<RowHit> rows = HistoryRows();
+        if (id < rows.size()) {
+            return rows[id];
+        }
+        return std::nullopt;
+    }
+    // The id of the row with the keyboard focus, when that row has a history.
+    virtual std::optional<std::size_t> FocusedHistoryRow() const { return std::nullopt; }
+    // The row the pointer is on, or the row whose chart stays shown (the content draws its highlight); nullopt for none.
+    virtual void SetHighlightedHistoryRow(std::optional<std::size_t>) {}
+    // Left (-1) or Right (+1) pressed while a row with a history has the keyboard focus. Returns the step once and clears it;
+    // 0 when none is pending.
+    virtual int ConsumeChartRangeStep() { return 0; }
+    // The unit of the rates in the chart of a row (ChartView): binary by default.
+    virtual ChartRateUnit RowChartRateUnit() const { return ChartRateUnit::Binary; }
+    // The index of the range the panel shows (RangeSelection.h): a floating chart starts on it until the user picks a range.
+    virtual std::size_t HistoryRangeIndex() const { return 0; }
 };
 
 }  // namespace vitalis

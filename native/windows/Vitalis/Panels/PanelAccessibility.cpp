@@ -254,6 +254,13 @@ public:
         case UIA_SelectionItemIsSelectedPropertyId:
             SetBool(pRetVal, item != nullptr && item->selected);
             return S_OK;
+        case UIA_HelpTextPropertyId:
+        case UIA_FullDescriptionPropertyId:
+            // The description of a row with a history: its chart hint. The other items have none, so they leave the value empty.
+            if (item != nullptr && !item->description.empty()) {
+                return SetString(pRetVal, item->description);
+            }
+            return S_OK;
         case UIA_FrameworkIdPropertyId:
             return SetString(pRetVal, L"Win32");
         case UIA_ClassNamePropertyId:

@@ -662,3 +662,110 @@ TEST(a11y_fingerprint_default_viewport_is_the_default_argument)
     const std::vector<A11yItem> items = SampleItems();
     CHECK(vitalis::FingerprintOf(root, items) == vitalis::FingerprintOf(root, items, vitalis::A11yViewport{}));
 }
+
+// A row with a history (its chart hint is the description): the description is kept out of the name, and the row is a focus stop.
+
+TEST(a11y_history_text_keeps_its_name_and_takes_the_description)
+{
+    PanelA11yBuilder b(kWidth, kHeight);
+    b.AddHistoryText(L"User", L"16%", L"", Box(24, 308, 316, 324), L"Shows the history chart");
+    CHECK(b.Items().size() == 1);
+    CHECK(b.Items()[0].role == A11yRole::Text);
+    CHECK(b.Items()[0].name == L"User: 16%");
+    CHECK(b.Items()[0].description == L"Shows the history chart");
+    CHECK(b.Items()[0].focusable);
+    CHECK(!b.Items()[0].focused);
+}
+
+TEST(a11y_history_text_focused_is_marked)
+{
+    PanelA11yBuilder b(kWidth, kHeight);
+    b.AddHistoryText(L"User", L"16%", L"", Box(24, 308, 316, 324), L"Shows the history chart", true);
+    CHECK(b.Items().size() == 1);
+    CHECK(b.Items()[0].focused);
+    CHECK(b.Items()[0].focusable);
+}
+
+TEST(a11y_history_text_without_label_and_value_is_not_exposed)
+{
+    PanelA11yBuilder b(kWidth, kHeight);
+    b.AddHistoryText(L"", L"", L"", Box(24, 308, 316, 324), L"Shows the history chart");
+    CHECK(b.Items().empty());
+}
+
+TEST(a11y_plain_text_has_no_description_and_no_focus)
+{
+    // A row without a history is as it was: no description and no focus stop.
+    PanelA11yBuilder b(kWidth, kHeight);
+    b.AddText(L"User", L"16%", L"", Box(24, 308, 316, 324));
+    CHECK(b.Items().size() == 1);
+    CHECK(b.Items()[0].description.empty());
+    CHECK(!b.Items()[0].focusable);
+    CHECK(!b.Items()[0].focused);
+}
+
+TEST(a11y_list_row_description_keeps_the_name)
+{
+    PanelA11yBuilder b(340, 600);
+    b.AddRow(L"Disk C", L"42%", L"Normal", false, 1, Box(24, 100, 316, 120), false, L"Shows the history chart");
+    CHECK(b.Items().size() == 1);
+    CHECK(b.Items()[0].name == L"Disk C: 42%, Normal");
+    CHECK(b.Items()[0].description == L"Shows the history chart");
+    CHECK(b.Items()[0].focusable);
+}
+
+TEST(a11y_fingerprint_changes_with_the_description_of_a_history_row)
+{
+    // The description is text, not structure: a different description or none at all changes the text only.
+    const std::wstring root = L"CPU, Normal";
+    PanelA11yBuilder hinted(kWidth, kHeight);
+    hinted.AddHistoryText(L"User", L"16%", L"", Box(24, 308, 316, 324), L"Shows the history chart");
+    PanelA11yBuilder otherHint(kWidth, kHeight);
+    otherHint.AddHistoryText(L"User", L"16%", L"", Box(24, 308, 316, 324), L"Another hint");
+    PanelA11yBuilder unhinted(kWidth, kHeight);
+    unhinted.AddText(L"User", L"16%", L"", Box(24, 308, 316, 324));
+    const A11yFingerprint hintedFp = vitalis::FingerprintOf(root, hinted.Items());
+    const A11yFingerprint otherFp = vitalis::FingerprintOf(root, otherHint.Items());
+    const A11yFingerprint unhintedFp = vitalis::FingerprintOf(root, unhinted.Items());
+    CHECK(hintedFp.text != otherFp.text);
+    CHECK(hintedFp.text != unhintedFp.text);
+    CHECK(hintedFp.structure == unhintedFp.structure);
+}
+
+TEST(a11y_fingerprint_ignores_the_focus_of_a_history_row)
+{
+    // The focus has its own event: a row that gets or loses the focus leaves both parts of the fingerprint as they were.
+    const std::wstring root = L"CPU, Normal";
+    PanelA11yBuilder b(kWidth, kHeight);
+    b.AddHistoryText(L"User", L"16%", L"", Box(24, 308, 316, 324), L"Shows the history chart");
+    const A11yFingerprint before = vitalis::FingerprintOf(root, b.Items());
+    std::vector<A11yItem> focused = b.Items();
+    focused[0].focused = true;
+    const A11yFingerprint after = vitalis::FingerprintOf(root, focused);
+    CHECK(after.structure == before.structure);
+    CHECK(after.text == before.text);
+}
+
+TEST(a11y_fingerprint_is_unchanged_when_focus_moves_between_described_rows)
+{
+    // Focus moves from the first history row to the second: the focus event announces it, not the fingerprint.
+    const std::wstring root = L"CPU, Normal";
+    PanelA11yBuilder first(kWidth, kHeight);
+    first.AddHistoryText(L"User", L"16%", L"", Box(24, 308, 316, 324), L"Shows the history chart", true);
+    first.AddHistoryText(L"System", L"37%", L"", Box(24, 326, 316, 340), L"Shows the history chart", false);
+    PanelA11yBuilder second(kWidth, kHeight);
+    second.AddHistoryText(L"User", L"16%", L"", Box(24, 308, 316, 324), L"Shows the history chart", false);
+    second.AddHistoryText(L"System", L"37%", L"", Box(24, 326, 316, 340), L"Shows the history chart", true);
+    CHECK(vitalis::FingerprintOf(root, first.Items()) == vitalis::FingerprintOf(root, second.Items()));
+}
+
+TEST(a11y_fingerprint_ignores_the_focus_of_a_row_without_description)
+{
+    // The same rule for every item: a list row without a history is not changed by its focus either.
+    const std::wstring root = L"CPU, Normal";
+    PanelA11yBuilder plain(340, 600);
+    plain.AddRow(L"Disk C", L"42%", L"Normal", false, 1, Box(24, 100, 316, 120));
+    PanelA11yBuilder focused(340, 600);
+    focused.AddRow(L"Disk C", L"42%", L"Normal", false, 1, Box(24, 100, 316, 120), true);
+    CHECK(vitalis::FingerprintOf(root, focused.Items()) == vitalis::FingerprintOf(root, plain.Items()));
+}

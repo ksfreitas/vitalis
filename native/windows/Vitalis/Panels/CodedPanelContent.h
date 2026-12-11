@@ -39,6 +39,10 @@ public:
     bool InnerScroll(InnerScrollInfo* info) const override;
     void SetInnerOffset(float offset) override;
 
+protected:
+    // The unavailable view draws its cards below the reason, not at the details' places, so their rows have no chart there.
+    bool DynamicRowsInLayout() const override;
+
 private:
     // A dynamic card that the unavailable view shows, with its geometry: its index in the spec's cards, its top and height,
     // the top of its rows and its rows.

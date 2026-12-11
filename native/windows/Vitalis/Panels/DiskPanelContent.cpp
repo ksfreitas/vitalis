@@ -2,6 +2,8 @@
 
 #include "Platform/DiskRowsLayout.h"
 #include "Platform/DiskSubtitleText.h"
+#include "Platform/HistoryRowIds.h"
+#include "Platform/RangeSelection.h"
 #include "Platform/PanelDetailViews.h"
 #include "Platform/PanelRules.h"
 #include "PanelWording.h"
@@ -116,14 +118,11 @@ D2D1_RECT_F ToD2D(const disk_rows::Rect& rect)
 }
 
 // One row of the disk list: the name and the note on the first line, the bar with the state color, the used
-// percentage and the state word on the second line. The selected row has its pill behind the content.
+// percentage and the state word on the second line. The selection pill and the highlight of the row are drawn by
+// DiskPanelContent::DrawExtraCard, under the content.
 void DrawDiskRow(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const panel::TextStyles& styles,
-                 const tokens::ThemeColors& theme, const PanelDisk& disk, float top, bool selected)
+                 const tokens::ThemeColors& theme, const PanelDisk& disk, float top)
 {
-    if (selected) {
-        panel::FillRect(rt, ToD2D(PillAt(top)), theme.kSurface, panel::kSmallRadius);
-    }
-
     panel::DrawLine(rt, dwrite, styles.label.Get(), DiskName(disk),
                     D2D1::RectF(kTextLeft, top, kTextLeft + kNameWidth, top + kNameLineHeight), theme.kInk,
                     panel::Align::Left);
@@ -246,8 +245,20 @@ void DiskPanelContent::DrawExtraCard(ID2D1RenderTarget* rt, IDWriteFactory* dwri
     rt->PushAxisAlignedClip(ToD2D(disk_rows::Viewport(rowsTop, count, card.left, card.right)), D2D1_ANTIALIAS_MODE_ALIASED);
     for (std::size_t i = 0; i < count; ++i) {
         if (disk_rows::ViewPill(rowsTop, count, i, kTextLeft, kTextRight, scroll_.offset).any) {
-            DrawDiskRow(rt, dwrite, styles, theme, raw_.disks[i], disk_rows::RowTop(rowsTop, i) - scroll_.offset,
-                        i == selected);
+            const float top = disk_rows::RowTop(rowsTop, i) - scroll_.offset;
+            if (i == selected) {
+                panel::FillRect(rt, ToD2D(PillAt(top)), theme.kSurface, panel::kSmallRadius);
+            }
+            // The row with a chart (FR-015): its highlight under the content, and the chart icon at the right end of its bar line.
+            const std::optional<std::size_t> id = DiskHistoryId(i);
+            const bool active = id && HistoryRowActive(*id);
+            if (active) {
+                DrawHistoryHighlight(rt, theme, ToD2D(PillAt(top)));
+            }
+            DrawDiskRow(rt, dwrite, styles, theme, raw_.disks[i], top);
+            if (active) {
+                DrawHistoryIcon(rt, theme, HistoryIconBox(kTextRight - 8.0f, top + kBarLineTop));
+            }
         }
     }
     rt->PopAxisAlignedClip();
@@ -289,8 +300,10 @@ void DiskPanelContent::AppendAccessibleCards(PanelA11yBuilder& builder, const A1
         }
         // The accessible rectangle of a row is its selection pill, the same rectangle that is drawn and hit tested.
         const disk_rows::Rect& pill = view.visible;
+        // A disk with a history has the chart hint as its help text: its chart opens on the row (FR-010).
         builder.AddRow(DiskName(disk), panel::Utf16(DiskUsedText(disk, CurrentNumberStyle())), state,
-                       i == selected, i, A11yRect{pill.left, pill.top, pill.right, pill.bottom}, i == focused);
+                       i == selected, i, A11yRect{pill.left, pill.top, pill.right, pill.bottom}, i == focused,
+                       disk.historyUsed ? panel::Text(strings::IDS_PANEL_ROWGRAPH_A11Y_HINT) : std::wstring());
     }
 }
 
@@ -325,6 +338,12 @@ void DiskPanelContent::AccessibleFocusRow(std::size_t index)
 
 bool DiskPanelContent::OnKey(unsigned int virtualKey)
 {
+    // While the list holds the focus, Left and Right step the chart of the focused row and do not scroll (ADR 0020, item 6).
+    const std::size_t listRow = FocusedRow();
+    if ((virtualKey == kVkLeft || virtualKey == kVkRight) && listRow != kNoRow && DiskHistoryId(listRow)) {
+        SetChartRangeStep(virtualKey == kVkLeft ? -1 : 1);
+        return true;
+    }
     const bool used = ModulePanelContent::OnKey(virtualKey);
     // Tab, Up and Down move the keyboard focus between the rows: the focused row is scrolled into the list (ADR 0016).
     const std::size_t focused = FocusedRow();
@@ -332,6 +351,82 @@ bool DiskPanelContent::OnKey(unsigned int virtualKey)
         RevealRow(focused);
     }
     return used;
+}
+
+bool DiskPanelContent::RowHitArea(D2D1_RECT_F* area) const
+{
+    if (area == nullptr) {
+        return false;
+    }
+    // Without disks there is no list, and no row gives a hit: an empty area.
+    if (raw_.disks.empty()) {
+        *area = D2D1::RectF(0.0f, 0.0f, 0.0f, 0.0f);
+        return true;
+    }
+    // A row scrolled out of the list gives no hit: the point must be inside the list's viewport (ADR 0016). The area is read when
+    // the row rectangles are rebuilt, not on every pointer move.
+    const D2D1_RECT_F card = ExtraCardRect();
+    *area = ToD2D(disk_rows::Viewport(RowsTopOf(card.top), raw_.disks.size(), card.left, card.right));
+    return true;
+}
+
+std::optional<std::size_t> DiskPanelContent::FocusedHistoryRow() const
+{
+    // The focus of a disk row with a chart is the focus of the disk list (FR-015); the other rows keep the content's focus stops.
+    const std::size_t listRow = FocusedRow();
+    if (listRow == kNoRow) {
+        return ModulePanelContent::FocusedHistoryRow();
+    }
+    return DiskHistoryId(listRow);
+}
+
+std::optional<std::size_t> DiskPanelContent::DiskHistoryId(std::size_t index) const
+{
+    if (index >= raw_.disks.size() || !raw_.disks[index].historyUsed) {
+        return std::nullopt;
+    }
+    // The disks with a history are the extra rows, numbered after the numbers and dynamic rows, in the order of the list: the id
+    // is the one of the extra row this disk is among the extra rows with a history.
+    std::size_t extraIndex = 0;
+    for (std::size_t i = 0; i < index; ++i) {
+        if (raw_.disks[i].historyUsed) {
+            ++extraIndex;
+        }
+    }
+    return ExtraRowId(HistoryCounts(), extraIndex);
+}
+
+void DiskPanelContent::AppendExtraHistoryRows(std::vector<RowHit>& rows, const HistoryRowCounts& before, bool withText,
+                                              std::optional<std::size_t> onlyId) const
+{
+    if (raw_.disks.empty()) {
+        return;
+    }
+    const std::size_t count = raw_.disks.size();
+    const float rowsTop = RowsTopOf(ExtraCardRect().top);
+    std::size_t extraIndex = 0;
+    for (std::size_t i = 0; i < count; ++i) {
+        const PanelDisk& disk = raw_.disks[i];
+        if (!disk.historyUsed) {
+            continue;
+        }
+        // The whole pill, so the ids stay the same while the list scrolls. The hit test leaves out the rows scrolled out of the
+        // list (RowHitArea).
+        const disk_rows::Rect pill =
+            disk_rows::RowPill(disk_rows::RowContent(disk_rows::RowTop(rowsTop, i) - scroll_.offset, kTextLeft, kTextRight));
+        RowHit hit;
+        hit.id = ExtraRowId(before, extraIndex++);
+        hit.left = pill.left;
+        hit.top = pill.top;
+        hit.right = pill.right;
+        hit.bottom = pill.bottom;
+        if (RowTextWanted(withText, onlyId, hit.id)) {
+            hit.title = DiskName(disk);
+            hit.valueText = panel::Utf16(DiskUsedText(disk, CurrentNumberStyle()));
+            hit.history = *disk.historyUsed;
+        }
+        rows.push_back(std::move(hit));
+    }
 }
 
 bool DiskPanelContent::InnerScroll(InnerScrollInfo* info) const
@@ -351,6 +446,7 @@ void DiskPanelContent::SetInnerOffset(float offset)
 {
     scroll_.offset = offset;
     scroll::Clamp(scroll_);
+    InvalidateRowSlots();  // the rows of the list moved
 }
 
 void DiskPanelContent::RevealRow(std::size_t index)
@@ -361,6 +457,7 @@ void DiskPanelContent::RevealRow(std::size_t index)
     // The pill of the row, in the list's own coordinates: the smallest move that shows all of it.
     const float top = disk_rows::ListRowTop(index);
     scroll::ScrollToRevealed(scroll_, top, top + disk_rows::PillHeight());
+    InvalidateRowSlots();  // the list may have scrolled, so its rows moved
 }
 
 std::wstring DiskPanelContent::SubtitleFor(const PanelData& data, float maxWidth, const TextWidth& measure) const

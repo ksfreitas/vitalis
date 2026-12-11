@@ -85,6 +85,7 @@ public:
     void OnPanelFirstPaint() override;
     void OnPanelInteraction() override;
     void OnPanelFocusDenied(bool fallbackGranted) override;
+    std::optional<HistoryResult> OnPanelQueryHistory(const std::string& seriesCsv, std::uint32_t rangeS, std::uint32_t bars) override;
 
 private:
     // Creates the core, the window, the tray and the timer. Returns kExitOk or the exit code of the failure.

@@ -25,6 +25,8 @@ public:
 
     void Update(const PanelData& data) override;
     void SetHistory(const HistoryResult& result) override;
+    // The rows' charts show bit rates when the panel's rates are in bit/s (the unit of the core's rate texts).
+    ChartRateUnit RowChartRateUnit() const override;
 
 protected:
     float ExtraCardHeight() const override;

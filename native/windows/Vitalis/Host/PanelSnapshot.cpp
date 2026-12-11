@@ -11,8 +11,10 @@
 
 #include "../Panels/ChartView.h"
 #include "../Panels/IPanelContent.h"
+#include "../Panels/PanelCommon.h"
 #include "../Panels/PanelContentFactory.h"
 #include "../Panels/PanelWindow.h"
+#include "../Panels/RowGraphContent.h"
 #include "Platform/CoreJson.h"
 #include "Platform/HistoryResult.h"
 #include "Platform/NumberFormat.h"
@@ -457,6 +459,161 @@ bool RenderPanelPng(const PanelSnapshotOptions& options, const PanelData& data, 
     return WritePng(factories, bitmap.Get(), width, height, options.outPath, error);
 }
 
+// The units of a row's history, as the core codes them (VtUnit, the Unit of catalog.rs): 1 percent, 2 bytes, 3 bytes per second,
+// 4 degrees Celsius, 5 hertz, 6 watts, 7 revolutions per minute, 8 frames per second, 9 milliseconds and 10 seconds. Each unit
+// has a wave: its base, its swing and whether its values are percentages, capped at 100.
+struct RowWave {
+    float base;
+    float swing;
+    bool percent;
+};
+
+RowWave RowWaveOf(int vtUnit)
+{
+    switch (vtUnit) {
+    case 1:
+        return RowWave{45.0f, 30.0f, true};
+    case 2:
+        return RowWave{8.0e9f, 2.0e9f, false};
+    case 3:
+        return RowWave{1572864.0f, 1048576.0f, false};  // 1.5 MiB/s with a swing of 1 MiB/s, in bytes per second
+    case 4:
+        return RowWave{60.0f, 10.0f, false};
+    case 5:
+        return RowWave{4.6e9f, 0.4e9f, false};
+    case 6:
+        return RowWave{60.0f, 20.0f, false};
+    case 7:
+        return RowWave{1200.0f, 300.0f, false};
+    case 8:
+        return RowWave{118.0f, 12.0f, false};
+    case 9:
+        return RowWave{14.0f, 4.0f, false};
+    case 10:
+        return RowWave{10.0f, 3.0f, false};
+    default:
+        return RowWave{1.0f, 0.5f, false};
+    }
+}
+
+// The reply a row chart gets in place of a query: bars buckets per series, a smooth wave per series in the unit of the row (the byte
+// rates in bytes per second, as the core stores them), and the stats of the waves. Each series has its own phase, so the lines do
+// not lie on each other. The same arguments always give the same values.
+HistoryResult MakeRowHistory(int vtUnit, std::size_t series, std::uint32_t rangeSeconds, std::uint32_t bars)
+{
+    constexpr double kPi = 3.14159265358979323846;
+    const RowWave wave = RowWaveOf(vtUnit);
+    HistoryResult result;
+    result.bars = bars;
+    result.series = static_cast<std::uint32_t>(series);
+    result.startWallMs = kHistoryStartMs;
+    result.stepMs = rangeSeconds * 1000u / bars;
+    result.flags = 1;  // the stats are present
+    result.samples.resize(series);
+    result.peaks.resize(series);
+    result.periodMin.resize(series);
+    result.periodAvg.resize(series);
+    for (std::size_t s = 0; s < series; ++s) {
+        const double phase = 0.9 * static_cast<double>(s);
+        const float base = wave.base * (1.0f - 0.1f * static_cast<float>(s));
+        float peak = 0.0f;
+        float minimum = std::numeric_limits<float>::max();
+        double sum = 0.0;
+        result.samples[s].resize(bars);
+        for (std::uint32_t b = 0; b < bars; ++b) {
+            // Two cycles across the window.
+            const double angle = 4.0 * kPi * static_cast<double>(b) / static_cast<double>(bars) + phase;
+            float avg = std::max(0.0f, base + wave.swing * static_cast<float>(std::sin(angle)));
+            float max = avg * 1.05f;
+            if (wave.percent) {
+                avg = std::min(avg, 100.0f);
+                max = std::min(max, 100.0f);
+            }
+            result.samples[s][b] = ChartSample{avg, max};
+            peak = std::max(peak, max);
+            minimum = std::min(minimum, avg);
+            sum += static_cast<double>(avg);
+        }
+        result.peaks[s] = peak;
+        result.periodMin[s] = minimum;
+        result.periodAvg[s] = static_cast<float>(sum / static_cast<double>(bars));
+    }
+    return result;
+}
+
+// Renders the floating row chart of the row options.row of the panel of data, with a synthetic history, and writes the PNG. The
+// chart is drawn as the window draws it (RowGraphContent::Draw), at the width of the window and the height of its content.
+bool RenderRowGraphPng(const PanelSnapshotOptions& options, const PanelData& data, std::string& error)
+{
+    Factories factories;
+    if (!CreateFactories(factories, error)) {
+        return false;
+    }
+    std::unique_ptr<IPanelContent> content = CreatePanelContent(options.module);
+    if (!content) {
+        error = "no panel content for module " + options.module;
+        return false;
+    }
+    content->Update(data);
+
+    // The rows with a history, in the order of the panel: the numbers rows first (IPanelContent::HistoryRows).
+    const std::vector<RowHit> rows = content->HistoryRows();
+    const std::size_t index = static_cast<std::size_t>(options.row.value_or(0u));
+    if (index >= rows.size()) {
+        error = "the fixture has " + std::to_string(rows.size()) + " rows with a history, so row " + std::to_string(index) +
+                " does not exist";
+        return false;
+    }
+    const RowHit& row = rows[index];
+
+    // The chart opens on the panel's range. Its first request names the range and the bucket count that the reply is made for.
+    vitalis::panel::RowGraphContent chart;
+    chart.SetHeader(row.title, row.valueText);
+    chart.Open(row.history, content->RowChartRateUnit(), content->HistoryRangeIndex());
+    const std::optional<PanelHistoryRequest> request = chart.HistoryDue(0);
+    if (!request) {
+        error = "the row chart asks for no history";
+        return false;
+    }
+    chart.ApplyReply(MakeRowHistory(row.history.unit, row.history.series.size(), request->rangeS, request->bars));
+    const float heightDip = chart.Layout(vitalis::panel::kChartWidthDip);
+
+    // The size of the window: its width and the height of its content, in pixels at the DPI of the render (the window's rule).
+    const float scale = static_cast<float>(options.dpi) / 96.0f;
+    const UINT width = static_cast<UINT>(std::lround(vitalis::panel::kChartWidthDip * scale));
+    const UINT height = static_cast<UINT>(std::lround(heightDip * scale));
+    if (width == 0u || height == 0u) {
+        error = "the row chart has no size to draw";
+        return false;
+    }
+
+    ComPtr<IWICBitmap> bitmap = MakeBitmap(factories, width, height, error);
+    if (!bitmap) {
+        return false;
+    }
+    ComPtr<ID2D1RenderTarget> target = MakeTarget(factories, bitmap.Get(), options.dpi, error);
+    if (!target) {
+        return false;
+    }
+    const vitalis::panel::TextStyles styles = vitalis::panel::MakeTextStyles(factories.dwrite.Get());
+    if (!styles.Valid()) {
+        error = "the text styles of the row chart cannot be created";
+        return false;
+    }
+
+    const tokens::ThemeColors& theme = options.light ? tokens::kLight : tokens::kDark;
+    target->BeginDraw();
+    chart.Draw(target.Get(), factories.dwrite.Get(), styles, theme);
+    const HRESULT ended = target->EndDraw();
+    // The drawing cache keeps the target and the factories. The snapshot draws once, so they are dropped here.
+    vitalis::panel::ReleaseDrawingCache();
+    if (FAILED(ended)) {
+        error = "the row chart cannot be drawn: " + Hex(ended);
+        return false;
+    }
+    return WritePng(factories, bitmap.Get(), width, height, options.outPath, error);
+}
+
 }  // namespace
 
 int RunPanelSnapshot(const PanelSnapshotRequest& request)
@@ -485,11 +642,14 @@ int RunPanelSnapshot(const PanelSnapshotRequest& request)
         LogLine(error);
         return kSnapshotExitFailed;
     }
-    if (!RenderPanelPng(options, *data, error)) {
+    const bool rendered = options.rowGraph ? RenderRowGraphPng(options, *data, error) : RenderPanelPng(options, *data, error);
+    if (!rendered) {
         LogLine(error);
         return kSnapshotExitFailed;
     }
-    LogLine("wrote " + Utf8(options.outPath) + " (" + options.module + ", " + std::to_string(options.dpi) + " DPI)");
+    const std::string what =
+        options.rowGraph ? options.module + " row " + std::to_string(options.row.value_or(0u)) : options.module;
+    LogLine("wrote " + Utf8(options.outPath) + " (" + what + ", " + std::to_string(options.dpi) + " DPI)");
     return kSnapshotExitOk;
 }
 

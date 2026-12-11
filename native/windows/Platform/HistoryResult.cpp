@@ -10,12 +10,14 @@
 namespace vitalis {
 namespace {
 
-// Fixed header: u32 bars, u32 series, i64 start_wall_ms, u32 step_ms, u32 reserved.
+// Fixed header: u32 bars, u32 series, i64 start_wall_ms, u32 step_ms, u32 flags.
 constexpr std::size_t kHeaderBytes = 24;
 // One bucket: f32 avg and f32 max.
 constexpr std::uint64_t kBucketBytes = 8;
-// One series peak: f32.
-constexpr std::uint64_t kPeakBytes = 4;
+// The tail of one series: f32 period peak, f32 period min and f32 period avg.
+constexpr std::uint64_t kPeakBytes = 12;
+// Flags bit 0: the period min and avg blocks are present.
+constexpr std::uint32_t kFlagStats = 1u;
 
 // Reads a little-endian u32 at offset. The caller has checked that four bytes are present.
 std::uint32_t ReadU32(std::string_view bytes, std::size_t offset)
@@ -51,10 +53,15 @@ std::optional<HistoryResult> DecodeHistoryResult(std::string_view bytes)
     }
     const std::uint32_t bars = ReadU32(bytes, 0);
     const std::uint32_t series = ReadU32(bytes, 4);
+    const std::uint32_t flags = ReadU32(bytes, 20);
+    // Only replies that carry the stats (period min and avg) are read.
+    if ((flags & kFlagStats) == 0) {
+        return std::nullopt;
+    }
 
-    // Expected size: the header, then series * bars buckets, then series peaks. The size of one series fits
-    // in 64 bits because bars is 32-bit. The product with the series count is tested by division first, so it
-    // cannot overflow. Any mismatch is rejected here, before anything is allocated.
+    // Expected size: the header, then series * bars buckets, then the tail of each series (peak, min, avg). The
+    // size of one series fits in 64 bits because bars is 32-bit. The product with the series count is tested by
+    // division first, so it cannot overflow. Any mismatch is rejected here, before anything is allocated.
     const auto body = static_cast<std::uint64_t>(bytes.size() - kHeaderBytes);
     const std::uint64_t perSeries = static_cast<std::uint64_t>(bars) * kBucketBytes + kPeakBytes;
     if (series != 0 && perSeries > body / series) {
@@ -69,7 +76,7 @@ std::optional<HistoryResult> DecodeHistoryResult(std::string_view bytes)
     result.series = series;
     result.startWallMs = ReadI64(bytes, 8);
     result.stepMs = ReadU32(bytes, 16);
-    // The reserved word at offset 20 is ignored.
+    result.flags = flags;
 
     const auto seriesCount = static_cast<std::size_t>(series);
     const auto barCount = static_cast<std::size_t>(bars);
@@ -86,6 +93,16 @@ std::optional<HistoryResult> DecodeHistoryResult(std::string_view bytes)
     result.peaks.resize(seriesCount);
     for (float& peak : result.peaks) {
         peak = ReadF32(bytes, offset);
+        offset += 4;
+    }
+    result.periodMin.resize(seriesCount);
+    for (float& minimum : result.periodMin) {
+        minimum = ReadF32(bytes, offset);
+        offset += 4;
+    }
+    result.periodAvg.resize(seriesCount);
+    for (float& average : result.periodAvg) {
+        average = ReadF32(bytes, offset);
         offset += 4;
     }
     return result;

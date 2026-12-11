@@ -4,11 +4,11 @@
 
 Vitalis is a lightweight system monitor for the Windows notification area and the macOS menu bar. The Rust core in `crates/` holds all platform-free logic and the C ABI. The native shells in `native/` draw the surfaces and own the operating-system events.
 
-The feature is specified in `specs/archived/vitalis-system-monitor/` and built in this repository, Windows first. The macOS phases were built on a Mac on 2026-12-07. Their automated checks ran there. All hands-on checks, on macOS and on Windows, are done and recorded as Pass in the validation records. Nothing is verified on hardware until its validation record says so.
+The feature is specified in `specs/archived/vitalis-system-monitor/` and built in this repository, Windows first. The macOS phases were built on a Mac on 2026-12-07. Their automated checks ran there. The hands-on checks of version 0.1.0, on macOS and on Windows, are done and recorded as Pass in the validation records. The hands-on checks of version 0.1.1 are Not run on both platforms until their validation records in `specs/popup-history-storage/validation/` say otherwise. Nothing is verified on hardware until its validation record says so.
 
 The first release, v0.1.0 (2026-12-08), is on GitHub with the macOS zip: Apple Silicon, macOS 14 or later, ad-hoc signed and not notarized. On 2026-12-09 the Windows zip was attached to the same release. It is not code-signed.
 
-Version 0.1.1 is prepared on 2026-12-10: row charts, history of every numeric row also while panels are closed, the Frequency row and the background history interval. The core and the macOS shell were built and checked on a Mac. Its Windows shell is built later on a Windows PC (`specs/popup-history-storage/plan.md`, Phase 7). The release is not tagged or published yet, and nothing of it is verified on Windows.
+Version 0.1.1 is prepared on 2026-12-10: row charts, history of every numeric row also while panels are closed, the Frequency row and the background history interval. The core and the macOS shell were built and checked on a Mac. The Windows shell of 0.1.1 was built on a Windows PC on 2026-12-10. It built clean at warning level 4. `tests.exe` ran with 19 known failures that also fail on the tree before this work (tray golden pixel differences of the tray font on that machine). The offscreen panel renders were compared. `render-panels.ps1` and `run-panel-check.ps1` were not run. Its hands-on checks are not done, and nothing is verified on Windows hardware until its validation record says so. The release is not tagged or published yet.
 
 ## Project map
 
@@ -38,7 +38,7 @@ Version 0.1.1 is prepared on 2026-12-10: row charts, history of every numeric ro
 - **Disabled means free.** A disabled indicator or optional reading causes no sampling, no timer, no history write and no network use. The planner (`crates/vitalis-core/src/planner.rs`) decides what each tick reads. Do not add a source outside that plan.
 - **Core returns codes.** The core returns status codes, reason codes and numbers, never display text. Shells own their strings.
 - **Strings in both languages.** Every user-visible string exists in pt-BR and en-US, comes from the shell's resource files and is never hard-coded. Unknown system languages fall back to pt-BR. Text follows the tone of the design package: direct, short nouns as labels, no emoji, no exclamation marks and no marketing text.
-  - Exception: the tray labels in the `kPolicies` table of `native/windows/VitalisSettings/IndicatorsModel.cpp` (for example `CPU`, `DN` and `UP`) and the unit letters of the rates are literals that mirror the icon labels of the core catalog. They are the accepted exception to this rule.
+  - Exception: the tray labels in the `kPolicies` table of `native/windows/VitalisSettings/IndicatorsModel.cpp` (for example `CPU`, `DN` and `UP`) are literals that mirror the icon labels of the core catalog, and the unit symbols of readings (for example W, rpm, fps, ms, Hz, the degree sign and the rate units) are language-neutral literals. They are the accepted exception to this rule.
 - **Design package as standard.** `design/vitalis-design-system/` defines the surfaces, tokens, tray rules and tone. Its `README.md` wins over component files, and component files win over comments in the token files. Do not copy art, names, layouts or text from another monitor, and do not ship font files.
 - **One thread per core handle.** A shell calls one core handle from one thread. The core starts no thread of its own. The only extra threads are the optional readings, and only while they are enabled. The ETW readings of the Network panel exist only while that panel is open (ADR 0009).
 - **The ABI is a contract.** `include/vitalis_core.h` and the Rust structs change together, and the header contract test must pass. Struct sizes and field offsets are part of the ABI. The per-tick path passes binary data only; JSON is for cold calls.
@@ -54,7 +54,7 @@ This feature replaces the platform-parity rule of telaviva-oled, which requires 
 
 - Shared phases S1 to S4 (workspace, core, sampler trait and C ABI) run on the Windows development machine. They are checked there and, through CI, on macOS.
 - Windows phases W1 to W6 run on the Windows development machine.
-- macOS phases M1 to M3 follow the same plan. They were built on a Mac on 2026-12-07, and their automated checks ran there. Each one ends with a macOS checklist that is executed on the Mac. The hands-on macOS checks are done and recorded as Pass in the validation records.
+- macOS phases M1 to M3 follow the same plan. They were built on a Mac on 2026-12-07, and their automated checks ran there. Each one ends with a macOS checklist that is executed on the Mac. The hands-on macOS checks of version 0.1.0 are done and recorded as Pass in the validation records. The hands-on macOS checks of version 0.1.1 are Not run until their validation records say otherwise.
 - Polish (P) is platform-neutral documentation. It runs after W6 for the Windows release and is refreshed after M3.
 - `/codeadvisor-dev:implement` on the Windows machine runs the S and W phases only.
 
@@ -66,7 +66,7 @@ Keep three kinds of claim apart:
 - **Implemented:** what the code does. Unit tests with fake samplers prove the logic, not the hardware behavior.
 - **Verified:** what a validation record shows after a run, on a named machine, with Pass or Fail per item.
 
-The hands-on checks of macOS and Windows are done and recorded as Pass in the validation records. Hardware, accuracy and resource results (CPU, memory, wakeups, efficiency mode and network traffic) are recorded in `specs/archived/vitalis-system-monitor/validation/` only after a run. Do not write a measured value into docs, comments or commit messages before it exists.
+The hands-on checks of macOS and Windows for version 0.1.0 are done and recorded as Pass in the validation records. The hands-on checks of version 0.1.1 are Not run on both platforms until their validation records say otherwise. Hardware, accuracy and resource results (CPU, memory, wakeups, efficiency mode and network traffic) are recorded in `specs/archived/vitalis-system-monitor/validation/` only after a run. Do not write a measured value into docs, comments or commit messages before it exists.
 
 ## Commits and branches
 

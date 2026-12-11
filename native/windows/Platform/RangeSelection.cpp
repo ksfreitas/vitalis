@@ -1,5 +1,7 @@
 #include "RangeSelection.h"
 
+#include "RowGraphRules.h"
+
 #include <cstddef>
 #include <map>
 #include <string>
@@ -51,6 +53,14 @@ std::size_t RangeSelection::FocusedRow() const
     return focus_ == kGroupStop ? focusedRow_ : kNoRow;
 }
 
+std::size_t RangeSelection::FocusedHistoryRow() const
+{
+    if (focus_ < kHistoryRowStopBase || focus_ - kHistoryRowStopBase >= historyRows_) {
+        return kNoRow;
+    }
+    return focus_ - kHistoryRowStopBase;
+}
+
 void RangeSelection::SetRowGroup(std::size_t rows, std::size_t selectedRow)
 {
     rows_ = rows;
@@ -69,6 +79,15 @@ void RangeSelection::SetRowGroup(std::size_t rows, std::size_t selectedRow)
     }
 }
 
+void RangeSelection::SetHistoryRows(std::size_t count)
+{
+    historyRows_ = count;
+    // A focused history row that the count no longer covers moves to the chart.
+    if (focus_ >= kHistoryRowStopBase && focus_ - kHistoryRowStopBase >= historyRows_) {
+        focus_ = kChartStop;
+    }
+}
+
 void RangeSelection::FocusRow(std::size_t row)
 {
     if (rows_ == 0) {
@@ -80,8 +99,17 @@ void RangeSelection::FocusRow(std::size_t row)
 
 void RangeSelection::MoveFocus(bool backward)
 {
-    // The group stop exists only while the group has rows. Without rows the order is the one without a group.
-    const std::size_t lastStop = rows_ > 0 ? kGroupStop : kChartStop;
+    // The last stop is the last history row, else the group while it has rows, else the chart.
+    std::size_t lastStop = kChartStop;
+    if (rows_ > 0) {
+        lastStop = kGroupStop;
+    }
+    if (historyRows_ > 0) {
+        lastStop = kHistoryRowStopBase + historyRows_ - 1;
+    }
+    // The stop after the group: the first history row while there are history rows, else the first button.
+    const std::size_t firstAfterGroup = historyRows_ > 0 ? kHistoryRowStopBase : kFirstButton;
+    const std::size_t historyRow = FocusedHistoryRow();
 
     if (focus_ == kNoFocus) {
         focus_ = backward ? lastStop : kFirstButton;
@@ -89,10 +117,23 @@ void RangeSelection::MoveFocus(bool backward)
         if (backward) {
             focus_ = kLastButton;
         } else {
-            focus_ = rows_ > 0 ? kGroupStop : kFirstButton;
+            // The group comes first while it has rows; without rows the order skips it.
+            focus_ = rows_ > 0 ? kGroupStop : firstAfterGroup;
         }
     } else if (focus_ == kGroupStop) {
-        focus_ = backward ? kChartStop : kFirstButton;
+        focus_ = backward ? kChartStop : firstAfterGroup;
+    } else if (historyRow != kNoRow) {
+        // A history row: forward goes to the next row and, after the last row, to the first button. Backward goes to
+        // the previous row and, before the first row, to the group, or to the chart without rows.
+        if (backward) {
+            if (historyRow > kFirstRow) {
+                focus_ = focus_ - 1;
+            } else {
+                focus_ = rows_ > 0 ? kGroupStop : kChartStop;
+            }
+        } else {
+            focus_ = historyRow + 1 < historyRows_ ? focus_ + 1 : kFirstButton;
+        }
     } else if (backward) {
         // A range button: backward goes to the previous button and, before the first button, to the last stop.
         focus_ = focus_ > kFirstButton ? focus_ - 1 : lastStop;
@@ -148,6 +189,19 @@ RangeSelection::KeyOutcome RangeSelection::OnKey(unsigned int virtualKey)
         return outcome;
     }
 
+    // A history row has focus: Left and Right ask the caller to step the range of the chart. The selection does not
+    // change here. Every other key is left to the panel, which scrolls the body.
+    if (FocusedHistoryRow() != kNoRow) {
+        if (virtualKey == kVkLeft) {
+            outcome.handled = true;
+            outcome.rangeStep = -1;
+        } else if (virtualKey == kVkRight) {
+            outcome.handled = true;
+            outcome.rangeStep = 1;
+        }
+        return outcome;
+    }
+
     // The chart or no stop has focus: the range buttons do not handle keys.
     if (focus_ >= kRangeCount) {
         return outcome;
@@ -195,6 +249,25 @@ std::size_t RememberedRange(const std::string& module)
 void RememberRange(const std::string& module, std::size_t index)
 {
     RememberedRanges()[module] = ClampRange(index);
+}
+
+void ResetRememberedRangesForTests()
+{
+    RememberedRanges().clear();
+}
+
+void RememberPick(RangeMemoryKind kind, const std::string& module, std::size_t index)
+{
+    switch (kind) {
+    case RangeMemoryKind::PerModule:
+        RememberRange(module, index);
+        break;
+    case RangeMemoryKind::PickedInChart:
+        rowgraph::RememberPickedRange(index);
+        break;
+    case RangeMemoryKind::None:
+        break;
+    }
 }
 
 }  // namespace vitalis

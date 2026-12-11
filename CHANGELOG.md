@@ -6,7 +6,7 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Changed
 
-- Row charts: a floating chart opens on the range you chose last in a floating chart, kept until the app restarts, instead of going back to the panel's range. On macOS; the Windows shell is intended to follow.
+- Row charts: a floating chart opens on the range you chose last in a floating chart, kept until the app restarts, instead of going back to the panel's range. On Windows and macOS.
 
 ## 0.1.1 - 2026-12-10
 
@@ -21,7 +21,7 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Changed
 
-- Processor panel: the CPU clock left the panel header on Windows and macOS. The header shows the processor model only.
+- Processor panel: the CPU clock left the panel header on Windows and macOS. The header shows the processor name on Windows and the processor model on macOS.
 - History file: the index is rewritten once per flush, and contiguous records are written as one run. The file format and the fixed size per series do not change (ADR 0005, amendment of 2026-12-09).
 
 ## 0.1.0 - 2026-12-08

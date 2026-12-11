@@ -297,6 +297,12 @@ void NetworkPanelContent::AppendAccessibleProcessRows(PanelA11yBuilder& builder,
     }
 }
 
+ChartRateUnit NetworkPanelContent::RowChartRateUnit() const
+{
+    // The row charts read like the rates of the panel: bits when the core's rate texts are in bit/s.
+    return bitUnit_ ? ChartRateUnit::Bits : ChartRateUnit::Binary;
+}
+
 void NetworkPanelContent::SetHistory(const HistoryResult& result)
 {
     history_ = result;

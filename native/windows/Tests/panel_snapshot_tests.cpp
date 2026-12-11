@@ -7,6 +7,10 @@
 #include "TestHarness.h"
 
 #include "Platform/CoreJson.h"
+#include "Platform/HistoryRowIds.h"
+#include "Platform/NumberFormat.h"
+#include "Platform/PanelDetailViews.h"
+#include "Platform/PanelRules.h"
 #include "Platform/PanelSizing.h"
 #include "Vitalis/Host/PanelSnapshotFixtures.h"
 #include "Vitalis/Host/PanelSnapshotOptions.h"
@@ -347,7 +351,7 @@ TEST(panel_snapshot_fixture_texts_are_the_core_format)
     CHECK_EQ(TextOf(disk->subtitle, "free"), std::string("94,3 GiB"));
 }
 
-// The CPU fixture is the owner's processor: the name, a 5.15 GHz clock in the subtitle, 16 processors of the performance class
+// The CPU fixture is the owner's processor: the name, a 5.15 GHz clock as a numbers row, 16 processors of the performance class
 // with varied usages, the group mean, and four processes.
 TEST(panel_snapshot_cpu_fixture_has_the_owner_processor)
 {
@@ -375,11 +379,9 @@ TEST(panel_snapshot_cpu_fixture_has_the_owner_processor)
     CHECK(data->coreGroups.performance.has_value());
     CHECK(!data->coreGroups.efficiency.has_value());
     CHECK_EQ(data->processes.size(), std::size_t{4});
-    bool clock = false;
-    for (const vitalis::PanelText& entry : data->subtitle) {
-        clock = clock || (entry.key == "frequency" && entry.text == "5,15 GHz");
-    }
-    CHECK(clock);
+    // The clock is a numbers row: the header of the panel is the model alone.
+    CHECK(data->subtitle.empty());
+    CHECK_EQ(TextOf(data->numbers, "frequency"), std::string("5,15 GHz"));
 }
 
 // The hybrid fixture has two classes: 6 performance and 8 efficiency processors, and a mean of each class.
@@ -424,6 +426,47 @@ TEST(panel_snapshot_cpu_fixtures_carry_the_uptime_after_system)
         CHECK(uptimeAt < data->numbers.size());
         CHECK(systemAt < uptimeAt);
         CHECK(IsUptimeText(TextOf(data->numbers, "uptime")));
+    }
+}
+
+// The clock row of each CPU fixture carries its history as the core sends it: no subtitle entry, and one series, cpu.freq,
+// for one clock; for two classes the performance and the efficiency series, with the roles 1 and 2. The unit 5 is hertz.
+TEST(panel_snapshot_cpu_fixtures_carry_the_clock_history)
+{
+    for (const char* name : {"cpu", "cpu-hybrid", "cpu-idle"}) {
+        const std::optional<PanelData> data = Fixture(name);
+        CHECK(data.has_value());
+        if (!data) {
+            continue;
+        }
+        CHECK(data->subtitle.empty());
+        const vitalis::PanelText* frequencyRow = nullptr;
+        for (const vitalis::PanelText& entry : data->numbers) {
+            if (entry.key == "frequency") {
+                frequencyRow = &entry;
+            }
+        }
+        CHECK(frequencyRow != nullptr && frequencyRow->history.has_value());
+        if (!frequencyRow || !frequencyRow->history) {
+            continue;
+        }
+        const vitalis::RowHistory& history = *frequencyRow->history;
+        CHECK(history.unit == 5);
+        if (std::string_view(name) == "cpu-hybrid") {
+            CHECK_EQ(history.series.size(), std::size_t{2});
+            if (history.series.size() == 2) {
+                CHECK_EQ(history.series[0].key, std::string("cpu.freq.p"));
+                CHECK(history.series[0].role == std::optional<int>(1));
+                CHECK_EQ(history.series[1].key, std::string("cpu.freq.e"));
+                CHECK(history.series[1].role == std::optional<int>(2));
+            }
+        } else {
+            CHECK_EQ(history.series.size(), std::size_t{1});
+            if (history.series.size() == 1) {
+                CHECK_EQ(history.series[0].key, std::string("cpu.freq"));
+                CHECK(!history.series[0].role.has_value());
+            }
+        }
     }
 }
 
@@ -552,4 +595,261 @@ TEST(panel_snapshot_size_is_the_panel_sizing_size_at_each_dpi)
     CHECK_EQ(vitalis::PanelSizeForDpi(500.0f, 144).width, 510);
     CHECK_EQ(vitalis::PanelSizeForDpi(500.0f, 120).height, 625);
     CHECK_EQ(vitalis::PanelSizeForDpi(512.25f, 120).height, 641);
+}
+
+// The row graph form: --render-row-graph takes a module, the row index and --out, with the panel's own flags.
+TEST(panel_snapshot_row_graph_args_full_form)
+{
+    const PanelSnapshotOptions options = ValidOptions(Arguments({
+        L"--render-row-graph", L"cpu", L"--row", L"0", L"--out", L"row.png", L"--dpi", L"144", L"--theme", L"light",
+        L"--fixture", L"cpu-hybrid", L"--locale", L"en-US", L"--lang", L"pt-BR"}));
+    CHECK(options.rowGraph);
+    CHECK_EQ(options.module, std::string("cpu"));
+    CHECK_EQ(options.row.value_or(99u), 0u);
+    CHECK_EQ(options.outPath, std::wstring(L"row.png"));
+    CHECK_EQ(options.dpi, 144u);
+    CHECK(options.light);
+    CHECK_EQ(options.fixture, std::wstring(L"cpu-hybrid"));
+    CHECK_EQ(options.locale, std::string("en-US"));
+    CHECK_EQ(options.language, std::string("pt-BR"));
+}
+
+// The row is a number of 0 or more. Which rows exist is known only from the fixture, so any number is accepted here.
+TEST(panel_snapshot_row_graph_args_accept_row_numbers)
+{
+    const PanelSnapshotOptions first = ValidOptions(Arguments({L"--render-row-graph", L"net", L"--row", L"1", L"--out", L"a.png"}));
+    CHECK_EQ(first.row.value_or(99u), 1u);
+    const PanelSnapshotOptions tenth = ValidOptions(Arguments({L"--render-row-graph", L"net", L"--row", L"10", L"--out", L"a.png"}));
+    CHECK_EQ(tenth.row.value_or(99u), 10u);
+}
+
+// The disk row graph takes row 0 of the disk fixture, the first row with a history (the read row of the system disk).
+TEST(panel_snapshot_row_graph_args_disk_fixture_row_zero)
+{
+    const PanelSnapshotOptions options = ValidOptions(Arguments({
+        L"--render-row-graph", L"disk", L"--row", L"0", L"--out", L"row.png", L"--fixture", L"disk"}));
+    CHECK(options.rowGraph);
+    CHECK_EQ(options.module, std::string("disk"));
+    CHECK_EQ(options.row.value_or(99u), 0u);
+    CHECK_EQ(options.outPath, std::wstring(L"row.png"));
+    CHECK_EQ(options.fixture, std::wstring(L"disk"));
+    CHECK(!options.fixtureIsFile);
+}
+
+// The temperature row graph takes row 0 of the tmp fixture, the first zone (zone_0, the processor temperature of the zone card).
+TEST(panel_snapshot_row_graph_args_tmp_fixture_row_zero)
+{
+    const PanelSnapshotOptions options = ValidOptions(Arguments({
+        L"--render-row-graph", L"tmp", L"--row", L"0", L"--out", L"row.png", L"--fixture", L"tmp"}));
+    CHECK(options.rowGraph);
+    CHECK_EQ(options.module, std::string("tmp"));
+    CHECK_EQ(options.row.value_or(99u), 0u);
+    CHECK_EQ(options.outPath, std::wstring(L"row.png"));
+    CHECK_EQ(options.fixture, std::wstring(L"tmp"));
+    CHECK(!options.fixtureIsFile);
+}
+
+// The panel form has no row and no row graph flag, and --row is refused for it.
+TEST(panel_snapshot_row_graph_args_panel_form_has_no_row)
+{
+    const PanelSnapshotOptions options = ValidOptions(Arguments({L"--render-panel", L"cpu", L"--out", L"a.png"}));
+    CHECK(!options.rowGraph);
+    CHECK(!options.row.has_value());
+    CHECK(Refused(Arguments({L"--render-panel", L"cpu", L"--out", L"a.png", L"--row", L"0"})));
+}
+
+// The row is needed: a row graph without --row is refused, and the row graph does not take --range.
+TEST(panel_snapshot_row_graph_args_reject_missing_row_and_range)
+{
+    CHECK(Refused(Arguments({L"--render-row-graph", L"cpu", L"--out", L"a.png"})));
+    CHECK(Refused(Arguments({L"--render-row-graph", L"cpu", L"--row", L"0", L"--out", L"a.png", L"--range", L"0"})));
+}
+
+// A row that is not a number of 0 or more is refused: a negative one, a fraction, a word, an empty value, a value of more than six
+// digits, or no value at all.
+TEST(panel_snapshot_row_graph_args_reject_bad_row_index)
+{
+    const std::wstring base[] = {L"--render-row-graph", L"cpu", L"--out", L"a.png"};
+    auto with = [&](std::initializer_list<std::wstring> extra) {
+        std::vector<std::wstring> arguments(std::begin(base), std::end(base));
+        arguments.insert(arguments.end(), extra.begin(), extra.end());
+        return arguments;
+    };
+    CHECK(Refused(with({L"--row", L"-1"})));
+    CHECK(Refused(with({L"--row", L"1.5"})));
+    CHECK(Refused(with({L"--row", L"two"})));
+    CHECK(Refused(with({L"--row", L""})));
+    CHECK(Refused(with({L"--row", L"1234567"})));
+    CHECK(Refused(with({L"--row"})));
+}
+
+// A row graph needs a layout module, and its fixture is a built-in name or a .json file, as for the panel.
+TEST(panel_snapshot_row_graph_args_reject_unknown_module_and_fixture)
+{
+    CHECK(Refused(Arguments({L"--render-row-graph", L"placeholder", L"--row", L"0", L"--out", L"a.png"})));
+    CHECK(Refused(Arguments({L"--render-row-graph", L"--row", L"0", L"--out", L"a.png"})));
+    CHECK(Refused(Arguments({L"--render-row-graph"})));
+    CHECK(Refused(Arguments({L"--render-row-graph", L"cpu", L"--row", L"0", L"--out", L"a.png", L"--fixture", L"cpu-unknown"})));
+    const PanelSnapshotOptions file = ValidOptions(Arguments({L"--render-row-graph", L"cpu", L"--row", L"0", L"--out", L"a.png",
+                                                              L"--fixture", L"C:\\fixtures\\Cpu-Load.json"}));
+    CHECK(file.fixtureIsFile);
+}
+
+// The two forms are not given in one command line.
+TEST(panel_snapshot_row_graph_args_reject_both_forms)
+{
+    CHECK(Refused(Arguments({L"--render-panel", L"cpu", L"--render-row-graph", L"cpu", L"--row", L"0", L"--out", L"a.png"})));
+}
+
+// The disk fixture carries six rows with a history: first the numbers rows of the selected disk that have a history (read, write,
+// and temperature when the disk has one), then one used row for each disk with a used history, in the order of the list. The
+// ids of the used rows come from HistoryRowIds, the same order DiskPanelContent uses. tests.exe links Platform only, so the
+// count is made from the disk rows that Platform builds for the content (SelectedDiskIndex and DiskNumberEntries, as
+// SelectedDiskView uses them).
+TEST(panel_snapshot_disk_fixture_carries_6_rows_with_history)
+{
+    const std::optional<PanelData> data = Fixture("disk");
+    if (!data || data->disks.empty()) {
+        CHECK(false);
+        return;
+    }
+    // The selected disk is the system disk: no selection gives the first disk of the list.
+    const std::size_t selected = vitalis::SelectedDiskIndex(data->disks, std::string());
+    CHECK(selected != vitalis::kNoDisk);
+    if (selected == vitalis::kNoDisk) {
+        return;
+    }
+    std::vector<std::string> numbersKeys;
+    for (const vitalis::PanelText& entry :
+         vitalis::DiskNumberEntries(data->disks[selected], vitalis::PortugueseBrazilStyle(), "Failing")) {
+        if (entry.history) {
+            numbersKeys.push_back(entry.key);
+        }
+    }
+    CHECK(numbersKeys == (std::vector<std::string>{"read", "write", "temperature"}));
+    // The used rows are the extra rows: their ids follow the numbers rows, from HistoryRowIds (ExtraRowId in the order of the list).
+    vitalis::HistoryRowCounts counts;
+    counts.numbers = numbersKeys.size();
+    std::vector<std::size_t> usedIds;
+    for (const vitalis::PanelDisk& disk : data->disks) {
+        if (disk.historyUsed) {
+            usedIds.push_back(vitalis::ExtraRowId(counts, usedIds.size()));
+        }
+    }
+    CHECK(usedIds == (std::vector<std::size_t>{3, 4, 5}));
+    counts.extra = usedIds.size();
+    CHECK_EQ(vitalis::TotalRows(counts), std::size_t{6});
+}
+
+// The history keys of each disk are the core's series of its volume, disk.<volume_id>.<field>, with the unit of each field:
+// percent for the used share, bytes per second for the rates and Celsius for the temperature. The system disk's read and write
+// series are the two series of its chart (DiskChartSeries), so the chart reads the keys of its rows.
+TEST(panel_snapshot_disk_fixture_history_keys_follow_the_volume)
+{
+    const std::optional<PanelData> data = Fixture("disk");
+    if (!data || data->disks.empty()) {
+        CHECK(false);
+        return;
+    }
+    // True when the history has one series, with this unit and this key.
+    auto singleSeries = [](const std::optional<vitalis::RowHistory>& history, int unit, const std::string& key) {
+        return history.has_value() && history->unit == unit && history->series.size() == 1 && history->series[0].key == key;
+    };
+    for (const vitalis::PanelDisk& disk : data->disks) {
+        const std::string prefix = "disk." + vitalis::DiskVolumeId(disk) + ".";
+        CHECK(singleSeries(disk.historyUsed, 1, prefix + "used"));
+        CHECK(singleSeries(disk.historyRead, 3, prefix + "read"));
+        CHECK(singleSeries(disk.historyWrite, 3, prefix + "write"));
+        // The temperature history comes with a temperature only, as the core sends it.
+        if (disk.tempText.empty()) {
+            CHECK(!disk.historyTemp.has_value());
+        } else {
+            CHECK(singleSeries(disk.historyTemp, 4, prefix + "temp"));
+        }
+    }
+    const vitalis::PanelDisk& systemDisk = data->disks[0];
+    const std::vector<vitalis::MirroredSeries> chart = vitalis::DiskChartSeries(vitalis::DiskVolumeId(systemDisk));
+    CHECK_EQ(chart.size(), std::size_t{2});
+    if (chart.size() == 2) {
+        CHECK_EQ(chart[0].key, "disk." + vitalis::DiskVolumeId(systemDisk) + ".read");
+        CHECK_EQ(chart[1].key, "disk." + vitalis::DiskVolumeId(systemDisk) + ".write");
+    }
+}
+
+// The temperature fixture carries 17 rows with a history (IPanelContent::HistoryRows): the zone, fan and power rows of the fixture.
+// All 17 carry a history, and the caps of the cards (14 zones, 4 fans, 8 power rows) hold them all, so the count of the fixture is
+// the count of the panel. The fixture lists power_total before the power components (power_0 to power_2), while the panel lists the
+// summary after its rows (DynamicRowsWithSummary). Only row 0, the first zone, is checked for its place: it is first in both orders.
+TEST(panel_snapshot_tmp_fixture_carries_17_rows_with_history)
+{
+    const std::optional<PanelData> data = Fixture("tmp");
+    if (!data) {
+        CHECK(false);
+        return;
+    }
+    std::vector<std::string> keys;
+    for (const vitalis::PanelText& entry : data->numbers) {
+        if (entry.history) {
+            keys.push_back(entry.key);
+        }
+    }
+    // 10 zones, 3 fans and 4 power rows (the total and the three components): every numbers row has a history.
+    CHECK_EQ(data->numbers.size(), std::size_t{17});
+    CHECK_EQ(keys.size(), std::size_t{17});
+    // Row 0 is the first zone, the processor temperature of the zone card.
+    CHECK(!keys.empty() && keys.front() == "zone_0");
+}
+
+// The history of each tmp row is the core's series of its label: tmp.zone.<label> in Celsius (unit 4) for the zones, fan.<label>
+// in rpm (unit 7) for the fans and pwr.<label> in watts (unit 6) for the power rails, with pwr.total for the total. The labels are
+// the fixture's own; the zone label with a backslash is JSON-escaped in the fixture, so its key holds one backslash.
+TEST(panel_snapshot_tmp_fixture_history_keys_follow_the_labels)
+{
+    struct ExpectedRow {
+        const char* row;
+        int unit;
+        const char* key;
+    };
+    const ExpectedRow expected[] = {
+        {"zone_0", 4, "tmp.zone.amd:tctl"},
+        {"zone_1", 4, "tmp.zone.amd:ccd1"},
+        {"zone_2", 4, "tmp.zone.amd:ccd2"},
+        {"zone_3", 4, "tmp.zone.ite:8689:temp1"},
+        {"zone_4", 4, "tmp.zone.ite:8689:temp2"},
+        {"zone_5", 4, "tmp.zone.spd:50"},
+        {"zone_6", 4, "tmp.zone.spd:52"},
+        {"zone_7", 4, "tmp.zone.\\_tz.tz10"},
+        {"zone_8", 4, "tmp.zone.ite:8689:temp3"},
+        {"zone_9", 4, "tmp.zone.\\_tz.tz11"},
+        {"fan_0", 7, "fan.ite:8689:fan1"},
+        {"fan_1", 7, "fan.ite:8689:fan2"},
+        {"fan_2", 7, "fan.ite:8689:fan3"},
+        {"power_total", 6, "pwr.total"},
+        {"power_0", 6, "pwr.gpu:0"},
+        {"power_1", 6, "pwr.cpu:package"},
+        {"power_2", 6, "pwr.cpu:cores"},
+    };
+    const std::optional<PanelData> data = Fixture("tmp");
+    if (!data) {
+        CHECK(false);
+        return;
+    }
+    for (const ExpectedRow& want : expected) {
+        const vitalis::PanelText* found = nullptr;
+        for (const vitalis::PanelText& entry : data->numbers) {
+            if (entry.key == want.row) {
+                found = &entry;
+            }
+        }
+        CHECK(found != nullptr && found->history.has_value());
+        if (!found || !found->history) {
+            continue;
+        }
+        CHECK_EQ(found->history->unit, want.unit);
+        CHECK_EQ(found->history->series.size(), std::size_t{1});
+        if (found->history->series.size() == 1) {
+            CHECK_EQ(found->history->series[0].key, std::string(want.key));
+            CHECK(!found->history->series[0].role.has_value());
+        }
+    }
 }

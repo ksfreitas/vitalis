@@ -1,12 +1,18 @@
 <#
 .SYNOPSIS
-Renders every click panel fixture with the offscreen panel renderer and checks the PNG files.
+Renders every click panel fixture and every floating row chart case with the offscreen renderer and checks the PNG files.
 
 .DESCRIPTION
-Runs Vitalis.exe --render-panel for each built-in fixture (cpu, cpu-hybrid, mem, gpu, disk, net, net-elevated, tmp) at 96
-and 120 DPI, in the dark and the light theme, with --locale pt-BR --lang pt-BR so the text does not depend on this machine.
-Each render writes <fixture>-<dpi>-<theme>.png into the output folder. Nothing needs a display or a session: the renderer
-creates no window, no tray icon and no mutex, and it reads and writes no data folder.
+The first section runs Vitalis.exe --render-panel for each built-in fixture (cpu, cpu-hybrid, mem, gpu, disk, net, net-elevated,
+tmp) at 96 and 120 DPI, in the dark and the light theme, with --locale pt-BR --lang pt-BR so the text does not depend on this
+machine. Each render writes <fixture>-<dpi>-<theme>.png into the output folder.
+
+The second section runs Vitalis.exe --render-row-graph for the row cases of $rowCases (cpu-hybrid row 0, net row 0, mem row 0,
+gpu row 0, disk row 0, disk row 3 and tmp row 0; the row index counts the rows with a history), at 96 and 120 DPI, in the dark
+and the light theme, into the same output folder. Each render writes rowgraph-<fixture>-<row>-<dpi>-<theme>.png.
+
+Nothing needs a display or a session: the renderer creates no window, no tray icon and no mutex, and it reads and writes no
+data folder.
 
 Checks per file (the colours are the design tokens of Platform/Tokens.h, kDark and kLight):
   - the file exists and is larger than 4 KB;
@@ -18,9 +24,13 @@ Checks per file (the colours are the design tokens of Platform/Tokens.h, kDark a
     (kBorder) than the surface colour (kSurface), so the bottom edge is not clipped.
 Then the CPU panel at 120 DPI dark is rendered a second time and its SHA-256 must equal the first (byte-identical renders).
 
+Checks per row chart file: exit code 0; the file exists; the width is 300 DIP at the DPI (300 pixels at 96 DPI, 375 pixels at
+120 DPI, one pixel allowed either way); the height is between 150 and 500 DIP; the picture has more than 40 distinct colours.
+Then the first row chart (cpu-hybrid, row 0, 96 DPI dark) is rendered a second time and its SHA-256 must equal the first.
+
 The run refuses to start while another Vitalis or VitalisSettings process runs. It records whether %LOCALAPPDATA%\Vitalis
 exists before and after the renders (presence only; the folder contents are not compared) and checks that no Vitalis
-process is left running after each render.
+process is left running after each render, panel or row chart.
 
 .PARAMETER VitalisPath
 Vitalis.exe to run. Default: native\windows\build\Release\x64\Vitalis.exe under the repository root (the Directory.Build.props
@@ -157,6 +167,16 @@ $fixtures = @(
     @{ Name = 'tmp';          Module = 'tmp' }
 )
 $dpis = @(96, 120)
+# The row chart cases: the module, the fixture and the row index among the rows with a history (--row).
+$rowCases = @(
+    @{ Fixture = 'cpu-hybrid'; Module = 'cpu';  Row = 0 },
+    @{ Fixture = 'net';        Module = 'net';  Row = 0 },
+    @{ Fixture = 'mem';        Module = 'mem';  Row = 0 },
+    @{ Fixture = 'gpu';        Module = 'gpu';  Row = 0 },
+    @{ Fixture = 'disk';       Module = 'disk'; Row = 0 },
+    @{ Fixture = 'disk';       Module = 'disk'; Row = 3 },
+    @{ Fixture = 'tmp';        Module = 'tmp';  Row = 0 }
+)
 # A render that has not exited after this many milliseconds is stopped and counts as a failure.
 $renderTimeoutMs = 60000
 
@@ -168,11 +188,18 @@ $dataDir = Join-Path ([System.IO.Path]::GetTempPath()) ('vitalis-render-' + [gui
 [void][System.IO.Directory]::CreateDirectory($dataDir)
 
 # One render: runs Vitalis.exe with the options and waits for it up to $renderTimeoutMs. Returns its exit code, its log
-# line and whether it timed out. A render that is still running after the wait is stopped by this function.
+# line and whether it timed out. A render that is still running after the wait is stopped by this function. With -Row 0 or
+# more, the floating row chart of that row is rendered (--render-row-graph); otherwise the panel (--render-panel).
 function Invoke-Render {
-    param([string]$Module, [string]$Fixture, [int]$Dpi, [string]$Theme, [string]$File)
+    param([string]$Module, [string]$Fixture, [int]$Dpi, [string]$Theme, [string]$File, [int]$Row = -1)
     $logFile = Join-Path ([System.IO.Path]::GetTempPath()) ('vitalis-render-log-' + [guid]::NewGuid().ToString('N') + '.txt')
-    $arguments = '--render-panel ' + $Module + ' --out "' + $File + '" --dpi ' + [string]$Dpi + ' --theme ' + $Theme +
+    if ($Row -ge 0) {
+        $form = '--render-row-graph ' + $Module + ' --row ' + [string]$Row
+    }
+    else {
+        $form = '--render-panel ' + $Module
+    }
+    $arguments = $form + ' --out "' + $File + '" --dpi ' + [string]$Dpi + ' --theme ' + $Theme +
         ' --fixture ' + $Fixture + ' --locale pt-BR --lang pt-BR'
     $env:VITALIS_NO_LOGIN_ITEM = '1'
     $env:VITALIS_DATA_DIR = $dataDir
@@ -297,6 +324,89 @@ try {
             $failures.Add('determinism: the two renders of cpu-120-dark differ')
         }
     }
+
+    # Second section: the floating row charts. Every case is rendered in both themes and at both DPIs, into the same folder.
+    foreach ($theme in $themes) {
+        foreach ($dpi in $dpis) {
+            foreach ($rowCase in $rowCases) {
+                $name = 'rowgraph-{0}-{1}-{2}-{3}' -f $rowCase.Fixture, [string]$rowCase.Row, [string]$dpi, $theme.Name
+                $file = Join-Path $outputFull ($name + '.png')
+                if (Test-Path -LiteralPath $file) {
+                    Remove-Item -LiteralPath $file -Force
+                }
+                $render = Invoke-Render -Module $rowCase.Module -Fixture $rowCase.Fixture -Dpi $dpi -Theme $theme.Name -File $file -Row $rowCase.Row
+                $leftover = @(Get-Process -Name 'Vitalis' -ErrorAction SilentlyContinue).Count
+                $problems = New-Object System.Collections.Generic.List[string]
+                if ($render.TimedOut) {
+                    $problems.Add('render timed out')
+                }
+                elseif ($render.ExitCode -ne 0) {
+                    $problems.Add('exit code ' + [string]$render.ExitCode)
+                }
+                if ($leftover -gt 0) { $problems.Add('Vitalis still running') }
+                if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
+                    $problems.Add('no file')
+                }
+                else {
+                    $produced.Add($file)
+                    $bytes = (Get-Item -LiteralPath $file).Length
+                    $metrics = $null
+                    try {
+                        # The pixel reader gives the size and the colour count; its card and border results do not apply to a row chart.
+                        $metrics = [PanelPixels]::Measure($file, $theme.Card, $theme.Surface, $theme.Border, 2)
+                    }
+                    catch {
+                        # A truncated or corrupt PNG cannot be decoded. The failure is recorded for this file and the run goes on.
+                        $problems.Add('cannot be decoded as a PNG: ' + $_.Exception.Message)
+                    }
+                    if ($null -ne $metrics) {
+                        $expectedWidth = [int][math]::Round(300 * $dpi / 96.0, [MidpointRounding]::AwayFromZero)
+                        if ([math]::Abs($metrics[0] - $expectedWidth) -gt 1) { $problems.Add("width $($metrics[0]), expected $expectedWidth (one pixel allowed)") }
+                        $heightDip = $metrics[1] * 96.0 / $dpi
+                        if ($heightDip -lt 150 -or $heightDip -gt 500) { $problems.Add(('height {0:N0} DIP, expected 150 to 500' -f $heightDip)) }
+                        if ($metrics[2] -le 40) { $problems.Add("only $($metrics[2]) distinct colours (blank?)") }
+                        $rows.Add([pscustomobject]@{
+                            File = $name + '.png'
+                            Bytes = $bytes
+                            Size = "$($metrics[0]) x $($metrics[1])"
+                            Colours = $metrics[2]
+                            Card = '-'
+                            Border = '-'
+                            Result = $(if ($problems.Count -eq 0) { 'PASS' } else { 'FAIL: ' + ($problems -join '; ') })
+                        })
+                    }
+                }
+                if ($problems.Count -gt 0) {
+                    $failures.Add($name + ': ' + ($problems -join '; '))
+                }
+            }
+        }
+    }
+
+    # One row chart is rendered a second time: the two renders of the first row case must be byte-identical as well.
+    $rowDeterminism = 'rowgraph-' + $rowCases[0].Fixture + '-' + [string]$rowCases[0].Row + '-96-dark'
+    $rowFirst = Join-Path $outputFull ($rowDeterminism + '.png')
+    $rowSecond = Join-Path $determinismDir ($rowDeterminism + '-second.png')
+    if (Test-Path -LiteralPath $rowSecond) {
+        Remove-Item -LiteralPath $rowSecond -Force
+    }
+    $againRow = Invoke-Render -Module $rowCases[0].Module -Fixture $rowCases[0].Fixture -Dpi 96 -Theme 'dark' -File $rowSecond -Row $rowCases[0].Row
+    if ($againRow.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $rowSecond -PathType Leaf)) {
+        $failures.Add('determinism: the second render of ' + $rowDeterminism + ' failed')
+        $rowHashText = 'not rendered'
+    }
+    elseif (-not (Test-Path -LiteralPath $rowFirst -PathType Leaf)) {
+        $failures.Add('determinism: ' + $rowDeterminism + '.png is missing, so the two renders cannot be compared')
+        $rowHashText = 'first render missing'
+    }
+    else {
+        $rowHashFirst = (Get-FileHash -LiteralPath $rowFirst -Algorithm SHA256).Hash
+        $rowHashSecond = (Get-FileHash -LiteralPath $rowSecond -Algorithm SHA256).Hash
+        $rowHashText = 'first ' + $rowHashFirst + ', second ' + $rowHashSecond
+        if ($rowHashFirst -ne $rowHashSecond) {
+            $failures.Add('determinism: the two renders of ' + $rowDeterminism + ' differ')
+        }
+    }
 }
 finally {
     if (Test-Path -LiteralPath $dataDir) {
@@ -313,13 +423,14 @@ $lines = New-Object System.Collections.Generic.List[string]
 $lines.Add('Vitalis.exe: ' + $vitalisFull + ' (SHA-256 ' + (Get-FileHash -LiteralPath $vitalisFull -Algorithm SHA256).Hash + ')')
 $lines.Add('Output folder: ' + $outputFull)
 $lines.Add('Determinism (cpu-120-dark rendered twice): ' + $hashText)
+$lines.Add('Determinism (' + $rowDeterminism + ' rendered twice): ' + $rowHashText)
 $lines.Add('%LOCALAPPDATA%\Vitalis before and after: ' + $(if ($localAppDataBefore) { 'present' } else { 'absent' }) + ' / ' + $(if ($localAppDataAfter) { 'present' } else { 'absent' }))
 $lines.Add('')
 foreach ($row in $rows) {
     $lines.Add(('{0,-30} {1,8} bytes  {2,-11} colours {3,5}  card {4,7}  border {5,-3}  {6}' -f $row.File, $row.Bytes, $row.Size, $row.Colours, $row.Card, $row.Border, $row.Result))
 }
 $lines.Add('')
-$lines.Add('Files written: ' + [string]$produced.Count + ' of ' + [string]($themes.Count * $dpis.Count * $fixtures.Count))
+$lines.Add('Files written: ' + [string]$produced.Count + ' of ' + [string]($themes.Count * $dpis.Count * ($fixtures.Count + $rowCases.Count)))
 if ($failures.Count -gt 0) {
     $lines.Add('FAILED checks:')
     foreach ($failure in $failures) { $lines.Add('  - ' + $failure) }

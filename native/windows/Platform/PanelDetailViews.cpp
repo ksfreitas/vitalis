@@ -214,6 +214,12 @@ void ScaleHistory(HistoryResult& history, float factor)
     for (float& peak : history.peaks) {
         peak *= factor;
     }
+    for (float& minimum : history.periodMin) {
+        minimum *= factor;
+    }
+    for (float& average : history.periodAvg) {
+        average *= factor;
+    }
 }
 
 std::string ToUtf8(std::wstring_view text)

@@ -23,6 +23,7 @@
 
 #include "IPanelContent.h"
 #include "Platform/ScrollModel.h"
+#include "RowGraphWindow.h"
 
 #include <d2d1.h>
 #include <dwrite.h>
@@ -32,6 +33,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace vitalis {
 
@@ -50,6 +52,9 @@ public:
     virtual void OnPanelFirstPaint() = 0;
     // A click or a key was used by the content: the owner may refresh the history now.
     virtual void OnPanelInteraction() = 0;
+    // A floating row chart asks for the history of its row: the same query as the panel's history, made now (vt_history_query).
+    // nullopt when the core gives no reply.
+    virtual std::optional<HistoryResult> OnPanelQueryHistory(const std::string& seriesCsv, std::uint32_t rangeS, std::uint32_t bars) = 0;
     // The window asked for the keyboard and Windows refused it. fallbackGranted tells whether the attach fallback got it.
     // Raised at most once per window.
     virtual void OnPanelFocusDenied(bool /*fallbackGranted*/) {}
@@ -58,7 +63,7 @@ public:
 class PanelAccessibility;
 struct PanelA11yRequest;
 
-class PanelWindow {
+class PanelWindow : public panel::IRowGraphHost {
 public:
     // Creates the window, sizes it from the content, shows it next to anchorRect (the indicator's icon, in screen
     // pixels; an empty rectangle anchors to the cursor) and activates it, so Esc reaches it. The first frame is
@@ -139,6 +144,38 @@ private:
     void ServeAccessibility(PanelA11yRequest& request);
     void NotifyAccessibility();
 
+    // IRowGraphHost (RowGraphWindow.h). The chart's DPI is Dpi() above.
+    std::optional<HistoryResult> QueryRowHistory(const std::string& seriesCsv, std::uint32_t rangeSeconds,
+                                                 std::uint32_t bars) override;
+    std::size_t PanelRangeIndex() const override;
+    ChartRateUnit RowRateUnit() const override;
+
+    // The floating chart of the rows (FR-014, ADR 0020): made on the first hover or focus of a row, since it needs the handle.
+    panel::RowGraphWindow* EnsureRowGraph();
+    // Reports the row under the pointer, at (x, y) in content DIP, to the chart and to the content's highlight. True when it changed.
+    bool TrackHoveredRow(float x, float y);
+    // The content's highlight: the row under the pointer, else the row whose chart is still shown.
+    void SyncHighlight();
+    // Reports a change of the keyboard focus on a row with a history: the focus now is compared with the one reported last
+    // (lastFocusedRow_), so a change the content made on its own (a row that went away) is reported too.
+    void SyncRowGraphFocus();
+    // The content moved under the pointer (a scroll, a reveal): the row under the last pointer position is found again, and the
+    // chart and the highlight follow the rows.
+    void FollowContentMove();
+    // Passes the Left or Right step of the focused row to its chart (the content reports it once).
+    void StepRowGraphRange();
+    // After a tick: the chart gets its row's current history and place, or nullptr when the row is gone.
+    void RefreshRowGraph();
+    // The panel's rows are gone or the panel closes: the chart is closed and the pointer's row forgotten.
+    void ClosePanelRowGraph();
+    // True when lParam is the handle of this panel's chart window (the window the chart activates is never it: it never activates).
+    bool IsRowGraphWindow(LPARAM lParam) const;
+    // The chart's anchor of a row: its id, its screen rectangle and its text.
+    panel::RowGraphAnchor AnchorOf(const RowHit& hit) const;
+    // The row's rectangle as screen pixels: the body's offset is taken off y, then the DIPs become pixels and the client rectangle is
+    // moved to the screen.
+    RECT ScreenRectOf(const RowHit& hit) const;
+
     IPanelWindowDelegate& delegate_;
     std::unique_ptr<IPanelContent> content_;
     Microsoft::WRL::ComPtr<ID2D1Factory> d2d_;
@@ -171,6 +208,14 @@ private:
     // built at. Every window message that is dispatched counts, and so do Update, SetContent, SetHistory, MoveTo and an accessible
     // action, so a stale snapshot cannot be served.
     std::uint64_t contentGeneration_ = 0;
+    // The floating chart of the rows (ADR 0020), created on first use; it is owned by this window, so it closes with it.
+    std::unique_ptr<panel::RowGraphWindow> rowGraph_;
+    // The row under the pointer, as the content reported it (RowIdAt); nullopt when the pointer is on no row with a history.
+    std::optional<std::size_t> hoveredRow_;
+    // The keyboard focus row as last reported to the chart (SyncRowGraphFocus); nullopt for none.
+    std::optional<std::size_t> lastFocusedRow_;
+    // The client position of the pointer at the last WM_MOUSEMOVE; nullopt once the pointer has left the panel.
+    std::optional<POINT> lastPointer_;
 };
 
 // Paints a panel's content into rt the way the window paints it: the surface color over the whole panel, the content in

@@ -100,6 +100,18 @@
   <data name="panel.number.power" xml:space="preserve">
     <value>Energia</value>
   </data>
+  <data name="panel.number.frequency" xml:space="preserve">
+    <value>Frequência</value>
+  </data>
+  <data name="panel.rowgraph.min" xml:space="preserve">
+    <value>Mínimo</value>
+  </data>
+  <data name="panel.rowgraph.avg" xml:space="preserve">
+    <value>Média</value>
+  </data>
+  <data name="panel.rowgraph.a11y.hint" xml:space="preserve">
+    <value>Mostra o gráfico do histórico</value>
+  </data>
   <data name="panel.state.alert_from" xml:space="preserve">
     <value>alerta a partir de {0}</value>
   </data>
