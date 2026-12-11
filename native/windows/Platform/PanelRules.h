@@ -89,9 +89,9 @@ std::vector<panel::NumberRow> BuildNumberRows(const std::vector<NumberSpec>& num
                                               const std::function<std::wstring(unsigned)>& labelText);
 
 // The numbers of one dynamic card (contracts.md, "Panel JSON additions"): every entry whose key starts with prefix, in the
-// order of the data. The power summary keys power_total and power_system are never rows, whatever the prefix; PowerSummaryOf
-// gives them. total is the count of the matching entries and shown the rows the card shows at once, min(total, cap). When
-// total is more than cap, scrolls is set and the card scrolls the rest (ADR 0016).
+// order of the data. The power summary keys power_total and power_system are left out of a prefix card by DynamicRowsOf;
+// DynamicRowsWithSummary keeps them as rows. total is the count of the matching entries and shown the rows the card shows at
+// once, min(total, cap). When total is more than cap, scrolls is set and the card scrolls the rest (ADR 0016).
 struct DynamicRows {
     std::vector<PanelText> entries;  // the matching entries, in the data's order
     std::size_t total = 0;           // the count of the matching entries
@@ -99,14 +99,6 @@ struct DynamicRows {
     bool scrolls = false;            // total > cap
 };
 DynamicRows DynamicRowsOf(const std::vector<PanelText>& entries, const std::string& prefix, std::size_t cap);
-
-// The summary numbers of the power card: power_total (the sum of the measured parts, with sum set) and power_system (the
-// system's draw). Each is absent when the core sends none.
-struct PowerSummary {
-    std::optional<PanelText> total;
-    std::optional<PanelText> system;
-};
-PowerSummary PowerSummaryOf(const std::vector<PanelText>& entries);
 
 // The rows of a dynamic card as the numbers card draws them, in the order of entries: the label from labelText (the raw
 // name of the entry when labelText is empty), the value, and the raw name of the entry as the detail.
@@ -126,8 +118,9 @@ std::vector<panel::NumberRow> BuildDynamicCardRows(const std::vector<PanelText>&
 SensorName SensorNameOf(const PanelText& entry);
 
 // The rows of a card with the power summary (the Power card of the Temperature panel): DynamicRowsOf, and when summaryRows is
-// set, the power_total and power_system entries of the data after the rows, the total first. total, shown and scrolls count
-// all of them, so the card scrolls the summary rows with the others (ADR 0016). With summaryRows false it is DynamicRowsOf.
+// set, the entries of the prefix plus the power_total and power_system entries, in the order of the data (the core sends them
+// sorted by watts, largest first). total, shown and scrolls count all of them, so the card scrolls the summary rows with the
+// others (ADR 0016). With summaryRows false it is DynamicRowsOf.
 DynamicRows DynamicRowsWithSummary(const std::vector<PanelText>& entries, const std::string& prefix, std::size_t cap,
                                    bool summaryRows);
 

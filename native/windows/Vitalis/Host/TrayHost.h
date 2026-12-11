@@ -34,6 +34,9 @@ public:
     virtual void OnSelect(std::uint16_t slot, const RECT& rect, POINT point) = 0;
     // The Settings or About item of the context menu (T106): the settings process opens on that page.
     virtual void OnSettingsMenu(vitalis::ipc::SettingsPage page) = 0;
+    // The Quit item of the context menu was chosen. Called before the message loop ends. This is the one exception to
+    // the "must not block" rule above: it may wait up to the grace period of the settings stop (2 s).
+    virtual void OnQuitMenu() = 0;
 };
 
 class TrayHost {

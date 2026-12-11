@@ -1,10 +1,12 @@
 // Tests of the settings launcher (T106, FR-025, US-007): the settings executable next to the resident one, the
 // command line of each page, the page of a Vitalis.OpenSettings request and the start itself. A fake process
-// launcher records every start, so no test starts a process.
+// launcher records every start, so no test starts a process. It also covers the stop routine with a fake process
+// control.
 #include "TestHarness.h"
 
 #include "Platform/SettingsLauncher.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -41,6 +43,43 @@ public:
             return false;
         }
         return true;
+    }
+};
+
+// Records each call in order. findIds is what Find returns; exitingIds are the processes that end within the wait;
+// failingIds are the processes whose Terminate fails. waits holds the timeout of each WaitForExit call.
+class FakeProcessControl final : public vitalis::ISettingsProcessControl {
+public:
+    std::vector<DWORD> findIds;
+    std::vector<DWORD> exitingIds;
+    std::vector<DWORD> failingIds;
+    std::vector<DWORD> waits;
+    std::vector<std::string> calls;
+    std::wstring findPath;
+
+    std::vector<DWORD> Find(const std::wstring& settingsExecutablePath) override
+    {
+        calls.push_back("find");
+        findPath = settingsExecutablePath;
+        return findIds;
+    }
+
+    void RequestClose(DWORD processId) override
+    {
+        calls.push_back("close:" + std::to_string(processId));
+    }
+
+    bool WaitForExit(DWORD processId, DWORD timeoutMs) override
+    {
+        calls.push_back("wait:" + std::to_string(processId));
+        waits.push_back(timeoutMs);
+        return std::find(exitingIds.begin(), exitingIds.end(), processId) != exitingIds.end();
+    }
+
+    bool Terminate(DWORD processId) override
+    {
+        calls.push_back("terminate:" + std::to_string(processId));
+        return std::find(failingIds.begin(), failingIds.end(), processId) == failingIds.end();
     }
 };
 
@@ -143,4 +182,125 @@ TEST(settings_open_without_an_executable_path_starts_nothing)
     CHECK(!settings.Open(SettingsPage::General, error));
     CHECK(!error.empty());
     CHECK(launcher.starts.empty());
+}
+
+TEST(settings_stop_without_a_folder_part_does_nothing)
+{
+    FakeProcessControl control;
+    control.findIds = {1};
+    const vitalis::SettingsStopResult result = vitalis::StopSettingsProcesses(control, L"Vitalis.exe", 2000);
+    CHECK(control.calls.empty());
+    CHECK_EQ(result.found, std::size_t{0});
+    CHECK_EQ(result.closed, std::size_t{0});
+    CHECK_EQ(result.terminated, std::size_t{0});
+}
+
+TEST(settings_stop_finds_the_settings_executable_next_to_the_resident_one)
+{
+    FakeProcessControl control;
+    vitalis::StopSettingsProcesses(control, kResidentPath, 2000);
+    CHECK(control.findPath == L"C:\\Vitalis\\VitalisSettings.exe");
+}
+
+TEST(settings_stop_closes_a_process_that_exits_after_the_request)
+{
+    FakeProcessControl control;
+    control.findIds = {1};
+    control.exitingIds = {1};
+    const vitalis::SettingsStopResult result = vitalis::StopSettingsProcesses(control, kResidentPath, 2000);
+    CHECK_EQ(result.found, std::size_t{1});
+    CHECK_EQ(result.closed, std::size_t{1});
+    CHECK_EQ(result.terminated, std::size_t{0});
+    const std::vector<std::string> expected = {"find", "close:1", "wait:1"};
+    CHECK(control.calls == expected);
+}
+
+TEST(settings_stop_ends_a_process_that_ignores_the_request)
+{
+    FakeProcessControl control;
+    control.findIds = {1};
+    const vitalis::SettingsStopResult result = vitalis::StopSettingsProcesses(control, kResidentPath, 2000);
+    CHECK_EQ(result.found, std::size_t{1});
+    CHECK_EQ(result.closed, std::size_t{0});
+    CHECK_EQ(result.terminated, std::size_t{1});
+    const std::vector<std::string> expected = {"find", "close:1", "wait:1", "terminate:1"};
+    CHECK(control.calls == expected);
+}
+
+TEST(settings_stop_asks_every_process_before_waiting)
+{
+    FakeProcessControl control;
+    control.findIds = {1, 2};
+    control.exitingIds = {1, 2};
+    const vitalis::SettingsStopResult result = vitalis::StopSettingsProcesses(control, kResidentPath, 2000);
+    CHECK_EQ(result.found, std::size_t{2});
+    CHECK_EQ(result.closed, std::size_t{2});
+    CHECK_EQ(result.terminated, std::size_t{0});
+    const std::vector<std::string> expected = {"find", "close:1", "close:2", "wait:1", "wait:2"};
+    CHECK(control.calls == expected);
+}
+
+TEST(settings_stop_with_no_process_does_nothing_more)
+{
+    FakeProcessControl control;
+    const vitalis::SettingsStopResult result = vitalis::StopSettingsProcesses(control, kResidentPath, 2000);
+    const std::vector<std::string> expected = {"find"};
+    CHECK(control.calls == expected);
+    CHECK_EQ(result.found, std::size_t{0});
+    CHECK_EQ(result.closed, std::size_t{0});
+    CHECK_EQ(result.terminated, std::size_t{0});
+}
+
+TEST(settings_stop_gives_the_first_wait_the_whole_grace_period)
+{
+    FakeProcessControl control;
+    control.findIds = {1, 2};
+    control.exitingIds = {1};
+    vitalis::StopSettingsProcesses(control, kResidentPath, 2000);
+    CHECK_EQ(control.waits.size(), std::size_t{2});
+    // The first wait gets the grace period minus the few milliseconds that passed before it. The fake does not sleep,
+    // so that is at most a few milliseconds of real time.
+    if (control.waits.size() == 2) {
+        CHECK(control.waits[0] <= 2000 && control.waits[0] >= 1900);
+    }
+    for (const DWORD wait : control.waits) {
+        CHECK(wait <= 2000);
+    }
+}
+
+TEST(settings_stop_mixed_outcome_closes_one_and_ends_the_other)
+{
+    FakeProcessControl control;
+    control.findIds = {1, 2};
+    control.exitingIds = {1};
+    const vitalis::SettingsStopResult result = vitalis::StopSettingsProcesses(control, kResidentPath, 2000);
+    CHECK_EQ(result.found, std::size_t{2});
+    CHECK_EQ(result.closed, std::size_t{1});
+    CHECK_EQ(result.terminated, std::size_t{1});
+    CHECK_EQ(result.failed, std::size_t{0});
+    const std::vector<std::string> expected = {"find", "close:1", "close:2", "wait:1", "wait:2", "terminate:2"};
+    CHECK(control.calls == expected);
+}
+
+TEST(settings_stop_counts_a_failed_end)
+{
+    FakeProcessControl control;
+    control.findIds = {1};
+    control.failingIds = {1};
+    const vitalis::SettingsStopResult result = vitalis::StopSettingsProcesses(control, kResidentPath, 2000);
+    CHECK_EQ(result.found, std::size_t{1});
+    CHECK_EQ(result.closed, std::size_t{0});
+    CHECK_EQ(result.terminated, std::size_t{0});
+    CHECK_EQ(result.failed, std::size_t{1});
+}
+
+TEST(settings_stop_never_waits_longer_than_the_grace_period_for_any_process)
+{
+    FakeProcessControl control;
+    control.findIds = {1, 2};
+    vitalis::StopSettingsProcesses(control, kResidentPath, 2000);
+    CHECK_EQ(control.waits.size(), std::size_t{2});
+    for (const DWORD wait : control.waits) {
+        CHECK(wait <= 2000);
+    }
 }

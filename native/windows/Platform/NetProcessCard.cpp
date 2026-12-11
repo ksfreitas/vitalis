@@ -43,9 +43,9 @@ std::wstring DirectionText(const std::string& text)
 
 }  // namespace
 
-bool ShowNetProcessCard(const PanelData& data)
+bool ShowNetProcessCard(const PanelData& data, bool processListPossible)
 {
-    return data.processListSent && !data.netProcessesReason.has_value();
+    return processListPossible && data.processListSent && !data.netProcessesReason.has_value();
 }
 
 std::vector<NetProcessLine> NetProcessLines(const PanelData& data, std::size_t maxRows)

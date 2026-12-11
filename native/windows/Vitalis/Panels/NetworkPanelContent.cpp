@@ -211,7 +211,7 @@ NetworkPanelContent::NetworkPanelContent()
 void NetworkPanelContent::Update(const PanelData& data)
 {
     totals_ = DayTotalsOf(data);
-    processCard_ = ShowNetProcessCard(data);
+    processCard_ = ShowNetProcessCard(data, processListPossible_);
     processLines_ = NetProcessLines(data, ProcessRowCount());
     // The unit of the chart follows the core's rate texts. On a change the chart takes the stored history again, in the new unit.
     const bool bits = NetworkRatesAreBits(data);
@@ -223,6 +223,16 @@ void NetworkPanelContent::Update(const PanelData& data)
         }
     }
     ModulePanelContent::Update(NetworkView(data));
+}
+
+void NetworkPanelContent::SetProcessListPossible(bool possible)
+{
+    if (possible == processListPossible_) {
+        return;
+    }
+    processListPossible_ = possible;
+    // A card already shown goes away at once; its height is measured at the next Update or Relayout.
+    processCard_ = processCard_ && possible;
 }
 
 bool NetworkPanelContent::HasProcessCard() const

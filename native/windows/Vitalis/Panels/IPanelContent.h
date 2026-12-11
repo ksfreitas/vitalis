@@ -94,6 +94,8 @@ public:
     // The rows of the process card (the process_rows setting, 1 to 50). Called before Measure when the panel opens and
     // when the setting changes. The default does nothing: a content without a process card has no rows.
     virtual void SetProcessRows(int) {}
+    // Whether the module can have a process list at all. A panel that has no such list ignores it.
+    virtual void SetProcessListPossible(bool /*possible*/) {}
 
     // UI Automation (T094, FR-036): the accessible items of the panel, built from the current data and layout. It is
     // pulled when a client asks, so nothing is kept per tick. The default has no items and no name.

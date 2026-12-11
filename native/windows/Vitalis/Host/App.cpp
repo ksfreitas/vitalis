@@ -41,6 +41,9 @@ constexpr std::size_t kMaxPathChars = 32768;
 // Tick interval when the settings cannot be read: the default of contracts.md (1 s).
 constexpr UINT kDefaultIntervalMs = 1000;
 
+// Time the settings process has to close after the close request of the tray menu Quit, before it is ended.
+constexpr DWORD kSettingsStopGraceMs = 2000;
+
 // The process rows of the settings for a panel: the stored count, or the default when the settings cannot be read.
 int ProcessRowsOf(CoreBridge& core)
 {
@@ -48,11 +51,13 @@ int ProcessRowsOf(CoreBridge& core)
     return static_cast<int>(settings ? settings->processRows : kDefaultProcessRows);
 }
 
-// The content of a panel module with the process rows of the settings. The count is set before the window measures it.
-std::unique_ptr<IPanelContent> PanelContentWithRows(const std::string& module, int processRows)
+// The content of a panel module with the process rows of the settings and whether the process list is possible (the
+// elevation of this process). The count is set before the window measures it.
+std::unique_ptr<IPanelContent> PanelContentWithRows(const std::string& module, int processRows, bool processElevated)
 {
     std::unique_ptr<IPanelContent> content = CreatePanelContent(module);
     content->SetProcessRows(processRows);
+    content->SetProcessListPossible(processElevated);
     return content;
 }
 
@@ -265,6 +270,7 @@ int App::Start()
     // The optional elevated mode (ADR 0010): the token of this process and the logon task, read once at start.
     const elevated::ElevationState elevation = elevated::QueryElevationState();
     taskInstalled_ = elevation.taskInstalled;
+    processElevated_ = elevation.processElevated;
     log_.log(LogLevel::Info, elevation.processElevated ? "process: elevated" : "process: not elevated");
     log_.log(LogLevel::Info, elevation.taskInstalled ? "elevated mode: logon task present" : "elevated mode: off");
 
@@ -616,7 +622,8 @@ void App::OnSettingsChanged()
     // The open panel lists the process rows of the setting: its content is made again with the new count (as a panel switch
     // makes one) and then refreshed with the current details, so its card has the new height at once.
     if (panelOpen_ && panelWindow_) {
-        panelWindow_->SetContent(PanelContentWithRows(panelModule_, static_cast<int>(settings->processRows)));
+        panelWindow_->SetContent(
+            PanelContentWithRows(panelModule_, static_cast<int>(settings->processRows), processElevated_));
         RefreshPanel();
     }
     // start_at_login takes effect now, as at the start: the Run value follows the setting, or stays absent while the
@@ -643,7 +650,8 @@ void App::OnOpenSettings(WPARAM pageIndex)
 void App::OnQuitRequested()
 {
     // The elevated mode helper replaces this copy with an elevated one (ADR 0010). The message loop ends here and
-    // Shutdown runs as on any quit.
+    // Shutdown runs as on a quit from the tray menu, except that a running settings process is left alone (the settings
+    // window itself starts this helper).
     log_.log(LogLevel::Info, "quit requested by the elevated mode helper");
     PostQuitMessage(0);
 }
@@ -651,6 +659,17 @@ void App::OnQuitRequested()
 void App::OnSettingsMenu(vitalis::ipc::SettingsPage page)
 {
     LaunchSettings(page);
+}
+
+void App::OnQuitMenu()
+{
+    // Only the menu Quit stops the settings process; the elevated mode helper quit comes from the settings window itself.
+    const SettingsStopResult stopped =
+        StopSettingsProcesses(settingsProcessControl_, ExecutablePath(), kSettingsStopGraceMs);
+    if (stopped.found != 0) {
+        log_.log(LogLevel::Info, "quit: settings process stopped (closed " + std::to_string(stopped.closed) + ", ended " +
+                                     std::to_string(stopped.terminated) + ", failed " + std::to_string(stopped.failed) + ")");
+    }
 }
 
 void App::LaunchSettings(vitalis::ipc::SettingsPage page)
@@ -760,7 +779,7 @@ bool App::OpenPanel(const std::string& module, const RECT& anchor)
     controller_.SetPanelOpen(true);
     panelModule_ = module;
 
-    auto content = PanelContentWithRows(module, ProcessRowsOf(*core_));
+    auto content = PanelContentWithRows(module, ProcessRowsOf(*core_), processElevated_);
     panelWindow_ = std::make_unique<PanelWindow>(*this, std::move(content), anchor);
     if (!panelWindow_->IsAlive()) {
         log_.log(LogLevel::Error, "panel: window could not be created");
@@ -786,7 +805,7 @@ void App::SwitchPanel(const std::string& module, const RECT& anchor)
     const bool otherModule = module != panelModule_;
     core_->SetPanel(module);
     panelModule_ = module;
-    panelWindow_->SetContent(PanelContentWithRows(module, ProcessRowsOf(*core_)));
+    panelWindow_->SetContent(PanelContentWithRows(module, ProcessRowsOf(*core_), processElevated_));
     if (otherModule) {
         panelWindow_->ResetScroll();
     }

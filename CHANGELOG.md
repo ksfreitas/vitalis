@@ -7,6 +7,12 @@ All notable changes to this project are documented in this file. The format foll
 ### Changed
 
 - Row charts: a floating chart opens on the range you chose last in a floating chart, kept until the app restarts, instead of going back to the panel's range. On Windows and macOS.
+- Windows: the Power card of the Temperature panel lists its rows in the order the core sends them, largest first, so the total leads its components, as on macOS. It was listed last.
+- Windows: choosing Quit in the tray menu also closes the settings process when it is still running, even without a visible window. It is asked to close first and ended after 2 seconds if it does not.
+
+### Fixed
+
+- Windows: without administrator rights the Network panel no longer reserves the room of the process list. The window opened tall because the first data of a panel has no process reason yet, and the height never shrinks while a panel is open.
 
 ## 0.1.1 - 2026-12-10
 

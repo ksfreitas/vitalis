@@ -1,6 +1,6 @@
-// Tests of the dynamic rows of a card (Platform/PanelRules: DynamicRowsOf, PowerSummaryOf and BuildDynamicNumberRows) and
-// of the "kind" and "sum" members of a numbers entry (Platform/CoreJson). The rows of a prefix keep the order of the data,
-// the cap sets the rows shown at once while the total is still reported, and the power summary keys are never rows.
+// Tests of the dynamic rows of a card (Platform/PanelRules: DynamicRowsOf, DynamicRowsWithSummary and BuildDynamicNumberRows)
+// and of the "kind" and "sum" members of a numbers entry (Platform/CoreJson). The rows of a prefix keep the order of the data,
+// the cap sets the rows shown at once while the total is still reported, and DynamicRowsOf leaves the power summary keys out.
 #include "TestHarness.h"
 
 #include "Platform/CoreJson.h"
@@ -15,7 +15,6 @@ namespace {
 
 using vitalis::DynamicRows;
 using vitalis::PanelText;
-using vitalis::PowerSummary;
 
 // A numbers entry with a key and a text only.
 PanelText Entry(const std::string& key, const std::string& text)
@@ -98,24 +97,6 @@ TEST(panel_dynamic_rows_power_summary_keys_are_not_rows)
         CHECK_EQ(rows.entries[0].key, std::string("power_0"));
         CHECK_EQ(rows.entries[1].key, std::string("power_1"));
     }
-
-    // The summary keys come from their own helper instead.
-    const PowerSummary summary = vitalis::PowerSummaryOf(numbers);
-    CHECK(summary.total.has_value());
-    if (summary.total) {
-        CHECK_EQ(summary.total->key, std::string("power_total"));
-        CHECK_EQ(summary.total->text, std::string("272.6 W"));
-        CHECK(summary.total->sum);
-    }
-    CHECK(summary.system.has_value());
-    if (summary.system) {
-        CHECK_EQ(summary.system->key, std::string("power_system"));
-        CHECK_EQ(summary.system->text, std::string("95 W"));
-    }
-
-    const PowerSummary absent = vitalis::PowerSummaryOf({Entry("power_0", "212 W")});
-    CHECK(!absent.total.has_value());
-    CHECK(!absent.system.has_value());
 }
 
 TEST(panel_dynamic_rows_label_comes_from_the_callback)
@@ -178,22 +159,24 @@ TEST(panel_dynamic_rows_kind_and_sum_of_another_type_are_lenient)
     }
 }
 
-TEST(panel_dynamic_rows_summary_rows_follow_the_rows_and_scroll_with_them)
+TEST(panel_dynamic_rows_summary_rows_keep_the_data_order_and_scroll_with_them)
 {
-    std::vector<PanelText> numbers = {Entry("power_0", "212 W"), Entry("power_1", "60.6 W"),
-                                      Entry("power_total", "272.6 W"), Entry("power_system", "95 W")};
-    numbers[2].sum = true;
+    // The core sorts the power entries by watts, largest first; the total (a sum of parts) leads its components; the system
+    // power, a whole-machine figure, leads when it is larger.
+    std::vector<PanelText> numbers = {Entry("power_total", "272.6 W"), Entry("power_0", "212 W"), Entry("power_1", "60.6 W"),
+                                      Entry("power_system", "55 W")};
+    numbers[0].sum = true;
 
-    // The summary keys come after the rows, the total first, and count in the total.
+    // The rows keep the order of the data, and the summary keys count in the total.
     const DynamicRows rows = vitalis::DynamicRowsWithSummary(numbers, "power_", 8, true);
     CHECK_EQ(rows.total, static_cast<std::size_t>(4));
     CHECK_EQ(rows.shown, static_cast<std::size_t>(4));
     CHECK(!rows.scrolls);
     if (rows.entries.size() == 4) {
-        CHECK_EQ(rows.entries[0].key, std::string("power_0"));
-        CHECK_EQ(rows.entries[1].key, std::string("power_1"));
-        CHECK_EQ(rows.entries[2].key, std::string("power_total"));
-        CHECK(rows.entries[2].sum);
+        CHECK_EQ(rows.entries[0].key, std::string("power_total"));
+        CHECK(rows.entries[0].sum);
+        CHECK_EQ(rows.entries[1].key, std::string("power_0"));
+        CHECK_EQ(rows.entries[2].key, std::string("power_1"));
         CHECK_EQ(rows.entries[3].key, std::string("power_system"));
     }
 
@@ -206,6 +189,43 @@ TEST(panel_dynamic_rows_summary_rows_follow_the_rows_and_scroll_with_them)
     // Without the flag the card has its prefix rows only, as DynamicRowsOf gives.
     const DynamicRows plain = vitalis::DynamicRowsWithSummary(numbers, "power_", 8, false);
     CHECK_EQ(plain.total, static_cast<std::size_t>(2));
+    if (plain.entries.size() == 2) {
+        CHECK_EQ(plain.entries[0].key, std::string("power_0"));
+        CHECK_EQ(plain.entries[1].key, std::string("power_1"));
+    }
+}
+
+TEST(panel_dynamic_rows_system_power_that_leads_stays_first)
+{
+    // The system power is a whole-machine figure that can be larger than the total. The card keeps the data order, so it
+    // leads here.
+    std::vector<PanelText> numbers = {Entry("power_system", "95 W"), Entry("power_total", "80 W"), Entry("power_0", "60 W"),
+                                      Entry("power_1", "20 W")};
+    numbers[1].sum = true;
+    const DynamicRows rows = vitalis::DynamicRowsWithSummary(numbers, "power_", 8, true);
+    CHECK_EQ(rows.total, static_cast<std::size_t>(4));
+    if (rows.entries.size() == 4) {
+        CHECK_EQ(rows.entries[0].key, std::string("power_system"));
+        CHECK_EQ(rows.entries[1].key, std::string("power_total"));
+        CHECK_EQ(rows.entries[2].key, std::string("power_0"));
+        CHECK_EQ(rows.entries[3].key, std::string("power_1"));
+    }
+}
+
+TEST(panel_dynamic_rows_summary_rows_stay_between_components_where_the_data_puts_them)
+{
+    // The system power sits between two components in the data, and the card keeps it there.
+    std::vector<PanelText> numbers = {Entry("power_total", "272.6 W"), Entry("power_0", "212 W"),
+                                      Entry("power_system", "95 W"), Entry("power_1", "60.6 W")};
+    numbers[0].sum = true;
+    const DynamicRows rows = vitalis::DynamicRowsWithSummary(numbers, "power_", 8, true);
+    CHECK_EQ(rows.total, static_cast<std::size_t>(4));
+    if (rows.entries.size() == 4) {
+        CHECK_EQ(rows.entries[0].key, std::string("power_total"));
+        CHECK_EQ(rows.entries[1].key, std::string("power_0"));
+        CHECK_EQ(rows.entries[2].key, std::string("power_system"));
+        CHECK_EQ(rows.entries[3].key, std::string("power_1"));
+    }
 }
 
 TEST(panel_dynamic_rows_summary_adds_only_the_keys_the_data_has)

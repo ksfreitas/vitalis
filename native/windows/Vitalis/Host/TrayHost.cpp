@@ -368,13 +368,15 @@ void TrayHost::ShowContextMenu(POINT anchor)
         command = menu.Run();
     }
 
-    // The settings process is started after the menu has closed; nothing here waits for it.
+    // The Settings and About items start the settings process after the menu has closed; nothing here waits for it.
     if (command == kCommandSettings) {
         delegate_.OnSettingsMenu(vitalis::ipc::SettingsPage::General);
     } else if (command == kCommandAbout) {
         delegate_.OnSettingsMenu(vitalis::ipc::SettingsPage::About);
     } else if (command == kCommandQuit) {
+        // Posted first, so a failed settings stop cannot keep the resident running (handled after this returns).
         PostQuitMessage(0);
+        delegate_.OnQuitMenu();
     }
 }
 

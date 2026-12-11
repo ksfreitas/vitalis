@@ -11,8 +11,10 @@
 namespace vitalis {
 
 // True when the card is shown: the core sent the list (the "processes" key, even as an empty list) and no processes_reason
-// hides it. Without elevation the core sends the reason and no list (contracts.md), so the card is not shown.
-bool ShowNetProcessCard(const PanelData& data);
+// hides it. processListPossible is false when this process runs without administrator rights, where the core can never give
+// the list (contracts.md); the card is then never shown, also not while the first data (an empty list with no reason) has
+// not been replaced yet.
+bool ShowNetProcessCard(const PanelData& data, bool processListPossible = true);
 
 // One row of the card: the process name, its download text and its upload text, as the core formats them. A direction the
 // core left out shows the em dash, so the column is never empty.

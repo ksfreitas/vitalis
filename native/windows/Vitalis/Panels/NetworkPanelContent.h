@@ -6,6 +6,7 @@
 // rate below it. The day totals card (received and sent since local midnight) sits between the numbers and the process card,
 // which lists the processes that use the network, most first, with the rate received and sent by each (ADR 0009). The card
 // is shown only when the core sends the list; without elevation the core sends a reason instead, and no card is drawn.
+// Without administrator rights the shell knows the list cannot come, so the card is never shown (SetProcessListPossible).
 // The layout is ModulePanelContent; this class adds the day totals card and the process card.
 
 #include "ModulePanelContent.h"
@@ -24,6 +25,7 @@ public:
     NetworkPanelContent();
 
     void Update(const PanelData& data) override;
+    void SetProcessListPossible(bool possible) override;
     void SetHistory(const HistoryResult& result) override;
     // The rows' charts show bit rates when the panel's rates are in bit/s (the unit of the core's rate texts).
     ChartRateUnit RowChartRateUnit() const override;
@@ -45,6 +47,7 @@ private:
 
     std::optional<DayTotals> totals_;          // the day totals of the last data; absent when the data has none
     bool processCard_ = false;                 // the process card is shown (ShowNetProcessCard)
+    bool processListPossible_ = true;          // the core can give the process list; false without administrator rights
     std::vector<NetProcessLine> processLines_;  // the rows of the process card, in the core's order
     std::optional<HistoryResult> history_;     // the last history as the core sent it (bytes per second), kept for a unit change
     bool bitUnit_ = false;                     // the rates are in bit/s (NetworkRatesAreBits of the last data)

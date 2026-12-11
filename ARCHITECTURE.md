@@ -4,7 +4,7 @@
 
 Vitalis is a lightweight system monitor for Windows 10 22H2, Windows 11 (x64) and macOS 14 or later on Apple Silicon. The shared core and the Windows app are built; the macOS app is implemented (phases M1 to M3), and its hands-on checks are done and recorded as Pass. A Rust core owns the platform-free logic: settings, the metric catalog, thresholds and states, number formatting, history, daily totals and the logic of the optional network features. It also exports the C ABI. A sibling Rust crate owns the platform samplers. Each platform has a thin native shell that owns the clock, the operating-system surfaces, power and session events, and HTTP.
 
-On Windows the always-running process is plain Win32 with Direct2D and no XAML. The WinUI 3 settings window runs in its own process, which exists only while the window is open. On macOS, which is implemented (phases M1 to M3) and whose hands-on checks are done and recorded as Pass, one Swift and AppKit process hosts the menu bar items, the popovers and a SwiftUI settings window.
+On Windows the always-running process is plain Win32 with Direct2D and no XAML. The WinUI 3 settings window runs in its own process, which exists only while the window is open. A settings process that outlived its window is closed by Quit in the tray menu. On macOS, which is implemented (phases M1 to M3) and whose hands-on checks are done and recorded as Pass, one Swift and AppKit process hosts the menu bar items, the popovers and a SwiftUI settings window.
 
 This document summarizes the design. The full text, with alternatives and trade-offs, is in the feature folder:
 
@@ -17,7 +17,7 @@ Implementation follows the plan. Nothing is verified on hardware until its valid
 
 ## Decisions
 
-1. **Two processes on Windows.** `Vitalis.exe` is plain Win32 and never loads XAML; `VitalisSettings.exe` (WinUI 3) runs only while its window is open.
+1. **Two processes on Windows.** `Vitalis.exe` is plain Win32 and never loads XAML; `VitalisSettings.exe` (WinUI 3) runs only while its window is open. A settings process that outlived its window is closed by Quit in the tray menu.
 2. **Panels are Win32 popups drawn with Direct2D.** Each panel is a tool window anchored to its tray icon, with a small UI Automation provider for screen readers.
 3. **Samplers live in Rust, in their own crate.** `vitalis-sensors` implements a `Sampler` trait per source, and `vitalis-core` depends on it only through the trait.
 4. **The shell owns the clock.** One coalescable timer calls `vt_tick`; the core is synchronous and starts no thread of its own.
@@ -106,7 +106,7 @@ The right-click menu of an indicator is a topmost popup window drawn with Direct
 
 ### Elevated mode (Windows, optional)
 
-The optional elevated mode (ADR 0010) makes Vitalis run elevated only when the user turns it on, for the per-process network list (ADR 0009). The state is the Task Scheduler task `\Vitalis\Vitalis`, read through `Platform/ElevatedMode` when the settings page opens and once at start. Turning the mode on or off runs `Vitalis.exe --elevated-task enable|disable` elevated once; that helper registers or deletes the task, quits the running resident through the `Vitalis.Quit` message, and starts the copy that the mode needs. The decisions that keep the elevated copy safe are in `Platform/ElevatedTask` (the start decision, the single-instance rule and the helper flows, all tested with fakes): the resident's message window allows the settings messages through UIPI, the single-instance mutex can be seen by the user's unelevated processes, and the settings window is started with the token of the shell (ADR 0010, amendment 2026-12-07) so that it never runs elevated.
+The optional elevated mode (ADR 0010) makes Vitalis run elevated only when the user turns it on, for the per-process network list (ADR 0009). The state is the Task Scheduler task `\Vitalis\Vitalis`, read through `Platform/ElevatedMode` when the settings page opens and once at start. Turning the mode on or off runs `Vitalis.exe --elevated-task enable|disable` elevated once; that helper registers or deletes the task, quits the running resident through the `Vitalis.Quit` message (it leaves a running settings process alone, because the settings window starts the helper), and starts the copy that the mode needs. The decisions that keep the elevated copy safe are in `Platform/ElevatedTask` (the start decision, the single-instance rule and the helper flows, all tested with fakes): the resident's message window allows the settings messages through UIPI, the single-instance mutex can be seen by the user's unelevated processes, and the settings window is started with the token of the shell (ADR 0010, amendment 2026-12-07) so that it never runs elevated.
 
 ### Latency and frame rate (Windows, optional)
 
@@ -176,7 +176,7 @@ Windows is built. macOS is implemented (phases M1 to M3), and its hands-on check
 - **Core.** `crates/vitalis-core` holds the platform-free logic and exports the C ABI in `include/vitalis_core.h`. It returns codes and numbers, not display text, and starts no thread.
 - **Samplers.** `crates/vitalis-sensors` holds the `Sampler` trait, the Windows samplers, the macOS samplers and a fake sampler for tests. The macOS samplers are implemented; their hands-on checks are done and recorded as Pass.
 - **Tick.** The shell owns the clock and calls `vt_tick`. The planner decides what each tick reads, and a disabled indicator is not sampled.
-- **Windows shell.** `Vitalis.exe` is the resident Win32 process, with tray icons and click-opened Direct2D panels, and it never loads XAML. `VitalisSettings.exe` is the WinUI 3 settings window and runs only while it is open. The settings process writes `settings.json` through the core.
+- **Windows shell.** `Vitalis.exe` is the resident Win32 process, with tray icons and click-opened Direct2D panels, and it never loads XAML. `VitalisSettings.exe` is the WinUI 3 settings window and runs only while it is open. A settings process that outlived its window is closed by Quit in the tray menu. The settings process writes `settings.json` through the core.
 - **Files.** `settings.json`, `state.json`, `capabilities.json` and `history.vtr` (a fixed-size round-robin file, no database) live under `%LOCALAPPDATA%\Vitalis\`.
 - **Network.** Only the update check and the ICMP latency probe, each with an ADR (ADR 0006).
 - **Elevation.** None by default. The optional elevated mode (ADR 0010) runs Vitalis elevated only for the per-process network list (ADR 0009).

@@ -10,7 +10,7 @@ Vitalis is a small system monitor for the Windows notification area, next to the
 
 Clicking an icon opens a panel. Pressing Enter or Space on a focused icon does the same. Hovering over an icon shows its tooltip. The panel shows the current value and a history chart. For the processor, graphics, memory and disk, it also lists the processes that use the resource most.
 
-Vitalis has no main window. Settings, About and Quit are in the tray menu, which opens with a right-click on an icon.
+Vitalis has no main window. Settings, About and Quit are in the tray menu, which opens with a right-click on an icon. On Windows, Quit also closes the Settings app if it is still running, and ends it after 2 seconds if it does not close.
 
 Vitalis is built to be light. It reads only what a visible indicator or an open panel needs. A disabled indicator is not sampled, has no timer, writes no history and makes no network request. This is implemented, and a run with every indicator hidden measured only the CPU. The measured cost is recorded in [`validation/resource-baseline.md`](../specs/archived/vitalis-system-monitor/validation/resource-baseline.md).
 
@@ -202,7 +202,7 @@ A **System** row appears only when the machine reports power for the whole syste
 
 The UI checks of the Settings pages of version 0.1.0 are done and recorded as Pass (SC-011 in the [Windows checklist](../specs/archived/vitalis-system-monitor/validation/windows-checklist.md)), except the background history interval of version 0.1.1, which is Not run until its validation record says otherwise.
 
-Open Settings from the tray menu: right-click the Vitalis icon and choose **Settings**. Settings is a separate window with five pages: **General**, **Indicators**, **Disks**, **Optional** and **About**. The window can be resized. It runs only while it is open.
+Open Settings from the tray menu: right-click the Vitalis icon and choose **Settings**. Settings is a separate window with five pages: **General**, **Indicators**, **Disks**, **Optional** and **About**. The window can be resized. It runs only while it is open. A settings process that outlived its window is closed by Quit in the tray menu.
 
 ### General
 

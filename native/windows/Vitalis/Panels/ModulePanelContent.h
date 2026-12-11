@@ -29,14 +29,14 @@ namespace vitalis {
 // order of the data, each drawn as a row of a numbers card. The card shows cap rows at once and scrolls the rest (ADR 0016).
 // label gives the label of a row from its entry (the shell maps a raw sensor name with Platform/SensorNames.h); when it is
 // empty the raw name is the label. The card is drawn only while a number matches its prefix. A card with no titleId has no
-// title, and its rows start under its padding (the zones, as on macOS). summaryRows appends the power summary numbers
-// (power_total, power_system) after the rows. shownWhenUnavailable draws the card below the reason of an unavailable module
-// (CodedPanelContent). detail gives the secondary text of a row from its entry; empty: the raw name.
+// title, and its rows start under its padding (the zones, as on macOS). summaryRows: the power summary numbers (power_total,
+// power_system) are rows of the card, in the order of the data. shownWhenUnavailable draws the card below the reason of an
+// unavailable module (CodedPanelContent). detail gives the secondary text of a row from its entry; empty: the raw name.
 struct DynamicCardSpec {
     unsigned titleId = 0;                                  // card title string id; 0: the card has no title
     std::string prefix;                                    // key prefix of the numbers, e.g. "zone_"
     std::size_t cap = 0;                                   // rows shown at once; more rows scroll
-    bool summaryRows = false;                              // the power summary numbers follow the rows
+    bool summaryRows = false;                              // the power summary numbers are rows of the card, in the order of the data
     bool shownWhenUnavailable = false;                     // also drawn below the reason of an unavailable module
     std::function<std::wstring(const PanelText&)> label;   // label of a row from its entry; empty: the raw name
     std::function<std::wstring(const PanelText&)> detail;  // secondary text of a row from its entry; empty: the raw name

@@ -58,6 +58,25 @@ TEST(net_card_is_hidden_when_a_reason_is_sent)
     CHECK(!vitalis::ShowNetProcessCard(NetData(true, 3, {Row("Steam", "1 MiB/s", "0 B/s")})));
 }
 
+// Without administrator rights the core never gives the list, so the card is never shown: not for the open-time data (an
+// empty list with no reason, before the first core answer), and the card does not reserve the room of the list either.
+TEST(net_process_card_hidden_without_elevation_even_with_a_list_and_no_reason)
+{
+    CHECK(!vitalis::ShowNetProcessCard(NetData(true, std::nullopt, {}), false));
+}
+
+// With administrator rights the list of the core shows the card, as before.
+TEST(net_process_card_shown_with_elevation_and_a_list)
+{
+    CHECK(vitalis::ShowNetProcessCard(NetData(true, std::nullopt, {Row("Navegador", "2 MiB/s", "1 MiB/s")}), true));
+}
+
+// The one-argument call keeps the rule of the core: a list with no reason shows the card.
+TEST(net_process_card_possible_defaults_to_true)
+{
+    CHECK(vitalis::ShowNetProcessCard(NetData(true, std::nullopt, {})));
+}
+
 // The rows are the list in the core's order, each with its name and the two directions in the order received, sent.
 TEST(net_card_rows_keep_the_core_order_with_both_directions)
 {

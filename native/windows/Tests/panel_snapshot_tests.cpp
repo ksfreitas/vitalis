@@ -778,8 +778,9 @@ TEST(panel_snapshot_disk_fixture_history_keys_follow_the_volume)
 
 // The temperature fixture carries 17 rows with a history (IPanelContent::HistoryRows): the zone, fan and power rows of the fixture.
 // All 17 carry a history, and the caps of the cards (14 zones, 4 fans, 8 power rows) hold them all, so the count of the fixture is
-// the count of the panel. The fixture lists power_total before the power components (power_0 to power_2), while the panel lists the
-// summary after its rows (DynamicRowsWithSummary). Only row 0, the first zone, is checked for its place: it is first in both orders.
+// the count of the panel. The fixture lists power_total before the power components (power_0 to power_2), and the panel lists them in
+// the same order (DynamicRowsWithSummary keeps the data order), so the fixture order is the panel order. Row 0, the first zone, is
+// checked for its place.
 TEST(panel_snapshot_tmp_fixture_carries_17_rows_with_history)
 {
     const std::optional<PanelData> data = Fixture("tmp");
@@ -798,6 +799,15 @@ TEST(panel_snapshot_tmp_fixture_carries_17_rows_with_history)
     CHECK_EQ(keys.size(), std::size_t{17});
     // Row 0 is the first zone, the processor temperature of the zone card.
     CHECK(!keys.empty() && keys.front() == "zone_0");
+    // The card's power rows (DynamicRowsWithSummary, 8 rows at most) come in the fixture's order: the total, then the components.
+    const vitalis::DynamicRows powerCard = vitalis::DynamicRowsWithSummary(data->numbers, "power_", 8, true);
+    CHECK_EQ(powerCard.entries.size(), std::size_t{4});
+    if (powerCard.entries.size() == 4) {
+        CHECK_EQ(powerCard.entries[0].key, std::string("power_total"));
+        CHECK_EQ(powerCard.entries[1].key, std::string("power_0"));
+        CHECK_EQ(powerCard.entries[2].key, std::string("power_1"));
+        CHECK_EQ(powerCard.entries[3].key, std::string("power_2"));
+    }
 }
 
 // The history of each tmp row is the core's series of its label: tmp.zone.<label> in Celsius (unit 4) for the zones, fan.<label>

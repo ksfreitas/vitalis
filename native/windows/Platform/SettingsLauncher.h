@@ -1,12 +1,14 @@
 #pragma once
-// Starts VitalisSettings.exe for the resident process (T106, FR-025, US-007). The executable path, the command
-// line and the page choice are built here without any UI. The process start itself is behind IProcessLauncher,
-// so the tests substitute a fake and never start a process.
+// Starts VitalisSettings.exe for the resident process (T106, FR-025, US-007) and stops it when the resident quits
+// from the tray menu. The executable path, the command line and the page choice are built here without any UI. The
+// process start itself is behind IProcessLauncher, so the tests substitute a fake and never start a process.
 #include "SettingsIpc.h"
 
 #include <windows.h>
 
+#include <cstddef>
 #include <string>
+#include <vector>
 
 namespace vitalis {
 
@@ -57,6 +59,78 @@ public:
 private:
     IProcessLauncher& launcher_;
     std::wstring residentExecutablePath_;
+};
+
+// Control of running settings processes, behind an interface so the tests never touch a real process.
+class ISettingsProcessControl {
+public:
+    virtual ~ISettingsProcessControl() = default;
+    // The ids of the running processes whose executable is exactly settingsExecutablePath (compared without case).
+    virtual std::vector<DWORD> Find(const std::wstring& settingsExecutablePath) = 0;
+    // Asks the process to close: WM_CLOSE to each of its top-level windows, visible or not.
+    virtual void RequestClose(DWORD processId) = 0;
+    // Waits up to timeoutMs for the process to end. True when it ended (or is already gone).
+    virtual bool WaitForExit(DWORD processId, DWORD timeoutMs) = 0;
+    // Ends the process at once. True when the call succeeded.
+    virtual bool Terminate(DWORD processId) = 0;
+};
+
+// What StopSettingsProcesses did: the processes found, the ones that closed after the request and the ones it had to end.
+struct SettingsStopResult {
+    std::size_t found = 0;
+    std::size_t closed = 0;
+    std::size_t terminated = 0;
+    // the processes that still ran after the grace period and could not be ended
+    std::size_t failed = 0;
+};
+
+// Stops the settings process of the resident at residentExecutablePath, as the Quit item of the tray menu needs: every
+// process of VitalisSettings.exe in the resident's folder gets a close request. The processes share one grace period
+// of graceMs; a process still running when it is over is ended. Nothing happens when the path has no folder or no such
+// process runs.
+SettingsStopResult StopSettingsProcesses(ISettingsProcessControl& control, const std::wstring& residentExecutablePath,
+                                         DWORD graceMs);
+
+// The Win32 implementation: the process list through Toolhelp, the path through QueryFullProcessImageNameW, WM_CLOSE
+// through EnumWindows and PostMessageW. Find returns the settings processes of this session that run from the given
+// path and keeps a handle to each until the next Find or the end of this object. A process this one cannot open is
+// skipped.
+class Win32SettingsProcessControl final : public ISettingsProcessControl {
+public:
+    Win32SettingsProcessControl() = default;
+    Win32SettingsProcessControl(const Win32SettingsProcessControl&) = delete;
+    Win32SettingsProcessControl& operator=(const Win32SettingsProcessControl&) = delete;
+
+    std::vector<DWORD> Find(const std::wstring& settingsExecutablePath) override;
+    void RequestClose(DWORD processId) override;
+    bool WaitForExit(DWORD processId, DWORD timeoutMs) override;
+    bool Terminate(DWORD processId) override;
+
+private:
+    // The handles that the last Find opened, one per process it returned. The destructor closes every one of them.
+    class HeldProcesses final {
+    public:
+        HeldProcesses() = default;
+        ~HeldProcesses();
+        HeldProcesses(const HeldProcesses&) = delete;
+        HeldProcesses& operator=(const HeldProcesses&) = delete;
+
+        // Closes every held handle and empties the list.
+        void Clear();
+        // Takes ownership of handle, the handle of processId.
+        void Add(DWORD processId, HANDLE handle);
+        // The handle held for processId, or nullptr when none is held.
+        HANDLE Get(DWORD processId) const;
+
+    private:
+        struct Entry {
+            DWORD id;
+            HANDLE handle;
+        };
+        std::vector<Entry> entries_;
+    };
+
+    HeldProcesses held_;
 };
 
 // The start route of the settings process (ADR 0010, D3). Direct is CreateProcess in this process; ViaShellToken starts

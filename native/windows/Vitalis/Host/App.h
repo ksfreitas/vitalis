@@ -78,6 +78,7 @@ public:
     void OnPopupClose(POINT point) override;
     void OnSelect(std::uint16_t slot, const RECT& rect, POINT point) override;
     void OnSettingsMenu(vitalis::ipc::SettingsPage page) override;
+    void OnQuitMenu() override;
 
     // IPanelWindowDelegate
     void OnPanelDeactivated() override;
@@ -136,7 +137,11 @@ private:
     ShellTokenProcessLauncher shellTokenLauncher_;
     RouteByElevationLauncher routeLauncher_;
     SettingsLauncher settingsLauncher_;
+    // Finds, closes and ends the settings process when the tray menu Quit runs (OnQuitMenu).
+    Win32SettingsProcessControl settingsProcessControl_;
     LANGID language_ = 0;
+    // The elevation of this process, read once at start. The Network panel's process list needs it (SetProcessListPossible).
+    bool processElevated_ = false;
     std::optional<CoreBridge> core_;
     // Declared in the order of teardown: the tray and the power events go before the window they use.
     std::optional<MessageWindow> window_;

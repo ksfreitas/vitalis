@@ -17,7 +17,8 @@
 namespace vitalis {
 namespace {
 
-// The power summary keys of the power card. They are never rows of a prefix card.
+// The power summary keys of the power card. DynamicRowsOf leaves them out; DynamicRowsWithSummary keeps them as rows of the
+// power card.
 bool IsPowerSummaryKey(const std::string& key)
 {
     return key == "power_total" || key == "power_system";
@@ -151,18 +152,6 @@ DynamicRows DynamicRowsOf(const std::vector<PanelText>& entries, const std::stri
     return rows;
 }
 
-PowerSummary PowerSummaryOf(const std::vector<PanelText>& entries)
-{
-    PowerSummary summary;
-    if (const PanelText* total = FindText(entries, "power_total")) {
-        summary.total = *total;
-    }
-    if (const PanelText* system = FindText(entries, "power_system")) {
-        summary.system = *system;
-    }
-    return summary;
-}
-
 std::vector<panel::NumberRow> BuildDynamicNumberRows(const std::vector<PanelText>& entries,
                                                      const std::function<std::wstring(const PanelText&)>& labelText)
 {
@@ -205,17 +194,17 @@ SensorName SensorNameOf(const PanelText& entry)
 DynamicRows DynamicRowsWithSummary(const std::vector<PanelText>& entries, const std::string& prefix, std::size_t cap,
                                    bool summaryRows)
 {
-    DynamicRows rows = DynamicRowsOf(entries, prefix, cap);
     if (!summaryRows) {
-        return rows;
+        return DynamicRowsOf(entries, prefix, cap);
     }
-    // The summary numbers come after the rows, the total first. The card counts and scrolls them with the rows.
-    const PowerSummary summary = PowerSummaryOf(entries);
-    if (summary.total) {
-        rows.entries.push_back(*summary.total);
-    }
-    if (summary.system) {
-        rows.entries.push_back(*summary.system);
+    // The card keeps the order of the data. The core sorts the power entries by watts, largest first; the total (a sum of
+    // parts) leads its components; the system power, a whole-machine figure, leads when it is larger. The card counts and
+    // scrolls the summary rows with the others.
+    DynamicRows rows;
+    for (const PanelText& entry : entries) {
+        if (entry.key.starts_with(prefix) || IsPowerSummaryKey(entry.key)) {
+            rows.entries.push_back(entry);
+        }
     }
     rows.total = rows.entries.size();
     rows.shown = std::min(rows.total, cap);
