@@ -7,6 +7,7 @@
 
 #include "Platform/CoreJson.h"
 #include "Platform/IndicatorsRowModel.h"
+#include "Platform/WidgetStyles.h"
 
 #include <windows.h>
 
@@ -18,6 +19,7 @@
 #include <regex>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -90,6 +92,11 @@ settings::RowTexts TextsOf(const Entries& entries)
     texts.styleNames[0] = Text(entries, "settings.indicators.style.number");
     texts.styleNames[1] = Text(entries, "settings.indicators.style.bar");
     texts.styleNames[2] = Text(entries, "settings.indicators.style.columns");
+    texts.macosStyleNames[0] = Text(entries, "settings.indicators.style.chart");
+    texts.macosStyleNames[1] = Text(entries, "settings.indicators.style.ring");
+    texts.macosStyleNames[2] = Text(entries, "settings.indicators.style.glyph");
+    texts.macosStyleNames[3] = Text(entries, "settings.indicators.style.text");
+    texts.macosStyleNames[4] = Text(entries, "settings.indicators.style.read_write");
     texts.rateUnitNames[0] = Text(entries, "settings.indicators.unit.auto");
     texts.rateUnitNames[1] = Text(entries, "settings.indicators.unit.kib");
     texts.rateUnitNames[2] = Text(entries, "settings.indicators.unit.mib");
@@ -215,6 +222,135 @@ TEST(indicators_row_style_choices)
     CHECK_EQ(settings::StyleIndexOf("columns").value_or(99), std::size_t{2});
     CHECK(!settings::StyleIndexOf("spark").has_value());
     CHECK(!settings::StyleIndexOf("").has_value());
+}
+
+TEST(indicators_row_style_values_in_tray_mode_are_the_windows_names)
+{
+    // Tray mode offers number, bar and columns for every indicator, as before the taskbar mode.
+    const std::vector<std::string_view> tray{ "number", "bar", "columns" };
+    CHECK(settings::StyleValuesOf("cpu", false) == tray);
+    CHECK(settings::StyleValuesOf("net", false) == tray);
+    CHECK(settings::StyleValuesOf("disk", false) == tray);
+    CHECK(settings::StyleValuesOf("tmp", false) == tray);
+}
+
+TEST(indicators_row_style_values_in_taskbar_mode_are_the_macos_list)
+{
+    // Taskbar mode offers the canonical macOS names of the module, in the order of WidgetStyles.h. The aliases bars and columns
+    // are left out: they stand for chart, which the list already holds.
+    CHECK(settings::StyleValuesOf("cpu", true) == (std::vector<std::string_view>{ "chart", "ring", "glyph", "text" }));
+    CHECK(settings::StyleValuesOf("gpu", true) == (std::vector<std::string_view>{ "chart", "ring", "glyph", "text" }));
+    CHECK(settings::StyleValuesOf("mem", true) == (std::vector<std::string_view>{ "chart", "ring", "glyph", "text" }));
+    CHECK(settings::StyleValuesOf("disk", true) == (std::vector<std::string_view>{ "read_write", "ring", "glyph", "text" }));
+    CHECK(settings::StyleValuesOf("net", true) == (std::vector<std::string_view>{ "chart", "text" }));
+    CHECK(settings::StyleValuesOf("tmp", true) == (std::vector<std::string_view>{ "chart", "ring", "glyph", "text" }));
+    // A module the table does not know offers nothing in taskbar mode.
+    CHECK(settings::StyleValuesOf("unknown", true).empty());
+}
+
+TEST(indicators_row_taskbar_values_mirror_widget_styles)
+{
+    // The lists are read from the table of WidgetStyles.h, so the page and the widget offer the same names and default.
+    for (const vitalis::ModuleStyles& row : vitalis::kModuleStyles) {
+        std::vector<std::string_view> expected;
+        for (const std::string_view style : row.styles) {
+            if (style.empty()) {
+                break;
+            }
+            if (style == "bars") {
+                // An alias of chart: the list holds the canonical names only.
+                continue;
+            }
+            expected.push_back(style);
+        }
+        CHECK(settings::StyleValuesOf(row.code, true) == expected);
+        CHECK(settings::ShownStyleOf(row.code, true, "no_such_style") == row.defaultStyle);
+    }
+}
+
+TEST(indicators_row_style_field_follows_the_display_mode)
+{
+    // Tray mode reads and writes style_windows; taskbar mode reads and writes style_macos.
+    CHECK_EQ(settings::StyleFieldOf(false), std::string_view("style_windows"));
+    CHECK_EQ(settings::StyleFieldOf(true), std::string_view("style_macos"));
+}
+
+TEST(indicators_row_shown_style_and_index_per_mode)
+{
+    // A stored value the mode offers is shown as it is.
+    CHECK_EQ(settings::ShownStyleOf("cpu", false, "bar"), std::string_view("bar"));
+    // A stored alias of the taskbar mode shows the canonical style it draws as: bars and columns are the area chart.
+    CHECK_EQ(settings::ShownStyleOf("cpu", true, "bars"), std::string_view("chart"));
+    CHECK_EQ(settings::ShownStyleOf("cpu", true, "columns"), std::string_view("chart"));
+    CHECK_EQ(settings::ShownStyleOf("disk", true, "read_write"), std::string_view("read_write"));
+    // A value the mode does not offer, or no value, shows the default of the mode: number in tray mode, the module default in
+    // taskbar mode.
+    CHECK_EQ(settings::ShownStyleOf("cpu", false, "chart"), std::string_view("number"));
+    CHECK_EQ(settings::ShownStyleOf("cpu", false, ""), std::string_view("number"));
+    CHECK_EQ(settings::ShownStyleOf("cpu", true, "number"), std::string_view("chart"));
+    CHECK_EQ(settings::ShownStyleOf("disk", true, "chart"), std::string_view("read_write"));
+    CHECK_EQ(settings::ShownStyleOf("tmp", true, ""), std::string_view("glyph"));
+    CHECK_EQ(settings::ShownStyleOf("tmp", true, "spark"), std::string_view("glyph"));
+    // The ComboBox position of a shown style, in the list of its mode.
+    CHECK_EQ(settings::StyleIndexIn("cpu", true, "text").value_or(99), std::size_t{ 3 });
+    CHECK_EQ(settings::StyleIndexIn("tmp", true, "glyph").value_or(99), std::size_t{ 2 });
+    CHECK_EQ(settings::StyleIndexIn("cpu", false, "columns").value_or(99), std::size_t{ 2 });
+    // The position of an alias is the position of the chart it draws as: bars is the chart of cpu and of net, at 0.
+    CHECK_EQ(settings::StyleIndexIn("cpu", true, "bars").value_or(99), std::size_t{ 0 });
+    CHECK_EQ(settings::StyleIndexIn("net", true, "bars").value_or(99), std::size_t{ 0 });
+    CHECK(!settings::StyleIndexIn("net", true, "ring").has_value());
+    CHECK(!settings::StyleIndexIn("cpu", false, "chart").has_value());
+}
+
+TEST(indicators_row_style_names_both_languages)
+{
+    const Entries pt = ReadIndicatorStrings("pt-BR");
+    const Entries en = ReadIndicatorStrings("en-US");
+    const settings::RowTexts ptTexts = TextsOf(pt);
+    const settings::RowTexts enTexts = TextsOf(en);
+
+    // The tray names are the Number, Bar and Columns of the tray ComboBox.
+    CHECK_EQ(settings::StyleChoiceName("bar", false, ptTexts), std::wstring(L"Barra"));
+    CHECK_EQ(settings::StyleChoiceName("bar", false, enTexts), std::wstring(L"Bar"));
+
+    // The taskbar names: the area chart and its aliases bars and columns, the ring, the icon, the text and the mirrored chart.
+    CHECK_EQ(settings::StyleChoiceName("chart", true, ptTexts), Text(pt, "settings.indicators.style.chart"));
+    CHECK_EQ(settings::StyleChoiceName("bars", true, ptTexts), Text(pt, "settings.indicators.style.chart"));
+    CHECK_EQ(settings::StyleChoiceName("columns", true, ptTexts), Text(pt, "settings.indicators.style.chart"));
+    CHECK_EQ(settings::StyleChoiceName("ring", true, ptTexts), Text(pt, "settings.indicators.style.ring"));
+    CHECK_EQ(settings::StyleChoiceName("glyph", true, ptTexts), Text(pt, "settings.indicators.style.glyph"));
+    CHECK_EQ(settings::StyleChoiceName("text", true, ptTexts), Text(pt, "settings.indicators.style.text"));
+    CHECK_EQ(settings::StyleChoiceName("read_write", true, ptTexts), Text(pt, "settings.indicators.style.read_write"));
+    CHECK_EQ(settings::StyleChoiceName("chart", true, enTexts), std::wstring(L"Label and chart"));
+    CHECK_EQ(settings::StyleChoiceName("bars", true, enTexts), std::wstring(L"Label and chart"));
+    CHECK_EQ(settings::StyleChoiceName("columns", true, enTexts), std::wstring(L"Label and chart"));
+    CHECK_EQ(settings::StyleChoiceName("ring", true, enTexts), std::wstring(L"Ring and value"));
+    CHECK_EQ(settings::StyleChoiceName("glyph", true, enTexts), std::wstring(L"Icon and value"));
+    CHECK_EQ(settings::StyleChoiceName("text", true, enTexts), std::wstring(L"Text only"));
+    CHECK_EQ(settings::StyleChoiceName("read_write", true, enTexts), std::wstring(L"Read and write"));
+}
+
+TEST(indicators_row_summary_names_the_style_of_the_mode)
+{
+    const Entries pt = ReadIndicatorStrings("pt-BR");
+    const Entries en = ReadIndicatorStrings("en-US");
+
+    // In taskbar mode the summary names the macOS style: the alias bars reads as the area chart.
+    settings::RowSummaryInput chart = Thresholds("bars", true, L"70%", L"90%");
+    chart.taskbar = true;
+    CHECK_EQ(settings::RowSummary(chart, TextsOf(pt)),
+             settings::FormatText(Text(pt, "settings.indicators.summary.thresholds"), { Text(pt, "settings.indicators.style.chart"), L"70%", L"90%" }));
+    CHECK_EQ(settings::RowSummary(chart, TextsOf(en)),
+             settings::FormatText(Text(en, "settings.indicators.summary.thresholds"), { L"Label and chart", L"70%", L"90%" }));
+
+    settings::RowSummaryInput disk = Thresholds("read_write", true, L"80%", L"95%");
+    disk.taskbar = true;
+    CHECK_EQ(settings::RowSummary(disk, TextsOf(en)),
+             settings::FormatText(Text(en, "settings.indicators.summary.thresholds"), { L"Read and write", L"80%", L"95%" }));
+
+    // In tray mode the same row keeps the tray name of its style.
+    settings::RowSummaryInput tray = Thresholds("bar", true, L"70%", L"90%");
+    CHECK_EQ(settings::RowSummary(tray, TextsOf(en)), settings::FormatText(Text(en, "settings.indicators.summary.thresholds"), { L"Bar", L"70%", L"90%" }));
 }
 
 TEST(indicators_row_rate_unit_choices_and_values)

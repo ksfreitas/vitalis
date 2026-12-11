@@ -117,6 +117,10 @@ enum VitalisTokens {
     static let space3 = 12
     static let space4 = 16
     static let space6 = 24
+    static let taskbarWidgetPartGap = 5
+    static let taskbarWidgetItemGap = 14
+    static let taskbarWidgetTrayMargin = 8
+    static let taskbarWidgetVerticalInset = 4
 
     // Corner radii in logical pixels. The round radius is a percentage, kept as its number.
     static let radiusSm = 4
@@ -130,4 +134,8 @@ enum VitalisTokens {
     static let iconTray200 = 32
     static let iconMenubar = 18
     static let iconPanel = 20
+    static let taskbarWidgetItemHeight = 18
+    static let taskbarWidgetChartWidth = 32
+    static let taskbarWidgetChartHeight = 16
+    static let taskbarWidgetRingSize = 16
 }

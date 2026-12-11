@@ -87,3 +87,10 @@ Only the alternatives that architecture.md or the ADRs list as rejected or not c
 ## Amendment 2026-12-08: the elevated mode and the sensor driver
 
 The constraint "No elevation by default, no drivers, no services" (Non-Obvious Constraints, above) is amended. The elevated mode, still off by default, may also install the bundled PawnIO driver, and it reads the processor, motherboard and memory sensors through that driver (ADR 0018, and the ADR 0010 amendment of 2026-12-08). Vitalis still ships no driver and no service of its own. The original text above is kept unchanged.
+
+## Amendment 2026-12-10: taskbar probe thread
+
+- **Allowed extra threads.** The bullet "One thread per core handle" under Non-Obvious Constraints says that the only extra threads are the optional readings. The taskbar probe thread of ADR 0020 joins that list. It is not an optional reading.
+- **Lifetime.** It is alive only while taskbar mode is on. It starts when the mode starts and is joined when the mode stops. In tray mode there is no probe thread.
+- **Core rule.** It never calls the core. The core still starts no thread, and a shell still calls one core handle from one thread, the UI thread.
+- The original text above is kept unchanged.

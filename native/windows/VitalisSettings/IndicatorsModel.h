@@ -51,7 +51,11 @@ struct IndicatorView {
     std::string unit = "auto";  // net.down and net.up only: "auto", "kib", "mib" or "bit" (absent means auto; a fresh file has "bit")
 };
 
-IndicatorView ReadIndicator(const winrt::Windows::Data::Json::JsonObject& object);
+// The display mode of settings.json: true for taskbar. A missing or other value is tray, the default (contracts.md).
+bool TaskbarModeOf(const winrt::Windows::Data::Json::JsonObject& settings);
+
+// The entry of one indicator. Its style is read from style_macos in taskbar mode and from style_windows otherwise.
+IndicatorView ReadIndicator(const winrt::Windows::Data::Json::JsonObject& object, bool taskbar = false);
 
 // The state of the module of an indicator (capabilities.json, see ModuleStatus). Unknown without a readable document: the
 // indicator is then normal and editable.

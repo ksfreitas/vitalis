@@ -54,6 +54,9 @@ struct LocaleSeparators {
     std::string group;
 };
 
+// Where the resident process shows its indicators: the notification area (Tray) or the taskbar widget (Taskbar).
+enum class DisplayMode { Tray, Taskbar };
+
 // The settings that the resident process reads from settings.json (contracts.md, "settings.json").
 struct SettingsSummary {
     // update_interval_s: 1 to 10 seconds.
@@ -64,6 +67,8 @@ struct SettingsSummary {
     bool crispIcon = false;
     // process_rows: the processes each panel's process card lists, 1 to 50 (default 4).
     std::size_t processRows = kDefaultProcessRows;
+    // display_mode: "taskbar" gives Taskbar; any other value or a missing member gives Tray.
+    DisplayMode displayMode = DisplayMode::Tray;
 };
 
 // A view over the VtFrame that the core owns. See the lifetime rule in the header comment.

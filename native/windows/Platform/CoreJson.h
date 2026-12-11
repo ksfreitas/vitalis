@@ -41,6 +41,7 @@ struct LayoutSlot {
     std::string module;              // module code, e.g. "cpu", "gpu", "net"
     std::optional<uint8_t> gpuSlot;  // 0 to 3 for a per-GPU indicator
     bool alertColor = true;          // alert_color: warning and critical color the value
+    std::string diskId;              // disk_id: the volume of a disk slot; empty when absent
 };
 
 // The tray layout as vt_layout returns it. revision is "layout_revision".
@@ -50,7 +51,8 @@ struct Layout {
 };
 
 // Parses {"layout_revision": n, "slots": [...]}. Required per slot: slot (0 to 65535), indicator,
-// label, style and module. gpu_slot (0 to 3) is optional; alert_color (bool) defaults to true.
+// label, style and module. gpu_slot (0 to 3), disk_id (string) and alert_color (bool) are optional;
+// alert_color defaults to true, and disk_id stays empty when absent.
 std::optional<Layout> ParseLayout(std::string_view json);
 
 struct ModuleAvailability {

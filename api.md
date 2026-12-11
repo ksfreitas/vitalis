@@ -319,6 +319,10 @@ VtStatus vt_layout(VtCore* core, VtBuffer* out);
 
 Writes the tray layout as JSON to `*out`. Free it with `vt_buffer_free`. The shape is in `contracts.md` ("`vt_layout` response"). Each slot names an indicator, its label, its style and its module. `slot` in `VtReading` indexes this list.
 
+A disk slot also has the optional member `disk_id`, the id of the volume that it shows. The history series of that volume are `disk.<disk_id>.used`, `disk.<disk_id>.read` and `disk.<disk_id>.write`. The id is the probe's id of the volume that the disk setting names (the system volume for an empty setting id), or the setting's own id when the probe does not list that volume. Only disk slots have `disk_id`. The ABI structs do not change, because the layout is JSON.
+
+The `style` of a slot depends on the OS and on `display_mode`. On macOS it is always the slot's `style_macos`. On Windows with `display_mode` `"taskbar"` it is also `style_macos`, and with `"tray"` it is `style_windows`. On macOS and in taskbar mode the values are `chart`, `bars`, `ring`, `glyph`, `text` or `read_write`. In tray mode on Windows they are `number`, `bar` or `columns`. Changing `display_mode` changes the layout and raises `layout_revision`, so the shell reads the layout again. The layout stays JSON. The ABI does not change: no struct, size or field offset moves, and the ABI version stays 1.
+
 ### `vt_panel_details`
 
 ```c
@@ -417,6 +421,8 @@ The ranges and the defaults are in `contracts.md` ("settings.json").
 The network unit, the `unit` member of `net.down` and `net.up`, is `"bit"` (bit/s with decimal steps: `kbit/s`, `Mbit/s`, `Gbit/s`, `Tbit/s`), `"kib"` (KiB/s) or `"mib"` (MiB/s). `"auto"` is the absent member: a patch that sets `"auto"` is stored as absent, and the rate of an absent member is shown in KiB/s, MiB/s or GiB/s by its size. A fresh settings file (no `settings.json` yet, or a reset) has `"bit"` on both `net.down` and `net.up`. An existing file that has no `unit` member keeps it absent, so its network rates stay automatic. A bit/s reading has the lowercase unit letter `k`, `m`, `g` or `t` in `unit_letter`, and its long text is in bit/s. The unit of any other indicator is `not_supported`.
 
 The temperature scale of the `tmp` (temperature) and `gtp` (GPU temperature) indicators is two optional whole numbers in degrees Celsius, `scale_min_c` (-20 to 100) and `scale_max_c` (20 to 150), with at least 20 degrees between them. The macOS tray chart and ring show the reading as `(value - scale_min_c) / (scale_max_c - scale_min_c)`, clamped to 0 to 1; an absent bound is its default, 0 and 95. An explicit `scale_max_c` of 100 is kept. On load, a bound out of its range or not a whole number takes its default, and a pair narrower than 20 degrees takes the defaults for both, so the file still loads. A patch with such a value is refused: `out_of_range`, `invalid_value` for a fraction or a span below 20 degrees. On Windows the scale is always 20 to 100 degrees and the two members do not change the frame.
+
+The display mode, the `display_mode` member, is `"tray"` or `"taskbar"`. `"tray"`, the default, shows the indicators in the notification area. `"taskbar"` draws them as a widget on the taskbar, an experimental mode for Windows 11. macOS reads the member and ignores it. On load, a missing member, a `null` or any value other than the two names reads as `"tray"`, and the rest of the file loads normally. On update, any value other than the two names is refused with `invalid_value` for `display_mode`. A `null` restores `"tray"`. A General reset sends `"display_mode": null`, so it restores `"tray"` too. Changing the mode changes the layout (see `vt_layout`). The ABI does not change.
 
 ### `vt_settings_reload`
 

@@ -6,7 +6,7 @@ This guide describes the Windows app as it is in this repository. The macOS app 
 
 ## What Vitalis is
 
-Vitalis is a small system monitor for the Windows notification area, next to the clock, and for the macOS menu bar. Each enabled indicator is one square icon. It shows one live reading: processor, graphics, memory, disk, network download, network upload or temperature.
+Vitalis is a small system monitor for the Windows notification area, next to the clock, and for the macOS menu bar. In tray mode, each enabled indicator is one square icon. It shows one live reading: processor, graphics, memory, disk, network download, network upload or temperature.
 
 Clicking an icon opens a panel. Pressing Enter or Space on a focused icon does the same. Hovering over an icon shows its tooltip. The panel shows the current value and a history chart. For the processor, graphics, memory and disk, it also lists the processes that use the resource most.
 
@@ -66,9 +66,54 @@ Windows 11 can hide new notification area icons. The first time Vitalis has icon
 - Open **Settings > Personalization > Taskbar > Other system tray icons** and turn Vitalis on. This is the path the Vitalis message gives.
 - Open the hidden icons menu next to the clock and drag the Vitalis icon to the taskbar.
 
+## Taskbar mode (experimental)
+
+Taskbar mode is an experimental option for Windows 11. It draws the indicators on the taskbar instead of in the notification area. The tray icons stay the default, and the mode is off until you turn it on. This section describes the intended behavior of the mode. Its hands-on checks are not recorded yet, so the mode is not verified on any PC.
+
+### Turn it on
+
+Open **Settings**, go to the **General** page, and in the **Display** card choose **Taskbar (experimental)**. Choose **Tray icons** to go back. Your other settings stay as they are when you switch.
+
+The option needs Windows 11. On Windows 10 it is shown disabled, with the reason.
+
+### What the widget shows
+
+With taskbar mode on, the indicators you have turned on are drawn in one widget on the taskbar, next to the notification area. The widget uses the chart styles of the macOS menu bar. On a taskbar at the bottom or the top of the screen, the indicators sit side by side. On a taskbar at the left or the right, they stack. The widget follows the taskbar on each edge. It is drawn on the taskbar of the primary monitor only.
+
+Choose the style of each indicator in **Settings > Indicators**, under **Style**. In taskbar mode the list offers these styles:
+
+- **Label and chart**: the label and a chart of recent values.
+- **Ring and value**: a ring that shows the level, with the value.
+- **Icon and value**: the icon of the indicator, with the value.
+- **Text only**: the label and the value as text, with no chart.
+- **Read and write**: a mirrored chart of the read and write rates of a disk.
+
+Each indicator offers only the styles that suit it. Processor, graphics, memory and temperature offer label and chart, ring and value, icon and value, and text only. Disk offers read and write, ring and value, icon and value, and text only. Network offers label and chart and text only.
+
+Download and upload share one item when both are shown. Its chart is mirrored, with upload above and download below.
+
+### When the widget is not shown
+
+If the widget cannot be shown, if no indicator fits beside the notification area, or if Explorer does not expose the taskbar elements that Vitalis needs, Vitalis shows one Vitalis icon in the notification area instead. In taskbar mode the indicators have no tray icons of their own. The Vitalis icon is the only one, and its clicks open the Vitalis menu, so you can open **Settings** or quit. The steps in [Show the icons on Windows 11](#show-the-icons-on-windows-11) apply to this icon.
+
+When there is room for only some indicators, the widget drops the last ones in your order and keeps the first ones. When apps, tray icons or the clock change, the widget moves or drops indicators so that it does not cover them. A dropped indicator comes back when its space stays free for a short moment. When there is room for none, the widget disappears and the Vitalis icon takes its place.
+
+### Full-screen apps and auto-hide
+
+- The widget hides while a full-screen app, a video in full screen, a game in a borderless full-screen window or a presentation runs on its monitor. It shows again when they end. While it is hidden for this reason, it draws nothing. Vitalis has no list of exceptions.
+- The widget never takes keyboard focus and does not activate.
+- When the taskbar is set to auto-hide, the widget slides toward the taskbar edge and fades out as the taskbar hides. It slides back and fades in as the taskbar shows.
+- The widget stays above the taskbar, also while the Start menu or Search is open.
+
+### Clicks and limits
+
+- Click an indicator in the widget to open its panel. The panel opens next to the widget.
+- Right-click the widget to open the same menu as the tray icons.
+- The widget never takes keyboard focus, so it cannot be reached with the keyboard alone. For keyboard use of the panels, switch to tray icons, the default.
+
 ## Indicators
 
-Each indicator has its own icon. The label is at the top and the reading is below it.
+In tray mode, each indicator has its own icon. The label is at the top and the reading is below it.
 
 | Indicator | Tray label | Shows | On by default | Warning / critical |
 |---|---|---|---|---|
@@ -199,13 +244,14 @@ Open Settings from the tray menu: right-click the Vitalis icon and choose **Sett
 
 ### General
 
-The page has three sections: **Startup**, **Tray** and **Administrator mode**. **Restore defaults** (next to the Startup section title) resets the update interval, start with Windows, the GPU tray mode, the crisp icon and the listed processes. It does not change administrator mode.
+The page has three sections, **Startup**, **Tray** and **Administrator mode**, and a **Display** card. **Restore defaults** (next to the Startup section title) resets the update interval, start with Windows, the GPU tray mode, the crisp icon, the listed processes and the display mode, which goes back to **Tray icons**. It does not change administrator mode.
 
 - **Start with Windows**: start at sign-in. See [Install](#install-on-windows).
 - **Update interval**: 1 s, 2 s, 3 s, 5 s or 10 s, 1 s by default. The app never samples more often than once per second. A higher interval makes the app lighter, and the tray values refresh at this rate. A value stored by hand outside this list (for example 4 s) stays in the list as an extra choice. While the panel is open, the app updates once per second whatever the setting, and it returns to the setting when the panel closes.
 - **Listed processes**: how many processes each detail panel lists, from 1 to 50, 4 by default on Windows. More rows make the panels taller, and a panel taller than the work area scrolls.
 - **GPU tray mode** (in **Tray**): **One icon, the busiest** (the default), or **One icon per GPU**. The second option needs two or more GPUs.
 - **Crisp icon (100% scale)**: draws the icon numbers with a hand-set pixel font at 100% scale, which is sharper at that size. It applies only at 100% scale. Values with three digits use the vector drawing.
+- **Display** (card): **Tray icons**, the default, or **Taskbar (experimental)**. Taskbar mode needs Windows 11. Elsewhere the option is shown disabled, with the reason. See [Taskbar mode (experimental)](#taskbar-mode-experimental).
 - **Run as administrator** (in **Administrator mode**): turns the optional elevated mode on or off. Windows asks for confirmation once, and the Vitalis icons restart. The switch shows the state of the Task Scheduler task. Under the switch, Settings shows the state of the sensor driver, see [Hardware sensors on Windows](#hardware-sensors-on-windows). While the mode is off, the network process list does not appear. See [Elevated mode](#elevated-mode-optional).
 
 The window is at least 640 by 560 pixels at 100% scale. Below 780 pixels wide the navigation shows only its icons; each icon's name appears as a tooltip.

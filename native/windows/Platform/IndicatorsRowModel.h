@@ -26,6 +26,23 @@ inline constexpr std::string_view kStyleValues[] = { "number", "bar", "columns" 
 // The index of a stored style in kStyleValues, or nullopt for any other text.
 std::optional<std::size_t> StyleIndexOf(std::string_view style);
 
+// The stored style member of a display mode (contracts.md, "Layout style member on Windows"): style_macos in taskbar mode,
+// style_windows in tray mode.
+std::string_view StyleFieldOf(bool taskbar);
+
+// The style values the ComboBox offers for a module in a display mode, in order. Tray mode offers kStyleValues for every
+// module. Taskbar mode offers the canonical macOS names of the module from WidgetStyles.h: the aliases bars and columns are
+// left out, since they stand for chart. A module the table does not know offers none.
+std::vector<std::string_view> StyleValuesOf(std::string_view module, bool taskbar);
+
+// The position of a style in StyleValuesOf(module, taskbar), or nullopt when the mode does not offer it. In taskbar mode an
+// alias is looked up as the canonical style it draws as (bars and columns are chart).
+std::optional<std::size_t> StyleIndexIn(std::string_view module, bool taskbar, std::string_view style);
+
+// The style the page shows for a stored value: the canonical value when the mode offers it for the module (an alias of
+// taskbar mode is its chart), else the default of the mode (number in tray mode, the default of the module in taskbar mode).
+std::string_view ShownStyleOf(std::string_view module, bool taskbar, std::string_view style);
+
 // ---- Network unit (the "unit" member of net.down and net.up, contracts.md, "Network labels")
 
 enum class RateUnit { Auto, Kib, Mib, Bit };
@@ -50,12 +67,18 @@ struct RowTexts {
     std::wstring thresholds;             // "{0} - atencao em {1} - critico em {2}": style, warning, critical
     std::wstring rate;                   // "{0} - {1}": style, rate unit
     std::wstring styleNames[3];          // the names of kStyleValues, in order
+    std::wstring macosStyleNames[5];     // the names of the taskbar drawings: area chart, ring, glyph, text, mirrored chart
     std::wstring rateUnitNames[4];       // the names of kRateUnitChoices, in order
 };
 
+// The name of a style value of a display mode in the language of texts: the tray name in tray mode. In taskbar mode it is the
+// name of the drawing the value gets on Windows, so the aliases bars and columns share the name of the area chart.
+std::wstring StyleChoiceName(std::string_view style, bool taskbar, const RowTexts& texts);
+
 // What the summary line of one row needs.
 struct RowSummaryInput {
-    std::string style = "number";
+    std::string style = "number";        // the style the mode shows (ShownStyleOf)
+    bool taskbar = false;                // true when style is a macOS style of the taskbar mode
     bool visible = false;
     bool unavailable = false;            // an explicit available:false (ModuleState::unavailable): dimmed, with its text
     std::string unavailableReason;       // the reason code of an unavailable row; needs_elevation has its own text

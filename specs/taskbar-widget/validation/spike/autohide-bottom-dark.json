@@ -1,0 +1,454 @@
+{
+    "section":  "autohide",
+    "timestampUtc":  "2026-12-11T01:48:40.7092284Z",
+    "machine":  "KSDESK",
+    "dpiAware":  true,
+    "taskbarState":  {
+                         "autoHide":  true,
+                         "alwaysOnTop":  false
+                     },
+    "scriptVersion":  "2026-12-10.3",
+    "osBuild":  "10.0.26300",
+    "error":  null,
+    "seconds":  14,
+    "trayProcessId":  12228,
+    "appBarRegistered":  true,
+    "taskbarStateBefore":  {
+                               "autoHide":  true,
+                               "alwaysOnTop":  false
+                           },
+    "taskbarStateAfter":  {
+                              "autoHide":  true,
+                              "alwaysOnTop":  false
+                          },
+    "taskbarStateRestored":  true,
+    "events":  {
+                   "eventsTotal":  27,
+                   "shellTrayWndEvents":  25,
+                   "countsPerEvent":  {
+                                          "EVENT_OBJECT_LOCATIONCHANGE":  27
+                                      },
+                   "distinctTrayRects":  2,
+                   "trayWndRectsDistinct":  2,
+                   "trayWndRectsDistinctAtLeast3":  false,
+                   "minRectByArea":  {
+                                         "left":  0,
+                                         "top":  2100,
+                                         "right":  3840,
+                                         "bottom":  2160,
+                                         "width":  3840,
+                                         "height":  60
+                                     },
+                   "maxRectByArea":  {
+                                         "left":  0,
+                                         "top":  2100,
+                                         "right":  3840,
+                                         "bottom":  2160,
+                                         "width":  3840,
+                                         "height":  60
+                                     },
+                   "abnTotal":  9,
+                   "callbackErrors":  0
+               },
+    "loggedEntries":  27,
+    "firstEntries":  [
+                         {
+                             "ms":  4913,
+                             "event":  "EVENT_OBJECT_LOCATIONCHANGE",
+                             "className":  "Shell_TrayWnd",
+                             "inTrayTree":  true,
+                             "processName":  "explorer",
+                             "rect":  "0,2100,3840,2160"
+                         },
+                         {
+                             "ms":  4968,
+                             "event":  "EVENT_OBJECT_LOCATIONCHANGE",
+                             "className":  "Shell_TrayWnd",
+                             "inTrayTree":  true,
+                             "processName":  "explorer",
+                             "rect":  "0,2100,3840,2160"
+                         },
+                         {
+                             "ms":  5031,
+                             "event":  "EVENT_OBJECT_LOCATIONCHANGE",
+                             "className":  "Shell_TrayWnd",
+                             "inTrayTree":  true,
+                             "processName":  "explorer",
+                             "rect":  "0,2100,3840,2160"
+                         },
+                         {
+                             "ms":  5093,
+                             "event":  "EVENT_OBJECT_LOCATIONCHANGE",
+                             "className":  "Shell_TrayWnd",
+                             "inTrayTree":  true,
+                             "processName":  "explorer",
+                             "rect":  "0,2100,3840,2160"
+                         },
+                         {
+                             "ms":  5146,
+                             "event":  "EVENT_OBJECT_LOCATIONCHANGE",
+                             "className":  "Shell_TrayWnd",
+                             "inTrayTree":  true,
+                             "processName":  "explorer",
+                             "rect":  "0,2100,3840,2160"
+                         },
+                         {
+                             "ms":  5368,
+                             "event":  "EVENT_OBJECT_LOCATIONCHANGE",
+                             "className":  "Shell_TrayWnd",
+                             "inTrayTree":  true,
+                             "processName":  "explorer",
+                             "rect":  "0,2100,3840,2160"
+                         },
+                         {
+                             "ms":  5431,
+                             "event":  "EVENT_OBJECT_LOCATIONCHANGE",
+                             "className":  "Shell_TrayWnd",
+                             "inTrayTree":  true,
+                             "processName":  "explorer",
+                             "rect":  "0,2100,3840,2160"
+                         },
+                         {
+                             "ms":  5488,
+                             "event":  "EVENT_OBJECT_LOCATIONCHANGE",
+                             "className":  "Shell_TrayWnd",
+                             "inTrayTree":  true,
+                             "processName":  "explorer",
+                             "rect":  "0,2100,3840,2160"
+                         },
+                         {
+                             "ms":  5541,
+                             "event":  "EVENT_OBJECT_LOCATIONCHANGE",
+                             "className":  "ApplicationFrameWindow",
+                             "inTrayTree":  false,
+                             "processName":  "explorer",
+                             "rect":  "0,0,3840,2100"
+                         },
+                         {
+                             "ms":  5686,
+                             "event":  "EVENT_OBJECT_LOCATIONCHANGE",
+                             "className":  "Shell_TrayWnd",
+                             "inTrayTree":  true,
+                             "processName":  "explorer",
+                             "rect":  "0,2100,3840,2160"
+                         },
+                         {
+                             "ms":  9765,
+                             "event":  "EVENT_OBJECT_LOCATIONCHANGE",
+                             "className":  "Shell_TrayWnd",
+                             "inTrayTree":  true,
+                             "processName":  "explorer",
+                             "rect":  "0,2158,3840,2218"
+                         },
+                         {
+                             "ms":  9822,
+                             "event":  "EVENT_OBJECT_LOCATIONCHANGE",
+                             "className":  "Shell_TrayWnd",
+                             "inTrayTree":  true,
+                             "processName":  "explorer",
+                             "rect":  "0,2158,3840,2218"
+                         },
+                         {
+                             "ms":  9879,
+                             "event":  "EVENT_OBJECT_LOCATIONCHANGE",
+                             "className":  "Shell_TrayWnd",
+                             "inTrayTree":  true,
+                             "processName":  "explorer",
+                             "rect":  "0,2158,3840,2218"
+                         },
+                         {
+                             "ms":  9945,
+                             "event":  "EVENT_OBJECT_LOCATIONCHANGE",
+                             "className":  "Shell_TrayWnd",
+                             "inTrayTree":  true,
+                             "processName":  "explorer",
+                             "rect":  "0,2158,3840,2218"
+                         },
+                         {
+                             "ms":  9998,
+                             "event":  "EVENT_OBJECT_LOCATIONCHANGE",
+                             "className":  "Shell_TrayWnd",
+                             "inTrayTree":  true,
+                             "processName":  "explorer",
+                             "rect":  "0,2158,3840,2218"
+                         },
+                         {
+                             "ms":  10053,
+                             "event":  "EVENT_OBJECT_LOCATIONCHANGE",
+                             "className":  "Shell_TrayWnd",
+                             "inTrayTree":  true,
+                             "processName":  "explorer",
+                             "rect":  "0,2158,3840,2218"
+                         },
+                         {
+                             "ms":  10104,
+                             "event":  "EVENT_OBJECT_LOCATIONCHANGE",
+                             "className":  "Shell_TrayWnd",
+                             "inTrayTree":  true,
+                             "processName":  "explorer",
+                             "rect":  "0,2158,3840,2218"
+                         },
+                         {
+                             "ms":  10152,
+                             "event":  "EVENT_OBJECT_LOCATIONCHANGE",
+                             "className":  "Shell_TrayWnd",
+                             "inTrayTree":  true,
+                             "processName":  "explorer",
+                             "rect":  "0,2158,3840,2218"
+                         },
+                         {
+                             "ms":  10200,
+                             "event":  "EVENT_OBJECT_LOCATIONCHANGE",
+                             "className":  "Shell_TrayWnd",
+                             "inTrayTree":  true,
+                             "processName":  "explorer",
+                             "rect":  "0,2158,3840,2218"
+                         },
+                         {
+                             "ms":  10246,
+                             "event":  "EVENT_OBJECT_LOCATIONCHANGE",
+                             "className":  "Shell_TrayWnd",
+                             "inTrayTree":  true,
+                             "processName":  "explorer",
+                             "rect":  "0,2158,3840,2218"
+                         }
+                     ],
+    "lastEntries":  [
+                        {
+                            "ms":  5488,
+                            "event":  "EVENT_OBJECT_LOCATIONCHANGE",
+                            "className":  "Shell_TrayWnd",
+                            "inTrayTree":  true,
+                            "processName":  "explorer",
+                            "rect":  "0,2100,3840,2160"
+                        },
+                        {
+                            "ms":  5541,
+                            "event":  "EVENT_OBJECT_LOCATIONCHANGE",
+                            "className":  "ApplicationFrameWindow",
+                            "inTrayTree":  false,
+                            "processName":  "explorer",
+                            "rect":  "0,0,3840,2100"
+                        },
+                        {
+                            "ms":  5686,
+                            "event":  "EVENT_OBJECT_LOCATIONCHANGE",
+                            "className":  "Shell_TrayWnd",
+                            "inTrayTree":  true,
+                            "processName":  "explorer",
+                            "rect":  "0,2100,3840,2160"
+                        },
+                        {
+                            "ms":  9765,
+                            "event":  "EVENT_OBJECT_LOCATIONCHANGE",
+                            "className":  "Shell_TrayWnd",
+                            "inTrayTree":  true,
+                            "processName":  "explorer",
+                            "rect":  "0,2158,3840,2218"
+                        },
+                        {
+                            "ms":  9822,
+                            "event":  "EVENT_OBJECT_LOCATIONCHANGE",
+                            "className":  "Shell_TrayWnd",
+                            "inTrayTree":  true,
+                            "processName":  "explorer",
+                            "rect":  "0,2158,3840,2218"
+                        },
+                        {
+                            "ms":  9879,
+                            "event":  "EVENT_OBJECT_LOCATIONCHANGE",
+                            "className":  "Shell_TrayWnd",
+                            "inTrayTree":  true,
+                            "processName":  "explorer",
+                            "rect":  "0,2158,3840,2218"
+                        },
+                        {
+                            "ms":  9945,
+                            "event":  "EVENT_OBJECT_LOCATIONCHANGE",
+                            "className":  "Shell_TrayWnd",
+                            "inTrayTree":  true,
+                            "processName":  "explorer",
+                            "rect":  "0,2158,3840,2218"
+                        },
+                        {
+                            "ms":  9998,
+                            "event":  "EVENT_OBJECT_LOCATIONCHANGE",
+                            "className":  "Shell_TrayWnd",
+                            "inTrayTree":  true,
+                            "processName":  "explorer",
+                            "rect":  "0,2158,3840,2218"
+                        },
+                        {
+                            "ms":  10053,
+                            "event":  "EVENT_OBJECT_LOCATIONCHANGE",
+                            "className":  "Shell_TrayWnd",
+                            "inTrayTree":  true,
+                            "processName":  "explorer",
+                            "rect":  "0,2158,3840,2218"
+                        },
+                        {
+                            "ms":  10104,
+                            "event":  "EVENT_OBJECT_LOCATIONCHANGE",
+                            "className":  "Shell_TrayWnd",
+                            "inTrayTree":  true,
+                            "processName":  "explorer",
+                            "rect":  "0,2158,3840,2218"
+                        },
+                        {
+                            "ms":  10152,
+                            "event":  "EVENT_OBJECT_LOCATIONCHANGE",
+                            "className":  "Shell_TrayWnd",
+                            "inTrayTree":  true,
+                            "processName":  "explorer",
+                            "rect":  "0,2158,3840,2218"
+                        },
+                        {
+                            "ms":  10200,
+                            "event":  "EVENT_OBJECT_LOCATIONCHANGE",
+                            "className":  "Shell_TrayWnd",
+                            "inTrayTree":  true,
+                            "processName":  "explorer",
+                            "rect":  "0,2158,3840,2218"
+                        },
+                        {
+                            "ms":  10246,
+                            "event":  "EVENT_OBJECT_LOCATIONCHANGE",
+                            "className":  "Shell_TrayWnd",
+                            "inTrayTree":  true,
+                            "processName":  "explorer",
+                            "rect":  "0,2158,3840,2218"
+                        },
+                        {
+                            "ms":  10291,
+                            "event":  "EVENT_OBJECT_LOCATIONCHANGE",
+                            "className":  "Shell_TrayWnd",
+                            "inTrayTree":  true,
+                            "processName":  "explorer",
+                            "rect":  "0,2158,3840,2218"
+                        },
+                        {
+                            "ms":  10335,
+                            "event":  "EVENT_OBJECT_LOCATIONCHANGE",
+                            "className":  "Shell_TrayWnd",
+                            "inTrayTree":  true,
+                            "processName":  "explorer",
+                            "rect":  "0,2158,3840,2218"
+                        },
+                        {
+                            "ms":  10380,
+                            "event":  "EVENT_OBJECT_LOCATIONCHANGE",
+                            "className":  "Shell_TrayWnd",
+                            "inTrayTree":  true,
+                            "processName":  "explorer",
+                            "rect":  "0,2158,3840,2218"
+                        },
+                        {
+                            "ms":  10429,
+                            "event":  "EVENT_OBJECT_LOCATIONCHANGE",
+                            "className":  "ApplicationFrameWindow",
+                            "inTrayTree":  false,
+                            "processName":  "explorer",
+                            "rect":  "0,0,3840,2160"
+                        },
+                        {
+                            "ms":  10481,
+                            "event":  "EVENT_OBJECT_LOCATIONCHANGE",
+                            "className":  "Shell_TrayWnd",
+                            "inTrayTree":  true,
+                            "processName":  "explorer",
+                            "rect":  "0,2158,3840,2218"
+                        },
+                        {
+                            "ms":  10528,
+                            "event":  "EVENT_OBJECT_LOCATIONCHANGE",
+                            "className":  "Shell_TrayWnd",
+                            "inTrayTree":  true,
+                            "processName":  "explorer",
+                            "rect":  "0,2158,3840,2218"
+                        },
+                        {
+                            "ms":  10575,
+                            "event":  "EVENT_OBJECT_LOCATIONCHANGE",
+                            "className":  "Shell_TrayWnd",
+                            "inTrayTree":  true,
+                            "processName":  "explorer",
+                            "rect":  "0,2158,3840,2218"
+                        }
+                    ],
+    "abnLog":  [
+                   {
+                       "ms":  5743,
+                       "notification":  "ABN_POSCHANGED",
+                       "lParam":  0
+                   },
+                   {
+                       "ms":  5743,
+                       "notification":  "ABN_POSCHANGED",
+                       "lParam":  0
+                   },
+                   {
+                       "ms":  5744,
+                       "notification":  "ABN_POSCHANGED",
+                       "lParam":  0
+                   },
+                   {
+                       "ms":  10622,
+                       "notification":  "ABN_POSCHANGED",
+                       "lParam":  0
+                   },
+                   {
+                       "ms":  10622,
+                       "notification":  "ABN_POSCHANGED",
+                       "lParam":  0
+                   },
+                   {
+                       "ms":  10622,
+                       "notification":  "ABN_POSCHANGED",
+                       "lParam":  0
+                   },
+                   {
+                       "ms":  10622,
+                       "notification":  "ABN_POSCHANGED",
+                       "lParam":  0
+                   },
+                   {
+                       "ms":  10622,
+                       "notification":  "ABN_POSCHANGED",
+                       "lParam":  0
+                   },
+                   {
+                       "ms":  10622,
+                       "notification":  "ABN_POSCHANGED",
+                       "lParam":  0
+                   }
+               ],
+    "workArea":  {
+                     "beforeAppBar":  {
+                                          "left":  0,
+                                          "top":  0,
+                                          "right":  3840,
+                                          "bottom":  2160,
+                                          "width":  3840,
+                                          "height":  2160
+                                      },
+                     "afterRemove":  {
+                                         "left":  0,
+                                         "top":  0,
+                                         "right":  3840,
+                                         "bottom":  2160,
+                                         "width":  3840,
+                                         "height":  2160
+                                     },
+                     "atEnd":  {
+                                   "left":  0,
+                                   "top":  0,
+                                   "right":  3840,
+                                   "bottom":  2160,
+                                   "width":  3840,
+                                   "height":  2160
+                               },
+                     "workAreaChanged":  false
+                 },
+    "trayWndRectsDistinct":  2,
+    "trayWndRectsDistinctAtLeast3":  false
+}

@@ -47,6 +47,10 @@ std::optional<GUID> TrayGuidFor(std::string_view indicator, std::optional<uint8_
 // "{XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX}" in upper case, for logs and tests.
 std::wstring FormatGuid(const GUID& guid);
 
+// The fixed GUID of the single application icon of AppIconOnly mode (taskbar mode, D-006). It is not an indicator, so it is
+// not in the table, and it is fixed like the table: Windows keeps the placement of the icon by its GUID.
+GUID ApplicationIconGuid();
+
 // ---- Layout diff (pure)
 
 struct TrayIdentityDiff {
@@ -131,6 +135,8 @@ public:
     virtual ~ITrayIcons() = default;
     virtual HICON Icon(const IconKey& key, const TrayIconSpec& spec) = 0;
     virtual void Clear() = 0;
+    // The application icon (IDI_APP) at sizePx. The handle is shared and owned by the resource loader: the model never destroys it.
+    virtual HICON ApplicationIcon(std::uint32_t sizePx) = 0;
 };
 
 // ---- Model
@@ -140,6 +146,10 @@ struct TrayHit {
     std::uint16_t slot = 0;
     RECT rect{};
 };
+
+// What the notification area shows (taskbar mode, D-006). Indicators is the tray mode: one icon per layout slot.
+// AppIconOnly shows the single application icon and no indicator icon. None shows nothing.
+enum class TrayMode { Indicators, AppIconOnly, None };
 
 class TrayModel {
 public:
@@ -162,7 +172,7 @@ public:
     // Applies a layout. Unknown indicators are skipped. An identical identity sequence and
     // attributes make no calls; removals delete only the removed icons; additions or a changed
     // order delete all icons and add them again in layout order. Re-added icons are modified on the
-    // next frame.
+    // next frame. Outside Indicators mode no indicator icon is shown, so the layout is only stored.
     void ApplyLayout(const Layout& layout);
 
     // Applies one frame. Modify runs only for readings with changed == 1 and for icons that are
@@ -181,7 +191,14 @@ public:
     // A change redraws every icon that has a reading; icons added later take the value as well.
     void SetCrispIcon(bool crisp);
 
-    // Deletes every icon (quit).
+    // Sets what the notification area shows. Leaving Indicators deletes the indicator icons; entering it adds them back in
+    // layout order, with their last readings. AppIconOnly adds the application icon, and None shows nothing.
+    void SetMode(TrayMode mode);
+
+    // The mode last set. Indicators until SetMode is called.
+    TrayMode Mode() const;
+
+    // Deletes every icon (quit), the application icon included.
     void RemoveAll();
 
     // The revision of the layout last applied, or nullopt before the first layout.
@@ -208,6 +225,8 @@ private:
 
     // Reads the theme and the icon size from their seams.
     void ReadSources();
+    // Adds the application icon with the tooltip of the string table, and records whether the shell accepted it.
+    void AddApplicationIcon();
     // Adds one icon with its last reading when there is one, and marks it for a redraw on the next frame.
     void AddEntry(Entry& entry);
     // Renders the entry's last reading and modifies its shell icon.
@@ -223,6 +242,8 @@ private:
     bool lightTaskbar_ = false;
     bool crispIcon_ = false;
     std::uint32_t iconSizePx_ = 16;
+    TrayMode mode_ = TrayMode::Indicators;
+    bool appIconShown_ = false;  // the shell accepted the application icon (AppIconOnly mode)
 };
 
 // Largest tooltip the shell accepts (NOTIFYICONDATA.szTip holds 128 characters with the terminator).

@@ -150,7 +150,7 @@ bool ReadOptionalString(const json::JsonObject& object, const wchar_t* name, std
     return true;
 }
 
-// One layout slot. gpu_slot and alert_color are optional; every other member is required.
+// One layout slot. gpu_slot, disk_id and alert_color are optional; every other member is required.
 std::optional<LayoutSlot> ParseLayoutSlot(const json::JsonObject& object)
 {
     const std::optional<std::int64_t> slotNumber = IntegerMember(object, L"slot", 0, 65535);
@@ -175,6 +175,13 @@ std::optional<LayoutSlot> ParseLayoutSlot(const json::JsonObject& object)
             return std::nullopt;
         }
         slot.gpuSlot = static_cast<std::uint8_t>(*gpu);
+    }
+    if (Member(object, L"disk_id").has_value()) {
+        const std::optional<std::string> diskId = StringMember(object, L"disk_id");
+        if (!diskId) {
+            return std::nullopt;
+        }
+        slot.diskId = *diskId;
     }
     if (Member(object, L"alert_color").has_value()) {
         const std::optional<bool> alert = BoolMember(object, L"alert_color");

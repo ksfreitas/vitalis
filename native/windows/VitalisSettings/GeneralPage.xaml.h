@@ -1,7 +1,7 @@
-// The General page of the settings window: start with Windows, the update interval, the listed processes, the GPU tray mode,
-// the crisp icon and the elevated mode (ADR 0010). The page opens a settings core for each read and each write, so it never keeps a copy of
-// settings.json. Each change is saved as a minimal JSON merge patch through CoreSettings::Update; a rejected patch shows an
-// inline message and reverts the control.
+// The General page of the settings window: start with Windows, the display mode (tray icons or the taskbar), the update
+// interval, the listed processes, the GPU tray mode, the crisp icon and the elevated mode (ADR 0010). The page opens a
+// settings core for each read and each write, so it never keeps a copy of settings.json. Each change is saved as a minimal
+// JSON merge patch through CoreSettings::Update; a rejected patch shows an inline message and reverts the control.
 // The elevated mode is a Task Scheduler task. Its state is read when the page opens, and a change asks for confirmation,
 // then runs the helper on a background thread while the Windows prompt is open.
 #pragma once
@@ -35,6 +35,7 @@ namespace winrt::VitalisSettings::implementation
             int updateIntervalS = 1;
             int processRows = vitalis::general::kProcessRowsDefault;
             bool perGpu = false;
+            bool taskbarMode = false;
         };
 
         // Builds the title, the three sections and their cards, and sets the page content.
@@ -59,6 +60,7 @@ namespace winrt::VitalisSettings::implementation
 
         void OnStartAtLoginToggled();
         void OnCrispIconToggled();
+        void OnDisplayModeSelected(int index);
         void OnIntervalSelected(int index);
         void OnProcessRowsChanged(double value);
         void OnGpuModeSelected(int index);
@@ -87,6 +89,8 @@ namespace winrt::VitalisSettings::implementation
         bool available_ = false;
         // False only when capabilities.json lists fewer GPUs than the per-GPU mode needs. Unknown GPU count leaves it true.
         bool perGpuSupported_ = true;
+        // False on Windows versions before 11 (and when the build is unknown): the taskbar option is then disabled, with its reason.
+        bool taskbarSupported_ = false;
         // True while the helper runs for the elevated mode, and while the confirmation dialog is open.
         bool elevatedBusy_ = false;
         bool confirming_ = false;
@@ -94,6 +98,9 @@ namespace winrt::VitalisSettings::implementation
         // The controls, created by BuildLayout.
         winrt::Microsoft::UI::Xaml::Controls::InfoBar saveBar_{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch startAtLoginToggle_{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::ComboBox displayBox_{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::ComboBoxItem taskbarItem_{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::TextBlock displayUnavailable_{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::ComboBox intervalBox_{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::NumberBox processRowsBox_{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::Button resetButton_{ nullptr };

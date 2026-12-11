@@ -1,0 +1,1120 @@
+{
+    "section":  "uia",
+    "timestampUtc":  "2026-12-11T01:48:35.8243289Z",
+    "machine":  "KSDESK",
+    "dpiAware":  true,
+    "taskbarState":  {
+                         "autoHide":  false,
+                         "alwaysOnTop":  false
+                     },
+    "scriptVersion":  "2026-12-10.3",
+    "osBuild":  "10.0.26300",
+    "error":  null,
+    "truncated":  false,
+    "elementCount":  68,
+    "maxDepth":  6,
+    "elements":  [
+                     {
+                         "depth":  0,
+                         "name":  "",
+                         "className":  "Shell_TrayWnd",
+                         "automationId":  "",
+                         "controlType":  "Pane",
+                         "boundingRectangle":  {
+                                                   "x":  0,
+                                                   "y":  2100,
+                                                   "width":  3840,
+                                                   "height":  60
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  1,
+                         "name":  "",
+                         "className":  "Windows.UI.Input.InputSite.WindowClass",
+                         "automationId":  "",
+                         "controlType":  "Pane",
+                         "boundingRectangle":  {
+                                                   "x":  0,
+                                                   "y":  2100,
+                                                   "width":  3072,
+                                                   "height":  48
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  2,
+                         "name":  "",
+                         "className":  "Taskbar.TaskbarFrameAutomationPeer",
+                         "automationId":  "TaskbarFrame",
+                         "controlType":  "Pane",
+                         "boundingRectangle":  {
+                                                   "x":  0,
+                                                   "y":  2100,
+                                                   "width":  3840,
+                                                   "height":  60
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  3,
+                         "name":  "\u003credacted, 26 chars\u003e",
+                         "className":  "ToggleButton",
+                         "automationId":  "WidgetsButton",
+                         "controlType":  "Button",
+                         "boundingRectangle":  {
+                                                   "x":  8,
+                                                   "y":  2100,
+                                                   "width":  190,
+                                                   "height":  60
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  4,
+                         "name":  "\u003credacted, 12 chars\u003e",
+                         "className":  "NamedContainerAutomationPeer",
+                         "automationId":  "",
+                         "controlType":  "Group",
+                         "boundingRectangle":  {
+                                                   "x":  21,
+                                                   "y":  2105,
+                                                   "width":  169,
+                                                   "height":  50
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  5,
+                         "name":  "",
+                         "className":  "Image",
+                         "automationId":  "BadgeAnchorLargeTicker",
+                         "controlType":  "Image",
+                         "boundingRectangle":  {
+                                                   "x":  25,
+                                                   "y":  2114,
+                                                   "width":  30,
+                                                   "height":  30
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  5,
+                         "name":  "\u003credacted, 4 chars\u003e",
+                         "className":  "TextBlock",
+                         "automationId":  "",
+                         "controlType":  "Text",
+                         "boundingRectangle":  {
+                                                   "x":  65,
+                                                   "y":  2109,
+                                                   "width":  31,
+                                                   "height":  20
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  5,
+                         "name":  "\u003credacted, 7 chars\u003e",
+                         "className":  "TextBlock",
+                         "automationId":  "",
+                         "controlType":  "Text",
+                         "boundingRectangle":  {
+                                                   "x":  65,
+                                                   "y":  2129,
+                                                   "width":  57,
+                                                   "height":  20
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  4,
+                         "name":  "\u003credacted, 18 chars\u003e",
+                         "className":  "NamedContainerAutomationPeer",
+                         "automationId":  "",
+                         "controlType":  "Group",
+                         "boundingRectangle":  {
+                                                   "x":  21,
+                                                   "y":  2105,
+                                                   "width":  169,
+                                                   "height":  50
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  5,
+                         "name":  "",
+                         "className":  "Image",
+                         "automationId":  "BadgeAnchorLargeTicker",
+                         "controlType":  "Image",
+                         "boundingRectangle":  {
+                                                   "x":  25,
+                                                   "y":  2114,
+                                                   "width":  30,
+                                                   "height":  30
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  5,
+                         "name":  "\u003credacted, 4 chars\u003e",
+                         "className":  "TextBlock",
+                         "automationId":  "",
+                         "controlType":  "Text",
+                         "boundingRectangle":  {
+                                                   "x":  65,
+                                                   "y":  2109,
+                                                   "width":  31,
+                                                   "height":  20
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  5,
+                         "name":  "\u003credacted, 13 chars\u003e",
+                         "className":  "TextBlock",
+                         "automationId":  "",
+                         "controlType":  "Text",
+                         "boundingRectangle":  {
+                                                   "x":  65,
+                                                   "y":  2129,
+                                                   "width":  93,
+                                                   "height":  20
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  3,
+                         "name":  "\u003credacted, 7 chars\u003e",
+                         "className":  "ToggleButton",
+                         "automationId":  "StartButton",
+                         "controlType":  "Button",
+                         "boundingRectangle":  {
+                                                   "x":  1452,
+                                                   "y":  2100,
+                                                   "width":  56,
+                                                   "height":  60
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  3,
+                         "name":  "\u003credacted, 29 chars\u003e",
+                         "className":  "Taskbar.TaskListButtonAutomationPeer",
+                         "automationId":  "Appid: \u003credacted\u003e",
+                         "controlType":  "Button",
+                         "boundingRectangle":  {
+                                                   "x":  1508,
+                                                   "y":  2100,
+                                                   "width":  55,
+                                                   "height":  60
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  3,
+                         "name":  "\u003credacted, 29 chars\u003e",
+                         "className":  "Taskbar.TaskListButtonAutomationPeer",
+                         "automationId":  "Appid: \u003credacted\u003e",
+                         "controlType":  "Button",
+                         "boundingRectangle":  {
+                                                   "x":  1563,
+                                                   "y":  2100,
+                                                   "width":  55,
+                                                   "height":  60
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  3,
+                         "name":  "\u003credacted, 15 chars\u003e",
+                         "className":  "Taskbar.TaskListButtonAutomationPeer",
+                         "automationId":  "Appid: \u003credacted\u003e",
+                         "controlType":  "Button",
+                         "boundingRectangle":  {
+                                                   "x":  1618,
+                                                   "y":  2100,
+                                                   "width":  55,
+                                                   "height":  60
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  3,
+                         "name":  "\u003credacted, 49 chars\u003e",
+                         "className":  "Taskbar.TaskListButtonAutomationPeer",
+                         "automationId":  "Appid: \u003credacted\u003e",
+                         "controlType":  "Button",
+                         "boundingRectangle":  {
+                                                   "x":  1673,
+                                                   "y":  2100,
+                                                   "width":  55,
+                                                   "height":  60
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  4,
+                         "name":  "\u003credacted, 1 chars\u003e",
+                         "className":  "TextBlock",
+                         "automationId":  "BadgeText",
+                         "controlType":  "Text",
+                         "boundingRectangle":  {
+                                                   "x":  1703,
+                                                   "y":  2111,
+                                                   "width":  20,
+                                                   "height":  10
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  3,
+                         "name":  "\u003credacted, 46 chars\u003e",
+                         "className":  "Taskbar.TaskListButtonAutomationPeer",
+                         "automationId":  "Appid: \u003credacted\u003e",
+                         "controlType":  "Button",
+                         "boundingRectangle":  {
+                                                   "x":  1728,
+                                                   "y":  2100,
+                                                   "width":  55,
+                                                   "height":  60
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  3,
+                         "name":  "\u003credacted, 18 chars\u003e",
+                         "className":  "Taskbar.TaskListButtonAutomationPeer",
+                         "automationId":  "Appid: \u003credacted\u003e",
+                         "controlType":  "Button",
+                         "boundingRectangle":  {
+                                                   "x":  1783,
+                                                   "y":  2100,
+                                                   "width":  55,
+                                                   "height":  60
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  3,
+                         "name":  "\u003credacted, 13 chars\u003e",
+                         "className":  "Taskbar.TaskListButtonAutomationPeer",
+                         "automationId":  "Appid: \u003credacted\u003e",
+                         "controlType":  "Button",
+                         "boundingRectangle":  {
+                                                   "x":  1838,
+                                                   "y":  2100,
+                                                   "width":  55,
+                                                   "height":  60
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  3,
+                         "name":  "\u003credacted, 18 chars\u003e",
+                         "className":  "Taskbar.TaskListButtonAutomationPeer",
+                         "automationId":  "Appid: \u003credacted\u003e",
+                         "controlType":  "Button",
+                         "boundingRectangle":  {
+                                                   "x":  1893,
+                                                   "y":  2100,
+                                                   "width":  55,
+                                                   "height":  60
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  3,
+                         "name":  "\u003credacted, 35 chars\u003e",
+                         "className":  "Taskbar.TaskListButtonAutomationPeer",
+                         "automationId":  "Appid: \u003credacted\u003e",
+                         "controlType":  "Button",
+                         "boundingRectangle":  {
+                                                   "x":  1948,
+                                                   "y":  2100,
+                                                   "width":  55,
+                                                   "height":  60
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  3,
+                         "name":  "\u003credacted, 36 chars\u003e",
+                         "className":  "Taskbar.TaskListButtonAutomationPeer",
+                         "automationId":  "Appid: \u003credacted\u003e",
+                         "controlType":  "Button",
+                         "boundingRectangle":  {
+                                                   "x":  2003,
+                                                   "y":  2100,
+                                                   "width":  55,
+                                                   "height":  60
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  3,
+                         "name":  "\u003credacted, 41 chars\u003e",
+                         "className":  "Taskbar.TaskListButtonAutomationPeer",
+                         "automationId":  "Appid: \u003credacted\u003e",
+                         "controlType":  "Button",
+                         "boundingRectangle":  {
+                                                   "x":  2058,
+                                                   "y":  2100,
+                                                   "width":  55,
+                                                   "height":  60
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  3,
+                         "name":  "\u003credacted, 38 chars\u003e",
+                         "className":  "Taskbar.TaskListButtonAutomationPeer",
+                         "automationId":  "Appid: \u003credacted\u003e",
+                         "controlType":  "Button",
+                         "boundingRectangle":  {
+                                                   "x":  2113,
+                                                   "y":  2100,
+                                                   "width":  55,
+                                                   "height":  60
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  3,
+                         "name":  "\u003credacted, 39 chars\u003e",
+                         "className":  "Taskbar.TaskListButtonAutomationPeer",
+                         "automationId":  "Appid: \u003credacted\u003e",
+                         "controlType":  "Button",
+                         "boundingRectangle":  {
+                                                   "x":  2168,
+                                                   "y":  2100,
+                                                   "width":  55,
+                                                   "height":  60
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  3,
+                         "name":  "\u003credacted, 43 chars\u003e",
+                         "className":  "Taskbar.TaskListButtonAutomationPeer",
+                         "automationId":  "Appid: \u003credacted\u003e",
+                         "controlType":  "Button",
+                         "boundingRectangle":  {
+                                                   "x":  2223,
+                                                   "y":  2100,
+                                                   "width":  55,
+                                                   "height":  60
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  3,
+                         "name":  "\u003credacted, 40 chars\u003e",
+                         "className":  "Taskbar.TaskListButtonAutomationPeer",
+                         "automationId":  "Appid: \u003credacted\u003e",
+                         "controlType":  "Button",
+                         "boundingRectangle":  {
+                                                   "x":  2278,
+                                                   "y":  2100,
+                                                   "width":  55,
+                                                   "height":  60
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  3,
+                         "name":  "\u003credacted, 46 chars\u003e",
+                         "className":  "Taskbar.TaskListButtonAutomationPeer",
+                         "automationId":  "Appid: \u003credacted\u003e",
+                         "controlType":  "Button",
+                         "boundingRectangle":  {
+                                                   "x":  2333,
+                                                   "y":  2100,
+                                                   "width":  55,
+                                                   "height":  60
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  2,
+                         "name":  "\u003credacted, 45 chars\u003e",
+                         "className":  "SystemTray.NormalButton",
+                         "automationId":  "SystemTrayIcon",
+                         "controlType":  "Button",
+                         "boundingRectangle":  {
+                                                   "x":  3013,
+                                                   "y":  2100,
+                                                   "width":  40,
+                                                   "height":  60
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  2,
+                         "name":  "\u003credacted, 58 chars\u003e",
+                         "className":  "SystemTray.NormalButton",
+                         "automationId":  "NotifyItemIcon",
+                         "controlType":  "Button",
+                         "boundingRectangle":  {
+                                                   "x":  3053,
+                                                   "y":  2100,
+                                                   "width":  40,
+                                                   "height":  60
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  3,
+                         "name":  "",
+                         "className":  "Image",
+                         "automationId":  "",
+                         "controlType":  "Image",
+                         "boundingRectangle":  {
+                                                   "x":  3063,
+                                                   "y":  2120,
+                                                   "width":  20,
+                                                   "height":  20
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  2,
+                         "name":  "\u003credacted, 65 chars\u003e",
+                         "className":  "SystemTray.NormalButton",
+                         "automationId":  "NotifyItemIcon",
+                         "controlType":  "Button",
+                         "boundingRectangle":  {
+                                                   "x":  3093,
+                                                   "y":  2100,
+                                                   "width":  40,
+                                                   "height":  60
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  3,
+                         "name":  "",
+                         "className":  "Image",
+                         "automationId":  "",
+                         "controlType":  "Image",
+                         "boundingRectangle":  {
+                                                   "x":  3103,
+                                                   "y":  2120,
+                                                   "width":  20,
+                                                   "height":  20
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  2,
+                         "name":  "\u003credacted, 49 chars\u003e",
+                         "className":  "SystemTray.NormalButton",
+                         "automationId":  "NotifyItemIcon",
+                         "controlType":  "Button",
+                         "boundingRectangle":  {
+                                                   "x":  3133,
+                                                   "y":  2100,
+                                                   "width":  40,
+                                                   "height":  60
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  3,
+                         "name":  "",
+                         "className":  "Image",
+                         "automationId":  "",
+                         "controlType":  "Image",
+                         "boundingRectangle":  {
+                                                   "x":  3143,
+                                                   "y":  2120,
+                                                   "width":  20,
+                                                   "height":  20
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  2,
+                         "name":  "\u003credacted, 43 chars\u003e",
+                         "className":  "SystemTray.NormalButton",
+                         "automationId":  "NotifyItemIcon",
+                         "controlType":  "Button",
+                         "boundingRectangle":  {
+                                                   "x":  3173,
+                                                   "y":  2100,
+                                                   "width":  40,
+                                                   "height":  60
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  3,
+                         "name":  "",
+                         "className":  "Image",
+                         "automationId":  "",
+                         "controlType":  "Image",
+                         "boundingRectangle":  {
+                                                   "x":  3183,
+                                                   "y":  2120,
+                                                   "width":  20,
+                                                   "height":  20
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  2,
+                         "name":  "\u003credacted, 54 chars\u003e",
+                         "className":  "SystemTray.NormalButton",
+                         "automationId":  "NotifyItemIcon",
+                         "controlType":  "Button",
+                         "boundingRectangle":  {
+                                                   "x":  3213,
+                                                   "y":  2100,
+                                                   "width":  40,
+                                                   "height":  60
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  3,
+                         "name":  "",
+                         "className":  "Image",
+                         "automationId":  "",
+                         "controlType":  "Image",
+                         "boundingRectangle":  {
+                                                   "x":  3223,
+                                                   "y":  2120,
+                                                   "width":  20,
+                                                   "height":  20
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  2,
+                         "name":  "\u003credacted, 51 chars\u003e",
+                         "className":  "SystemTray.NormalButton",
+                         "automationId":  "NotifyItemIcon",
+                         "controlType":  "Button",
+                         "boundingRectangle":  {
+                                                   "x":  3253,
+                                                   "y":  2100,
+                                                   "width":  40,
+                                                   "height":  60
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  3,
+                         "name":  "",
+                         "className":  "Image",
+                         "automationId":  "",
+                         "controlType":  "Image",
+                         "boundingRectangle":  {
+                                                   "x":  3263,
+                                                   "y":  2120,
+                                                   "width":  20,
+                                                   "height":  20
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  2,
+                         "name":  "\u003credacted, 43 chars\u003e",
+                         "className":  "SystemTray.NormalButton",
+                         "automationId":  "NotifyItemIcon",
+                         "controlType":  "Button",
+                         "boundingRectangle":  {
+                                                   "x":  3293,
+                                                   "y":  2100,
+                                                   "width":  40,
+                                                   "height":  60
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  3,
+                         "name":  "",
+                         "className":  "Image",
+                         "automationId":  "",
+                         "controlType":  "Image",
+                         "boundingRectangle":  {
+                                                   "x":  3303,
+                                                   "y":  2120,
+                                                   "width":  20,
+                                                   "height":  20
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  2,
+                         "name":  "\u003credacted, 14 chars\u003e",
+                         "className":  "SystemTray.NormalButton",
+                         "automationId":  "NotifyItemIcon",
+                         "controlType":  "Button",
+                         "boundingRectangle":  {
+                                                   "x":  3333,
+                                                   "y":  2100,
+                                                   "width":  40,
+                                                   "height":  60
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  3,
+                         "name":  "",
+                         "className":  "Image",
+                         "automationId":  "",
+                         "controlType":  "Image",
+                         "boundingRectangle":  {
+                                                   "x":  3343,
+                                                   "y":  2120,
+                                                   "width":  20,
+                                                   "height":  20
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  2,
+                         "name":  "\u003credacted, 6 chars\u003e",
+                         "className":  "SystemTray.NormalButton",
+                         "automationId":  "NotifyItemIcon",
+                         "controlType":  "Button",
+                         "boundingRectangle":  {
+                                                   "x":  3373,
+                                                   "y":  2100,
+                                                   "width":  40,
+                                                   "height":  60
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  3,
+                         "name":  "",
+                         "className":  "Image",
+                         "automationId":  "",
+                         "controlType":  "Image",
+                         "boundingRectangle":  {
+                                                   "x":  3383,
+                                                   "y":  2120,
+                                                   "width":  20,
+                                                   "height":  20
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  2,
+                         "name":  "\u003credacted, 17 chars\u003e",
+                         "className":  "SystemTray.NormalButton",
+                         "automationId":  "NotifyItemIcon",
+                         "controlType":  "Button",
+                         "boundingRectangle":  {
+                                                   "x":  3413,
+                                                   "y":  2100,
+                                                   "width":  40,
+                                                   "height":  60
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  3,
+                         "name":  "",
+                         "className":  "Image",
+                         "automationId":  "",
+                         "controlType":  "Image",
+                         "boundingRectangle":  {
+                                                   "x":  3423,
+                                                   "y":  2120,
+                                                   "width":  20,
+                                                   "height":  20
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  2,
+                         "name":  "\u003credacted, 37 chars\u003e",
+                         "className":  "SystemTray.NormalButton",
+                         "automationId":  "NotifyItemIcon",
+                         "controlType":  "Button",
+                         "boundingRectangle":  {
+                                                   "x":  3453,
+                                                   "y":  2100,
+                                                   "width":  40,
+                                                   "height":  60
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  3,
+                         "name":  "",
+                         "className":  "Image",
+                         "automationId":  "",
+                         "controlType":  "Image",
+                         "boundingRectangle":  {
+                                                   "x":  3463,
+                                                   "y":  2120,
+                                                   "width":  20,
+                                                   "height":  20
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  2,
+                         "name":  "\u003credacted, 41 chars\u003e",
+                         "className":  "SystemTray.NormalButton",
+                         "automationId":  "NotifyItemIcon",
+                         "controlType":  "Button",
+                         "boundingRectangle":  {
+                                                   "x":  3493,
+                                                   "y":  2100,
+                                                   "width":  40,
+                                                   "height":  60
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  3,
+                         "name":  "",
+                         "className":  "Image",
+                         "automationId":  "",
+                         "controlType":  "Image",
+                         "boundingRectangle":  {
+                                                   "x":  3503,
+                                                   "y":  2120,
+                                                   "width":  20,
+                                                   "height":  20
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  2,
+                         "name":  "\u003credacted, 12 chars\u003e",
+                         "className":  "SystemTray.NormalButton",
+                         "automationId":  "NotifyItemIcon",
+                         "controlType":  "Button",
+                         "boundingRectangle":  {
+                                                   "x":  3533,
+                                                   "y":  2100,
+                                                   "width":  40,
+                                                   "height":  60
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  3,
+                         "name":  "",
+                         "className":  "Image",
+                         "automationId":  "",
+                         "controlType":  "Image",
+                         "boundingRectangle":  {
+                                                   "x":  3543,
+                                                   "y":  2120,
+                                                   "width":  20,
+                                                   "height":  20
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  2,
+                         "name":  "\u003credacted, 18 chars\u003e",
+                         "className":  "SystemTray.NormalButton",
+                         "automationId":  "NotifyItemIcon",
+                         "controlType":  "Button",
+                         "boundingRectangle":  {
+                                                   "x":  3573,
+                                                   "y":  2100,
+                                                   "width":  40,
+                                                   "height":  60
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  3,
+                         "name":  "",
+                         "className":  "Image",
+                         "automationId":  "",
+                         "controlType":  "Image",
+                         "boundingRectangle":  {
+                                                   "x":  3583,
+                                                   "y":  2120,
+                                                   "width":  20,
+                                                   "height":  20
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  2,
+                         "name":  "\u003credacted, 5 chars\u003e",
+                         "className":  "SystemTray.NormalButton",
+                         "automationId":  "NotifyItemIcon",
+                         "controlType":  "Button",
+                         "boundingRectangle":  {
+                                                   "x":  3613,
+                                                   "y":  2100,
+                                                   "width":  40,
+                                                   "height":  60
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  3,
+                         "name":  "",
+                         "className":  "Image",
+                         "automationId":  "",
+                         "controlType":  "Image",
+                         "boundingRectangle":  {
+                                                   "x":  3623,
+                                                   "y":  2120,
+                                                   "width":  20,
+                                                   "height":  20
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  2,
+                         "name":  "\u003credacted, 36 chars\u003e",
+                         "className":  "SystemTray.AccentButton",
+                         "automationId":  "SystemTrayIcon",
+                         "controlType":  "Button",
+                         "boundingRectangle":  {
+                                                   "x":  3658,
+                                                   "y":  2100,
+                                                   "width":  30,
+                                                   "height":  60
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  2,
+                         "name":  "\u003credacted, 58 chars\u003e",
+                         "className":  "SystemTray.OmniButtonRight",
+                         "automationId":  "SystemTrayIcon",
+                         "controlType":  "Button",
+                         "boundingRectangle":  {
+                                                   "x":  3693,
+                                                   "y":  2100,
+                                                   "width":  30,
+                                                   "height":  60
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  2,
+                         "name":  "\u003credacted, 27 chars\u003e",
+                         "className":  "SystemTray.OmniButton",
+                         "automationId":  "SystemTrayIcon",
+                         "controlType":  "Button",
+                         "boundingRectangle":  {
+                                                   "x":  3733,
+                                                   "y":  2100,
+                                                   "width":  87,
+                                                   "height":  60
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  2,
+                         "name":  "\u003credacted, 49 chars\u003e",
+                         "className":  "SystemTray.ShowDesktopButton",
+                         "automationId":  "SystemTrayIcon",
+                         "controlType":  "Button",
+                         "boundingRectangle":  {
+                                                   "x":  3825,
+                                                   "y":  2100,
+                                                   "width":  15,
+                                                   "height":  60
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  1,
+                         "name":  "",
+                         "className":  "TrayNotifyWnd",
+                         "automationId":  "",
+                         "controlType":  "Pane",
+                         "boundingRectangle":  {
+                                                   "x":  3014,
+                                                   "y":  2100,
+                                                   "width":  826,
+                                                   "height":  60
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  1,
+                         "name":  "",
+                         "className":  "ReBarWindow32",
+                         "automationId":  "40965",
+                         "controlType":  "Pane",
+                         "boundingRectangle":  {
+                                                   "x":  1451,
+                                                   "y":  2100,
+                                                   "width":  662,
+                                                   "height":  60
+                                               },
+                         "isOffscreen":  false
+                     },
+                     {
+                         "depth":  2,
+                         "name":  "\u003credacted, 23 chars\u003e",
+                         "className":  "MSTaskSwWClass",
+                         "automationId":  "",
+                         "controlType":  "Pane",
+                         "boundingRectangle":  {
+                                                   "x":  1453,
+                                                   "y":  2100,
+                                                   "width":  660,
+                                                   "height":  50
+                                               },
+                         "isOffscreen":  false
+                     }
+                 ],
+    "containers":  {
+                       "taskbarFrame":  {
+                                            "found":  true,
+                                            "matchRule":  "automationId TaskbarFrame, first in dump order",
+                                            "element":  {
+                                                            "depth":  2,
+                                                            "name":  "",
+                                                            "className":  "Taskbar.TaskbarFrameAutomationPeer",
+                                                            "automationId":  "TaskbarFrame",
+                                                            "controlType":  "Pane",
+                                                            "boundingRectangle":  {
+                                                                                      "x":  0,
+                                                                                      "y":  2100,
+                                                                                      "width":  3840,
+                                                                                      "height":  60
+                                                                                  }
+                                                        }
+                                        },
+                       "start":  {
+                                     "found":  true,
+                                     "matchRule":  "automationId StartButton, first in dump order",
+                                     "element":  {
+                                                     "depth":  3,
+                                                     "name":  "\u003credacted, 7 chars\u003e",
+                                                     "className":  "ToggleButton",
+                                                     "automationId":  "StartButton",
+                                                     "controlType":  "Button",
+                                                     "boundingRectangle":  {
+                                                                               "x":  1452,
+                                                                               "y":  2100,
+                                                                               "width":  56,
+                                                                               "height":  60
+                                                                           }
+                                                 }
+                                 },
+                       "widgets":  {
+                                       "found":  true,
+                                       "matchRule":  "automationId WidgetsButton, first in dump order",
+                                       "element":  {
+                                                       "depth":  3,
+                                                       "name":  "\u003credacted, 26 chars\u003e",
+                                                       "className":  "ToggleButton",
+                                                       "automationId":  "WidgetsButton",
+                                                       "controlType":  "Button",
+                                                       "boundingRectangle":  {
+                                                                                 "x":  8,
+                                                                                 "y":  2100,
+                                                                                 "width":  190,
+                                                                                 "height":  60
+                                                                             }
+                                                   }
+                                   },
+                       "taskButtons":  {
+                                           "found":  true,
+                                           "matchRule":  "className Taskbar.TaskListButtonAutomationPeer, direct children of taskbarFrame",
+                                           "element":  {
+                                                           "depth":  3,
+                                                           "name":  "\u003credacted, 29 chars\u003e",
+                                                           "className":  "Taskbar.TaskListButtonAutomationPeer",
+                                                           "automationId":  "Appid: \u003credacted\u003e",
+                                                           "controlType":  "Button",
+                                                           "boundingRectangle":  {
+                                                                                     "x":  1508,
+                                                                                     "y":  2100,
+                                                                                     "width":  55,
+                                                                                     "height":  60
+                                                                                 }
+                                                       },
+                                           "count":  16,
+                                           "firstLeft":  1508,
+                                           "lastRight":  2388,
+                                           "boundingRectangle":  {
+                                                                     "x":  1508,
+                                                                     "y":  2100,
+                                                                     "width":  880,
+                                                                     "height":  60
+                                                                 }
+                                       },
+                       "trayStart":  {
+                                         "found":  true,
+                                         "matchRule":  "automationId SystemTrayIcon, first in dump order; its left edge is the tray start",
+                                         "element":  {
+                                                         "depth":  2,
+                                                         "name":  "\u003credacted, 45 chars\u003e",
+                                                         "className":  "SystemTray.NormalButton",
+                                                         "automationId":  "SystemTrayIcon",
+                                                         "controlType":  "Button",
+                                                         "boundingRectangle":  {
+                                                                                   "x":  3013,
+                                                                                   "y":  2100,
+                                                                                   "width":  40,
+                                                                                   "height":  60
+                                                                               }
+                                                     }
+                                     },
+                       "clock":  {
+                                     "found":  true,
+                                     "matchRule":  "automationId ClockButton, or className containing Clock or equal to SystemTray.OmniButton, first in dump order",
+                                     "element":  {
+                                                     "depth":  2,
+                                                     "name":  "\u003credacted, 27 chars\u003e",
+                                                     "className":  "SystemTray.OmniButton",
+                                                     "automationId":  "SystemTrayIcon",
+                                                     "controlType":  "Button",
+                                                     "boundingRectangle":  {
+                                                                               "x":  3733,
+                                                                               "y":  2100,
+                                                                               "width":  87,
+                                                                               "height":  60
+                                                                           }
+                                                 }
+                                 }
+                   },
+    "timings":  {
+                    "findAllTaskbarFrameChildrenCached":  {
+                                                              "calls":  20,
+                                                              "warmupDiscarded":  1,
+                                                              "childCount":  18,
+                                                              "medianMs":  2.544,
+                                                              "maxMs":  3.331
+                                                          },
+                    "getUpdatedCacheTrayStart":  {
+                                                     "calls":  20,
+                                                     "warmupDiscarded":  1,
+                                                     "childCount":  null,
+                                                     "medianMs":  0.093,
+                                                     "maxMs":  0.188
+                                                 },
+                    "getUpdatedCacheStart":  {
+                                                 "calls":  20,
+                                                 "warmupDiscarded":  1,
+                                                 "childCount":  null,
+                                                 "medianMs":  0.093,
+                                                 "maxMs":  0.152
+                                             }
+                },
+    "win32Children":  {
+                          "count":  9,
+                          "classes":  [
+                                          "Windows.UI.Composition.DesktopWindowContentBridge",
+                                          "Windows.UI.Input.InputSite.WindowClass",
+                                          "Windows.UI.Core.CoreWindow",
+                                          "Start",
+                                          "TrayDummySearchControl",
+                                          "TrayNotifyWnd",
+                                          "ReBarWindow32",
+                                          "MSTaskSwWClass",
+                                          "MSTaskListWClass"
+                                      ]
+                      }
+}

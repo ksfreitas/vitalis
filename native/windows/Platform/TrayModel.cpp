@@ -1,5 +1,7 @@
 #include "TrayModel.h"
 
+#include "TooltipText.h"
+
 #include <windows.h>
 #include <objbase.h>
 #include <shellapi.h>
@@ -47,6 +49,11 @@ constexpr TrayGuidEntry kTrayGuids[] = {
     {"GPU3", {0x6f7a836a, 0x8727, 0x4430, {0x80, 0x5f, 0x30, 0x76, 0x70, 0x8d, 0x2d, 0x31}}},
 };
 
+// The fixed identity of the single application icon (AppIconOnly mode). Generated once, never reused by an indicator, and
+// never changed: Windows keeps the placement of a tray icon by its GUID. It is kept out of kTrayGuids, so the indicator
+// table keeps its entries.
+constexpr GUID kApplicationIconGuid = {0x5b2e8c41, 0x7f3a, 0x4d96, {0x9c, 0x0e, 0x2a, 0x81, 0xd4, 0xf6, 0xb7, 0x35}};
+
 bool SameGuid(const GUID& a, const GUID& b)
 {
     return std::memcmp(&a, &b, sizeof(GUID)) == 0;
@@ -93,65 +100,6 @@ void CopyTip(NOTIFYICONDATAW& data, const std::wstring& tip)
     const std::size_t count = std::min(tip.size(), std::size(data.szTip) - 1);
     std::copy_n(tip.data(), count, data.szTip);
     data.szTip[count] = L'\0';
-}
-
-// The module of a slot: its module code, or else the prefix of the indicator id ("disk" for "disk:0").
-std::string ModuleOf(const LayoutSlot& slot)
-{
-    if (!slot.module.empty()) {
-        return slot.module;
-    }
-    return slot.indicator.substr(0, slot.indicator.find_first_of(".:"));
-}
-
-// Name key of the tooltip. The network indicators have their own names (Download and Upload).
-std::string NameKey(const LayoutSlot& slot)
-{
-    if (slot.indicator == "net.down") {
-        return "module.net.down.name";
-    }
-    if (slot.indicator == "net.up") {
-        return "module.net.up.name";
-    }
-    return "module." + ModuleOf(slot) + ".name";
-}
-
-// Key of the state word. Unknown codes read as unavailable.
-std::string StateKey(std::uint8_t state)
-{
-    switch (state) {
-    case 0:
-        return "state.normal";
-    case 1:
-        return "state.warning";
-    case 2:
-        return "state.critical";
-    case 4:
-        return "state.no_thresholds";
-    default:
-        return "state.unavailable";
-    }
-}
-
-// Replaces the placeholders {0}, {1} and {2} of format with the name, the value and the state word.
-std::wstring FillTooltip(const std::wstring& format, const std::wstring& name, const std::wstring& value,
-                         const std::wstring& state)
-{
-    const std::wstring* values[3] = {&name, &value, &state};
-    std::wstring out;
-    out.reserve(format.size() + name.size() + value.size() + state.size());
-    for (std::size_t i = 0; i < format.size();) {
-        const bool holder = format[i] == L'{' && i + 2 < format.size() && format[i + 2] == L'}' &&
-                            format[i + 1] >= L'0' && format[i + 1] <= L'2';
-        if (holder) {
-            out += *values[format[i + 1] - L'0'];
-            i += 3;
-        } else {
-            out += format[i];
-            ++i;
-        }
-    }
-    return out;
 }
 
 TrayIconSpec::Style StyleOf(std::string_view style)
@@ -294,6 +242,11 @@ std::optional<GUID> TrayGuidFor(std::string_view indicator, std::optional<uint8_
         }
     }
     return std::nullopt;
+}
+
+GUID ApplicationIconGuid()
+{
+    return kApplicationIconGuid;
 }
 
 std::wstring FormatGuid(const GUID& guid)
@@ -483,6 +436,13 @@ void TrayModel::ApplyLayout(const Layout& layout)
         entry.last = old->last;
     }
 
+    if (mode_ != TrayMode::Indicators) {
+        // No indicator icon is shown outside Indicators mode: the layout is stored, and SetMode adds the icons back.
+        entries_ = std::move(next);
+        revision_ = layout.revision;
+        return;
+    }
+
     std::vector<GUID> previousIds;
     previousIds.reserve(entries_.size());
     for (const Entry& entry : entries_) {
@@ -536,6 +496,14 @@ void TrayModel::ApplyFrame(std::span<const VtReading> readings)
         }
     }
 
+    if (mode_ != TrayMode::Indicators) {
+        // No indicator icon is drawn outside Indicators mode. A refused application icon is added again on the next frame.
+        if (mode_ == TrayMode::AppIconOnly && !appIconShown_) {
+            AddApplicationIcon();
+        }
+        return;
+    }
+
     for (Entry& entry : entries_) {
         if (!entry.shown) {
             // The shell refused the add earlier, so it is tried again. The icon is drawn on the next frame.
@@ -546,6 +514,16 @@ void TrayModel::ApplyFrame(std::span<const VtReading> readings)
             Redraw(entry);
             entry.pendingDraw = false;
         }
+    }
+}
+
+void TrayModel::AddApplicationIcon()
+{
+    // The application icon at the current size, with the tooltip of the string table.
+    const HICON icon = seams_.icons.ApplicationIcon(iconSizePx_);
+    appIconShown_ = seams_.api.Add(ApplicationIconGuid(), window_, callbackMessage_, icon, seams_.text.Text("tooltip.app"));
+    if (appIconShown_) {
+        seams_.api.SetVersion(ApplicationIconGuid());
     }
 }
 
@@ -595,8 +573,13 @@ std::wstring TrayModel::TooltipFor(const Entry& entry, const VtReading& reading)
 
 void TrayModel::ReAddAll()
 {
-    for (Entry& entry : entries_) {
-        AddEntry(entry);
+    // None shows nothing, so there is nothing to add back.
+    if (mode_ == TrayMode::AppIconOnly) {
+        AddApplicationIcon();
+    } else if (mode_ == TrayMode::Indicators) {
+        for (Entry& entry : entries_) {
+            AddEntry(entry);
+        }
     }
 }
 
@@ -604,6 +587,10 @@ void TrayModel::ClearCacheAndRedraw()
 {
     seams_.icons.Clear();
     ReadSources();
+    if (mode_ == TrayMode::AppIconOnly && appIconShown_) {
+        // The application icon takes the new size.
+        seams_.api.Modify(ApplicationIconGuid(), seams_.icons.ApplicationIcon(iconSizePx_), std::nullopt);
+    }
     for (Entry& entry : entries_) {
         if (entry.shown && entry.last) {
             Redraw(entry);
@@ -629,6 +616,45 @@ void TrayModel::SetCrispIcon(bool crisp)
     }
 }
 
+void TrayModel::SetMode(TrayMode mode)
+{
+    if (mode == mode_) {
+        return;
+    }
+    if (!sourcesRead_) {
+        ReadSources();
+    }
+
+    // The icons of the mode being left go. Entries keep their identity and their last reading, so that Indicators mode
+    // adds them back with the reading they had.
+    if (mode_ == TrayMode::Indicators) {
+        for (Entry& entry : entries_) {
+            if (entry.shown) {
+                seams_.api.Delete(entry.guid);
+            }
+            entry.shown = false;
+        }
+    } else if (mode_ == TrayMode::AppIconOnly && appIconShown_) {
+        seams_.api.Delete(ApplicationIconGuid());
+        appIconShown_ = false;
+    }
+    mode_ = mode;
+
+    // The icons of the mode entered are added.
+    if (mode_ == TrayMode::Indicators) {
+        for (Entry& entry : entries_) {
+            AddEntry(entry);
+        }
+    } else if (mode_ == TrayMode::AppIconOnly) {
+        AddApplicationIcon();
+    }
+}
+
+TrayMode TrayModel::Mode() const
+{
+    return mode_;
+}
+
 void TrayModel::RemoveAll()
 {
     for (const Entry& entry : entries_) {
@@ -637,6 +663,10 @@ void TrayModel::RemoveAll()
         }
     }
     entries_.clear();
+    if (appIconShown_) {
+        seams_.api.Delete(ApplicationIconGuid());
+        appIconShown_ = false;
+    }
 }
 
 std::optional<std::uint32_t> TrayModel::LayoutRevision() const

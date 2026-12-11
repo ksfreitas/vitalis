@@ -10,6 +10,8 @@
 #include "Platform/SettingsIpc.h"
 #include "Platform/SettingsLauncher.h"
 #include "Platform/Strings.h"
+#include "Platform/TaskbarRules.h"
+#include "Platform/TaskbarSupport.h"
 #include "Platform/TickPace.h"
 #include "Platform/TrayModel.h"
 #include "StringIds.h"
@@ -265,6 +267,7 @@ int App::Start()
     // The optional elevated mode (ADR 0010): the token of this process and the logon task, read once at start.
     const elevated::ElevationState elevation = elevated::QueryElevationState();
     taskInstalled_ = elevation.taskInstalled;
+    processElevated_ = elevation.processElevated;
     log_.log(LogLevel::Info, elevation.processElevated ? "process: elevated" : "process: not elevated");
     log_.log(LogLevel::Info, elevation.taskInstalled ? "elevated mode: logon task present" : "elevated mode: off");
 
@@ -329,6 +332,7 @@ int App::Start()
             const bool openOk = window_->AllowFromLowerIntegrity(OpenSettingsMessage());
             const bool quitOk = window_->AllowFromLowerIntegrity(elevated::ResidentQuitMessage());
             const bool taskbarOk = window_->AllowFromLowerIntegrity(TaskbarCreatedMessage());
+            // The appbar callback of the taskbar widget is allowed when the widget starts (ApplyDisplayMode), not here.
             if (settingsOk && openOk && quitOk && taskbarOk) {
                 log_.log(LogLevel::Info, "elevated: messages from the user's other processes allowed (UIPI filter)");
             } else {
@@ -339,6 +343,10 @@ int App::Start()
         log_.log(LogLevel::Error, std::string("window or tray could not be created: ") + error.what());
         return kExitFailed;
     }
+
+    // The display mode (taskbar widget, T025) comes before the layout, so that in taskbar mode the indicator icons are
+    // never added to the notification area and removed again: the setting read above, or the tray when it cannot be read.
+    ApplyDisplayMode(settings ? settings->displayMode : DisplayMode::Tray);
 
     if (const std::optional<vitalis::Layout> layout = core_->Layout()) {
         tray_->ApplyLayout(*layout);
@@ -402,6 +410,8 @@ void App::Shutdown()
         core_->SetActivity(VT_PAUSED);
         core_->DiagnosticsDrain(log_);
     }
+    // The taskbar widget goes before the tray, as declared. It exists only in taskbar mode.
+    taskbar_.reset();
     // Icons first, then the power registrations, then the window they were made for, then the core.
     tray_.reset();
     power_.reset();
@@ -503,6 +513,61 @@ void App::RedrawIcons()
     }
 }
 
+void App::ApplyDisplayMode(DisplayMode mode)
+{
+    if (!window_ || !tray_ || !core_) {
+        return;
+    }
+    displayMode_ = mode;
+
+    // The mode the shell runs: taskbar only when it is requested and this Windows build supports it (TaskbarRules).
+    const vitalis::DisplayModeValue requested =
+        mode == DisplayMode::Taskbar ? vitalis::DisplayModeValue::Taskbar : vitalis::DisplayModeValue::Tray;
+    // The build is read only when the taskbar is requested: a tray setting adds no call (disabled means free).
+    const vitalis::DisplayModeValue runs = requested == vitalis::DisplayModeValue::Taskbar
+                                               ? vitalis::EffectiveDisplayMode(requested, vitalis::CurrentBuild())
+                                               : vitalis::DisplayModeValue::Tray;
+    const DisplayMode effective =
+        runs == vitalis::DisplayModeValue::Taskbar ? DisplayMode::Taskbar : DisplayMode::Tray;
+
+    if (effective == DisplayMode::Taskbar) {
+        if (!taskbar_) {
+            taskbar_.emplace(window_->Hwnd(), *this, &log_);
+            log_.log(LogLevel::Info, "display mode: taskbar");
+            if (processElevated_) {
+                // UIPI (ADR 0010, ADR 0019): explorer.exe sends the appbar callback of the widget from a lower
+                // integrity level. The filter is idempotent and is set once, here, before the host registers its
+                // appbar. The probe message is posted by this process and needs no entry.
+                if (!window_->AllowFromLowerIntegrity(TaskbarAppBarMessage())) {
+                    log_.log(LogLevel::Error,
+                             "elevated: the UIPI filter for the taskbar appbar message could not be set");
+                }
+            }
+            // The indicator icons leave the notification area. The single application icon stays there: the new host starts
+            // in the Starting state, which wants it. Later changes come from the host through OnWidgetApplicationIconWanted.
+            tray_->SetMode(vitalis::TrayMode::AppIconOnly);
+        }
+        taskbar_->Start(*core_);
+        return;
+    }
+
+    if (mode == DisplayMode::Taskbar) {
+        log_.log(LogLevel::Notice, "taskbar mode is not supported on this Windows build; keeping the tray");
+    }
+    if (taskbar_) {
+        taskbar_->Stop();
+        taskbar_.reset();
+        log_.log(LogLevel::Info, "display mode: tray");
+    }
+    // The indicator icons come back with their last readings, then the current layout is applied to them.
+    tray_->SetMode(vitalis::TrayMode::Indicators);
+    if (core_) {
+        if (const std::optional<vitalis::Layout> layout = core_->Layout()) {
+            tray_->ApplyLayout(*layout);
+        }
+    }
+}
+
 void App::OnTrayCallback(WPARAM wParam, LPARAM lParam)
 {
     if (tray_) {
@@ -520,6 +585,9 @@ void App::OnTick()
         tickRefused_ = false;
         // ApplyFrame reads the layout again when the frame's layout_revision differs from the applied one.
         tray_->ApplyFrame(*core_, *frame);
+        if (taskbar_) {
+            taskbar_->ApplyFrame(*core_, *frame);
+        }
         // The core rewrote capabilities.json. The settings window refreshes through this broadcast (T105).
         if (frame->capabilitiesChanged()) {
             if (vitalis::ipc::BroadcastCapabilitiesChanged()) {
@@ -557,11 +625,17 @@ std::optional<LRESULT> App::OnPowerOrSession(UINT message, WPARAM wParam, LPARAM
 void App::OnDpiChanged(UINT, const RECT&)
 {
     RedrawIcons();
+    if (taskbar_) {
+        taskbar_->OnDisplayOrDpiChanged();
+    }
 }
 
 void App::OnThemeChanged()
 {
     RedrawIcons();
+    if (taskbar_) {
+        taskbar_->OnColorsChanged();
+    }
 }
 
 void App::OnLocaleChanged()
@@ -580,6 +654,9 @@ void App::OnLocaleChanged()
 void App::OnDisplayChanged()
 {
     RedrawIcons();
+    if (taskbar_) {
+        taskbar_->OnDisplayOrDpiChanged();
+    }
 }
 
 void App::OnTaskbarCreated()
@@ -587,6 +664,9 @@ void App::OnTaskbarCreated()
     log_.log(LogLevel::Info, "taskbar created again; the tray icons are added again");
     if (tray_) {
         tray_->OnTaskbarCreated();
+    }
+    if (taskbar_) {
+        taskbar_->OnTaskbarCreated();
     }
 }
 
@@ -612,6 +692,10 @@ void App::OnSettingsChanged()
     crispIcon_ = settings->crispIcon;
     if (tray_) {
         tray_->SetCrispIcon(crispIcon_);
+    }
+    // The display mode changes at once, with no restart. Only a change of the setting reaches ApplyDisplayMode.
+    if (settings->displayMode != displayMode_) {
+        ApplyDisplayMode(settings->displayMode);
     }
     // The open panel lists the process rows of the setting: its content is made again with the new count (as a panel switch
     // makes one) and then refreshed with the current details, so its card has the new height at once.
@@ -646,6 +730,31 @@ void App::OnQuitRequested()
     // Shutdown runs as on any quit.
     log_.log(LogLevel::Info, "quit requested by the elevated mode helper");
     PostQuitMessage(0);
+}
+
+void App::OnAppBarCallback(WPARAM wParam, LPARAM lParam)
+{
+    // The appbar notifications of the taskbar widget. Without a widget (tray mode) they are ignored.
+    if (taskbar_) {
+        taskbar_->OnAppBarCallback(wParam, lParam);
+    }
+}
+
+void App::OnTaskbarProbe()
+{
+    // The probe thread posts a wake-up with no data: a new UI Automation snapshot is ready, and the taskbar host takes it
+    // from the probe itself. Without a host (tray mode, or a host that has been released) the wake-up does nothing.
+    if (taskbar_) {
+        taskbar_->OnProbeWake();
+    }
+}
+
+void App::OnDwmColorizationChanged()
+{
+    // The accent color changed (WM_DWMCOLORIZATIONCOLORCHANGED): the widget's palette is read again.
+    if (taskbar_) {
+        taskbar_->OnColorsChanged();
+    }
 }
 
 void App::OnSettingsMenu(vitalis::ipc::SettingsPage page)
@@ -899,6 +1008,31 @@ void App::OnSelect(std::uint16_t slot, const RECT& rect, POINT point)
     log_.log(LogLevel::Notice, "panel open: anchor=" + DescribePoint(point) + " slot=" + std::to_string(slot) +
                                    " rect=" + DescribeRect(rect) + " dpi=" + dpi +
                                    " panel=" + DescribePanel(panelOpen_, panelWindow_.get()) + " decision=" + decision);
+}
+
+void App::OnWidgetSelect(std::uint16_t slot, const RECT& rectScreenPx)
+{
+    // The widget's delegate call carries no pointer position, so the center of the item rectangle is the anchor of the
+    // diagnostic line. The panel opens exactly as for a tray icon.
+    const POINT center{(rectScreenPx.left + rectScreenPx.right) / 2, (rectScreenPx.top + rectScreenPx.bottom) / 2};
+    OnSelect(slot, rectScreenPx, center);
+}
+
+void App::OnWidgetContextMenu(POINT screenPoint)
+{
+    // The right click of the widget opens the same context menu as the right click of the tray.
+    if (tray_) {
+        tray_->OpenContextMenu(screenPoint);
+    }
+}
+
+void App::OnWidgetApplicationIconWanted(bool wanted)
+{
+    // The host calls this only when the wanted value changes. The application icon replaces the indicator icons while the
+    // widget starts, is unavailable or has no room for an item; when it is not wanted, the notification area shows nothing.
+    if (tray_) {
+        tray_->SetMode(wanted ? vitalis::TrayMode::AppIconOnly : vitalis::TrayMode::None);
+    }
 }
 
 }  // namespace vitalis::host

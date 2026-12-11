@@ -277,14 +277,15 @@ std::vector<vitalis::MonitoredDisk> MonitoredDisksOf(const json::JsonArray& disk
     return result;
 }
 
-IndicatorView ReadIndicator(const json::JsonObject& object)
+IndicatorView ReadIndicator(const json::JsonObject& object, bool taskbar)
 {
     IndicatorView view;
     if (const auto id = StringMember(object, L"id")) {
         view.id = winrt::to_string(*id);
     }
     view.visible = BoolMember(object, L"visible").value_or(false);
-    if (const auto style = StringMember(object, L"style_windows")) {
+    // The style of the display mode: style_macos in taskbar mode, style_windows otherwise (contracts.md, "Layout style member").
+    if (const auto style = StringMember(object, taskbar ? L"style_macos" : L"style_windows")) {
         view.style = winrt::to_string(*style);
     }
     view.warn = NumberMember(object, L"warn");
@@ -295,6 +296,12 @@ IndicatorView ReadIndicator(const json::JsonObject& object)
         view.unit = winrt::to_string(*unit);
     }
     return view;
+}
+
+bool TaskbarModeOf(const json::JsonObject& settings)
+{
+    const auto mode = StringMember(settings, L"display_mode");
+    return mode && std::wstring_view(*mode) == L"taskbar";
 }
 
 ModuleState AvailabilityOf(const IndicatorPolicy& policy, const std::optional<vitalis::Capabilities>& capabilities)
