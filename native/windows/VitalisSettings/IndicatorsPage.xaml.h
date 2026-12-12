@@ -44,6 +44,9 @@ namespace winrt::VitalisSettings::implementation
         struct IndicatorRow
         {
             std::string id;
+            // This row stands for net.down and net.up together, as in taskbar mode: it is the leader of a merged group. The
+            // other member's row is collapsed. Set by CreateRow.
+            bool merged = false;
             winrt::Microsoft::UI::Xaml::Controls::Border root{ nullptr };
             winrt::Microsoft::UI::Xaml::Controls::Expander expander{ nullptr };
             winrt::Microsoft::UI::Xaml::Controls::Border handle{ nullptr };
@@ -70,13 +73,13 @@ namespace winrt::VitalisSettings::implementation
         // cards move, so the centers stay valid until the drag ends.
         struct DragGeometry
         {
-            std::size_t index = 0;        // position of the dragged row in rows_ (the list order)
-            std::vector<double> centers;  // center of every row in RowsPanel coordinates, at its layout place
+            std::size_t index = 0;        // position of the dragged row among the rows that are shown
+            std::vector<double> centers;  // center of every shown row in RowsPanel coordinates, at its layout place
             double top = 0.0;             // top of the dragged row
             double height = 0.0;          // height of the dragged row
             double pitch = 0.0;           // height of the dragged row plus the gap between two rows
             double startY = 0.0;          // pointer Y at the start of the drag
-            std::size_t target = 0;       // position the row is dropped at: the gap that is shown
+            std::size_t target = 0;       // position among the shown rows the row is dropped at: the gap that is shown
         };
 
         // Reads settings and capabilities from a fresh core handle and shows them.
@@ -90,15 +93,19 @@ namespace winrt::VitalisSettings::implementation
         // The live parts of a row: its tray icon (rendered from the entry, not from the core) and its summary line.
         void UpdateLive(IndicatorRow& row, winrt::Windows::Data::Json::JsonObject const& entry,
                         winrt::Windows::Data::Json::JsonArray const& disks);
-        IndicatorRow CreateRow(std::string const& id);
+        // A merged row stands for net.down and net.up together: it is named as the network module.
+        IndicatorRow CreateRow(std::string const& id, bool merged);
         IndicatorRow* FindRow(std::string_view id);
+        // Indexes into rows_ of the rows that are shown (not collapsed), in list order.
+        std::vector<std::size_t> VisibleRowIndexes() const;
         // Lays the page out for its width: the content follows the window width, and the preview bars sit side by side from
         // 668 DIP.
         void LayoutWidth(double scrollWidth);
 
         // Builds the complete "indicators" array from a copy of the stored one and lets edit change it. Nothing is
-        // written when edit returns false.
-        void Edit(std::function<bool(winrt::Windows::Data::Json::JsonArray&)> const& edit);
+        // written when edit returns false. The second argument of edit is taskbar mode of the stored settings, which
+        // decides how the rows are grouped (IndicatorGroups).
+        void Edit(std::function<bool(winrt::Windows::Data::Json::JsonArray&, bool)> const& edit);
         // Changes the entry of one indicator.
         void Change(std::string const& id, std::function<void(winrt::Windows::Data::Json::JsonObject&)> const& change);
         // Moves the row by a keyboard or menu command (up, down, to the start or to the end), then focuses it.

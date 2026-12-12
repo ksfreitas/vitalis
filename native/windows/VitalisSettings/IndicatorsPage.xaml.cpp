@@ -210,6 +210,28 @@ namespace winrt::VitalisSettings::implementation
             return std::nullopt;
         }
 
+        // The id of every entry of the array, in order, unknown ids included: the indexes are those of the array.
+        std::vector<std::string> StoredIdsOf(json::JsonArray const& indicators)
+        {
+            std::vector<std::string> ids;
+            ids.reserve(indicators.Size());
+            for (std::uint32_t i = 0; i < indicators.Size(); ++i) {
+                ids.push_back(settings::ReadIndicator(indicators.GetObjectAt(i)).id);
+            }
+            return ids;
+        }
+
+        // The members of the group of a stored index when the group has more than one member (a merged row of taskbar
+        // mode), or nullptr for a row of its own.
+        const std::vector<std::size_t>* MergedGroupOf(std::vector<std::vector<std::size_t>> const& groups, std::size_t index)
+        {
+            const std::size_t group = settings::GroupOfIndex(groups, index);
+            if (group >= groups.size() || groups[group].size() < 2) {
+                return nullptr;
+            }
+            return &groups[group];
+        }
+
         // Puts the items of the array in the order of an order from settings::MovedOrder or MovedOrderTo. False when the
         // order is empty, which is a move that changes nothing.
         bool PermuteArray(json::JsonArray& array, std::vector<std::size_t> const& order)
@@ -523,21 +545,30 @@ namespace winrt::VitalisSettings::implementation
         shownIndicators_ = indicators;
         shownDisks_ = disks;
 
-        // Rows are kept by id, so the controls the user is working on remain the same objects.
+        // The groups of the stored entries, unknown ids included so that the indexes are those of the array. In taskbar mode
+        // the network indicators make one row, led by the first of them in the stored order (see IndicatorGroups).
+        const std::vector<std::string> storedIds = StoredIdsOf(indicators);
+        const std::vector<std::vector<std::size_t>> groups = settings::IndicatorGroups(storedIds, taskbarMode_);
+
+        // Rows are kept by id, so the controls the user is working on remain the same objects. A row is kept only when its
+        // merged state is the same; otherwise it is built again, and the old one leaves the list below.
         std::vector<IndicatorRow> previous = std::move(rows_);
         rows_.clear();
         for (std::uint32_t i = 0; i < indicators.Size(); ++i) {
-            const std::string id = settings::ReadIndicator(indicators.GetObjectAt(i)).id;
+            const std::string& id = storedIds[i];
             if (settings::FindIndicatorPolicy(id) == nullptr) {
                 continue;  // the core drops unknown ids when it loads settings (settings.rs clamp_indicators); this is a second check
             }
+            const std::size_t index = static_cast<std::size_t>(i);
+            const std::vector<std::size_t>* members = MergedGroupOf(groups, index);
+            const bool merged = members != nullptr && members->front() == index;
             const auto found = std::find_if(previous.begin(), previous.end(),
                                             [&id](IndicatorRow const& row) { return row.id == id; });
-            if (found != previous.end()) {
+            if (found != previous.end() && found->merged == merged) {
                 rows_.push_back(std::move(*found));
                 previous.erase(found);
             } else {
-                rows_.push_back(CreateRow(id));
+                rows_.push_back(CreateRow(id, merged));
             }
         }
 
@@ -561,17 +592,32 @@ namespace winrt::VitalisSettings::implementation
             }
         }
 
-        const auto count = static_cast<std::uint32_t>(rows_.size());
-        std::uint32_t position = 0;
+        // A row takes the position of its group in the list, and the count is the number of groups. The other member of a
+        // merged group has a collapsed row, which takes no place in the list. The merged row's switch is on when either of
+        // its indicators is visible; its chip and summary are those of the leader entry.
+        const auto count = static_cast<std::uint32_t>(groups.size());
         for (std::uint32_t i = 0; i < indicators.Size(); ++i) {
             const json::JsonObject entry = indicators.GetObjectAt(i);
-            const settings::IndicatorView view = settings::ReadIndicator(entry, taskbarMode_);
+            settings::IndicatorView view = settings::ReadIndicator(entry, taskbarMode_);
             IndicatorRow* row = FindRow(view.id);
             if (row == nullptr) {
                 continue;
             }
+            const std::size_t index = static_cast<std::size_t>(i);
+            const std::vector<std::size_t>* members = MergedGroupOf(groups, index);
+            const bool leader = members != nullptr && members->front() == index;
+            row->root.Visibility(members != nullptr && !leader ? xaml::Visibility::Collapsed : xaml::Visibility::Visible);
+            if (leader) {
+                for (const std::size_t member : *members) {
+                    if (member != index) {
+                        const settings::IndicatorView other =
+                            settings::ReadIndicator(indicators.GetObjectAt(static_cast<std::uint32_t>(member)), taskbarMode_);
+                        view.visible = view.visible || other.visible;
+                    }
+                }
+            }
+            const auto position = static_cast<std::uint32_t>(settings::GroupOfIndex(groups, index));
             ApplyRow(*row, entry, view, disks, position, count);
-            ++position;
         }
         ShowPreview(indicators, disks);
     }
@@ -668,14 +714,16 @@ namespace winrt::VitalisSettings::implementation
         row.summary.Text(winrt::hstring{ settings::RowSummary(input, texts_) });
     }
 
-    IndicatorsPage::IndicatorRow IndicatorsPage::CreateRow(std::string const& id)
+    IndicatorsPage::IndicatorRow IndicatorsPage::CreateRow(std::string const& id, bool merged)
     {
         const settings::IndicatorPolicy* policy = settings::FindIndicatorPolicy(id);
-        const std::wstring name = IndicatorName(id, *policy);
+        // A merged row stands for net.down and net.up together, so every name of the row is the name of the network module.
+        const std::wstring name = merged ? Wide(vitalis::strings::IDS_MODULE_NET_NAME) : IndicatorName(id, *policy);
         const winrt::hstring nameText{ name };
 
         IndicatorRow row;
         row.id = id;
+        row.merged = merged;
         // The page's style dictionary: the colors of the row follow the theme of the page (see IndicatorsPage.xaml).
         const xaml::ResourceDictionary styles = Resources();
 
@@ -981,7 +1029,18 @@ namespace winrt::VitalisSettings::implementation
         return nullptr;
     }
 
-    void IndicatorsPage::Edit(std::function<bool(json::JsonArray&)> const& edit)
+    std::vector<std::size_t> IndicatorsPage::VisibleRowIndexes() const
+    {
+        std::vector<std::size_t> shown;
+        for (std::size_t i = 0; i < rows_.size(); ++i) {
+            if (rows_[i].root.Visibility() == xaml::Visibility::Visible) {
+                shown.push_back(i);
+            }
+        }
+        return shown;
+    }
+
+    void IndicatorsPage::Edit(std::function<bool(json::JsonArray&, bool)> const& edit)
     {
         // A fresh handle for every change, as in Reload.
         auto core = settings::CoreSettings::Create();
@@ -996,7 +1055,8 @@ namespace winrt::VitalisSettings::implementation
         }
         // The copy is the array of the patch: the stored settings are only changed by the core.
         json::JsonArray next = settings::CopyArray(ArrayOf(*stored, L"indicators"));
-        if (!edit(next)) {
+        // The display mode of the stored settings decides how the rows are grouped (in taskbar mode the network pair is one row).
+        if (!edit(next, settings::TaskbarModeOf(*stored))) {
             return;
         }
         Commit(*core, *stored, next);
@@ -1004,23 +1064,39 @@ namespace winrt::VitalisSettings::implementation
 
     void IndicatorsPage::Change(std::string const& id, std::function<void(json::JsonObject&)> const& change)
     {
-        Edit([&id, &change](json::JsonArray& next) {
+        Edit([&id, &change](json::JsonArray& next, bool taskbar) {
             const auto index = IndexOfId(next, id);
             if (!index) {
                 return false;
             }
-            json::JsonObject entry = next.GetObjectAt(*index);
-            change(entry);
-            next.SetAt(*index, entry);
+            // A merged row changes every member of its group: the same value for net.down and net.up.
+            const std::vector<std::vector<std::size_t>> groups = settings::IndicatorGroups(StoredIdsOf(next), taskbar);
+            const std::size_t group = settings::GroupOfIndex(groups, static_cast<std::size_t>(*index));
+            if (group >= groups.size()) {
+                return false;
+            }
+            for (const std::size_t member : groups[group]) {
+                const auto memberIndex = static_cast<std::uint32_t>(member);
+                json::JsonObject entry = next.GetObjectAt(memberIndex);
+                change(entry);
+                next.SetAt(memberIndex, entry);
+            }
             return true;
         });
     }
 
     void IndicatorsPage::Reorder(std::string const& id, settings::MoveTo move)
     {
-        Edit([&id, move](json::JsonArray& next) {
+        Edit([&id, move](json::JsonArray& next, bool taskbar) {
             const auto index = IndexOfId(next, id);
-            return index.has_value() && PermuteArray(next, settings::MovedOrder(next.Size(), *index, move));
+            if (!index) {
+                return false;
+            }
+            // The group of the row moves as one: its members keep their relative order and stay together.
+            const std::vector<std::vector<std::size_t>> groups = settings::IndicatorGroups(StoredIdsOf(next), taskbar);
+            const std::size_t group = settings::GroupOfIndex(groups, static_cast<std::size_t>(*index));
+            const std::vector<std::size_t> order = settings::MovedOrder(groups.size(), group, move);
+            return PermuteArray(next, settings::StoredOrderFromGroups(groups, order));
         });
         // The rows were rebuilt in their new order, so the focus goes to the row that moved.
         FocusRow(id);
@@ -1028,36 +1104,46 @@ namespace winrt::VitalisSettings::implementation
 
     void IndicatorsPage::DropAt(std::string const& id, std::size_t target)
     {
-        Edit([&id, target](json::JsonArray& next) {
+        Edit([&id, target](json::JsonArray& next, bool taskbar) {
             const auto index = IndexOfId(next, id);
-            return index.has_value() && PermuteArray(next, settings::MovedOrderTo(next.Size(), *index, target));
+            if (!index) {
+                return false;
+            }
+            // target is a position among the shown rows, which is a position among the groups.
+            const std::vector<std::vector<std::size_t>> groups = settings::IndicatorGroups(StoredIdsOf(next), taskbar);
+            const std::size_t group = settings::GroupOfIndex(groups, static_cast<std::size_t>(*index));
+            const std::vector<std::size_t> order = settings::MovedOrderTo(groups.size(), group, target);
+            return PermuteArray(next, settings::StoredOrderFromGroups(groups, order));
         });
     }
 
     void IndicatorsPage::BeginDrag(std::string const& id, double pointerY)
     {
         EndDrag();
-        const auto found = std::find_if(rows_.begin(), rows_.end(), [&id](IndicatorRow const& row) { return row.id == id; });
-        if (found == rows_.end()) {
+        // The drag works on the rows that are shown: a collapsed row of a merged group has no place in the list.
+        const std::vector<std::size_t> shown = VisibleRowIndexes();
+        const auto found = std::find_if(shown.begin(), shown.end(), [this, &id](std::size_t i) { return rows_[i].id == id; });
+        if (found == shown.end()) {
             return;
         }
         dragId_ = id;
         drag_ = DragGeometry{};
-        drag_.index = static_cast<std::size_t>(found - rows_.begin());
+        drag_.index = static_cast<std::size_t>(found - shown.begin());
         drag_.startY = pointerY;
 
-        // The centers are measured before any card has an offset: they are the layout places of the rows.
-        for (IndicatorRow const& row : rows_) {
+        // The centers are measured before any card has an offset: they are the layout places of the shown rows.
+        for (const std::size_t i : shown) {
+            const IndicatorRow& row = rows_[i];
             const winrt::Windows::Foundation::Point origin =
                 row.root.TransformToVisual(RowsPanel()).TransformPoint(winrt::Windows::Foundation::Point{ 0.0f, 0.0f });
             drag_.centers.push_back(static_cast<double>(origin.Y) + row.root.ActualHeight() / 2.0);
         }
-        for (IndicatorRow& row : rows_) {
-            row.translate = xaml::Media::TranslateTransform{};
-            row.root.RenderTransform(row.translate);
+        for (const std::size_t i : shown) {
+            rows_[i].translate = xaml::Media::TranslateTransform{};
+            rows_[i].root.RenderTransform(rows_[i].translate);
         }
 
-        IndicatorRow const& dragged = rows_[drag_.index];
+        IndicatorRow const& dragged = rows_[shown[drag_.index]];
         drag_.height = dragged.root.ActualHeight();
         drag_.top = drag_.centers[drag_.index] - drag_.height / 2.0;
         // A row moved into the gap of the dragged row takes its height and the gap of the list (the list's Spacing).
@@ -1087,7 +1173,12 @@ namespace winrt::VitalisSettings::implementation
 
     void IndicatorsPage::MoveDrag(double pointerY, double viewportY)
     {
-        if (dragId_.empty() || drag_.centers.size() != rows_.size()) {
+        if (dragId_.empty()) {
+            return;
+        }
+        // The positions of the drag are those of the shown rows, as BeginDrag measured them.
+        const std::vector<std::size_t> shown = VisibleRowIndexes();
+        if (drag_.centers.size() != shown.size()) {
             return;
         }
         // pointerY was read before this step scrolls the page: the scroll of the step moves the content under the pointer
@@ -1096,9 +1187,9 @@ namespace winrt::VitalisSettings::implementation
         const double offset = settings::ClampDragOffset(pointerY - drag_.startY + scrolled, drag_.top, drag_.height,
                                                         RowsPanel().ActualHeight());
         drag_.target = settings::DragTargetIndex(drag_.centers, drag_.index, drag_.centers[drag_.index] + offset);
-        for (std::size_t i = 0; i < rows_.size(); ++i) {
+        for (std::size_t i = 0; i < shown.size(); ++i) {
             const double y = i == drag_.index ? offset : settings::DragRowOffset(i, drag_.index, drag_.target, drag_.pitch);
-            rows_[i].translate.Y(y);
+            rows_[shown[i]].translate.Y(y);
         }
     }
 

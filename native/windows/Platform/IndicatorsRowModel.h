@@ -121,6 +121,26 @@ std::vector<T> InOrder(const std::vector<T>& items, const std::vector<std::size_
     return result;
 }
 
+// ---- Groups
+
+// The groups of the rows that the Indicators page shows as one item. ids are the stored indicator ids in the stored order.
+// With taskbarMode false every id is its own group. With taskbarMode true, "net.down" and "net.up" make ONE group when
+// both are in ids (the taskbar widget draws them as one fused item, and macOS has one network item); the group sits at the
+// index of its first member. A group lists the indexes of its members in ascending order. The groups come in the order of
+// their first member. A network id without the other one stays alone.
+std::vector<std::vector<std::size_t>> IndicatorGroups(const std::vector<std::string>& ids, bool taskbarMode);
+
+// The stored order after the groups moved. groupOrder is an order of the groups as MovedOrder and MovedOrderTo give it for
+// a list with one item per group (the group index at each new position). The result lists the stored indexes: the members
+// of each group stay together and keep their relative order. At each new position it holds the OLD stored index, as InOrder
+// reads an order. An empty groupOrder, one of another length than groups, or one that is not a permutation gives an empty
+// result (nothing moves).
+std::vector<std::size_t> StoredOrderFromGroups(const std::vector<std::vector<std::size_t>>& groups,
+                                               const std::vector<std::size_t>& groupOrder);
+
+// The index of the group that holds the stored index, or groups.size() when no group does.
+std::size_t GroupOfIndex(const std::vector<std::vector<std::size_t>>& groups, std::size_t storedIndex);
+
 // ---- Patches (merge patches of vt_settings_update)
 
 // The reset of the indicators to the catalog list: a null member takes the default (contracts.md, "Reset a section").

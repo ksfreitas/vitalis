@@ -71,6 +71,26 @@ std::wstring RateUnitNameOf(RateUnit unit, const RowTexts& texts)
     return position < std::size(kRateUnitChoices) ? texts.rateUnitNames[position] : texts.rateUnitNames[0];
 }
 
+// The ids of the two network indicators. Taskbar mode draws them as one fused item.
+constexpr std::string_view kNetDownId = "net.down";
+constexpr std::string_view kNetUpId = "net.up";
+
+bool IsNetworkId(std::string_view id)
+{
+    return id == kNetDownId || id == kNetUpId;
+}
+
+// Whether ids holds the id.
+bool ContainsId(const std::vector<std::string>& ids, std::string_view id)
+{
+    for (const std::string& stored : ids) {
+        if (std::string_view(stored) == id) {
+            return true;
+        }
+    }
+    return false;
+}
+
 }  // namespace
 
 std::optional<std::size_t> StyleIndexOf(std::string_view style)
@@ -227,6 +247,62 @@ std::vector<std::size_t> MovedOrder(std::size_t count, std::size_t index, MoveTo
         return MovedOrderTo(count, index, count - 1);
     }
     return {};
+}
+
+std::vector<std::vector<std::size_t>> IndicatorGroups(const std::vector<std::string>& ids, bool taskbarMode)
+{
+    // The indexes of the network ids, ascending. They form one group only in taskbar mode, and only when both are in ids.
+    std::vector<std::size_t> network;
+    for (std::size_t i = 0; i < ids.size(); ++i) {
+        if (IsNetworkId(ids[i])) {
+            network.push_back(i);
+        }
+    }
+    const bool fused = taskbarMode && ContainsId(ids, kNetDownId) && ContainsId(ids, kNetUpId);
+
+    std::vector<std::vector<std::size_t>> groups;
+    for (std::size_t i = 0; i < ids.size(); ++i) {
+        if (!fused || !IsNetworkId(ids[i])) {
+            groups.push_back({ i });
+        } else if (i == network.front()) {
+            // The fused group sits at the index of its first member and holds every network index.
+            groups.push_back(network);
+        }
+    }
+    return groups;
+}
+
+std::vector<std::size_t> StoredOrderFromGroups(const std::vector<std::vector<std::size_t>>& groups,
+                                               const std::vector<std::size_t>& groupOrder)
+{
+    if (groupOrder.empty() || groupOrder.size() != groups.size()) {
+        return {};
+    }
+    // Every group must appear exactly once in the order.
+    std::vector<bool> seen(groups.size(), false);
+    for (const std::size_t group : groupOrder) {
+        if (group >= groups.size() || seen[group]) {
+            return {};
+        }
+        seen[group] = true;
+    }
+    std::vector<std::size_t> order;
+    for (const std::size_t group : groupOrder) {
+        order.insert(order.end(), groups[group].begin(), groups[group].end());
+    }
+    return order;
+}
+
+std::size_t GroupOfIndex(const std::vector<std::vector<std::size_t>>& groups, std::size_t storedIndex)
+{
+    for (std::size_t group = 0; group < groups.size(); ++group) {
+        for (const std::size_t member : groups[group]) {
+            if (member == storedIndex) {
+                return group;
+            }
+        }
+    }
+    return groups.size();
 }
 
 std::string ResetIndicatorsPatch()

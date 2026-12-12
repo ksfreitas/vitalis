@@ -431,6 +431,87 @@ TEST(indicators_row_reorder_gives_the_order_and_the_patch)
     CHECK(settings::InOrder(ids, std::vector<std::size_t>{}) == ids);
 }
 
+TEST(indicators_groups_tray_mode_keeps_every_id_alone)
+{
+    // Tray mode shows every indicator as its own item, the network pair included.
+    const std::vector<std::string> ids{ "cpu", "net.down", "net.up", "mem" };
+    CHECK(settings::IndicatorGroups(ids, false) == (std::vector<std::vector<std::size_t>>{ { 0 }, { 1 }, { 2 }, { 3 } }));
+}
+
+TEST(indicators_groups_taskbar_mode_fuses_the_network_pair)
+{
+    // Taskbar mode draws net.down and net.up as one fused item: its group holds both indexes.
+    const std::vector<std::string> ids{ "cpu", "net.down", "net.up", "mem" };
+    CHECK(settings::IndicatorGroups(ids, true) == (std::vector<std::vector<std::size_t>>{ { 0 }, { 1, 2 }, { 3 } }));
+}
+
+TEST(indicators_groups_fused_item_sits_at_its_first_member)
+{
+    // net.up comes first here: the group sits at index 1 and lists its members ascending.
+    const std::vector<std::string> ids{ "cpu", "net.up", "mem", "net.down" };
+    CHECK(settings::IndicatorGroups(ids, true) == (std::vector<std::vector<std::size_t>>{ { 0 }, { 1, 3 }, { 2 } }));
+}
+
+TEST(indicators_groups_network_id_without_the_other_stays_alone)
+{
+    // One network id is a singleton group in taskbar mode, whichever of the two it is.
+    CHECK(settings::IndicatorGroups(std::vector<std::string>{ "net.up" }, true) == (std::vector<std::vector<std::size_t>>{ { 0 } }));
+    const std::vector<std::string> ids{ "cpu", "net.down", "mem" };
+    CHECK(settings::IndicatorGroups(ids, true) == (std::vector<std::vector<std::size_t>>{ { 0 }, { 1 }, { 2 } }));
+}
+
+TEST(indicators_groups_group_of_index)
+{
+    const std::vector<std::string> ids{ "cpu", "net.down", "net.up", "mem" };
+    const std::vector<std::vector<std::size_t>> groups = settings::IndicatorGroups(ids, true);
+    CHECK_EQ(settings::GroupOfIndex(groups, 0), std::size_t{ 0 });
+    CHECK_EQ(settings::GroupOfIndex(groups, 1), std::size_t{ 1 });
+    CHECK_EQ(settings::GroupOfIndex(groups, 2), std::size_t{ 1 });
+    CHECK_EQ(settings::GroupOfIndex(groups, 3), std::size_t{ 2 });
+    // An index that no group holds gives the number of groups.
+    CHECK_EQ(settings::GroupOfIndex(groups, 9), groups.size());
+}
+
+TEST(indicators_groups_stored_order_from_group_order)
+{
+    const std::vector<std::string> ids{ "cpu", "net.down", "net.up", "mem" };
+    const std::vector<std::vector<std::size_t>> groups = settings::IndicatorGroups(ids, true);
+    CHECK(settings::StoredOrderFromGroups(groups, { 1, 0, 2 }) == (std::vector<std::size_t>{ 1, 2, 0, 3 }));
+    CHECK(settings::StoredOrderFromGroups(groups, { 0, 1, 2 }) == (std::vector<std::size_t>{ 0, 1, 2, 3 }));
+    // An empty order, one of another length, or one that repeats or leaves out a group gives nothing.
+    CHECK(settings::StoredOrderFromGroups(groups, {}) == (std::vector<std::size_t>{}));
+    CHECK(settings::StoredOrderFromGroups(groups, { 0, 1 }) == (std::vector<std::size_t>{}));
+    CHECK(settings::StoredOrderFromGroups(groups, { 0, 1, 2, 3 }) == (std::vector<std::size_t>{}));
+    CHECK(settings::StoredOrderFromGroups(groups, { 1, 1, 2 }) == (std::vector<std::size_t>{}));
+    CHECK(settings::StoredOrderFromGroups(groups, { 0, 1, 3 }) == (std::vector<std::size_t>{}));
+}
+
+TEST(indicators_groups_moved_order_keeps_the_fused_item_together)
+{
+    using settings::MoveTo;
+    const std::vector<std::string> ids{ "cpu", "net.down", "net.up", "mem" };
+    const std::vector<std::vector<std::size_t>> groups = settings::IndicatorGroups(ids, true);
+    // The fused item is group 1 of the three groups, with the stored indexes 1 and 2.
+    const std::size_t count = groups.size();
+    const std::size_t network = settings::GroupOfIndex(groups, 1);
+    CHECK_EQ(network, std::size_t{ 1 });
+    CHECK(settings::StoredOrderFromGroups(groups, settings::MovedOrder(count, network, MoveTo::Up)) == (std::vector<std::size_t>{ 1, 2, 0, 3 }));
+    CHECK(settings::StoredOrderFromGroups(groups, settings::MovedOrder(count, network, MoveTo::Down)) == (std::vector<std::size_t>{ 0, 3, 1, 2 }));
+    CHECK(settings::StoredOrderFromGroups(groups, settings::MovedOrder(count, network, MoveTo::Start)) == (std::vector<std::size_t>{ 1, 2, 0, 3 }));
+    CHECK(settings::StoredOrderFromGroups(groups, settings::MovedOrder(count, network, MoveTo::End)) == (std::vector<std::size_t>{ 0, 3, 1, 2 }));
+}
+
+TEST(indicators_groups_moved_fused_item_down_with_net_up_first)
+{
+    // net.up comes first: the fused item sits at index 1 with the members 1 and 3. Moving it down swaps it with mem.
+    const std::vector<std::string> ids{ "cpu", "net.up", "mem", "net.down" };
+    const std::vector<std::vector<std::size_t>> groups = settings::IndicatorGroups(ids, true);
+    CHECK(groups == (std::vector<std::vector<std::size_t>>{ { 0 }, { 1, 3 }, { 2 } }));
+    const std::vector<std::size_t> groupOrder = settings::MovedOrder(groups.size(), 1, settings::MoveTo::Down);
+    CHECK(groupOrder == (std::vector<std::size_t>{ 0, 2, 1 }));
+    CHECK(settings::StoredOrderFromGroups(groups, groupOrder) == (std::vector<std::size_t>{ 0, 2, 1, 3 }));
+}
+
 TEST(indicators_row_reset_patch_text)
 {
     // contracts.md: a reset of the section is a null member (Reset a section).
