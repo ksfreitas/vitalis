@@ -701,6 +701,49 @@ TEST(panel_snapshot_row_graph_args_reject_both_forms)
     CHECK(Refused(Arguments({L"--render-panel", L"cpu", L"--render-row-graph", L"cpu", L"--row", L"0", L"--out", L"a.png"})));
 }
 
+// The active row of the panel: --highlight-row takes the row number that --row takes, and the panel form keeps it as given.
+TEST(panel_snapshot_highlight_row_args_full_form)
+{
+    const PanelSnapshotOptions options =
+        ValidOptions(Arguments({L"--render-panel", L"cpu", L"--highlight-row", L"2", L"--out", L"x.png"}));
+    CHECK(!options.rowGraph);
+    CHECK_EQ(options.module, std::string("cpu"));
+    CHECK_EQ(options.highlightRow.value_or(99u), 2u);
+    CHECK(!options.row.has_value());
+}
+
+// Without --highlight-row no row is active: the option stays empty.
+TEST(panel_snapshot_highlight_row_args_absent_by_default)
+{
+    const PanelSnapshotOptions options = ValidOptions(Arguments({L"--render-panel", L"cpu", L"--out", L"a.png"}));
+    CHECK(!options.highlightRow.has_value());
+}
+
+// --highlight-row takes a row number of 0 or more, as --row does: a negative one, a fraction, a word, an empty value, a value of
+// more than six digits, or no value at all are refused.
+TEST(panel_snapshot_highlight_row_args_reject_bad_row_index)
+{
+    const std::wstring base[] = {L"--render-panel", L"cpu", L"--out", L"a.png"};
+    auto with = [&](std::initializer_list<std::wstring> extra) {
+        std::vector<std::wstring> arguments(std::begin(base), std::end(base));
+        arguments.insert(arguments.end(), extra.begin(), extra.end());
+        return arguments;
+    };
+    CHECK(Refused(with({L"--highlight-row", L"-1"})));
+    CHECK(Refused(with({L"--highlight-row", L"1.5"})));
+    CHECK(Refused(with({L"--highlight-row", L"two"})));
+    CHECK(Refused(with({L"--highlight-row", L""})));
+    CHECK(Refused(with({L"--highlight-row", L"1234567"})));
+    CHECK(Refused(with({L"--highlight-row"})));
+}
+
+// The active row is for the panel only: --render-row-graph takes --row already, so --highlight-row is refused with it.
+TEST(panel_snapshot_highlight_row_args_reject_row_graph)
+{
+    CHECK(Refused(Arguments({L"--render-row-graph", L"cpu", L"--row", L"0", L"--highlight-row", L"2", L"--out", L"a.png"})));
+    CHECK(Refused(Arguments({L"--render-row-graph", L"cpu", L"--highlight-row", L"2", L"--out", L"a.png"})));
+}
+
 // The disk fixture carries six rows with a history: first the numbers rows of the selected disk that have a history (read, write,
 // and temperature when the disk has one), then one used row for each disk with a used history, in the order of the list. The
 // ids of the used rows come from HistoryRowIds, the same order DiskPanelContent uses. tests.exe links Platform only, so the

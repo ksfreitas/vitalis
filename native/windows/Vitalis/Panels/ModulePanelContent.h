@@ -192,7 +192,8 @@ protected:
     bool HistoryRowActive(std::size_t id) const;
     // Lets the keyboard of a row with a history step its chart: -1 or +1, returned once by ConsumeChartRangeStep.
     void SetChartRangeStep(int step) { chartRangeStep_ = step; }
-    // The chart icon of a row with a history, a box of 7 by 10 DIP at (left, top): three bars in the muted ink (no font, no image).
+    // The chart icon of a row with a history, a box of 8 by 8 DIP at (left, top): two axes and a rising polyline, the icon of
+    // macOS chart.xyaxis.line, in the muted ink (Direct2D only, no font, no image).
     static D2D1_RECT_F HistoryIconBox(float left, float top);
     static void DrawHistoryIcon(ID2D1RenderTarget* rt, const tokens::ThemeColors& theme, const D2D1_RECT_F& box);
     // The highlight of an active row with a history: a rounded rectangle in the sunken surface color, drawn under the row's text.

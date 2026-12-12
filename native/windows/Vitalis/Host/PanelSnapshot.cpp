@@ -398,6 +398,18 @@ bool WritePng(const Factories& factories, IWICBitmap* bitmap, UINT width, UINT h
     return true;
 }
 
+// True when index names one of the rows with a history (IPanelContent::HistoryRows, counted from 0). False with the reason in error
+// otherwise. The row graph and the highlighted row of the panel both count their rows this way.
+bool CheckHistoryRowIndex(const std::vector<RowHit>& rows, std::size_t index, std::string& error)
+{
+    if (index < rows.size()) {
+        return true;
+    }
+    error = "the fixture has " + std::to_string(rows.size()) + " rows with a history, so row " + std::to_string(index) +
+            " does not exist";
+    return false;
+}
+
 // Renders the panel of data with the options and writes the PNG. Nothing is kept after it returns.
 bool RenderPanelPng(const PanelSnapshotOptions& options, const PanelData& data, std::string& error)
 {
@@ -417,6 +429,17 @@ bool RenderPanelPng(const PanelSnapshotOptions& options, const PanelData& data, 
     }
     content->SetHistory(MakeHistory(options.module, SeriesCountOf(options.module, data), rangeIndex,
                                     vitalis::panel::ChartView::kBars));
+
+    // --highlight-row: the row drawn as the active row, with its highlight and its chart icon. The index is counted among the rows
+    // with a history, as --row counts them; the content takes the id of that row.
+    if (options.highlightRow) {
+        const std::vector<RowHit> rows = content->HistoryRows();
+        const std::size_t index = static_cast<std::size_t>(*options.highlightRow);
+        if (!CheckHistoryRowIndex(rows, index, error)) {
+            return false;
+        }
+        content->SetHighlightedHistoryRow(rows[index].id);
+    }
 
     // The height comes from a measure with a target, as the window measures (PanelWindow::Relayout). The target of the measure
     // is a single pixel: the measure reads the factories, not the size.
@@ -559,9 +582,7 @@ bool RenderRowGraphPng(const PanelSnapshotOptions& options, const PanelData& dat
     // The rows with a history, in the order of the panel: the numbers rows first (IPanelContent::HistoryRows).
     const std::vector<RowHit> rows = content->HistoryRows();
     const std::size_t index = static_cast<std::size_t>(options.row.value_or(0u));
-    if (index >= rows.size()) {
-        error = "the fixture has " + std::to_string(rows.size()) + " rows with a history, so row " + std::to_string(index) +
-                " does not exist";
+    if (!CheckHistoryRowIndex(rows, index, error)) {
         return false;
     }
     const RowHit& row = rows[index];

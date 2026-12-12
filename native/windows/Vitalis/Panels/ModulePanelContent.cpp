@@ -999,28 +999,64 @@ void ModulePanelContent::DrawNumberHistoryRows(ID2D1RenderTarget* rt, const toke
 D2D1_RECT_F ModulePanelContent::NumberHistoryRect(float rowTop)
 {
     // The text line of the row, with 4 DIP of room on the left and 2 DIP short of the card's edge on the right. The chart icon sits
-    // in the room right of the value (HistoryIconBox), so no text moves.
+    // in the room right of the value (HistoryIconBox, 2 DIP after the value), so no text moves and the icon ends at the rect edge.
     return D2D1::RectF(kTextLeft - 4.0f, rowTop, kCardRight - 2.0f, rowTop + panel::kReadoutHeight);
 }
 
 D2D1_RECT_F ModulePanelContent::HistoryIconBox(float left, float top)
 {
-    return D2D1::RectF(left, top + 3.0f, left + 7.0f, top + 13.0f);
+    // 8 by 8 DIP, centered on the 16 DIP text line at top (its centre is top + 8).
+    return D2D1::RectF(left, top + 4.0f, left + 8.0f, top + 12.0f);
 }
 
 void ModulePanelContent::DrawHistoryIcon(ID2D1RenderTarget* rt, const tokens::ThemeColors& theme, const D2D1_RECT_F& box)
 {
-    // Three bars, 2 DIP wide and 2.5 DIP apart, rising to 40, 70 and 100 percent of the box height (the chart icon, muted ink).
-    constexpr std::size_t kBars = 3;
-    constexpr float kBarWidth = 2.0f;
-    constexpr float kBarStep = 2.5f;
-    constexpr float kBarHeights[kBars] = {0.4f, 0.7f, 1.0f};
+    // The chart icon of macOS (chart.xyaxis.line) in a box of 8 by 8 DIP: an L of two axes along the left and bottom edges,
+    // and a polyline that rises and falls across them. Muted ink, drawn with Direct2D only (no font, no image).
+    constexpr float kAxisWidth = 1.0f;
+    constexpr float kLineWidth = 1.25f;
+    constexpr std::size_t kPoints = 4;
+    // The polyline as fractions of the box, from its top-left corner: x, then y.
+    constexpr float kPolyline[kPoints][2] = {{0.30f, 0.68f}, {0.50f, 0.40f}, {0.66f, 0.58f}, {0.92f, 0.18f}};
+    const float left = box.left;
+    const float top = box.top;
+    const float width = box.right - box.left;
     const float height = box.bottom - box.top;
-    for (std::size_t bar = 0; bar < kBars; ++bar) {
-        const float left = box.left + static_cast<float>(bar) * kBarStep;
-        panel::FillRect(rt, D2D1::RectF(left, box.bottom - height * kBarHeights[bar], left + kBarWidth, box.bottom),
-                        theme.kInkMuted);
+
+    const auto brush = panel::MakeBrush(rt, theme.kInkMuted);
+    if (!brush) {
+        return;
     }
+    // The axes, each inset by half a DIP so that the 1 DIP stroke stays inside the box.
+    rt->DrawLine(D2D1::Point2F(left + 0.5f, top), D2D1::Point2F(left + 0.5f, box.bottom), brush.Get(), kAxisWidth);
+    rt->DrawLine(D2D1::Point2F(left, box.bottom - 0.5f), D2D1::Point2F(box.right, box.bottom - 0.5f), brush.Get(),
+                 kAxisWidth);
+
+    // The polyline is one open path, so its joins are round as well as its caps (the cached round stroke style of PanelCommon).
+    // The geometry and the sink are COM pointers that release at the end of this function.
+    panel::ComPtr<ID2D1Factory> factory;
+    rt->GetFactory(factory.ReleaseAndGetAddressOf());
+    if (!factory) {
+        return;
+    }
+    panel::ComPtr<ID2D1PathGeometry> path;
+    if (FAILED(factory->CreatePathGeometry(path.ReleaseAndGetAddressOf()))) {
+        return;
+    }
+    panel::ComPtr<ID2D1GeometrySink> sink;
+    if (FAILED(path->Open(sink.ReleaseAndGetAddressOf()))) {
+        return;
+    }
+    sink->BeginFigure(D2D1::Point2F(left + kPolyline[0][0] * width, top + kPolyline[0][1] * height),
+                      D2D1_FIGURE_BEGIN_HOLLOW);
+    for (std::size_t i = 1; i < kPoints; ++i) {
+        sink->AddLine(D2D1::Point2F(left + kPolyline[i][0] * width, top + kPolyline[i][1] * height));
+    }
+    sink->EndFigure(D2D1_FIGURE_END_OPEN);
+    if (FAILED(sink->Close())) {
+        return;
+    }
+    rt->DrawGeometry(path.Get(), brush.Get(), kLineWidth, panel::ChartStrokeStyle(rt, false));
 }
 
 void ModulePanelContent::DrawHistoryHighlight(ID2D1RenderTarget* rt, const tokens::ThemeColors& theme, const D2D1_RECT_F& rect)

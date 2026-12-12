@@ -428,6 +428,9 @@ void GpuPanelContent::DrawGpuTable(ID2D1RenderTarget* rt, IDWriteFactory* dwrite
             const float top = CellTop(usageTop, cell.row);
             const D2D1_RECT_F cellBox = CellRect(left, right, top);
             DrawHistoryHighlight(rt, theme, cellBox);
+            // The value is right aligned to the cell's right edge, so the icon starts 1 DIP past it. Its 8 DIP box reaches 1 DIP
+            // past the gap after the cell, where an active next cell's highlight is drawn over it. In the last column that DIP
+            // lies past the highlight, in the card padding.
             DrawHistoryIcon(rt, theme, HistoryIconBox(right + 1.0f, top));
             if (FocusedHistoryRow() == id) {
                 panel::DrawFocusRing(rt, cellBox, theme, panel::kSmallRadius);

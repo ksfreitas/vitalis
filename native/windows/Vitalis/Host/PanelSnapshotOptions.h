@@ -3,7 +3,8 @@
 // Win32, so tests.exe checks the parsing (Tests/panel_snapshot_tests.cpp).
 //
 //   Vitalis.exe --render-panel <module> --out <file.png> [--dpi 96|120|144|192] [--theme dark|light]
-//               [--fixture <name|file.json>] [--range 0..4] [--locale pt-BR|en-US] [--lang pt-BR|en-US]
+//               [--fixture <name|file.json>] [--range 0..4] [--highlight-row <n>] [--locale pt-BR|en-US]
+//               [--lang pt-BR|en-US]
 //   Vitalis.exe --render-row-graph <module> --row <n> --out <file.png> [--dpi 96|120|144|192] [--theme dark|light]
 //               [--fixture <name|file.json>] [--locale pt-BR|en-US] [--lang pt-BR|en-US]
 //
@@ -12,6 +13,9 @@
 // the history range button: 0 is 1 hour (the default), 1 is 6 hours, 2 is 12 hours, 3 is 24 hours and 4 is 7 days. --locale fixes
 // the number style and --lang the string language, for renders that do not depend on the machine; without them the system's
 // are used. Each flag is given at most once, and each takes one value.
+//
+// --highlight-row <n> is for --render-panel only. It shows row n of the panel as the active row, with its highlight and its
+// chart icon drawn. n counts the rows with a history from 0, as --row does.
 //
 // --render-row-graph draws the floating row chart of one row of the panel instead of the panel. --row <n> is the index of the row
 // among the rows of the panel that have a history (IPanelContent::HistoryRows: the numbers rows first). The chart is fed a
@@ -52,6 +56,7 @@ struct PanelSnapshotOptions {
     std::string language;              // "", "pt-BR" or "en-US"
     bool rowGraph = false;             // --render-row-graph: one floating row chart instead of the panel
     std::optional<unsigned> row;       // --row: the index of the row among the rows with a history (the row graph only)
+    std::optional<unsigned> highlightRow;  // --highlight-row: the index of the row with a history, shown active (the panel only)
 };
 
 struct PanelSnapshotRequest {
@@ -121,7 +126,7 @@ inline bool HasJsonExtension(std::wstring_view text)
 inline bool IsKnownFlag(std::wstring_view flag)
 {
     return flag == L"--out" || flag == L"--dpi" || flag == L"--theme" || flag == L"--fixture" || flag == L"--range" ||
-           flag == L"--locale" || flag == L"--lang" || flag == L"--row";
+           flag == L"--locale" || flag == L"--lang" || flag == L"--row" || flag == L"--highlight-row";
 }
 
 inline PanelSnapshotRequest Refuse(std::string reason)
@@ -219,6 +224,13 @@ inline PanelSnapshotRequest ParsePanelSnapshotArguments(const std::vector<std::w
                 return detail::Refuse("--row must be a row number: 0 or more, counted from 0 among the rows with a history");
             }
             options.row = *row;
+        } else if (flag == L"--highlight-row") {
+            const std::optional<unsigned> row = detail::ParseDecimal(value);
+            if (!row) {
+                return detail::Refuse(
+                    "--highlight-row must be a row number: 0 or more, counted from 0 among the rows with a history");
+            }
+            options.highlightRow = *row;
         } else if (flag == L"--locale") {
             if (value != L"pt-BR" && value != L"en-US") {
                 return detail::Refuse("--locale must be pt-BR or en-US");
@@ -237,6 +249,9 @@ inline PanelSnapshotRequest ParsePanelSnapshotArguments(const std::vector<std::w
     }
     if (options.outPath.empty()) {
         return detail::Refuse("--out <file.png> is required");
+    }
+    if (options.highlightRow && options.rowGraph) {
+        return detail::Refuse("--highlight-row is not for --render-row-graph: that mode takes --row");
     }
     if (options.rowGraph) {
         if (!options.row) {
