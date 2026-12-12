@@ -133,8 +133,6 @@ bool TaskbarWatcher::Start()
     started_ = true;
     needsRestart_ = false;
     InvalidateAppBar();
-    lastVisible_ = -1;
-    lastHidden_ = false;
     // The foreground window at start has no event yet, so its process is hooked here (T076).
     ReinstallForegroundHook(GetForegroundWindow());
     Note(log_, vitalis::LogLevel::Info, "taskbar watcher started");
@@ -176,8 +174,6 @@ void TaskbarWatcher::Stop()
     evaluatedRect_ = RECT{};
     evaluatedMonitor_ = nullptr;
     InvalidateAppBar();
-    lastVisible_ = -1;
-    lastHidden_ = false;
     if (started_) {
         started_ = false;
         Note(log_, vitalis::LogLevel::Info, "taskbar watcher stopped");
@@ -215,29 +211,28 @@ AppBarInfo TaskbarWatcher::ReadAppBar() const
     info.autoHide = appBarCache_.autoHide;
     info.valid = IsRectEmpty(&info.rect) == FALSE;
 
-    // Auto-hide state (architecture Decision 6, Path B): the taskbar counts as hidden by the direction rule of TaskbarRules.h,
-    // which compares the visible part with the one of the last read. The visible part is the window rectangle of
-    // Shell_TrayWnd cut to the monitor; the thickness is the one of the appbar rectangle.
+    // Auto-hide state (architecture Decision 6): the taskbar counts as hidden as soon as any part of it is off its monitor (see
+    // IsTaskbarHidden in TaskbarRules.h). The visible part is the window rectangle of Shell_TrayWnd cut to the monitor; the
+    // thickness is the one of the appbar rectangle.
     if (info.valid && info.autoHide) {
         RECT window{};
         MONITORINFO monitor{};
         monitor.cbSize = sizeof(monitor);
         const HMONITOR screen = MonitorFromWindow(trayHwnd_, MONITOR_DEFAULTTONEAREST);
         if (GetWindowRect(trayHwnd_, &window) != FALSE && GetMonitorInfoW(screen, &monitor) != FALSE) {
-            // The pure rules of TaskbarRules.h: the visible part, then the hidden state from the last read.
+            // The pure rules of TaskbarRules.h: the visible part, then the hidden state from it.
             const vitalis::PixelRect taskbar = ToPixelRect(info.rect);
             const long visible = vitalis::VisibleThickness(ToPixelRect(window), ToPixelRect(monitor.rcMonitor),
                                                            info.edge);
-            info.hidden = vitalis::IsTaskbarHidden(visible, lastVisible_, vitalis::TaskbarThickness(info.edge, taskbar),
-                                                   lastHidden_);
-            lastVisible_ = visible;
-            lastHidden_ = info.hidden;
+            info.hidden = vitalis::IsTaskbarHidden(visible, vitalis::TaskbarThickness(info.edge, taskbar));
         }
-    } else {
-        lastVisible_ = -1;
-        lastHidden_ = false;
     }
     return info;
+}
+
+bool TaskbarWatcher::ReadTaskbarWindowRect(RECT& rect) const
+{
+    return trayHwnd_ != nullptr && GetWindowRect(trayHwnd_, &rect) != FALSE;
 }
 
 vitalis::NotificationState TaskbarWatcher::ReadNotificationState() const
@@ -267,8 +262,7 @@ vitalis::NotificationState TaskbarWatcher::ReadNotificationState() const
 
 void TaskbarWatcher::InvalidateAppBar()
 {
-    // Only the cached appbar results are dropped. The last visible thickness and hidden result are kept: the direction rule of
-    // IsTaskbarHidden compares each read with the one before it, and a taskbar move invalidates the cache on every step.
+    // Only the cached appbar results are dropped. The window rectangle, which gives the hidden state, is read on every call.
     appBarCache_ = AppBarCache{};
 }
 

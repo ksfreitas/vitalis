@@ -62,6 +62,33 @@ TEST(fullscreen_rule_window_one_pixel_short_of_the_monitor_does_not_hide)
     CHECK(!HiddenFor(MakeForeground(L"GameWindow", gapTop, kWidgetMonitor), NotificationState::NotPresent));
 }
 
+TEST(fullscreen_rule_maximized_window_with_caption_is_not_full_screen)
+{
+    // A maximized window keeps its caption. With the taskbar on auto-hide it extends about 9 px past the monitor
+    // on each side (ADR 0019, Amendment). Windows does not count it as full screen, so the widget is not hidden.
+    const RectPx maximized{-9, -9, kWidgetMonitor.right + 9, kWidgetMonitor.bottom + 9};
+    ForegroundInfo foreground = MakeForeground(L"SunAwtFrame", maximized, kWidgetMonitor);
+    foreground.hasCaption = true;
+    CHECK(!HiddenFor(foreground, NotificationState::NotPresent));
+}
+
+TEST(fullscreen_rule_same_window_without_caption_is_full_screen)
+{
+    const RectPx maximized{-9, -9, kWidgetMonitor.right + 9, kWidgetMonitor.bottom + 9};
+    ForegroundInfo foreground = MakeForeground(L"SunAwtFrame", maximized, kWidgetMonitor);
+    foreground.hasCaption = false;
+    CHECK(HiddenFor(foreground, NotificationState::NotPresent));
+}
+
+TEST(fullscreen_rule_caption_does_not_stop_the_notification_state)
+{
+    // Source 2 does not look at the caption, so a captioned window on the widget's monitor still hides in a
+    // full-screen state.
+    ForegroundInfo foreground = MakeForeground(L"SunAwtFrame", kWidgetMonitor, kWidgetMonitor);
+    foreground.hasCaption = true;
+    CHECK(HiddenFor(foreground, NotificationState::RunningD3DFullScreen));
+}
+
 TEST(fullscreen_rule_progman_covering_the_monitor_does_not_hide)
 {
     CHECK(!HiddenFor(MakeForeground(L"Progman", kWidgetMonitor, kWidgetMonitor), NotificationState::NotPresent));
@@ -81,6 +108,21 @@ TEST(fullscreen_rule_shell_tray_wnd_covering_the_monitor_does_not_hide)
 TEST(fullscreen_rule_shell_secondary_tray_wnd_covering_the_monitor_does_not_hide)
 {
     CHECK(!HiddenFor(MakeForeground(L"Shell_SecondaryTrayWnd", kWidgetMonitor, kWidgetMonitor),
+                     NotificationState::NotPresent));
+}
+
+// The XAML host of Explorer covers the monitor without a caption, as the shell does. It hid the widget on the owner's
+// PC, so it is listed with the shell windows (ADR 0019 item 7).
+TEST(fullscreen_rule_shell_xaml_host_covering_the_monitor_is_not_full_screen)
+{
+    CHECK(!HiddenFor(MakeForeground(L"XamlExplorerHostIslandWindow", kWidgetMonitor, kWidgetMonitor),
+                     NotificationState::NotPresent));
+}
+
+// The core window class covers the monitor without a caption as well, so it is listed with the shell windows too.
+TEST(fullscreen_rule_core_window_covering_the_monitor_is_not_full_screen)
+{
+    CHECK(!HiddenFor(MakeForeground(L"Windows.UI.Core.CoreWindow", kWidgetMonitor, kWidgetMonitor),
                      NotificationState::NotPresent));
 }
 

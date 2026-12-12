@@ -380,7 +380,8 @@ void TrayHost::ShowContextMenu(POINT anchor)
     {
         // The window and its Direct2D and DirectWrite objects exist only while the menu is open: they are released at the
         // end of this block, before the command runs. The window runs its own modal loop, as TrackPopupMenu did.
-        TrayMenuWindow menu(entries, impl_->text.Text("app.name"), anchor);
+        // The taskbar window owns the menu, so the menu is drawn above the Start menu and the widget.
+        TrayMenuWindow menu(entries, impl_->text.Text("app.name"), anchor, FindWindowW(L"Shell_TrayWnd", nullptr));
         command = menu.Run();
     }
 

@@ -6,9 +6,9 @@
 //
 // Threading: every method runs on the UI thread. The probe thread keeps its newest snapshot in a mailbox and posts a wake-up
 // with no pointer; the UI thread then calls OnProbeWake, which takes the snapshot. Placement runs on events and on snapshots,
-// and on each tick while the placer waits out a restore. The only timer is the animation timer of the widget window, which
-// exists only while an auto-hide slide runs (T072). The tick settles the time rules of the widget state, takes the samples of
-// every item (ApplyFrame) and draws the window only when it must change.
+// and on each tick while the placer waits out a restore. The only timers are the animation timer and the watch timer of the
+// widget window, and each exists only while it is needed (T072; ADR 0019, amendment of 2026-12-11). The tick settles the time
+// rules of the widget state, takes the samples of every item (ApplyFrame) and draws the window only when it must change.
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -172,11 +172,13 @@ public:
 
 private:
     // ITaskbarWidgetWindowDelegate. A left release opens the panel of the item, a right release or a context menu request
-    // opens the context menu at the point. The timer runs one step of the auto-hide slide.
+    // opens the context menu at the point. The animation timer runs one step of the auto-hide fade; the watch timer checks the
+    // hidden state of the taskbar.
     void OnWidgetLeftUp(POINT screen) override;
     void OnWidgetRightUp(POINT screen) override;
     void OnWidgetContextMenu(POINT screen) override;
     void OnWidgetTimer() override;
+    void OnWidgetWatchTimer() override;
     // ITaskbarWatcherDelegate.
     void OnTaskbarMoved() override;
     void OnForegroundChanged(HWND foreground) override;
@@ -205,16 +207,19 @@ private:
     // snapshot that changes the placement, every taskbar move and every tick while the placer restores, and then calls
     // Redraw. While the taskbar is hidden by auto-hide, the placement of the last shown taskbar is kept.
     void ComputePlacement();
-    // Auto-hide (architecture Decision 6, Path B): when the hidden state of the taskbar changed, feeds the widget state and
-    // starts or reverses the slide and fade run, with its timer. Path A (following the taskbar rectangle) is not implemented.
+    // Auto-hide (ADR 0019, amendment of 2026-12-11): when the hidden state of the taskbar changed, feeds the widget state and
+    // starts or reverses the fade run, with its timer: a fade-out of 100 ms, or a fade-in of 100 ms after the taskbar stayed
+    // fully visible for kWidgetShowSettleMs. A hide run moves the widget with the taskbar (followTaskbar_).
     void UpdateAutoHide(const AppBarInfo& bar);
-    // Presents the window's existing content at topLeft, moved by the offset of the current pose and drawn with its alpha.
-    // Draws nothing new. False when the present fails.
+    // Presents the window's existing content at topLeft, moved by the offset of the current pose and, during a hide run, by the
+    // offset of the taskbar from its shown rectangle. Draws nothing new. False when the present fails.
     bool PresentPose(POINT topLeft);
-    // Stops the run and resets the pose to rest, and stops the timer of the window.
+    // Stops the run and resets the pose to rest, and stops the animation timer of the window.
     void CancelAnimation();
     // Ends a run that reached its end: a hide ends hidden, a show ends at rest.
     void FinishAnimation();
+    // Starts the watch timer while the widget is on screen and the taskbar is shown under auto-hide, and stops it otherwise.
+    void UpdateWatchTimer();
     // Feeds the fullscreen rule with the foreground window and the widget's monitor, then the widget state.
     void EvaluateFullscreen(HWND foreground);
     // Takes the samples of every item from the frame, and marks the items that changed. Also asks the disk history for the
@@ -289,11 +294,16 @@ private:
     AppBarInfo bar_;
     vitalis::FreeSpan span_;
     vitalis::WidgetPoint drawOrigin_;
-    // Auto-hide (T072): taskbarHidden_ is the hidden state last read from the appbar, and animation_ with pose_ is the slide
-    // and fade run of the widget. pose_ is the offset and alpha the window is drawn with (rest when no run is active).
+    // Auto-hide (T072): taskbarHidden_ is the hidden state last read from the appbar, and animation_ with pose_ is the fade
+    // run of the widget. pose_ is the alpha the window is drawn with (its offsets are always 0; rest when no run is active).
     bool taskbarHidden_ = false;
     vitalis::WidgetAnimation animation_;
     vitalis::AnimationSample pose_{0, 0, 255, true};
+    // True during a hide run: each frame is drawn at the taskbar's current offset from its shown position, so the widget moves
+    // with it.
+    bool followTaskbar_ = false;
+    // True while the watch timer of the window runs (UpdateWatchTimer).
+    bool watchTimerOn_ = false;
     // Fullscreen (T076): the rule of architecture Decision 10 and the state it last gave the widget state.
     vitalis::FullscreenRule fullscreenRule_;
     bool fullscreenHidden_ = false;

@@ -5,31 +5,23 @@
 namespace vitalis {
 namespace {
 
-// One run, from shown to hidden or back, lasts 167 ms (design/vitalis-design-system/components/TaskbarWidget/README.md,
-// section "Hide and fade").
-constexpr std::int64_t kRunMs = 167;
-
-// Ease-out: the fastest part is at the start, and the widget slows into its rest position. The contract names
-// ease-out without a formula, so the cubic 1 - (1 - t)^3 is used for t in [0, 1].
-double EaseOutCubic(double t)
-{
-    const double remaining = 1.0 - t;
-    return 1.0 - remaining * remaining * remaining;
-}
+// The owner's decision of 2026-12-11: hide fades out in 100 ms; show fades in over 100 ms once the taskbar is fully
+// shown and stable. No movement.
+constexpr std::int64_t kHideRunMs = 100;
+constexpr std::int64_t kShowRunMs = 100;
 
 }  // namespace
 
-void WidgetAnimation::Start(AnimationDirection direction, std::int64_t nowMs, int thicknessPx, TaskbarEdge edge)
+void WidgetAnimation::Start(AnimationDirection direction, std::int64_t nowMs, std::int64_t delayMs)
 {
     direction_ = direction;
-    edge_ = edge;
-    thicknessPx_ = thicknessPx;
     // Hide goes from shown (0) to hidden (1); Show goes from hidden back to shown.
     const bool hiding = direction == AnimationDirection::Hide;
     fromHidden_ = hiding ? 0.0 : 1.0;
     toHidden_ = hiding ? 1.0 : 0.0;
-    startMs_ = nowMs;
-    durationMs_ = kRunMs;
+    // The run begins after the delay; until then the widget keeps its starting alpha.
+    startMs_ = nowMs + delayMs;
+    durationMs_ = hiding ? kHideRunMs : kShowRunMs;
     active_ = true;
 }
 
@@ -44,8 +36,9 @@ void WidgetAnimation::Reverse(std::int64_t nowMs)
     fromHidden_ = current;
     toHidden_ = direction_ == AnimationDirection::Hide ? 1.0 : 0.0;
     startMs_ = nowMs;
-    // The full run covers the whole range in 167 ms, so the return covers the distance left at the same pace.
-    durationMs_ = std::llround(static_cast<double>(kRunMs) * std::fabs(toHidden_ - fromHidden_));
+    // The return runs at the full pace of its new direction, so it lasts only as long as the distance left.
+    const std::int64_t fullRunMs = direction_ == AnimationDirection::Hide ? kHideRunMs : kShowRunMs;
+    durationMs_ = std::llround(static_cast<double>(fullRunMs) * std::fabs(toHidden_ - fromHidden_));
 }
 
 AnimationSample WidgetAnimation::Sample(std::int64_t nowMs)
@@ -73,27 +66,13 @@ double WidgetAnimation::HiddenAt(std::int64_t nowMs) const
     }
     // Here 0 < elapsed < durationMs_, so the division is safe.
     const double fraction = static_cast<double>(elapsed) / static_cast<double>(durationMs_);
-    return fromHidden_ + (toHidden_ - fromHidden_) * EaseOutCubic(fraction);
+    return fromHidden_ + (toHidden_ - fromHidden_) * fraction;
 }
 
 AnimationSample WidgetAnimation::SampleAt(double hidden, bool done) const
 {
-    const int slide = static_cast<int>(std::lround(hidden * static_cast<double>(thicknessPx_)));
+    // The widget does not move, so both offsets are zero.
     AnimationSample sample{0, 0, 0, done};
-    switch (edge_) {
-    case TaskbarEdge::Bottom:
-        sample.offsetY = slide;
-        break;
-    case TaskbarEdge::Top:
-        sample.offsetY = -slide;
-        break;
-    case TaskbarEdge::Left:
-        sample.offsetX = -slide;
-        break;
-    case TaskbarEdge::Right:
-        sample.offsetX = slide;
-        break;
-    }
     // Alpha is 255 when shown and 0 when hidden.
     sample.alpha = static_cast<std::uint8_t>(std::lround((1.0 - hidden) * 255.0));
     return sample;

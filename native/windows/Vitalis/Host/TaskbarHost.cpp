@@ -49,6 +49,8 @@ constexpr std::uint32_t kMaxRecoveryRetries = 3;
 const vitalis::DiskBars kNoBars{};
 // The pose of the window without a run: no offset, fully shown.
 const vitalis::AnimationSample kRestPose{0, 0, kOpaque, true};
+// The taskbar must be fully visible and stable for this long before the widget fades in (owner's decision of 2026-12-11).
+constexpr std::int64_t kWidgetShowSettleMs = 150;
 
 std::int64_t NowMs()
 {
@@ -85,12 +87,6 @@ vitalis::RectPx MonitorRectOf(HMONITOR monitor)
         return vitalis::RectPx{};
     }
     return ToRectPx(info.rcMonitor);
-}
-
-// The thickness of the taskbar across its edge in pixels, never negative: zero when the appbar read gave no rectangle.
-int ThicknessOf(const AppBarInfo& bar)
-{
-    return static_cast<int>(std::max(vitalis::TaskbarThickness(bar.edge, ToPixelRect(bar.rect)), 0L));
 }
 
 // Reads a DWORD value of HKCU. False when the value is missing or is not a DWORD.
@@ -482,6 +478,12 @@ void TaskbarHost::Stop()
             log_->log(LogLevel::Info, "taskbar host stopped");
         }
     }
+    // The watch timer stops while the window still exists; the follow of the taskbar ends with the widget.
+    if (window_) {
+        window_->StopWatchTimer();
+    }
+    watchTimerOn_ = false;
+    followTaskbar_ = false;
     Teardown();
 }
 
@@ -594,6 +596,15 @@ void TaskbarHost::ApplyFrame(CoreBridge& core, const FrameView& frame)
     if (window_ && !animation_.Active() && !drawFailed_ && (wants != window_->IsVisible() || (wants && AnyDirty()))) {
         Redraw();
     }
+    // Once per tick the hidden state is read again, so a missed event cannot leave the widget in the wrong state for more than
+    // a tick.
+    if (watcher_) {
+        const AppBarInfo bar = watcher_->ReadAppBar();
+        if (bar.valid && bar.hidden != taskbarHidden_) {
+            RecomputePlacement();
+        }
+    }
+    UpdateWatchTimer();
 }
 
 bool TaskbarHost::IsStarted() const
@@ -784,7 +795,7 @@ void TaskbarHost::OnWidgetTimer()
         return;
     }
     if (!presented_) {
-        // The window has no content to slide: the run is dropped and the widget is drawn as its state says.
+        // The window has no content to fade: the run is dropped and the widget is drawn as its state says.
         CancelAnimation();
         Redraw();
         return;
@@ -799,6 +810,18 @@ void TaskbarHost::OnWidgetTimer()
     }
 }
 
+void TaskbarHost::OnWidgetWatchTimer()
+{
+    if (!started_ || !watcher_) {
+        return;
+    }
+    const AppBarInfo bar = watcher_->ReadAppBar();
+    // The taskbar left or came back and no event said so yet: the placement path runs the hide or the show.
+    if (bar.valid && bar.hidden != taskbarHidden_) {
+        RecomputePlacement();
+    }
+}
+
 void TaskbarHost::OnTaskbarMoved()
 {
     // The location or the z-order of Shell_TrayWnd changed: the widget follows its appbar. ComputePlacement reads the auto-hide
@@ -809,11 +832,9 @@ void TaskbarHost::OnTaskbarMoved()
 
 void TaskbarHost::OnForegroundChanged(HWND foreground)
 {
-    // The fullscreen rule reads the new foreground window first, so the widget is not raised over a window that hides it.
+    // The fullscreen rule reads the new foreground window. The widget is owned by the taskbar window, so it needs no raise
+    // here: a raise put it over the context menu.
     EvaluateFullscreen(foreground);
-    if (window_ && !fullscreenHidden_) {
-        window_->ReassertTopmost();
-    }
 }
 
 void TaskbarHost::OnForegroundMoved(HWND foreground)
@@ -826,7 +847,7 @@ void TaskbarHost::OnAppBarNotify(UINT notifyCode, LPARAM lParam)
     switch (notifyCode) {
     case ABN_POSCHANGED:
     case ABN_STATECHANGE:
-        // The position or the auto-hide state of the taskbar changed. ComputePlacement reads both and runs the slide.
+        // The position or the auto-hide state of the taskbar changed. ComputePlacement reads both and runs the fade.
         RecomputePlacement();
         break;
     case ABN_FULLSCREENAPP:
@@ -964,6 +985,7 @@ void TaskbarHost::RecomputePlacement()
     ComputePlacement();
     // The application icon is decided once per placement, after the placement (T027).
     UpdateApplicationIcon();
+    UpdateWatchTimer();
 }
 
 void TaskbarHost::ComputePlacement()
@@ -981,8 +1003,7 @@ void TaskbarHost::ComputePlacement()
         UpdateAutoHide(bar);
     }
     if (taskbarHidden_) {
-        // While the taskbar slides out, each of its moves also draws one frame of the run: the timer alone ticked only about
-        // every 100 ms then, and the widget showed two frames. The run is not started or extended by this call.
+        // Each move of the hiding taskbar also advances the fade-out, as a late WM_TIMER would leave it on screen.
         if (animation_.Active()) {
             OnWidgetTimer();
         }
@@ -1180,8 +1201,10 @@ void TaskbarHost::Redraw()
     if (!WantsShown()) {
         // A state that hides the widget ends a failed draw, so the next shown state draws again (T036).
         drawFailed_ = false;
-        // An auto-hide run keeps the window on screen until it ends: its timer draws the frames of the slide.
+        // An auto-hide run keeps the window on screen until it ends: its timer draws the frames of the fade. The run is also advanced
+        // here, so a late WM_TIMER (the lowest-priority message) cannot leave the widget drawn over a hidden taskbar.
         if (animation_.Active() && taskbarHidden_) {
+            OnWidgetTimer();
             return;
         }
         HideWidget();
@@ -1284,34 +1307,40 @@ void TaskbarHost::UpdateAutoHide(const AppBarInfo& bar)
         return;
     }
 
-    // Path B (architecture Decision 6): the widget slides by the thickness of the taskbar toward its edge and fades, and the
-    // reverse on show. The timer exists only while the run is active. Path A, following the taskbar rectangle on every
-    // location event, is the alternative and is not implemented.
     const std::int64_t now = NowMs();
     if (taskbarHidden_) {
-        // The thickness and the edge are those of the last read taken while the taskbar was shown (bar_).
+        // Hide: the widget fades out over 100 ms, and it moves with the taskbar: each frame follows the taskbar's offset.
         const bool onScreen = presented_ && window_->IsVisible();
         if (!onScreen && !animation_.Active()) {
-            // Nothing is on screen to slide away.
+            // Nothing is on screen to fade out.
             HideWidget();
             return;
         }
         if (animation_.Active()) {
             animation_.Reverse(now);
         } else {
-            animation_.Start(vitalis::AnimationDirection::Hide, now, ThicknessOf(bar_), bar_.edge);
+            animation_.Start(vitalis::AnimationDirection::Hide, now);
         }
+        followTaskbar_ = true;
     } else {
-        // Shown again. ComputePlacement runs next and draws the window with the first frame of the run.
+        // A widget that started while the taskbar was hidden has no probe reading yet (failures are ignored then), so one is
+        // asked for now. It is asked before the WantsShown check below: without a snapshot no placement wants the widget.
+        if (!hasSnapshot_ && probe_) {
+            probe_->RequestProbe();
+        }
+        // Shown again: the taskbar is fully on the monitor. The widget waits kWidgetShowSettleMs for it to stay there (a taskbar that
+        // turns back leaves again and this run ends at once), then fades in. ComputePlacement runs next and draws the window with the
+        // first frame of the run, which is transparent.
         if (!WantsShown()) {
             CancelAnimation();
             return;
         }
+        // A hide run still fading ends at once: the widget comes back only after the taskbar stayed fully visible, never by turning
+        // the fade around.
         if (animation_.Active()) {
-            animation_.Reverse(now);
-        } else {
-            animation_.Start(vitalis::AnimationDirection::Show, now, ThicknessOf(bar), bar.edge);
+            HideWidget();
         }
+        animation_.Start(vitalis::AnimationDirection::Show, now, kWidgetShowSettleMs);
     }
     pose_ = animation_.Sample(now);
     if (!window_->StartAnimationTimer()) {
@@ -1332,13 +1361,21 @@ bool TaskbarHost::PresentPose(POINT topLeft)
     if (!window_) {
         return false;
     }
-    return window_->Present(POINT{topLeft.x + pose_.offsetX, topLeft.y + pose_.offsetY}, pose_.alpha);
+    POINT at{topLeft.x + pose_.offsetX, topLeft.y + pose_.offsetY};
+    // During a hide run the widget moves with the taskbar: the offset of the taskbar from its shown rectangle is added.
+    RECT now{};
+    if (followTaskbar_ && bar_.valid && watcher_ && watcher_->ReadTaskbarWindowRect(now)) {
+        at.x += now.left - bar_.rect.left;
+        at.y += now.top - bar_.rect.top;
+    }
+    return window_->Present(at, pose_.alpha);
 }
 
 void TaskbarHost::CancelAnimation()
 {
     animation_ = vitalis::WidgetAnimation{};
     pose_ = kRestPose;
+    followTaskbar_ = false;
     if (window_) {
         window_->StopAnimationTimer();
     }
@@ -1350,14 +1387,29 @@ void TaskbarHost::FinishAnimation()
     if (taskbarHidden_) {
         // A hide ends with nothing drawn.
         HideWidget();
-        return;
-    }
-    // A show ends at rest: the window is presented at its rest position, then drawn again when the placement moved meanwhile.
-    if (presented_ && !PresentPose(presentedTopLeft_)) {
+    } else if (presented_ && !PresentPose(presentedTopLeft_)) {
         HideWidget();
+    } else {
+        // A show ends at rest: the window is presented at its rest position, then drawn again when the placement moved meanwhile.
+        Redraw();
+    }
+    UpdateWatchTimer();
+}
+
+void TaskbarHost::UpdateWatchTimer()
+{
+    const bool want = started_ && window_ && placedBar_.valid && placedBar_.autoHide && !taskbarHidden_ && presented_;
+    if (want == watchTimerOn_) {
         return;
     }
-    Redraw();
+    if (want) {
+        watchTimerOn_ = window_->StartWatchTimer();
+    } else {
+        if (window_) {
+            window_->StopWatchTimer();
+        }
+        watchTimerOn_ = false;
+    }
 }
 
 void TaskbarHost::EvaluateFullscreen(HWND foreground)
@@ -1374,9 +1426,12 @@ void TaskbarHost::EvaluateFullscreen(HWND foreground)
             info.className.assign(className, static_cast<std::size_t>(length));
         }
         RECT rect{};
-        if (GetWindowRect(foreground, &rect) != FALSE) {
+        const bool gotRect = GetWindowRect(foreground, &rect) != FALSE;
+        if (gotRect) {
             info.rect = ToRectPx(rect);
         }
+        // A maximized window has a caption and is not full screen; see FullscreenRule.h
+        info.hasCaption = (GetWindowLongPtrW(foreground, GWL_STYLE) & WS_CAPTION) == WS_CAPTION;
         info.monitor = MonitorRectOf(MonitorFromWindow(foreground, MONITOR_DEFAULTTONEAREST));
     }
     // The widget's monitor is the one of the taskbar. Without a taskbar rectangle the widget has no monitor, so no window
@@ -1389,9 +1444,15 @@ void TaskbarHost::EvaluateFullscreen(HWND foreground)
     const bool wasHidden = fullscreenRule_.Hidden();
     fullscreenRule_.OnForeground(info, widgetMonitor, notification);
     if (log_ != nullptr && wasHidden != fullscreenRule_.Hidden()) {
-        // A change of the rule is rare, so the line costs nothing per tick. It names the evidence (T076).
+        // A change of the rule is rare, so the line costs nothing per tick. It names the evidence (T076). Window class names are
+        // ASCII; any other character is written as '?'.
+        std::string classText;
+        classText.reserve(info.className.size());
+        for (const wchar_t c : info.className) {
+            classText.push_back(c < 0x80 ? static_cast<char>(c) : '?');
+        }
         log_->log(LogLevel::Info, "taskbar widget: fullscreen rule " + std::string(fullscreenRule_.Hidden() ? "hides" : "shows") +
-                                      ", foreground class " + std::string(info.className.begin(), info.className.end()) +
+                                      ", foreground class " + classText +
                                       ", notification state " + std::to_string(static_cast<int>(notification)));
     }
     OnFullscreen(fullscreenRule_.Hidden());
@@ -1410,6 +1471,7 @@ void TaskbarHost::HideWidget()
     // The content may be stale when the window is shown again, so the next shown frame draws and presents everything.
     presented_ = false;
     UpdateAccessibility(false);
+    UpdateWatchTimer();
 }
 
 void TaskbarHost::UpdateAccessibility(bool shown)

@@ -2,13 +2,14 @@
 // The window of the taskbar widget (T059; specs/taskbar-widget/architecture.md Decision 4; adr/0019 item 2). One layered,
 // topmost, no-activate popup carries every drawn item of the widget. It draws into a 32-bit premultiplied DIB through a
 // software ID2D1DCRenderTarget bound to a memory DC, and it shows the DIB with UpdateLayeredWindow: the constant alpha of
-// that call fades the whole widget and the position slides it, so an animation never redraws the content.
+// that call fades the whole widget, so an animation never redraws the content.
 //
 // The background is cleared to alpha 1/255 before each draw, so the whole rectangle takes the mouse and the taskbar shows
 // through. The window never takes activation or focus (WS_EX_NOACTIVATE, MA_NOACTIVATE), has no taskbar button
-// (WS_EX_TOOLWINDOW) and, once AttachToTaskbar is called, is owned by the taskbar window. It creates no thread. Its one
-// timer (kWidgetAnimationTimerId) exists only while an auto-hide run is active: the host starts it and stops it (T072). It is
-// used on the UI thread only.
+// (WS_EX_TOOLWINDOW) and, once AttachToTaskbar is called, is owned by the taskbar window. It creates no thread. It has two
+// timers, and each one exists only while it is needed; the host starts and stops them. The animation timer
+// (kWidgetAnimationTimerId) runs while an auto-hide run is active (T072). The watch timer (kWidgetWatchTimerId) runs while the
+// widget is on screen under a shown auto-hide taskbar (ADR 0019, amendment of 2026-12-11). It is used on the UI thread only.
 //
 // Input goes to the delegate in screen pixels. When an accessibility object is set, it answers WM_GETOBJECT. WM_DPICHANGED
 // is not handled here: the host lays out again and calls Resize.
@@ -44,15 +45,21 @@ public:
     virtual void OnWidgetContextMenu(POINT screen) = 0;
     // The animation timer of the window ticked (WM_TIMER with kWidgetAnimationTimerId). Runs on the UI thread.
     virtual void OnWidgetTimer() = 0;
+    // The watch timer of the window ticked (WM_TIMER with kWidgetWatchTimerId). Runs on the UI thread.
+    virtual void OnWidgetWatchTimer() = 0;
 
 protected:
     virtual ~ITaskbarWidgetWindowDelegate() = default;
 };
 
 // The id and the period of the animation timer of the widget window (T072). The timer is set only while an auto-hide run
-// is active; no other timer exists.
+// is active; the watch timer below is the only other timer.
 inline constexpr UINT_PTR kWidgetAnimationTimerId = 1;
 inline constexpr UINT kWidgetAnimationPeriodMs = 16;
+// The watch timer: while the taskbar is shown under auto-hide, the host reads the taskbar rectangle on each tick, because
+// Windows delivers the taskbar's location events late while Explorer animates (ADR 0019, amendment of 2026-12-11).
+inline constexpr UINT_PTR kWidgetWatchTimerId = 2;
+inline constexpr UINT kWidgetWatchPeriodMs = 32;
 
 class TaskbarWidgetWindow {
 public:
@@ -94,9 +101,11 @@ public:
     bool StartAnimationTimer();
     // Stops the animation timer. Safe when it is not running.
     void StopAnimationTimer();
-    // Moves the window to the top of the topmost band (HWND_TOPMOST with SWP_NOACTIVATE|SWP_NOMOVE|SWP_NOSIZE) when another
-    // window sits above it. WS_EX_TOPMOST is set at creation and never changes, so the style bit cannot show a lost position.
-    void ReassertTopmost();
+    // Starts the watch timer of the window: WM_TIMER with kWidgetWatchTimerId every kWidgetWatchPeriodMs. False when the window
+    // is not made or the timer cannot be set.
+    bool StartWatchTimer();
+    // Stops the watch timer. Safe when it is not running.
+    void StopWatchTimer();
     // Makes the taskbar window the owner of the widget window. Windows 11 moves the taskbar to a higher z-order band while the
     // Start menu or Search is open, and an owned window is drawn above its owner, so the widget stays above the taskbar then.
     // Ownership across processes is allowed and the window survives the destruction of its owner, so after an Explorer restart

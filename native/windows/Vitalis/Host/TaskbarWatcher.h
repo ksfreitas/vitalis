@@ -43,7 +43,7 @@ public:
 
 // The taskbar as the appbar API reports it. edge, rect, autoHide and hidden are meaningful only when valid is true. valid is
 // false while the watcher is stopped, when the taskbar cannot be read and when its rectangle is empty. hidden is true when
-// auto-hide is on and the direction rule of TaskbarRules.h counts the taskbar as hidden (architecture Decision 6, Path B).
+// auto-hide is on and any part of the taskbar is off its monitor (IsTaskbarHidden of TaskbarRules.h; architecture Decision 6).
 struct AppBarInfo {
     vitalis::TaskbarEdge edge = vitalis::TaskbarEdge::Bottom;
     RECT rect{};
@@ -74,6 +74,9 @@ public:
     // results are kept until InvalidateAppBar, a taskbar move, an appbar notification or Stop, so a read costs no shell
     // round trip. The window rectangle is read on every call, so the hidden state follows a move (T010).
     AppBarInfo ReadAppBar() const;
+    // The window rectangle of the taskbar right now (GetWindowRect of Shell_TrayWnd). It needs no call into Explorer, so it is
+    // cheap and never waits on the shell. False when there is no taskbar window or the read fails.
+    bool ReadTaskbarWindowRect(RECT& rect) const;
     // Drops the cached appbar results; the next ReadAppBar asks the shell again. The host calls it on a display or DPI
     // change.
     void InvalidateAppBar();
@@ -149,9 +152,6 @@ private:
     RECT lastTrayRect_{};
     // The cached appbar results; mutable because ReadAppBar is const.
     mutable AppBarCache appBarCache_;
-    // The last read, for the direction rule of IsTaskbarHidden.
-    mutable long lastVisible_ = -1;
-    mutable bool lastHidden_ = false;
     HWINEVENTHOOK locationHook_ = nullptr;
     HWINEVENTHOOK reorderHook_ = nullptr;
     HWINEVENTHOOK foregroundHook_ = nullptr;

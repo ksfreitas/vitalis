@@ -79,10 +79,9 @@ The mode is off by default. It is chosen in Settings, General page, Display card
 
 **Hide and fade.**
 
-- Auto-hide, default (own slide and fade): when the taskbar hides, the widget slides toward the taskbar edge by its own thickness and fades from full opacity to transparent in 167 ms, with ease-out. When the taskbar shows again, the reverse runs. The widget may lag the taskbar by one event, but it ends attached to it. The animation timer runs only during the animation. This is the default because the widget ends attached whether or not the taskbar window moves during its animation.
-- Auto-hide, alternative: if a validation record shows that the taskbar window moves during auto-hide, the widget follows it instead. It keeps its offset from the taskbar rectangle and is clipped to the monitor. Nothing else animates.
+- Taskbar state: the taskbar counts as hidden as soon as any part of it is off its monitor, and as shown only when all of it is on the monitor. The rule does not depend on the direction of travel.
+- Auto-hide animations: when the taskbar starts to hide, the widget fades out over 100 ms while it moves with the taskbar, following the taskbar's real position. When the taskbar shows again, the widget waits until the taskbar is fully visible and stable for 150 ms, then fades in over 100 ms in place. Both fades are linear in opacity. A taskbar that starts to hide and turns back does not make the widget flicker: the widget comes back only after a full, stable show.
 - Full screen: when a full-screen app runs on the widget's monitor, the widget hides at once (transparent, no drawing), and the application icon does not show. It returns when the full-screen state ends. The state applies when the foreground window is on that monitor and covers all of it, unless it is the desktop or the shell; or when the shell reports a full-screen app on that monitor; or when the system reports a full-screen, busy or presentation state while the foreground window is on that monitor. The shell's full-screen report is taken to apply to the widget's monitor. Whether Windows sends it per monitor is not verified.
-- The widget starts to leave as soon as the taskbar has moved a tenth of its thickness, and comes back when half of it is on screen.
 
 **Availability and fallback.**
 

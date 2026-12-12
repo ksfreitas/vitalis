@@ -10,8 +10,10 @@
 // The rule. The widget is hidden while any of these sources holds; each one is kept apart in the class:
 //   1. Window rule. The foreground window is on the widget's monitor (its monitor rectangle equals the widget's
 //      monitor rectangle), its rectangle contains the whole widget monitor rectangle (left and top at or above it,
-//      right and bottom at or below it, so a window one pixel short is not full screen), and its class name is not
-//      Progman, WorkerW, Shell_TrayWnd or Shell_SecondaryTrayWnd. The class names are compared exactly.
+//      right and bottom at or below it, so a window one pixel short is not full screen), its class name is not
+//      Progman, WorkerW, Shell_TrayWnd or Shell_SecondaryTrayWnd (compared exactly), and it has no caption
+//      (WS_CAPTION). A window with a caption never counts for source 1: a maximized window keeps its caption and,
+//      with the taskbar on auto-hide, extends past the monitor, but Windows does not count it as full screen.
 //   2. Notification rule. The foreground window is on the widget's monitor and the notification state is Busy,
 //      RunningD3DFullScreen or PresentationMode. This rule does not look at the class name (ADR 0019 item 7).
 //   3. App bar rule. The last OnAppBarFullscreen call said open. The flag is taken as applying to the widget's monitor:
@@ -52,6 +54,10 @@ struct ForegroundInfo {
     std::wstring className;  // the class name of the window (GetClassName)
     RectPx rect;             // the window rectangle (GetWindowRect)
     RectPx monitor;          // the monitor rectangle of the monitor the window is on (rcMonitor)
+    // True when the window has the WS_CAPTION style. A maximized window keeps its caption and, with the taskbar on
+    // auto-hide, covers the whole monitor, but Windows does not count it as full screen; real full-screen windows
+    // (games, F11 browsers, slideshows) have no caption.
+    bool hasCaption = false;
 };
 
 class FullscreenRule {

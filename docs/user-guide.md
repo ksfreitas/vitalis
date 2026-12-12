@@ -102,7 +102,7 @@ When there is room for only some indicators, the widget drops the last ones in y
 
 - The widget hides while a full-screen app, a video in full screen, a game in a borderless full-screen window or a presentation runs on its monitor. It shows again when they end. While it is hidden for this reason, it draws nothing. Vitalis has no list of exceptions.
 - The widget never takes keyboard focus and does not activate.
-- When the taskbar is set to auto-hide, the widget slides toward the taskbar edge and fades out as the taskbar hides. It slides back and fades in as the taskbar shows.
+- When the taskbar is set to auto-hide, the widget fades out quickly as the taskbar starts to hide. When the taskbar shows again, the widget waits until it is fully visible and stable, then fades in.
 - The widget stays above the taskbar, also while the Start menu or Search is open.
 
 ### Clicks and limits

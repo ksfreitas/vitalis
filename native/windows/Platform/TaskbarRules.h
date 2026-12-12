@@ -35,17 +35,11 @@ bool ApplicationIconWanted(WidgetPhase phase, bool showsApplicationIcon);
 // is measured by the width, along a top or bottom edge by the height. No overlap gives 0.
 long VisibleThickness(const PixelRect& window, const PixelRect& monitor, TaskbarEdge edge);
 
-// True when auto-hide counts the taskbar as hidden (architecture Decision 6, Path B). visible is the VisibleThickness of
-// this read, previousVisible that of the last read, thickness the taskbar size across its edge (TaskbarThickness), and
-// wasHidden the result of the last read. The rule, in this order:
-//   - visible at least 9/10 of thickness (10 * visible >= 9 * thickness): shown;
-//   - visible below previousVisible (leaving): hidden, so the widget starts to leave with the taskbar;
-//   - visible above previousVisible (arriving): shown again once half of the thickness is visible, so exactly half is shown;
-//   - visible equal to previousVisible: wasHidden, the result of the last read.
-// The direction of travel removes any flicker between 50% and 90%: a leaving taskbar stays hidden there and an arriving
-// one stays shown there. A previousVisible of -1 means no earlier read. No visible value equals -1, so it takes the
-// arriving branch, which is the rule of the first version: hidden when less than half is visible.
-bool IsTaskbarHidden(long visible, long previousVisible, long thickness, bool wasHidden);
+// True when auto-hide has moved any part of the taskbar off its monitor. The taskbar counts as shown only when its whole
+// thickness is on the monitor, so the widget leaves as soon as the taskbar starts to leave and waits for the full show.
+// No direction or history is needed, so a taskbar that starts to hide and turns back cannot leave the widget in the wrong
+// state. visible is the VisibleThickness of this read, thickness the taskbar size across its edge (TaskbarThickness).
+bool IsTaskbarHidden(long visible, long thickness);
 
 // What one probe snapshot does to the widget state.
 enum class ProbeEffect { Ignore, CountFailure, Accept };

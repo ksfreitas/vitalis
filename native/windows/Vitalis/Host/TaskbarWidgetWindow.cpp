@@ -244,6 +244,19 @@ void TaskbarWidgetWindow::StopAnimationTimer()
     }
 }
 
+bool TaskbarWidgetWindow::StartWatchTimer()
+{
+    // The timer is bound to the window, so DestroyWindow removes it even when StopWatchTimer was not called.
+    return hwnd_ != nullptr && SetTimer(hwnd_, kWidgetWatchTimerId, kWidgetWatchPeriodMs, nullptr) != 0;
+}
+
+void TaskbarWidgetWindow::StopWatchTimer()
+{
+    if (hwnd_ != nullptr) {
+        KillTimer(hwnd_, kWidgetWatchTimerId);
+    }
+}
+
 void TaskbarWidgetWindow::AttachToTaskbar(HWND taskbar)
 {
     if (hwnd_ == nullptr) {
@@ -254,18 +267,6 @@ void TaskbarWidgetWindow::AttachToTaskbar(HWND taskbar)
         return;
     }
     SetWindowLongPtrW(hwnd_, GWLP_HWNDPARENT, reinterpret_cast<LONG_PTR>(taskbar));
-}
-
-void TaskbarWidgetWindow::ReassertTopmost()
-{
-    if (hwnd_ == nullptr) {
-        return;
-    }
-    // Nothing above the window means it already holds the top of the topmost band: no call is made.
-    if (GetWindow(hwnd_, GW_HWNDPREV) == nullptr) {
-        return;
-    }
-    SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
 }
 
 bool TaskbarWidgetWindow::IsVisible() const
@@ -376,9 +377,12 @@ LRESULT TaskbarWidgetWindow::Dispatch(HWND hwnd, UINT message, WPARAM wParam, LP
             return 0;
         }
         case WM_TIMER:
-            // Only the animation timer of the widget exists; it ticks while an auto-hide run is active (T072).
+            // The animation timer ticks while an auto-hide run is active (T072); the watch timer ticks while the widget is on
+            // screen under a shown auto-hide taskbar (ADR 0019, amendment of 2026-12-11).
             if (wParam == kWidgetAnimationTimerId && delegate_ != nullptr) {
                 delegate_->OnWidgetTimer();
+            } else if (wParam == kWidgetWatchTimerId && delegate_ != nullptr) {
+                delegate_->OnWidgetWatchTimer();
             }
             return 0;
         case WM_GETOBJECT:

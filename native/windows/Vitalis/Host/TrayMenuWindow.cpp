@@ -142,8 +142,8 @@ std::vector<std::uint32_t> CommandsOf(const std::vector<TrayMenuEntry>& entries)
 
 }  // namespace
 
-TrayMenuWindow::TrayMenuWindow(std::vector<TrayMenuEntry> entries, std::wstring rootName, POINT anchor)
-    : entries_(std::move(entries)), rootName_(std::move(rootName)), anchor_(anchor), model_(CommandsOf(entries_))
+TrayMenuWindow::TrayMenuWindow(std::vector<TrayMenuEntry> entries, std::wstring rootName, POINT anchor, HWND owner)
+    : entries_(std::move(entries)), rootName_(std::move(rootName)), anchor_(anchor), owner_(owner), model_(CommandsOf(entries_))
 {
 }
 
@@ -230,7 +230,7 @@ bool TrayMenuWindow::Create()
                                               ToMenuRect(info.rcMonitor), ToMenuRect(info.rcWork), dpi);
     // Created hidden at its final place; Show puts it on the screen. The foreground needs the window to exist first.
     hwnd_ = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, kWindowClassName, L"", WS_POPUP, placed.left, placed.top,
-                            layout_.width, layout_.height, nullptr, nullptr, GetModuleHandleW(nullptr), this);
+                            layout_.width, layout_.height, owner_, nullptr, GetModuleHandleW(nullptr), this);
     if (hwnd_ == nullptr) {
         return false;
     }

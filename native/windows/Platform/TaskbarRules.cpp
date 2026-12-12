@@ -61,22 +61,9 @@ long VisibleThickness(const PixelRect& window, const PixelRect& monitor, Taskbar
     return visibleThickness;
 }
 
-bool IsTaskbarHidden(long visible, long previousVisible, long thickness, bool wasHidden)
+bool IsTaskbarHidden(long visible, long thickness)
 {
-    // At least 90% on the monitor is shown, whatever the direction.
-    if (10 * visible >= 9 * thickness) {
-        return false;
-    }
-    // Leaving: the widget starts to leave with the taskbar.
-    if (visible < previousVisible) {
-        return true;
-    }
-    // Arriving: shown again once half is on the monitor; exactly half is shown.
-    if (visible > previousVisible) {
-        return 2 * visible < thickness;
-    }
-    // Unchanged: the result of the last read.
-    return wasHidden;
+    return visible < thickness;
 }
 
 ProbeEffect ProbeEffectOf(bool newer, ProbeStatus status, bool taskbarHidden)

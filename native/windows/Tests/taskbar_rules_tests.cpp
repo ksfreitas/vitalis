@@ -100,31 +100,19 @@ TEST(taskbar_rules_visible_thickness_on_a_right_edge)
     CHECK(vitalis::VisibleThickness(PixelRect{3809, 0, 3873, 2160}, kMonitor, TaskbarEdge::Right) == 31);
 }
 
-// The rule follows the direction of travel, at a thickness of 60 px. At least 54 px on the monitor is shown. Below
-// that, a taskbar that is leaving is hidden, and one that is arriving is shown again at 30 px or more (exactly 30 is
-// shown). A previousVisible of -1 is no earlier read and takes the arriving rule. Equal values keep the last result.
-// Between 50% and 90% the direction decides, so the state does not flip there.
-TEST(taskbar_rules_hidden_follows_the_direction_of_travel)
+// The taskbar counts as hidden as soon as any part of its thickness is off the monitor, and as shown only when the whole
+// thickness is on it. The rule has no direction and no history: the result depends on this read alone.
+TEST(taskbar_rules_hidden_when_any_part_is_off_the_monitor)
 {
-    // At least 90% is shown, whatever the direction and the last result.
-    CHECK(!vitalis::IsTaskbarHidden(60, 60, 60, false));
-    CHECK(!vitalis::IsTaskbarHidden(54, 60, 60, false));
-    // Leaving below 90% is hidden.
-    CHECK(vitalis::IsTaskbarHidden(53, 60, 60, false));
-    CHECK(vitalis::IsTaskbarHidden(0, 2, 60, false));
-    // Arriving from no earlier read: the old rule, shown at half or more.
-    CHECK(!vitalis::IsTaskbarHidden(30, -1, 60, false));
-    CHECK(vitalis::IsTaskbarHidden(29, -1, 60, false));
-    // Arriving below 90%: shown again at half or more.
-    CHECK(!vitalis::IsTaskbarHidden(40, 20, 60, true));
-    CHECK(vitalis::IsTaskbarHidden(25, 10, 60, true));
-    CHECK(!vitalis::IsTaskbarHidden(30, 10, 60, true));
-    // Unchanged below 90%: the last result stays.
-    CHECK(vitalis::IsTaskbarHidden(25, 25, 60, true));
-    CHECK(!vitalis::IsTaskbarHidden(25, 25, 60, false));
-    // The band between 50% and 90%: leaving stays hidden, arriving stays shown.
-    CHECK(vitalis::IsTaskbarHidden(45, 50, 60, false));
-    CHECK(!vitalis::IsTaskbarHidden(45, 40, 60, true));
+    // The whole 60 px is on the monitor: shown.
+    CHECK(!vitalis::IsTaskbarHidden(60, 60));
+    // One pixel off the monitor, or more: hidden.
+    CHECK(vitalis::IsTaskbarHidden(59, 60));
+    CHECK(vitalis::IsTaskbarHidden(30, 60));
+    CHECK(vitalis::IsTaskbarHidden(0, 60));
+    // The same rule at a thickness of 64 px.
+    CHECK(!vitalis::IsTaskbarHidden(64, 64));
+    CHECK(vitalis::IsTaskbarHidden(63, 64));
 }
 
 // A stale snapshot is ignored whatever its status. A current ok snapshot is accepted, hidden or not. A failure is counted
