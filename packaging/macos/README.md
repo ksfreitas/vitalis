@@ -68,6 +68,21 @@ Because the app is not notarized, macOS blocks its first launch when the zip was
 2. Open System Settings, then Privacy & Security, and choose Open Anyway next to the message about Vitalis.
 3. Confirm the launch with the Mac's login password or Touch ID.
 
+### Publishing a version
+
+Publish the macOS zip of a version after its Windows zip is attached to the same release. Use an Apple Silicon Mac.
+
+1. Check out the tag `vX.Y.Z`, then run `packaging/macos/build-app.sh` and `packaging/macos/smoke-test.sh` (see [Build and test](#build-and-test)).
+2. Publish the SHA-256 from the Mac that built the zip, as [Reproducibility](#reproducibility) says. The `.sha256` file that `build-app.sh` writes is the one to attach.
+3. From the `dist/` folder, attach both files to the release of the tag:
+
+   ```sh
+   gh release upload vX.Y.Z Vitalis-X.Y.Z-macos-arm64.zip Vitalis-X.Y.Z-macos-arm64.zip.sha256
+   ```
+
+4. Remove the line that starts with `Note: ` from the release body. Read the body with `gh release view vX.Y.Z --json body -q .body`, save the edited text to a file, and run `gh release edit vX.Y.Z --notes-file <file>`.
+5. Change the macOS download text in `README.md` and `docs/user-guide.md` from the previous version to `X.Y.Z`: the zip name, the `shasum` line and the release links.
+
 ## Private APIs
 
 The app uses four private macOS interfaces. [ADR 0007](../../adr/0007-macos-private-sensor-apis.md) records the decision

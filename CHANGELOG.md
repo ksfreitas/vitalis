@@ -4,21 +4,7 @@ All notable changes to this project are documented in this file. The format foll
 
 ## Unreleased
 
-### Added
-
-- Windows: experimental taskbar mode for Windows 11, chosen with the new `display_mode` setting (`tray`, the default, or `taskbar`) in **Settings > General**. In taskbar mode the indicators are drawn as one widget on the taskbar, with the macOS chart styles, and a single Vitalis icon stays in the notification area when the widget cannot show. The mode is off by default and is not verified on hardware yet.
-
-### Changed
-
-- Row charts: a floating chart opens on the range you chose last in a floating chart, kept until the app restarts, instead of going back to the panel's range. On Windows and macOS.
-- Windows: the Power card of the Temperature panel lists its rows in the order the core sends them, largest first, so the total leads its components, as on macOS. It was listed last.
-- Windows: choosing Quit in the tray menu also closes the settings process when it is still running, even without a visible window. It is asked to close first and ended after 2 seconds if it does not.
-
-### Fixed
-
-- Windows: without administrator rights the Network panel no longer reserves the room of the process list. The window opened tall because the first data of a panel has no process reason yet, and the height never shrinks while a panel is open.
-
-## 0.1.1 - 2026-12-10
+## 0.1.1 - 2026-12-11
 
 ### Added
 
@@ -28,11 +14,20 @@ All notable changes to this project are documented in this file. The format foll
 - Frequency row in the Processor panel on Windows and macOS, with one clock series for each core class that the platform reports.
 - The history query reply gives the period minimum and average of each series.
 - Design package: the `RowHoverGraph` component, with its README and preview, in en-US.
+- Windows: experimental taskbar mode for Windows 11, chosen with the new `display_mode` setting (`tray`, the default, or `taskbar`) in **Settings > General**. In taskbar mode the indicators are drawn as one widget on the taskbar, with the macOS chart styles, and a single Vitalis icon stays in the notification area when the widget cannot show. The mode is off by default and is not verified on hardware yet.
 
 ### Changed
 
 - Processor panel: the CPU clock left the panel header on Windows and macOS. The header shows the processor name on Windows and the processor model on macOS.
 - History file: the index is rewritten once per flush, and contiguous records are written as one run. The file format and the fixed size per series do not change (ADR 0005, amendment of 2026-12-09).
+- Row charts: a floating chart opens on the range you chose last in a floating chart, kept until the app restarts, instead of going back to the panel's range. On Windows and macOS.
+- Windows: the Power card of the Temperature panel lists its rows in the order the core sends them, largest first, so the total leads its components, as on macOS. It was listed last.
+- Windows: choosing Quit in the tray menu also closes the settings process when it is still running, even without a visible window. It is asked to close first and ended after 2 seconds if it does not.
+- Windows and macOS: the hands-on checks of version 0.1.1 are done, as reported by the owner on 2026-12-11. The validation records still list some rows as Partial or Not run.
+
+### Fixed
+
+- Windows: without administrator rights the Network panel no longer reserves the room of the process list. The window opened tall because the first data of a panel has no process reason yet, and the height never shrinks while a panel is open.
 
 ## 0.1.0 - 2026-12-08
 

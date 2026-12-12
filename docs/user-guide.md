@@ -1,8 +1,8 @@
 # Vitalis user guide
 
-This guide describes the Windows app as it is in this repository. The macOS app is implemented, and the last section of this guide lists what differs or is new on macOS. The hands-on macOS checks of version 0.1.0 are done and recorded as Pass. The hands-on macOS checks of version 0.1.1 are Not run until their validation records say otherwise. The macOS app is released as v0.1.0 for Apple Silicon and macOS 14 or later. Since 2026-12-09 the Windows zip is attached to the same release. Version 0.1.1 adds the row charts, the history of every numeric row and the Frequency row on both platforms. The Windows install and uninstall steps are in [Install on Windows](#install-on-windows) and [Uninstall on Windows](#uninstall-on-windows), and the macOS steps are in the [macOS section](#macos) at the end of this guide.
+This guide describes the Windows app as it is in this repository. The macOS app is implemented, and the last section of this guide lists what differs or is new on macOS. The hands-on macOS checks of version 0.1.0 are done and recorded as Pass. The hands-on macOS checks of version 0.1.1 are done, as reported by the owner on 2026-12-11. The records in [`specs/archived/popup-history-storage/validation/`](../specs/archived/popup-history-storage/validation/) still list their rows as recorded, some of them Partial or Not run, and no measured value is recorded for the rest. The macOS app is released as v0.1.0 for Apple Silicon and macOS 14 or later. Since 2026-12-09 the Windows zip is attached to the same release. Version 0.1.1 adds the row charts, the history of every numeric row and the Frequency row on both platforms. The Windows install and uninstall steps are in [Install on Windows](#install-on-windows) and [Uninstall on Windows](#uninstall-on-windows), and the macOS steps are in the [macOS section](#macos) at the end of this guide.
 
-**Status.** The Windows app is implemented. The hands-on checks of version 0.1.0 are done and recorded as Pass. The row charts, the Frequency row and the background history interval of version 0.1.1 are built on Windows. The Windows build ran as follows. It built clean at warning level 4. `tests.exe` ran with 19 known failures that also fail on the tree before this work (tray golden pixel differences of the tray font on that machine). The offscreen panel renders were compared. `render-panels.ps1` and `run-panel-check.ps1` were not run. Their hands-on checks are Not run on both platforms until their validation records in [`specs/archived/popup-history-storage/validation/`](../specs/archived/popup-history-storage/validation/) say otherwise. The validation records in [`specs/archived/vitalis-system-monitor/validation/`](../specs/archived/vitalis-system-monitor/validation/) show which checks have run and what they found.
+**Status.** The Windows app is implemented. The hands-on checks of version 0.1.0 are done and recorded as Pass. The row charts, the Frequency row and the background history interval of version 0.1.1 are built on Windows. The Windows build ran as follows. It built clean at warning level 4. `tests.exe` ran with 19 known failures that also fail on the tree before this work (tray golden pixel differences of the tray font on that machine). The offscreen panel renders were compared. On 2026-12-11, `render-panels.ps1` and `run-panel-check.ps1` both passed, the second for the CPU module only, as [`windows-2026-12-10.md`](../specs/archived/popup-history-storage/validation/windows-2026-12-10.md) records. Their hands-on checks are done on both platforms, as reported by the owner on 2026-12-11. The records in [`specs/archived/popup-history-storage/validation/`](../specs/archived/popup-history-storage/validation/) still list their rows as recorded, some of them Partial or Not run, and no measured value is recorded for the rest. The validation records in [`specs/archived/vitalis-system-monitor/validation/`](../specs/archived/vitalis-system-monitor/validation/) show which checks have run and what they found.
 
 ## What Vitalis is
 
@@ -22,9 +22,9 @@ Vitalis is built to be light. It reads only what a visible indicator or an open 
 
 ## Install on Windows
 
-Vitalis for Windows is distributed as a zip file and a SHA-256 file. The Windows zip is in the [v0.1.0 release](https://github.com/ksfreitas/vitalis/releases/tag/v0.1.0). It can also be built from the repository (see the README, [Build and test](../README.md#build-and-test)). The macOS app is in the v0.1.0 release, and its steps are in the [macOS section](#macos).
+Vitalis for Windows is distributed as a zip file and a SHA-256 file. The Windows zip is in the [v0.1.1 release](https://github.com/ksfreitas/vitalis/releases/tag/v0.1.1). It can also be built from the repository (see the README, [Build and test](../README.md#build-and-test)). The macOS app is in the v0.1.0 release, and its steps are in the [macOS section](#macos).
 
-1. Get `Vitalis-<version>-win-x64.zip` and `Vitalis-<version>-win-x64.zip.sha256` from the [v0.1.0 release](https://github.com/ksfreitas/vitalis/releases/tag/v0.1.0), or from your own build.
+1. Get `Vitalis-<version>-win-x64.zip` and `Vitalis-<version>-win-x64.zip.sha256` from the [v0.1.1 release](https://github.com/ksfreitas/vitalis/releases/tag/v0.1.1), or from your own build.
 2. Check the zip. In PowerShell, run `Get-FileHash -Algorithm SHA256 .\Vitalis-<version>-win-x64.zip`. Compare the hash with the first word in the `.sha256` file.
 3. Extract the zip to a folder of your choice.
 4. In the extracted folder, run the installer:
@@ -68,7 +68,7 @@ Windows 11 can hide new notification area icons. The first time Vitalis has icon
 
 ## Taskbar mode (experimental)
 
-Taskbar mode is an experimental option for Windows 11. It draws the indicators on the taskbar instead of in the notification area. The tray icons stay the default, and the mode is off until you turn it on. This section describes the intended behavior of the mode. Its hands-on checks are not recorded yet, so the mode is not verified on any PC.
+Taskbar mode is an experimental option for Windows 11. It draws the indicators on the taskbar instead of in the notification area. The tray icons stay the default, and the mode is off until you turn it on. This section describes the behavior of the mode as implemented. Its hands-on checks are not recorded yet, so the mode is not verified on any PC.
 
 ### Turn it on
 
@@ -245,7 +245,7 @@ A **System** row appears only when the machine reports power for the whole syste
 
 ## Settings
 
-The UI checks of the Settings pages of version 0.1.0 are done and recorded as Pass (SC-011 in the [Windows checklist](../specs/archived/vitalis-system-monitor/validation/windows-checklist.md)), except the background history interval of version 0.1.1, which is Not run until its validation record says otherwise.
+The UI checks of the Settings pages of version 0.1.0 are done and recorded as Pass (SC-011 in the [Windows checklist](../specs/archived/vitalis-system-monitor/validation/windows-checklist.md)), except the background history interval of version 0.1.1, which is done, as reported by the owner on 2026-12-11. The records in [`specs/archived/popup-history-storage/validation/`](../specs/archived/popup-history-storage/validation/) still list their rows as recorded, some of them Partial or Not run, and no measured value is recorded for the rest.
 
 Open Settings from the tray menu: right-click the Vitalis icon and choose **Settings**. Settings is a separate window with five pages: **General**, **Indicators**, **Disks**, **Optional** and **About**. The window can be resized. It runs only while it is open. A settings process that outlived its window is closed by Quit in the tray menu.
 
@@ -399,7 +399,7 @@ On Windows, to remove your data, quit Vitalis and delete the folder, or run the 
 
 ## macOS
 
-The macOS app is implemented, and the hands-on checks of version 0.1.0 are done and recorded as Pass. The hands-on checks of version 0.1.1 on macOS are Not run until their validation records say otherwise. It uses the same core and settings as the Windows app. The sections before this one describe Windows only. The subsections below give the install, uninstall, file and log steps for macOS.
+The macOS app is implemented, and the hands-on checks of version 0.1.0 are done and recorded as Pass. The hands-on checks of version 0.1.1 on macOS are done, as reported by the owner on 2026-12-11. The records in [`specs/archived/popup-history-storage/validation/`](../specs/archived/popup-history-storage/validation/) still list their rows as recorded, some of them Partial or Not run, and no measured value is recorded for the rest. It uses the same core and settings as the Windows app. The sections before this one describe Windows only. The subsections below give the install, uninstall, file and log steps for macOS.
 
 ### Install on macOS
 

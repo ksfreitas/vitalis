@@ -81,7 +81,7 @@ The decisions below are architecture Decisions 9 to 11 of the feature, and they 
 - Trade-off on Windows: while a row has focus, its Left and Right keys take over from the body's arrow-key scrolling (`PanelWindow.cpp:910-912`).
 - The pixel-identical render check (R7) must pass before the chart window is added. It guards against drift in the extracted card.
 - The chart adds a 200 ms close timer and one query every 10 s while open. It adds no thread. The one-thread-per-handle rule of AGENTS.md applies to its queries.
-- Claims. Intended: the decisions above. Implemented: the core and the macOS shell in this branch; the Windows shell is pending (deferred by the owner). Verified: only as `specs/archived/popup-history-storage/validation/macos-2026-12-09.md` shows. SC-001 (every row of FR-010 opens its chart on hover and on focus, and no process row does) is checked on each platform's hands-on checklist, which has not run.
+- Claims. Intended: the decisions above. Implemented: the core, the macOS shell and the Windows shell. Verified: only as `specs/archived/popup-history-storage/validation/macos-2026-12-09.md` and `specs/archived/popup-history-storage/validation/windows-2026-12-10.md` show. The hands-on checks of both platforms are done, as reported by the owner on 2026-12-11. The records in `specs/archived/popup-history-storage/validation/` still list their rows as recorded, some of them Partial or Not run, and no measured value is recorded for the rest. SC-001 (every row of FR-010 opens its chart on hover and on focus, and no process row does) is checked on each platform's hands-on checklist.
 
 ## Amendment
 
@@ -99,7 +99,7 @@ The range item of the decision changes in one respect. The chart no longer start
 
 **Date:** 2026-12-10.
 
-The Windows shell is implemented in this branch. It follows the decision above, with the differences below. The decision text above is not changed, and the Claims line in Consequences describes the state on 2026-12-09 and stays as written.
+The Windows shell is implemented in this branch. It follows the decision above, with the differences below. The decision text above is not changed, and the Claims line in Consequences describes the state on 2026-12-09 and stays as written. Updated on 2026-12-11, see the Claims line above.
 
 - **Chart window (item 1).** The chart is `RowGraphWindow` (`native/windows/Vitalis/Panels/RowGraphWindow.h`). It is owned by the panel window and reads the history through the `IRowGraphHost` interface that is passed to it. The panel drives it with `PointerEnteredRow` and `PointerLeftRow` for the pointer, `RowFocused` and `RowBlurred` for the keyboard focus, `Escape` and `StepRange` for the keys, `Refresh` on each panel tick, and `PanelClosed`.
 - **Close timer (items 1 and 4).** The chart has a one-shot close timer of 200 ms. It is armed only while the chart is closing, after the pointer has left both the row and the chart, and no timer runs while the chart is open. The query every 10 s runs on the panel's tick: `Refresh` queries again when 10 s have passed.

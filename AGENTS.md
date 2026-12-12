@@ -4,11 +4,11 @@
 
 Vitalis is a lightweight system monitor for the Windows notification area and the macOS menu bar. The Rust core in `crates/` holds all platform-free logic and the C ABI. The native shells in `native/` draw the surfaces and own the operating-system events.
 
-The feature is specified in `specs/archived/vitalis-system-monitor/` and built in this repository, Windows first. The macOS phases were built on a Mac on 2026-12-07. Their automated checks ran there. The hands-on checks of version 0.1.0, on macOS and on Windows, are done and recorded as Pass in the validation records. The hands-on checks of version 0.1.1 are Not run on both platforms until their validation records in `specs/popup-history-storage/validation/` say otherwise. Nothing is verified on hardware until its validation record says so.
+The feature is specified in `specs/archived/vitalis-system-monitor/` and built in this repository, Windows first. The macOS phases were built on a Mac on 2026-12-07. Their automated checks ran there. The hands-on checks of version 0.1.0, on macOS and on Windows, are done and recorded as Pass in the validation records. The hands-on checks of version 0.1.1 are done on both platforms, as reported by the owner on 2026-12-11. The records in `specs/archived/popup-history-storage/validation/` still list their rows as recorded, some of them Partial or Not run, and no measured value is recorded for the rest. Nothing is verified on hardware until its validation record says so.
 
 The first release, v0.1.0 (2026-12-08), is on GitHub with the macOS zip: Apple Silicon, macOS 14 or later, ad-hoc signed and not notarized. On 2026-12-09 the Windows zip was attached to the same release. It is not code-signed.
 
-Version 0.1.1 is prepared on 2026-12-10: row charts, history of every numeric row also while panels are closed, the Frequency row and the background history interval. The core and the macOS shell were built and checked on a Mac. The Windows shell of 0.1.1 was built on a Windows PC on 2026-12-10. It built clean at warning level 4. `tests.exe` ran with 19 known failures that also fail on the tree before this work (tray golden pixel differences of the tray font on that machine). The offscreen panel renders were compared. `render-panels.ps1` and `run-panel-check.ps1` were not run. Its hands-on checks are not done, and nothing is verified on Windows hardware until its validation record says so. The release is not tagged or published yet.
+Version 0.1.1 is prepared on 2026-12-10: row charts, history of every numeric row also while panels are closed, the Frequency row and the background history interval. The core and the macOS shell were built and checked on a Mac. The Windows shell of 0.1.1 is implemented, includes the experimental taskbar mode, and was built on a Windows PC on 2026-12-10. It built clean at warning level 4. `tests.exe` ran with 19 known failures that also fail on the tree before this work (tray golden pixel differences of the tray font on that machine). The offscreen panel renders were compared. On 2026-12-11, `render-panels.ps1` and `run-panel-check.ps1` both passed, the second for the CPU module only, as `specs/archived/popup-history-storage/validation/windows-2026-12-10.md` records. Its hands-on checks are done, as reported by the owner on 2026-12-11. The records in `specs/archived/popup-history-storage/validation/` still list their rows as recorded, some of them Partial or Not run, and no measured value is recorded for the rest. Nothing is verified on Windows hardware until its validation record says so. The release is not tagged or published yet.
 
 ## Project map
 
@@ -16,10 +16,11 @@ Version 0.1.1 is prepared on 2026-12-10: row charts, history of every numeric ro
 - `crates/vitalis-sensors/`: the `Sampler` trait, the Windows samplers, the fake sampler used by tests and the macOS samplers (built in phase M1).
 - `include/`: the hand-written C header, checked against the Rust ABI by a contract test.
 - `api.md`: the consumer reference of the C ABI.
-- `native/windows/`: the resident Win32 app (`Vitalis/`), the UI-free `Platform/` library, the WinUI 3 settings app (`VitalisSettings/`), the string files (`Strings/`) and the native tests (`Tests/`).
+- `native/windows/`: the resident Win32 app (`Vitalis/`, which also holds the host of the experimental taskbar widget, `Host/Taskbar*.cpp`), the UI-free `Platform/` library, the WinUI 3 settings app (`VitalisSettings/`), the string files (`Strings/`) and the native tests (`Tests/`).
 - `native/macos/`: the Swift and AppKit app, built on a Mac (phases M2 and M3). `project.yml` is the XcodeGen spec of the committed `Vitalis.xcodeproj` (ADR 0012).
 - `design/vitalis-design-system/`: the design package, the visual standard. Generated code comes from it through `tools/`, and generated files are not edited by hand.
 - `specs/archived/vitalis-system-monitor/`: specification, architecture, contracts, plan and validation records.
+- `specs/archived/taskbar-widget/`: specification, architecture, contracts, plan and validation records of the experimental taskbar widget (Windows 11). The widget is not verified on hardware, except for what its spike record shows.
 - `adr/`: architecture decision records, named `NNNN-slug.md`.
 - `docs/user-guide.md`: the user guide.
 - `licenses/`: licenses and provenance of dependencies and assets.
@@ -54,7 +55,7 @@ This feature replaces the platform-parity rule of telaviva-oled, which requires 
 
 - Shared phases S1 to S4 (workspace, core, sampler trait and C ABI) run on the Windows development machine. They are checked there and, through CI, on macOS.
 - Windows phases W1 to W6 run on the Windows development machine.
-- macOS phases M1 to M3 follow the same plan. They were built on a Mac on 2026-12-07, and their automated checks ran there. Each one ends with a macOS checklist that is executed on the Mac. The hands-on macOS checks of version 0.1.0 are done and recorded as Pass in the validation records. The hands-on macOS checks of version 0.1.1 are Not run until their validation records say otherwise.
+- macOS phases M1 to M3 follow the same plan. They were built on a Mac on 2026-12-07, and their automated checks ran there. Each one ends with a macOS checklist that is executed on the Mac. The hands-on macOS checks of version 0.1.0 are done and recorded as Pass in the validation records. The hands-on macOS checks of version 0.1.1 are done, as reported by the owner on 2026-12-11. The records in `specs/archived/popup-history-storage/validation/` still list their rows as recorded, some of them Partial or Not run, and no measured value is recorded for the rest.
 - Polish (P) is platform-neutral documentation. It runs after W6 for the Windows release and is refreshed after M3.
 - `/codeadvisor-dev:implement` on the Windows machine runs the S and W phases only.
 
@@ -66,7 +67,7 @@ Keep three kinds of claim apart:
 - **Implemented:** what the code does. Unit tests with fake samplers prove the logic, not the hardware behavior.
 - **Verified:** what a validation record shows after a run, on a named machine, with Pass or Fail per item.
 
-The hands-on checks of macOS and Windows for version 0.1.0 are done and recorded as Pass in the validation records. The hands-on checks of version 0.1.1 are Not run on both platforms until their validation records say otherwise. Hardware, accuracy and resource results (CPU, memory, wakeups, efficiency mode and network traffic) are recorded in `specs/archived/vitalis-system-monitor/validation/` only after a run. Do not write a measured value into docs, comments or commit messages before it exists.
+The hands-on checks of macOS and Windows for version 0.1.0 are done and recorded as Pass in the validation records. The hands-on checks of version 0.1.1 are done on both platforms, as reported by the owner on 2026-12-11. The records in `specs/archived/popup-history-storage/validation/` still list their rows as recorded, some of them Partial or Not run, and no measured value is recorded for the rest. Hardware, accuracy and resource results (CPU, memory, wakeups, efficiency mode and network traffic) are recorded in `specs/archived/vitalis-system-monitor/validation/` only after a run. Do not write a measured value into docs, comments or commit messages before it exists.
 
 ## Commits and branches
 

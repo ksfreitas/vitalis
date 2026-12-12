@@ -41,10 +41,11 @@ The Windows requirements are Windows 10 version 22H2 or Windows 11, 64-bit. The 
 | Area | State |
 | --- | --- |
 | Windows | Implemented. The shared core, the tray indicators, the panels, the settings window, the history, the optional readings and the installer are in the repository. Automated tests pass on the last run. The hands-on checks on Windows are done and recorded as Pass. |
+| Taskbar mode | Implemented on Windows 11 as an experimental option, off by default. Not verified on hardware yet, see [specs/archived/taskbar-widget/validation/](specs/archived/taskbar-widget/validation/). |
 | Hardware checks | Done. The hands-on checks on macOS and Windows are recorded as Pass in [`specs/archived/vitalis-system-monitor/validation/`](specs/archived/vitalis-system-monitor/validation/). |
 | macOS | Implemented, and its automated checks pass on one Mac. The hands-on checks are done and recorded as Pass, see [`specs/archived/vitalis-system-monitor/validation/macos-checklist.md`](specs/archived/vitalis-system-monitor/validation/macos-checklist.md). |
 | Update check | Configured for `ksfreitas/vitalis`. It tells you about a newer release and never downloads or installs anything. |
-| Release | [v0.1.0](https://github.com/ksfreitas/vitalis/releases/tag/v0.1.0), published 2026-12-08, with the macOS zip (Apple Silicon, macOS 14 or later, ad-hoc signed, not notarized) and, since 2026-12-09, the Windows zip (x64, not code-signed). |
+| Release | [v0.1.1](https://github.com/ksfreitas/vitalis/releases/tag/v0.1.1), with the Windows zip (x64, not code-signed). The macOS zip of this version is attached after it is built on a Mac; [v0.1.0](https://github.com/ksfreitas/vitalis/releases/tag/v0.1.0) has the macOS zip and the Windows zip of the first release. |
 
 Resource use is measured in the validation records, not in this README.
 
@@ -65,9 +66,9 @@ Vitalis runs in the menu bar and has no Dock icon unless you turn on **Show in D
 
 ### Windows
 
-Download `Vitalis-0.1.0-win-x64.zip` and `Vitalis-0.1.0-win-x64.zip.sha256` from the [v0.1.0 release](https://github.com/ksfreitas/vitalis/releases/tag/v0.1.0). A zip you build yourself is at `dist\Vitalis-<version>-win-x64.zip` (see [Build and test](#build-and-test)).
+Download `Vitalis-0.1.1-win-x64.zip` and `Vitalis-0.1.1-win-x64.zip.sha256` from the [v0.1.1 release](https://github.com/ksfreitas/vitalis/releases/tag/v0.1.1). A zip you build yourself is at `dist\Vitalis-<version>-win-x64.zip` (see [Build and test](#build-and-test)).
 
-1. Check the zip against its `.sha256` file. In PowerShell, run `Get-FileHash -Algorithm SHA256 .\Vitalis-0.1.0-win-x64.zip` and compare the hash with the first word in the `.sha256` file.
+1. Check the zip against its `.sha256` file. In PowerShell, run `Get-FileHash -Algorithm SHA256 .\Vitalis-0.1.1-win-x64.zip` and compare the hash with the first word in the `.sha256` file.
 2. Extract the zip, then run the installer from the extracted folder:
 
    ```powershell
