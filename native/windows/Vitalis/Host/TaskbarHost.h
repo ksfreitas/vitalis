@@ -63,6 +63,8 @@ public:
     // Whether the single application icon is wanted (true) or not (false), by the widget state. Called only when the
     // wanted value changes. Wanted while the widget starts, is unavailable or has no room for an item.
     virtual void OnWidgetApplicationIconWanted(bool wanted) = 0;
+    // The full-screen hide of the widget started or ended. App shows the per-indicator tray icons while it lasts.
+    virtual void OnWidgetFullscreenChanged(bool hidden) = 0;
 
 protected:
     virtual ~ITaskbarHostDelegate() = default;

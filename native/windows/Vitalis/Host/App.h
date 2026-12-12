@@ -99,6 +99,7 @@ public:
     void OnWidgetSelect(std::uint16_t slot, const RECT& rectScreenPx) override;
     void OnWidgetContextMenu(POINT screenPoint) override;
     void OnWidgetApplicationIconWanted(bool wanted) override;
+    void OnWidgetFullscreenChanged(bool hidden) override;
 
 private:
     // Creates the core, the window, the tray and the timer. Returns kExitOk or the exit code of the failure.
@@ -173,6 +174,11 @@ private:
     bool paused_ = false;
     bool crispIcon_ = false;  // the "crisp icon" setting, applied to the tray (TrayHost::SetCrispIcon)
     DisplayMode displayMode_ = DisplayMode::Tray;  // the display mode last applied (ApplyDisplayMode)
+    // The widget is hidden for full screen, so the per-indicator tray icons are shown. Runtime only: the stored
+    // display_mode is not changed.
+    bool fullscreenTray_ = false;
+    // The last value of OnWidgetApplicationIconWanted, for the tray mode of the widget (TrayModeInTaskbarMode).
+    bool widgetIconWanted_ = false;
     bool tickRefused_ = false;
     bool exitAtStart_ = false;  // Start decided that this background start exits (ADR 0010, PlanStart)
     // The elevated mode task, read once at Start; a settings change applies start at login with it (OnSettingsChanged).

@@ -46,6 +46,14 @@ bool ApplicationIconWanted(WidgetPhase phase, bool showsApplicationIcon)
     return phase == WidgetPhase::Starting || showsApplicationIcon;
 }
 
+TrayMode TrayModeInTaskbarMode(bool fullscreenHidden, bool applicationIconWanted)
+{
+    if (fullscreenHidden) {
+        return TrayMode::Indicators;
+    }
+    return applicationIconWanted ? TrayMode::AppIconOnly : TrayMode::None;
+}
+
 long VisibleThickness(const PixelRect& window, const PixelRect& monitor, TaskbarEdge edge)
 {
     // The part of the window that lies on the monitor, as IntersectRect gives it: nothing when the two do not overlap.

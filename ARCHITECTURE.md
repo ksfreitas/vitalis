@@ -115,7 +115,7 @@ The mode is chosen by the `display_mode` setting (`tray` by default, or `taskbar
 - **Probe.** `TaskbarProbe` is the one extra thread of the mode. It initializes COM as MTA, uses UI Automation with 500 ms timeouts, and reads only the taskbar elements it needs, found by class name and automation id, never by their localized names. It debounces the change events and posts a `ProbeSnapshot` (status, rectangles and sequence number) to the message window. It never calls the core. It starts when taskbar mode starts and is joined when the mode stops.
 - **Models.** The pure parts live in `Platform/`, without window code: `WidgetLayout`, `WidgetRenderer`, `WidgetSeries`, `WidgetStyles`, `TaskbarPalette`, `TaskbarGeometry`, `FullscreenRule`, `WidgetAnimation` and `TaskbarProbeModel`.
 - **Layout.** In taskbar mode `Layout::build` gives each slot its `style_macos` value, so the shell draws the macOS styles. In tray mode the layout is as before, with `style_windows`.
-- **Fallback.** While the widget is unavailable, or while no item fits, `TrayHost` shows one application icon. Per-indicator tray icons do not show in taskbar mode.
+- **Fallback.** While the widget is unavailable, or while no item fits, `TrayHost` shows one application icon. Per-indicator tray icons do not show in taskbar mode, except while the widget is hidden for full screen: then they show as in tray mode, and the stored `display_mode` does not change ([ADR 0021](adr/0021-windows-taskbar-widget.md), amendment of 2026-12-11).
 
 In tray mode none of this exists: no widget window, appbar registration, hook, probe thread, animation timer or taskbar model is created (FR-002, SC-008).
 

@@ -176,3 +176,12 @@ Show pace, second change. At the owner's request the fade-in of the show is 100 
 Watch timer. On the owner's PC the widget stayed drawn while the taskbar slid away after the Start menu closed or after a click on the taskbar. Windows delivered the taskbar's location events, and in one case the foreground event, only after Explorer finished its animation, 430 to 680 ms late, while the UI thread of Vitalis was idle (stack samples show it waiting in GetMessage). Events alone cannot meet the rule that the widget leaves whenever the taskbar starts to leave. The widget window therefore has a watch timer of 32 ms that reads the taskbar's window rectangle. It exists only while the widget is on screen and the taskbar is shown under auto-hide; it does not exist with auto-hide off, while the taskbar is hidden or while the widget is hidden. This amends the decision that nothing is polled (item 12 and architecture Decision 5): the cost is about 31 wake-ups per second, each one a GetWindowRect, for the time the auto-hide taskbar is on screen. The 1 s tick also reads the hidden state again as a safety net.
 
 Hide moves with the taskbar. During the 100 ms fade-out each frame is drawn at the taskbar's current offset from its shown position, so the widget moves with the taskbar instead of along a curve of its own. The show stays a fade in place after the taskbar has been fully visible for 150 ms; a taskbar that comes back while the widget is fading out does not turn the fade around.
+
+## Amendment 2026-12-11: tray icons while the widget is hidden for full screen
+
+Dated 2026-12-11. This amends item 6, the statement that no icon shows while the widget is hidden for full screen, and the decision D-006 that taskbar mode removes the per-indicator tray icons. The original text stays as written.
+
+- **Tray icons while hidden for full screen.** While the widget is hidden for full screen or for a borderless full-screen window, the per-indicator tray icons are shown as in tray mode. The condition is the one of item 7, which is unchanged. When the condition ends, the icons are removed and the previous state returns: the application icon only, or no icon, as the widget state asks for it.
+- **Stored mode.** The stored `display_mode` does not change. The tray icons are a runtime state of the resident process only.
+- **Verification.** Hands-on checks with a real full-screen app are Not run.
+

@@ -634,6 +634,8 @@ void TaskbarHost::OnFullscreen(bool fullscreen)
         MarkAllDirty();
     }
     Redraw();
+    // Called once per real change (the guard above): App shows the per-indicator tray icons while the widget is hidden.
+    delegate_.OnWidgetFullscreenChanged(fullscreen);
 }
 
 void TaskbarHost::OnTaskbarRectMissing()

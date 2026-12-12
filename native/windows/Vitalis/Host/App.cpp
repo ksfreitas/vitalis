@@ -417,6 +417,8 @@ void App::Shutdown()
     }
     // The taskbar widget goes before the tray, as declared. It exists only in taskbar mode.
     taskbar_.reset();
+    fullscreenTray_ = false;
+    widgetIconWanted_ = false;
     // Icons first, then the power registrations, then the window they were made for, then the core.
     tray_.reset();
     power_.reset();
@@ -538,6 +540,10 @@ void App::ApplyDisplayMode(DisplayMode mode)
     if (effective == DisplayMode::Taskbar) {
         if (!taskbar_) {
             taskbar_.emplace(window_->Hwnd(), *this, &log_);
+            // A new host evaluates the full-screen rule again at its Start; that calls OnWidgetFullscreenChanged
+            // when the hide holds. The host starts in the Starting state, which wants the application icon.
+            fullscreenTray_ = false;
+            widgetIconWanted_ = true;
             log_.log(LogLevel::Info, "display mode: taskbar");
             if (processElevated_) {
                 // UIPI (ADR 0010, ADR 0021): explorer.exe sends the appbar callback of the widget from a lower
@@ -564,6 +570,9 @@ void App::ApplyDisplayMode(DisplayMode mode)
         taskbar_.reset();
         log_.log(LogLevel::Info, "display mode: tray");
     }
+    // No widget is left, so no full-screen hide is in effect and no application icon is wanted (runtime state only).
+    fullscreenTray_ = false;
+    widgetIconWanted_ = false;
     // The indicator icons come back with their last readings, then the current layout is applied to them.
     tray_->SetMode(vitalis::TrayMode::Indicators);
     if (core_) {
@@ -1057,9 +1066,30 @@ void App::OnWidgetApplicationIconWanted(bool wanted)
 {
     // The host calls this only when the wanted value changes. The application icon replaces the indicator icons while the
     // widget starts, is unavailable or has no room for an item; when it is not wanted, the notification area shows nothing.
+    // While the widget is hidden for full screen, the indicator icons are shown instead (TrayModeInTaskbarMode).
+    widgetIconWanted_ = wanted;
     if (tray_) {
-        tray_->SetMode(wanted ? vitalis::TrayMode::AppIconOnly : vitalis::TrayMode::None);
+        tray_->SetMode(vitalis::TrayModeInTaskbarMode(fullscreenTray_, wanted));
     }
+}
+
+void App::OnWidgetFullscreenChanged(bool hidden)
+{
+    // While the widget is hidden for full screen, the per-indicator tray icons take its place, as in tray mode. The previous
+    // state returns when the hide ends. Runtime state only: the stored display_mode is not changed.
+    fullscreenTray_ = hidden;
+    if (!taskbar_ || !tray_) {
+        return;
+    }
+    tray_->SetMode(vitalis::TrayModeInTaskbarMode(hidden, widgetIconWanted_));
+    if (hidden && core_) {
+        // The indicator icons come back with their last readings; the current layout is applied as in ApplyDisplayMode.
+        if (const std::optional<vitalis::Layout> layout = core_->Layout()) {
+            tray_->ApplyLayout(*layout);
+        }
+    }
+    log_.log(LogLevel::Info,
+             hidden ? "taskbar: full screen, tray icons shown" : "taskbar: full screen ended, tray icons hidden");
 }
 
 }  // namespace vitalis::host

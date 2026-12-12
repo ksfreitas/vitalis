@@ -1,6 +1,7 @@
 // Tests of the pure rules of the taskbar widget (Platform/TaskbarRules.{h,cpp}): the display mode of the settings, the
-// effective mode on this build, the application icon, the auto-hide test, the effect of a probe snapshot, the state of a
-// reading and of a fused item, the accent color of a registry value, and the sanitizing of a chart sample. Each rule gets
+// effective mode on this build, the application icon, the tray mode in taskbar mode, the auto-hide test, the effect of a
+// probe snapshot, the state of a reading and of a fused item, the accent color of a registry value, and the sanitizing of a
+// chart sample. Each rule gets
 // plain inputs here, so no window, timer or OS call is needed. The host applies the rules; its functions are the reference
 // the rules copy.
 #include "TestHarness.h"
@@ -15,6 +16,7 @@ using vitalis::ProbeEffect;
 using vitalis::ProbeStatus;
 using vitalis::RuleItemState;
 using vitalis::TaskbarEdge;
+using vitalis::TrayMode;
 using vitalis::WidgetPhase;
 
 namespace {
@@ -61,6 +63,20 @@ TEST(taskbar_rules_application_icon_wanted_follows_the_phase)
     CHECK(!vitalis::ApplicationIconWanted(WidgetPhase::FullscreenHidden, false));
     CHECK(!vitalis::ApplicationIconWanted(WidgetPhase::TaskbarHidden, false));
     CHECK(vitalis::ApplicationIconWanted(WidgetPhase::TaskbarHidden, true));
+}
+
+// A full-screen hide shows the per-indicator icons, whether or not the application icon is wanted.
+TEST(taskbar_rules_tray_mode_fullscreen_hide_shows_the_indicators)
+{
+    CHECK(vitalis::TrayModeInTaskbarMode(true, true) == TrayMode::Indicators);
+    CHECK(vitalis::TrayModeInTaskbarMode(true, false) == TrayMode::Indicators);
+}
+
+// Without a full-screen hide the application icon follows its wanted flag: the icon alone when wanted, nothing otherwise.
+TEST(taskbar_rules_tray_mode_without_fullscreen_follows_the_application_icon)
+{
+    CHECK(vitalis::TrayModeInTaskbarMode(false, true) == TrayMode::AppIconOnly);
+    CHECK(vitalis::TrayModeInTaskbarMode(false, false) == TrayMode::None);
 }
 
 // A bottom taskbar, 60 px high: the visible thickness is the height on the monitor. Fully visible is 60, exactly
