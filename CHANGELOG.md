@@ -24,6 +24,8 @@ All notable changes to this project are documented in this file. The format foll
 - Windows: the Power card of the Temperature panel lists its rows in the order the core sends them, largest first, so the total leads its components, as on macOS. It was listed last.
 - Windows: choosing Quit in the tray menu also closes the settings process when it is still running, even without a visible window. It is asked to close first and ended after 2 seconds if it does not.
 - Windows and macOS: the hands-on checks of version 0.1.1 are done, as reported by the owner on 2026-12-11. The validation records still list some rows as Partial or Not run.
+- Windows: in taskbar mode the two network indicators are one row, Network, on the Indicators page of Settings, as on macOS. The row applies to both indicators, and moving it moves both. The settings file still keeps both entries.
+- Windows: in taskbar mode, while a full-screen app or a borderless full-screen window hides the widget, the tray icons of the indicators are shown instead, and the taskbar widget comes back when it ends. The stored display mode does not change.
 
 ### Fixed
 

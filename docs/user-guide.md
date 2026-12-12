@@ -100,7 +100,7 @@ When there is room for only some indicators, the widget drops the last ones in y
 
 ### Full-screen apps and auto-hide
 
-- The widget hides while a full-screen app, a video in full screen, a game in a borderless full-screen window or a presentation runs on its monitor. It shows again when they end. While it is hidden for this reason, it draws nothing. Vitalis has no list of exceptions.
+- The widget hides while a full-screen app, a video in full screen, a game in a borderless full-screen window or a presentation runs on its monitor. It shows again when they end. While it is hidden for this reason, it draws nothing. The tray icons of the indicators are shown instead, and they go away when the full-screen app ends. Vitalis has no list of exceptions.
 - The widget never takes keyboard focus and does not activate.
 - When the taskbar is set to auto-hide, the widget fades out quickly as the taskbar starts to hide. When the taskbar shows again, the widget waits until it is fully visible and stable, then fades in.
 - The widget stays above the taskbar, also while the Start menu or Search is open.
@@ -268,6 +268,7 @@ The window is at least 640 by 560 pixels at 100% scale. Below 780 pixels wide th
 
 - **Preview**: the tray as it looks on a **Light taskbar** and on a **Dark taskbar**, in the order of the list. Side by side when the page is wide enough, one below the other when it is narrow. A disk indicator shows the used share of its volume, read when the page opens.
 - **Order and appearance**: one row per indicator. Each row shows its tray icon, its name and a summary such as `Number · warning at 70% · critical at 90%`. The switch in the header is **Show in the tray**. Open the row to change its **Style**, its **Thresholds** (**Warning** and **Critical**), **Color the value on alert** and **Keep history while hidden**. A rate (**DN** and **UP**) has a **Unit** instead of thresholds: Automatic, KiB/s, MiB/s or bit/s.
+- In taskbar mode the Download and Upload indicators are one row, Network, and its switch, style and unit apply to both.
 - **Move an indicator**: drag the handle at the left of its row to a new place, open the row's menu with the right mouse button or the Menu key to choose **Move up**, **Move down**, **Move to the start** or **Move to the end**, or select the row and press Alt+Up or Alt+Down.
 - **Restore defaults** (beside the list heading): after a confirmation, the order, visibility, styles and thresholds of all indicators go back to the defaults, and the unit of **DN** and **UP** goes back to bit/s.
 - An indicator that this computer cannot provide, such as the GPU temperature on a computer without a sensor, stays in the list dimmed, with **Not available on this computer**, and its controls are disabled.
