@@ -1,0 +1,83 @@
+{
+    "section":  "basics",
+    "timestampUtc":  "2026-12-11T01:48:30.6275245Z",
+    "machine":  "KSDESK",
+    "dpiAware":  true,
+    "taskbarState":  {
+                         "autoHide":  true,
+                         "alwaysOnTop":  false
+                     },
+    "scriptVersion":  "2026-12-10.3",
+    "osBuild":  "10.0.26300",
+    "error":  null,
+    "trayFound":  true,
+    "trayWindowRect":  {
+                           "left":  0,
+                           "top":  2100,
+                           "right":  3840,
+                           "bottom":  2160,
+                           "width":  3840,
+                           "height":  60
+                       },
+    "appBarPosition":  {
+                           "ok":  true,
+                           "edge":  "bottom",
+                           "rect":  {
+                                        "left":  0,
+                                        "top":  2100,
+                                        "right":  3840,
+                                        "bottom":  2160,
+                                        "width":  3840,
+                                        "height":  60
+                                    }
+                       },
+    "appBarState":  {
+                        "raw":  1,
+                        "autoHide":  true,
+                        "alwaysOnTop":  false
+                    },
+    "trayDpi":  120,
+    "os":  {
+               "status":  0,
+               "major":  10,
+               "minor":  0,
+               "build":  26300,
+               "platformId":  2,
+               "csd":  "",
+               "text":  "10.0.26300"
+           },
+    "primaryMonitor":  {
+                           "monitor":  {
+                                           "left":  0,
+                                           "top":  0,
+                                           "right":  3840,
+                                           "bottom":  2160,
+                                           "width":  3840,
+                                           "height":  2160
+                                       },
+                           "work":  {
+                                        "left":  0,
+                                        "top":  0,
+                                        "right":  3840,
+                                        "bottom":  2160,
+                                        "width":  3840,
+                                        "height":  2160
+                                    },
+                           "flags":  1
+                       },
+    "rawScreenPixels":  {
+                            "width":  3840,
+                            "height":  2160
+                        },
+    "registry":  {
+                     "taskbarAl":  1,
+                     "systemUsesLightTheme":  0,
+                     "appsUseLightTheme":  0,
+                     "personalizeColorPrevalence":  0,
+                     "enableTransparency":  1,
+                     "dwmColorPrevalence":  0,
+                     "dwmAccentColor":  4289815296,
+                     "accentColorMenu":  4289815296,
+                     "accentColorMenuHex":  "#0063B1"
+                 }
+}

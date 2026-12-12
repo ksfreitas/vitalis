@@ -24,6 +24,9 @@ constexpr wchar_t kMutexName[] = L"Local\\Vitalis.Resident";
 constexpr wchar_t kMutexSecurityDescriptor[] = L"D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGX;;;IU)";
 
 constexpr wchar_t kTaskbarCreatedName[] = L"TaskbarCreated";
+// Registered by the taskbar widget (TaskbarHost): the appbar callback and the probe wake-up of the probe thread.
+constexpr wchar_t kTaskbarAppBarName[] = L"Vitalis.TaskbarAppBar";
+constexpr wchar_t kTaskbarProbeName[] = L"Vitalis.TaskbarProbe";
 
 // WM_SETTINGCHANGE parameter names this window reacts to.
 constexpr wchar_t kImmersiveColorSet[] = L"ImmersiveColorSet";
@@ -69,6 +72,18 @@ UINT OpenSettingsMessage()
 UINT TaskbarCreatedMessage()
 {
     static const UINT message = RegisterWindowMessageW(kTaskbarCreatedName);
+    return message;
+}
+
+UINT TaskbarAppBarMessage()
+{
+    static const UINT message = RegisterWindowMessageW(kTaskbarAppBarName);
+    return message;
+}
+
+UINT TaskbarProbeMessage()
+{
+    static const UINT message = RegisterWindowMessageW(kTaskbarProbeName);
     return message;
 }
 
@@ -195,6 +210,9 @@ LRESULT MessageWindow::Dispatch(HWND hwnd, UINT message, WPARAM wParam, LPARAM l
         case WM_DISPLAYCHANGE:
             delegate_.OnDisplayChanged();
             return 0;
+        case WM_DWMCOLORIZATIONCOLORCHANGED:
+            delegate_.OnDwmColorizationChanged();
+            return 0;
         default:
             break;
         }
@@ -218,6 +236,15 @@ LRESULT MessageWindow::Dispatch(HWND hwnd, UINT message, WPARAM wParam, LPARAM l
         }
         if (IsRegistered(message, elevated::ResidentQuitMessage())) {
             delegate_.OnQuitRequested();
+            return 0;
+        }
+        if (IsRegistered(message, TaskbarAppBarMessage())) {
+            delegate_.OnAppBarCallback(wParam, lParam);
+            return 0;
+        }
+        if (IsRegistered(message, TaskbarProbeMessage())) {
+            // The probe wake-up carries no data; the delegate takes the snapshot from the probe itself.
+            delegate_.OnTaskbarProbe();
             return 0;
         }
     } catch (...) {

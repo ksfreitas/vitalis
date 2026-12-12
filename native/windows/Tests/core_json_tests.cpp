@@ -103,6 +103,76 @@ TEST(core_json_layout_defaults_alert_color_to_true)
     CHECK(!layout->slots[0].gpuSlot.has_value());
 }
 
+// disk_id is read as a string on a disk slot; a slot without it has an empty diskId, and a disk_id that is not a
+// string refuses the layout, as a gpu_slot that is not a number does.
+TEST(core_json_layout_reads_disk_id_of_a_disk_slot)
+{
+    const std::optional<vitalis::Layout> layout = vitalis::ParseLayout(
+        R"json({"layout_revision": 1, "slots": [{"slot": 0, "indicator": "cpu", "label": "CPU", "style": "number", "module": "cpu"}, {"slot": 1, "indicator": "disk:0", "label": "SSD", "style": "bar", "module": "disk", "disk_id": "vol-c"}]})json");
+    CHECK(layout.has_value());
+    if (!layout) {
+        return;
+    }
+    CHECK_EQ(layout->slots.size(), std::size_t{2});
+    if (layout->slots.size() != 2) {
+        return;
+    }
+    CHECK(layout->slots[0].diskId.empty());
+    CHECK(layout->slots[1].diskId == "vol-c");
+
+    CHECK(!vitalis::ParseLayout(R"json({"layout_revision": 1, "slots": [{"slot": 0, "indicator": "disk:0", "label": "SSD", "style": "bar", "module": "disk", "disk_id": 3}]})json").has_value());
+}
+
+// A disk slot without disk_id: the member is optional, so the layout parses and diskId is empty.
+TEST(core_json_layout_disk_slot_without_disk_id_is_empty)
+{
+    const std::optional<vitalis::Layout> layout = vitalis::ParseLayout(
+        R"json({"layout_revision": 1, "slots": [{"slot": 2, "indicator": "disk:1", "label": "D", "style": "bar", "module": "disk"}]})json");
+    CHECK(layout.has_value());
+    if (!layout) {
+        return;
+    }
+    CHECK_EQ(layout->slots.size(), std::size_t{1});
+    if (layout->slots.size() != 1) {
+        return;
+    }
+    CHECK(layout->slots[0].module == "disk");
+    CHECK(layout->slots[0].diskId.empty());
+}
+
+// A null disk_id: the parser reads a null member as absent (Member), so the layout parses and diskId is empty. Only a
+// disk_id that is present and not text refuses the layout.
+TEST(core_json_layout_null_disk_id_is_read_as_absent)
+{
+    const std::optional<vitalis::Layout> layout = vitalis::ParseLayout(
+        R"json({"layout_revision": 1, "slots": [{"slot": 2, "indicator": "disk:1", "label": "D", "style": "bar", "module": "disk", "disk_id": null}]})json");
+    CHECK(layout.has_value());
+    if (!layout) {
+        return;
+    }
+    CHECK_EQ(layout->slots.size(), std::size_t{1});
+    if (layout->slots.size() != 1) {
+        return;
+    }
+    CHECK(layout->slots[0].diskId.empty());
+}
+
+// An empty disk_id is text, so it is read and gives an empty diskId.
+TEST(core_json_layout_empty_disk_id_is_empty)
+{
+    const std::optional<vitalis::Layout> layout = vitalis::ParseLayout(
+        R"json({"layout_revision": 1, "slots": [{"slot": 2, "indicator": "disk:1", "label": "D", "style": "bar", "module": "disk", "disk_id": ""}]})json");
+    CHECK(layout.has_value());
+    if (!layout) {
+        return;
+    }
+    CHECK_EQ(layout->slots.size(), std::size_t{1});
+    if (layout->slots.size() != 1) {
+        return;
+    }
+    CHECK(layout->slots[0].diskId.empty());
+}
+
 TEST(core_json_layout_ignores_unknown_fields)
 {
     const std::optional<vitalis::Layout> layout = vitalis::ParseLayout(

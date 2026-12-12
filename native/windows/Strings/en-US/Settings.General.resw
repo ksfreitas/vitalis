@@ -29,13 +29,28 @@
     <value>Restore defaults</value>
   </data>
   <data name="settings.general.reset.help" xml:space="preserve">
-    <value>Resets the update interval, start with Windows, the graphics cards, the crisp icon and the listed processes to their defaults. Administrator mode does not change.</value>
+    <value>Resets the update interval, start with Windows, the graphics cards, the crisp icon, the listed processes and the display mode to their defaults. Administrator mode does not change.</value>
   </data>
   <data name="settings.general.start_at_login.name" xml:space="preserve">
     <value>Start with Windows</value>
   </data>
   <data name="settings.general.start_at_login.help" xml:space="preserve">
     <value>Vitalis opens in the tray when you sign in to your account.</value>
+  </data>
+  <data name="settings.general.display.name" xml:space="preserve">
+    <value>Display</value>
+  </data>
+  <data name="settings.general.display.help" xml:space="preserve">
+    <value>Choose where Vitalis shows the indicators. The taskbar mode is experimental.</value>
+  </data>
+  <data name="settings.general.display.tray" xml:space="preserve">
+    <value>Tray icons</value>
+  </data>
+  <data name="settings.general.display.taskbar" xml:space="preserve">
+    <value>Taskbar (experimental)</value>
+  </data>
+  <data name="settings.general.display.taskbar_unavailable" xml:space="preserve">
+    <value>Taskbar mode needs Windows 11.</value>
   </data>
   <data name="settings.general.update_interval.name" xml:space="preserve">
     <value>Update interval</value>

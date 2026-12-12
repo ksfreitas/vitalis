@@ -106,6 +106,11 @@ bool PerGpuSupported(std::optional<std::size_t> gpuCount)
     return !gpuCount || *gpuCount >= kMinGpusForPerGpu;
 }
 
+int DisplayItemIndex(bool storedTaskbar, bool taskbarSupported)
+{
+    return storedTaskbar && taskbarSupported ? kDisplayTaskbarIndex : kDisplayTrayIndex;
+}
+
 std::string BoolPatch(std::string_view field, bool value)
 {
     std::string patch = "{\"";
@@ -140,10 +145,15 @@ std::string GpuModePatch(bool perGpu)
     return perGpu ? "{\"gpu_tray_mode\": \"per_gpu\"}" : "{\"gpu_tray_mode\": \"busiest\"}";
 }
 
+std::string DisplayModePatch(bool taskbar)
+{
+    return taskbar ? "{\"display_mode\": \"taskbar\"}" : "{\"display_mode\": \"tray\"}";
+}
+
 std::string ResetGeneralPatch()
 {
     return "{\"update_interval_s\": null, \"history_interval_s\": null, \"start_at_login\": null, "
-           "\"crisp_icon\": null, \"gpu_tray_mode\": null, \"process_rows\": null}";
+           "\"crisp_icon\": null, \"gpu_tray_mode\": null, \"process_rows\": null, \"display_mode\": null}";
 }
 
 ElevatedOutcome ElevatedOutcomeFor(bool enableRequested, const elevated::ElevatedResult& result)

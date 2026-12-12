@@ -40,8 +40,10 @@ struct TrayMenuA11yRequest;
 class TrayMenuWindow {
 public:
     // entries: the items in display order. rootName: the accessible name of the menu (the product name). anchor: the tray
-    // anchor in screen pixels, the cursor of the tray callback.
-    TrayMenuWindow(std::vector<TrayMenuEntry> entries, std::wstring rootName, POINT anchor);
+    // anchor in screen pixels, the cursor of the tray callback. owner: the window that owns the menu window, or null. The
+    // taskbar window is given so the menu is drawn above the Start menu and the widget, which are in a higher z-order band
+    // than a window without an owner.
+    TrayMenuWindow(std::vector<TrayMenuEntry> entries, std::wstring rootName, POINT anchor, HWND owner = nullptr);
     // Destroys the window if it is still open.
     ~TrayMenuWindow();
 
@@ -81,6 +83,7 @@ private:
     std::vector<TrayMenuEntry> entries_;
     std::wstring rootName_;
     POINT anchor_{};
+    HWND owner_ = nullptr;
     bool light_ = true;          // the apps theme (AppsUseLightTheme)
     bool highContrast_ = false;  // SPI_GETHIGHCONTRAST at open
     TrayMenuModel model_;

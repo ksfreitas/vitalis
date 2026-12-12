@@ -104,6 +104,23 @@ Status 2026-12-08. Released as v0.1.0 on 2026-12-08 with the macOS zip. The Wind
 
 The right-click menu of an indicator is a topmost popup window drawn with Direct2D (`Host/TrayMenuWindow`), created when it opens and destroyed when it closes. Its geometry and keyboard model are pure (`Platform/TrayMenuLayout`); its drawing is in `Platform/TrayMenuDraw`. It has its own UI Automation provider (`Host/TrayMenuAccessibility`). The native HMENU of the first version is gone (ADR 0008, amendment of 2026-12-06).
 
+### Taskbar widget (Windows, experimental)
+
+The experimental taskbar mode is designed in [ADR 0021](adr/0021-windows-taskbar-widget.md) and [ADR 0022](adr/0022-taskbar-probe-thread.md), and specified in `specs/taskbar-widget/`. Nothing here is verified on hardware. The spike record in `specs/taskbar-widget/validation/` holds the only hardware results so far, for one taskbar edge of one Windows build.
+
+The mode is chosen by the `display_mode` setting (`tray` by default, or `taskbar`). In taskbar mode the resident process has these parts:
+
+- **Widget window.** `TaskbarWidgetWindow` is one layered, topmost, no-activate window (`WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`), created topmost and without an owner. It draws with software Direct2D (`ID2D1DCRenderTarget`) into a 32-bit premultiplied DIB and presents it with `UpdateLayeredWindow`. The fade and the slide use that same call, so an animation does not redraw the content.
+- **Watcher.** `TaskbarWatcher` runs on the UI thread. It registers a callback-only appbar (`ABM_NEW`, never `ABM_SETPOS`, so no work area is reserved) for the taskbar notifications, and reads the taskbar rectangle, the edge and the auto-hide state. It also installs out-of-context WinEvent hooks for the location and reorder events of `Shell_TrayWnd` and for foreground changes. These are window event hooks, not input hooks. Nothing polls the taskbar.
+- **Probe.** `TaskbarProbe` is the one extra thread of the mode. It initializes COM as MTA, uses UI Automation with 500 ms timeouts, and reads only the taskbar elements it needs, found by class name and automation id, never by their localized names. It debounces the change events and posts a `ProbeSnapshot` (status, rectangles and sequence number) to the message window. It never calls the core. It starts when taskbar mode starts and is joined when the mode stops.
+- **Models.** The pure parts live in `Platform/`, without window code: `WidgetLayout`, `WidgetRenderer`, `WidgetSeries`, `WidgetStyles`, `TaskbarPalette`, `TaskbarGeometry`, `FullscreenRule`, `WidgetAnimation` and `TaskbarProbeModel`.
+- **Layout.** In taskbar mode `Layout::build` gives each slot its `style_macos` value, so the shell draws the macOS styles. In tray mode the layout is as before, with `style_windows`.
+- **Fallback.** While the widget is unavailable, or while no item fits, `TrayHost` shows one application icon. Per-indicator tray icons do not show in taskbar mode.
+
+In tray mode none of this exists: no widget window, appbar registration, hook, probe thread, animation timer or taskbar model is created (FR-002, SC-008).
+
+Open items, recorded in ADR 0021: taskbar mode in the elevated mode (ADR 0010) is not tested yet, and keyboard-only navigation is not offered.
+
 ### Elevated mode (Windows, optional)
 
 The optional elevated mode (ADR 0010) makes Vitalis run elevated only when the user turns it on, for the per-process network list (ADR 0009). The state is the Task Scheduler task `\Vitalis\Vitalis`, read through `Platform/ElevatedMode` when the settings page opens and once at start. Turning the mode on or off runs `Vitalis.exe --elevated-task enable|disable` elevated once; that helper registers or deletes the task, quits the running resident through the `Vitalis.Quit` message (it leaves a running settings process alone, because the settings window starts the helper), and starts the copy that the mode needs. The decisions that keep the elevated copy safe are in `Platform/ElevatedTask` (the start decision, the single-instance rule and the helper flows, all tested with fakes): the resident's message window allows the settings messages through UIPI, the single-instance mutex can be seen by the user's unelevated processes, and the settings window is started with the token of the shell (ADR 0010, amendment 2026-12-07) so that it never runs elevated.
@@ -156,6 +173,10 @@ The optional elevated mode (ADR 0010) makes Vitalis run elevated only when the u
 - 0016: Panel scrolling (Accepted, 2026-12-08).
 - 0017: Read the health and the temperature of the Windows disks through the storage IOCTL (Accepted, 2026-12-08; amended 2026-12-08).
 - 0018: Windows hardware sensors in two tiers, the second through the bundled read-only PawnIO driver (Accepted, 2026-12-08).
+- 0019: Background history of panel readings (Proposed, 2026-12-09).
+- 0020: Floating row history charts in non-activating windows (Proposed, 2026-12-09).
+- 0021: Show the indicators on the Windows 11 taskbar in one layered window, as an experimental mode (Proposed, 2026-12-10).
+- 0022: Read the taskbar space through a UI Automation probe thread, alive only in taskbar mode (Proposed, 2026-12-10).
 
 ## CodeAdvisor Conventions
 

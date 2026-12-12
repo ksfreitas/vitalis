@@ -11,6 +11,7 @@
 #include "Platform/GeneralPageModel.h"
 #include "Platform/NumberFormat.h"
 #include "Platform/SettingsLayout.h"
+#include "Platform/TaskbarSupport.h"
 #include "SettingsControls.h"
 #include "StringIds.h"
 #include "Strings.h"
@@ -200,6 +201,17 @@ bool PerGpuMember(json::JsonObject const& object)
     return std::wstring_view(mode) == L"per_gpu";
 }
 
+// True when display_mode is taskbar. A missing or other value is tray, the default.
+bool TaskbarModeMember(json::JsonObject const& object)
+{
+    const std::optional<json::IJsonValue> value = FindMember(object, L"display_mode");
+    if (!value || value->ValueType() != json::JsonValueType::String) {
+        return false;
+    }
+    const winrt::hstring mode = value->GetString();
+    return std::wstring_view(mode) == L"taskbar";
+}
+
 // The application resources resolve the theme keys (SettingsControls.cpp, ElevatedModeCard.cpp). Looked up at each use, so
 // a theme change is seen.
 xaml::Style StyleOf(xaml::ResourceDictionary const& resources, std::wstring_view key)
@@ -321,6 +333,25 @@ namespace winrt::VitalisSettings::implementation
                     Loc(vitalis::strings::IDS_SETTINGS_GENERAL_START_AT_LOGIN_HELP));
         startAtLoginToggle_.Toggled([this](auto const&, auto const&) { OnStartAtLoginToggled(); });
 
+        // Display: the tray icons or the taskbar (experimental). The taskbar option is disabled below Windows 11, and the reason
+        // is shown under the box.
+        taskbarSupported_ = vitalis::IsTaskbarModeSupported(vitalis::CurrentBuild());
+        displayBox_ = xc::ComboBox();
+        displayBox_.MinWidth(160);
+        xc::ComboBoxItem trayItem;
+        trayItem.Content(winrt::box_value(Loc(vitalis::strings::IDS_SETTINGS_GENERAL_DISPLAY_TRAY)));
+        taskbarItem_ = xc::ComboBoxItem();
+        taskbarItem_.Content(winrt::box_value(Loc(vitalis::strings::IDS_SETTINGS_GENERAL_DISPLAY_TASKBAR)));
+        displayBox_.Items().Append(trayItem);
+        displayBox_.Items().Append(taskbarItem_);
+        NameControl(displayBox_, Loc(vitalis::strings::IDS_SETTINGS_GENERAL_DISPLAY_NAME),
+                    Loc(vitalis::strings::IDS_SETTINGS_GENERAL_DISPLAY_HELP));
+        displayBox_.SelectionChanged([this](auto const&, xc::SelectionChangedEventArgs const&) {
+            OnDisplayModeSelected(displayBox_.SelectedIndex());
+        });
+        displayUnavailable_ = MakeNote(Loc(vitalis::strings::IDS_SETTINGS_GENERAL_DISPLAY_TASKBAR_UNAVAILABLE), captionStyle);
+        displayUnavailable_.Visibility(taskbarSupported_ ? xaml::Visibility::Collapsed : xaml::Visibility::Visible);
+
         intervalBox_ = xc::ComboBox();
         intervalBox_.MinWidth(160);
         NameControl(intervalBox_, Loc(vitalis::strings::IDS_SETTINGS_GENERAL_UPDATE_INTERVAL_NAME),
@@ -401,6 +432,10 @@ namespace winrt::VitalisSettings::implementation
         children.push_back(Card(HeaderIcon(pageResources, L"", L"", L"Icon.Power"),
                                 Loc(vitalis::strings::IDS_SETTINGS_GENERAL_START_AT_LOGIN_NAME),
                                 Loc(vitalis::strings::IDS_SETTINGS_GENERAL_START_AT_LOGIN_HELP), startAtLoginToggle_));
+        children.push_back(Card(HeaderIcon(pageResources, L"", L"", L""),
+                                Loc(vitalis::strings::IDS_SETTINGS_GENERAL_DISPLAY_NAME),
+                                Loc(vitalis::strings::IDS_SETTINGS_GENERAL_DISPLAY_HELP), displayBox_));
+        children.push_back(displayUnavailable_);
         children.push_back(Card(HeaderIcon(pageResources, L"Icon.Clock", L"Icon.Clock.StrokeWidth", L""),
                                 Loc(vitalis::strings::IDS_SETTINGS_GENERAL_UPDATE_INTERVAL_NAME),
                                 Loc(vitalis::strings::IDS_SETTINGS_GENERAL_UPDATE_INTERVAL_HELP), intervalBox_));
@@ -461,11 +496,14 @@ namespace winrt::VitalisSettings::implementation
         stored_.historyIntervalS = HistoryIntervalMember(*settings);
         stored_.processRows = ProcessRowsMember(*settings);
         stored_.perGpu = PerGpuMember(*settings);
+        stored_.taskbarMode = TaskbarModeMember(*settings);
 
         // The controls take the stored values with their change events suppressed, so nothing is saved back.
         const ScopedFlag populating(populating_, true);
         startAtLoginToggle_.IsOn(stored_.startAtLogin);
         crispIconToggle_.IsOn(stored_.crispIcon);
+        // Below Windows 11 the taskbar item is disabled and the tray item is selected. The stored value is left as it is.
+        displayBox_.SelectedIndex(general::DisplayItemIndex(stored_.taskbarMode, taskbarSupported_));
         PopulateIntervalChoices(stored_.updateIntervalS);
         PopulateHistoryIntervalChoices(stored_.historyIntervalS);
         ShowProcessRows(stored_.processRows);
@@ -527,6 +565,7 @@ namespace winrt::VitalisSettings::implementation
     {
         available_ = available;
         startAtLoginToggle_.IsEnabled(available);
+        displayBox_.IsEnabled(available);
         crispIconToggle_.IsEnabled(available);
         intervalBox_.IsEnabled(available);
         historyIntervalBox_.IsEnabled(available);
@@ -534,6 +573,7 @@ namespace winrt::VitalisSettings::implementation
         gpuModeBox_.IsEnabled(available);
         resetButton_.IsEnabled(available);
         perGpuItem_.IsEnabled(available && perGpuSupported_);
+        taskbarItem_.IsEnabled(available && taskbarSupported_);
     }
 
     void GeneralPage::UpdateGpuAvailability()
@@ -694,6 +734,20 @@ namespace winrt::VitalisSettings::implementation
         }
         if (SavePatch(general::GpuModePatch(perGpu))) {
             stored_.perGpu = perGpu;
+        }
+    }
+
+    void GeneralPage::OnDisplayModeSelected(int index)
+    {
+        if (populating_) {
+            return;
+        }
+        const bool taskbar = index == general::kDisplayTaskbarIndex;
+        if (taskbar == stored_.taskbarMode) {
+            return;
+        }
+        if (SavePatch(general::DisplayModePatch(taskbar))) {
+            stored_.taskbarMode = taskbar;
         }
     }
 

@@ -51,6 +51,14 @@ public:
     // Vitalis.Quit: the elevated mode helper asks the running resident to quit (ADR 0010). The resident leaves its
     // message loop through the normal shutdown path.
     virtual void OnQuitRequested() = 0;
+    // Vitalis.TaskbarAppBar: the appbar callback of the taskbar widget (ABN_* notifications from explorer.exe). wParam and
+    // lParam are passed on unchanged (TaskbarWatcher::OnAppBarMessage).
+    virtual void OnAppBarCallback(WPARAM wParam, LPARAM lParam) = 0;
+    // Vitalis.TaskbarProbe: a wake-up of the probe thread saying that a new UI Automation snapshot is ready. It carries no
+    // data (wParam and lParam are 0); the receiver takes the snapshot from the probe itself.
+    virtual void OnTaskbarProbe() = 0;
+    // WM_DWMCOLORIZATIONCOLORCHANGED: the accent color changed.
+    virtual void OnDwmColorizationChanged() = 0;
 };
 
 // Hidden top-level window of the resident process. It is not HWND_MESSAGE: message-only
@@ -116,6 +124,8 @@ UINT SettingsChangedMessage();      // Vitalis.SettingsChanged
 UINT CapabilitiesChangedMessage();  // Vitalis.CapabilitiesChanged
 UINT OpenSettingsMessage();         // Vitalis.OpenSettings
 UINT TaskbarCreatedMessage();       // TaskbarCreated
+UINT TaskbarAppBarMessage();        // Vitalis.TaskbarAppBar: the appbar callback of the taskbar widget
+UINT TaskbarProbeMessage();         // Vitalis.TaskbarProbe: a pure wake-up, posted by the probe thread (no data)
 // Vitalis.Quit is registered in Platform/ElevatedMode.h (elevated::ResidentQuitMessage).
 
 }  // namespace vitalis::host

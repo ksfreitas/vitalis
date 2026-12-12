@@ -8,6 +8,7 @@
 #include "CoreBridge.h"
 #include "Platform/CoreJson.h"
 #include "Platform/SettingsIpc.h"
+#include "Platform/TrayModel.h"
 
 #include <windows.h>
 
@@ -64,9 +65,13 @@ public:
     // "TaskbarCreated": Explorer restarted, so every icon is added again.
     void OnTaskbarCreated();
 
-    // Diagnostic (--debug-open-menu): opens the context menu above the primary taskbar, at the centre of its work area.
+    // Diagnostic (--debug-open-menu): opens the context menu above the primary taskbar, at the center of its work area.
     // The menu runs its own modal loop, so the call returns when the menu closes.
     void ShowDebugMenu();
+
+    // Opens the context menu at a screen point, as a right click does (the taskbar widget's right click). The menu runs its
+    // own modal loop, so the call returns when the menu closes. A request while the menu is open is dropped.
+    void OpenContextMenu(POINT anchor);
 
     // WM_SETTINGCHANGE "ImmersiveColorSet" or WM_DPICHANGED: clears the icon cache, redraws every icon and
     // refreshes the menu theme.
@@ -74,6 +79,10 @@ public:
 
     // The "crisp icon" setting (SettingsSummary::crispIcon). A change redraws every icon that has a reading.
     void SetCrispIcon(bool crisp);
+
+    // What the notification area shows (TrayModel::SetMode): Indicators is the tray mode, AppIconOnly shows the single
+    // application icon, whose left and right clicks open the context menu, and None shows nothing. Applied at once.
+    void SetMode(vitalis::TrayMode mode);
 
     // The layout revision applied, or nullopt before the first layout.
     std::optional<std::uint32_t> LayoutRevision() const;

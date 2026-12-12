@@ -100,6 +100,21 @@
   <data name="settings.indicators.style.columns" xml:space="preserve">
     <value>Columns</value>
   </data>
+  <data name="settings.indicators.style.chart" xml:space="preserve">
+    <value>Label and chart</value>
+  </data>
+  <data name="settings.indicators.style.ring" xml:space="preserve">
+    <value>Ring and value</value>
+  </data>
+  <data name="settings.indicators.style.glyph" xml:space="preserve">
+    <value>Icon and value</value>
+  </data>
+  <data name="settings.indicators.style.text" xml:space="preserve">
+    <value>Text only</value>
+  </data>
+  <data name="settings.indicators.style.read_write" xml:space="preserve">
+    <value>Read and write</value>
+  </data>
   <data name="settings.indicators.thresholds" xml:space="preserve">
     <value>Thresholds</value>
   </data>

@@ -109,6 +109,10 @@ pub struct Settings {
     pub crisp_icon: bool,
     /// How the GPU indicator picks its reading when several GPUs exist.
     pub gpu_tray_mode: GpuTrayMode,
+    /// Windows only: where the indicators are shown, the notification area (`"tray"`) or the taskbar
+    /// widget (`"taskbar"`). Absent or unknown in a file means the tray.
+    #[serde(deserialize_with = "lenient_display_mode")]
+    pub display_mode: DisplayMode,
     /// Indicators in display order.
     pub indicators: Vec<IndicatorSetting>,
     /// Monitored disks, at most 8, with unique slots from 0 to 7.
@@ -132,6 +136,18 @@ pub enum GpuTrayMode {
     Busiest,
     /// Show one indicator per GPU (`"per_gpu"`).
     PerGpu,
+}
+
+/// Where the indicators are shown on Windows (`display_mode`): the notification area or the taskbar
+/// widget.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DisplayMode {
+    /// The notification area (`"tray"`). The default.
+    #[default]
+    Tray,
+    /// The taskbar widget (`"taskbar"`).
+    Taskbar,
 }
 
 /// One entry of `indicators`: visibility, styles, thresholds and alert options of an indicator.
@@ -359,6 +375,7 @@ impl Default for Settings {
             start_at_login: true,
             crisp_icon: false,
             gpu_tray_mode: GpuTrayMode::Busiest,
+            display_mode: DisplayMode::Tray,
             indicators: default_indicators(),
             disks: vec![DiskSetting::default()],
             latency: LatencySettings::default(),
@@ -412,9 +429,9 @@ impl Default for LatencySettings {
 ///
 /// Changes made here: the schema becomes 1; the interval goes into 1 to 10; the history interval goes into 1 to 60;
 /// a `process_rows` outside 1 to 50 takes the default; disks with a slot
-/// outside 0 to 7 or a repeated slot are dropped, labels are cut to 4 characters (an empty
-/// label becomes `SSD`) and ids to 128 characters; indicators with an unknown id, a repeated id or a
-/// `disk:<slot>` without a matching disk are dropped; styles outside the allowed set take the default; thresholds are
+/// outside 0 to 7, a repeated slot or an id with an ASCII control character are dropped, labels are cut to 4
+/// characters (an empty label becomes `SSD`) and ids to 128 characters; indicators with an unknown id, a repeated id or
+/// a `disk:<slot>` without a matching disk are dropped; styles outside the allowed set take the default; thresholds are
 /// clamped (0 to 100, or 0 to 120 for temperatures), a missing one takes the default, and a pair in
 /// the wrong order is swapped; latency targets that are empty or contain disallowed characters
 /// become `gateway`; a `unit` other than `kib`, `mib` or `bit`, or any `unit` on an indicator
@@ -526,11 +543,12 @@ pub fn store(dir: &Path, settings: &Settings) -> Result<(), io::Error> {
 /// also drops the `disk:<slot>` indicators whose disk is no longer listed; no other patch drops
 /// anything. A network `unit` of `auto` is stored as absent. Out-of-range values are not clamped:
 /// they return the [`ValidationError`] that names the field. A fraction in `update_interval_s`,
-/// `history_interval_s` or a disk `slot` is `invalid_value`, and a result above the file limit is `too_long`. Nothing
-/// is written.
+/// `history_interval_s` or a disk `slot`, and a `display_mode` other than `tray` or `taskbar`, is `invalid_value`,
+/// and a result above the file limit is `too_long`. Nothing is written.
 pub fn apply_patch(current: &Settings, patch_json: &str) -> Result<Settings, ValidationError> {
     let patch = parse_patch(patch_json.as_bytes())?;
     reject_fractions(&patch)?;
+    reject_unknown_display_mode(&patch)?;
     let mut merged = serde_json::to_value(current).map_err(|_| invalid_value("settings"))?;
     merge_patch(&mut merged, &patch);
     let mut settings: Settings = match serde_json::from_value(merged.clone()) {
@@ -640,6 +658,19 @@ fn reject_fractions(patch: &Value) -> Result<(), ValidationError> {
                 }
             }
         }
+    }
+    Ok(())
+}
+
+/// Refuses a `display_mode` that is neither `"tray"` nor `"taskbar"`. On load such a value reads as the
+/// tray (see [`lenient_display_mode`]); a patch must not turn a bad value into the tray silently, so it
+/// refuses it. `null` is allowed: it resets the member to its default.
+fn reject_unknown_display_mode(patch: &Value) -> Result<(), ValidationError> {
+    let unknown = patch.get("display_mode").is_some_and(|value| {
+        !value.is_null() && !matches!(value.as_str(), Some("tray" | "taskbar"))
+    });
+    if unknown {
+        return Err(invalid_value("display_mode"));
     }
     Ok(())
 }
@@ -849,10 +880,18 @@ fn is_valid_target(target: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' | '_'))
 }
 
+/// `true` when a disk id holds an ASCII control character, which a disk id may not hold.
+fn has_refused_disk_id_char(id: &str) -> bool {
+    id.chars().any(|c| c.is_ascii_control())
+}
+
 fn clamp_disks(settings: &mut Settings) {
     let mut kept: Vec<DiskSetting> = Vec::new();
     for mut disk in std::mem::take(&mut settings.disks) {
-        if disk.slot > MAX_DISK_SLOT || kept.iter().any(|earlier| earlier.slot == disk.slot) {
+        if disk.slot > MAX_DISK_SLOT
+            || kept.iter().any(|earlier| earlier.slot == disk.slot)
+            || has_refused_disk_id_char(&disk.id)
+        {
             continue;
         }
         disk.label = clamp_disk_label(&disk.label);
@@ -1011,6 +1050,9 @@ fn validate_disks(disks: &[DiskSetting]) -> Result<(), ValidationError> {
                 format!("disks[{index}].id"),
                 MAX_DISK_ID_CHARS as f64,
             ));
+        }
+        if has_refused_disk_id_char(&disk.id) {
+            return Err(invalid_value(format!("disks[{index}].id")));
         }
     }
     Ok(())
@@ -1214,6 +1256,18 @@ fn lenient_process_rows<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u3
     Ok(match value.as_f64() {
         Some(number) if number.fract() == 0.0 => number as u32,
         _ => DEFAULT_PROCESS_ROWS,
+    })
+}
+
+/// Reads `display_mode`. Only the text `"taskbar"` gives the taskbar. Any other value (an unknown text, a
+/// number, a boolean, null) reads as the tray, so the load never fails for it and keeps the other members.
+fn lenient_display_mode<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<DisplayMode, D::Error> {
+    let value = Value::deserialize(deserializer)?;
+    Ok(match value.as_str() {
+        Some("taskbar") => DisplayMode::Taskbar,
+        _ => DisplayMode::Tray,
     })
 }
 

@@ -12,6 +12,7 @@
 #include "Platform/SettingsLayout.h"
 #include "Platform/Tokens.h"
 #include "Platform/VolumeUsageReader.h"
+#include "Platform/WidgetStyles.h"
 #include "StringIds.h"
 #include "Strings.h"
 
@@ -53,6 +54,16 @@ namespace winrt::VitalisSettings::implementation
             vitalis::strings::IDS_SETTINGS_INDICATORS_STYLE_NUMBER,
             vitalis::strings::IDS_SETTINGS_INDICATORS_STYLE_BAR,
             vitalis::strings::IDS_SETTINGS_INDICATORS_STYLE_COLUMNS,
+        };
+
+        // The names of the taskbar drawings, in the order of settings::RowTexts::macosStyleNames: the area chart, the ring, the
+        // icon, the text and the mirrored chart. The aliases bars and columns share the name of the area chart.
+        constexpr unsigned kMacosStyleNames[] = {
+            vitalis::strings::IDS_SETTINGS_INDICATORS_STYLE_CHART,
+            vitalis::strings::IDS_SETTINGS_INDICATORS_STYLE_RING,
+            vitalis::strings::IDS_SETTINGS_INDICATORS_STYLE_GLYPH,
+            vitalis::strings::IDS_SETTINGS_INDICATORS_STYLE_TEXT,
+            vitalis::strings::IDS_SETTINGS_INDICATORS_STYLE_READ_WRITE,
         };
 
         // The names of the unit ComboBox items, in the order of settings::kRateUnitChoices.
@@ -359,6 +370,17 @@ namespace winrt::VitalisSettings::implementation
             return item;
         }
 
+        // Fills the style ComboBox with the values of a module in a display mode, in the order of settings::StyleValuesOf.
+        void FillStyleChoices(xc::ComboBox combo, std::string_view module, bool taskbar, settings::RowTexts const& texts)
+        {
+            combo.Items().Clear();
+            for (const std::string_view style : settings::StyleValuesOf(module, taskbar)) {
+                xc::ComboBoxItem item;
+                item.Content(winrt::box_value(winrt::hstring{ settings::StyleChoiceName(style, taskbar, texts) }));
+                combo.Items().Append(item);
+            }
+        }
+
         // Text of a rejected change: its field and its indicator are named by the core's field path.
         std::wstring FieldText(std::string const& member)
         {
@@ -368,7 +390,7 @@ namespace winrt::VitalisSettings::implementation
             if (member == "crit") {
                 return Wide(vitalis::strings::IDS_SETTINGS_INDICATORS_FIELD_CRIT);
             }
-            if (member == "style_windows") {
+            if (member == "style_windows" || member == "style_macos") {
                 return Wide(vitalis::strings::IDS_SETTINGS_INDICATORS_FIELD_STYLE);
             }
             return Wide(vitalis::strings::IDS_SETTINGS_INDICATORS_FIELD_OTHER);
@@ -387,6 +409,9 @@ namespace winrt::VitalisSettings::implementation
         texts_.rate = Wide(vitalis::strings::IDS_SETTINGS_INDICATORS_SUMMARY_RATE);
         for (std::size_t i = 0; i < std::size(kStyleNames); ++i) {
             texts_.styleNames[i] = Wide(kStyleNames[i]);
+        }
+        for (std::size_t i = 0; i < std::size(kMacosStyleNames); ++i) {
+            texts_.macosStyleNames[i] = Wide(kMacosStyleNames[i]);
         }
         for (std::size_t i = 0; i < std::size(kRateUnitNames); ++i) {
             texts_.rateUnitNames[i] = Wide(kRateUnitNames[i]);
@@ -437,7 +462,12 @@ namespace winrt::VitalisSettings::implementation
         Reload();
 
         // The used space of the volumes behind the disk indicators is read each time the page is shown (no timer).
-        Loaded([this](auto const&, auto const&) { RefreshDiskUsage(); });
+        // The page is read again each time it is shown (as the General page does), so a display mode changed elsewhere shows here.
+        // The used space of the volumes behind the disk indicators is read at the same time (no timer).
+        Loaded([this](auto const&, auto const&) {
+            Reload();
+            RefreshDiskUsage();
+        });
     }
 
     IndicatorsPage::~IndicatorsPage()
@@ -485,6 +515,7 @@ namespace winrt::VitalisSettings::implementation
         // The rows are rebuilt below, so a drag that runs now ends first (no order is changed).
         EndDrag();
         capabilities_ = std::move(capabilities);
+        taskbarMode_ = settings::TaskbarModeOf(stored);
         taskbarLight_ = settings::IndicatorsPreview::SystemUsesLightTaskbar();
         const json::JsonArray indicators = ArrayOf(stored, L"indicators");
         const json::JsonArray disks = ArrayOf(stored, L"disks");
@@ -534,7 +565,7 @@ namespace winrt::VitalisSettings::implementation
         std::uint32_t position = 0;
         for (std::uint32_t i = 0; i < indicators.Size(); ++i) {
             const json::JsonObject entry = indicators.GetObjectAt(i);
-            const settings::IndicatorView view = settings::ReadIndicator(entry);
+            const settings::IndicatorView view = settings::ReadIndicator(entry, taskbarMode_);
             IndicatorRow* row = FindRow(view.id);
             if (row == nullptr) {
                 continue;
@@ -555,9 +586,16 @@ namespace winrt::VitalisSettings::implementation
         // Unknown counts as available: only an explicit unavailable module dims the row (see ModuleStatus).
         const bool available = !settings::AvailabilityOf(*policy, capabilities_).unavailable();
 
+        // The style ComboBox lists the values of the display mode. It is filled again only when the mode has changed.
+        if (row.styleTaskbar != taskbarMode_) {
+            FillStyleChoices(row.style, policy->module, taskbarMode_, texts_);
+            row.styleTaskbar = taskbarMode_;
+        }
         row.visible.IsOn(view.visible);
         row.visible.IsEnabled(available);
-        row.style.SelectedIndex(static_cast<int>(settings::StyleIndexOf(view.style).value_or(0)));
+        // A stored style the mode does not offer shows the default of the mode.
+        const std::string_view shown = settings::ShownStyleOf(policy->module, taskbarMode_, view.style);
+        row.style.SelectedIndex(static_cast<int>(settings::StyleIndexIn(policy->module, taskbarMode_, shown).value_or(0)));
         row.style.IsEnabled(available);
         row.keepHistory.IsOn(view.keepHistory);
         row.keepHistory.IsEnabled(available);
@@ -592,7 +630,7 @@ namespace winrt::VitalisSettings::implementation
 
     void IndicatorsPage::UpdateLive(IndicatorRow& row, json::JsonObject const& entry, json::JsonArray const& disks)
     {
-        const settings::IndicatorView view = settings::ReadIndicator(entry);
+        const settings::IndicatorView view = settings::ReadIndicator(entry, taskbarMode_);
         const settings::IndicatorPolicy* policy = settings::FindIndicatorPolicy(view.id);
         if (policy == nullptr) {
             return;
@@ -609,7 +647,8 @@ namespace winrt::VitalisSettings::implementation
         row.chip.Opacity(view.visible ? 1.0 : kHiddenChipOpacity);
 
         settings::RowSummaryInput input;
-        input.style = view.style;
+        input.style = std::string(settings::ShownStyleOf(policy->module, taskbarMode_, view.style));
+        input.taskbar = taskbarMode_;
         input.visible = view.visible;
         input.unavailable = !available;
         input.unavailableReason = settings::AvailabilityOf(*policy, capabilities_).reason;
@@ -738,11 +777,8 @@ namespace winrt::VitalisSettings::implementation
         xc::StackPanel body;
         row.style = xc::ComboBox{};
         row.style.Width(160);
-        for (const unsigned styleName : kStyleNames) {
-            xc::ComboBoxItem item;
-            item.Content(winrt::box_value(Localized(styleName)));
-            row.style.Items().Append(item);
-        }
+        FillStyleChoices(row.style, policy->module, taskbarMode_, texts_);
+        row.styleTaskbar = taskbarMode_;
         xaml::Automation::AutomationProperties::SetName(row.style, Named(vitalis::strings::IDS_SETTINGS_INDICATORS_STYLE_NAMED, name));
         row.style.SelectionChanged([this, id](auto const&, auto const&) {
             if (quiet_ > 0) {
@@ -752,13 +788,20 @@ namespace winrt::VitalisSettings::implementation
             if (current == nullptr) {
                 return;
             }
-            const int index = current->style.SelectedIndex();
-            if (index < 0 || static_cast<std::size_t>(index) >= std::size(settings::kStyleValues)) {
+            // The values and the field of the display mode of the page: style_macos in taskbar mode, style_windows otherwise.
+            const settings::IndicatorPolicy* indicator = settings::FindIndicatorPolicy(id);
+            if (indicator == nullptr) {
                 return;
             }
-            const winrt::hstring style = winrt::to_hstring(settings::kStyleValues[static_cast<std::size_t>(index)]);
-            Change(id, [style](json::JsonObject& entry) {
-                entry.SetNamedValue(L"style_windows", json::JsonValue::CreateStringValue(style));
+            const std::vector<std::string_view> values = settings::StyleValuesOf(indicator->module, taskbarMode_);
+            const int index = current->style.SelectedIndex();
+            if (index < 0 || static_cast<std::size_t>(index) >= values.size()) {
+                return;
+            }
+            const winrt::hstring style = winrt::to_hstring(values[static_cast<std::size_t>(index)]);
+            const winrt::hstring field = winrt::to_hstring(settings::StyleFieldOf(taskbarMode_));
+            Change(id, [style, field](json::JsonObject& entry) {
+                entry.SetNamedValue(field, json::JsonValue::CreateStringValue(style));
             });
         });
         body.Children().Append(MakeRowFrame(styles, ui::MakeSettingsRow(Localized(vitalis::strings::IDS_SETTINGS_INDICATORS_STYLE),
@@ -1155,6 +1198,49 @@ namespace winrt::VitalisSettings::implementation
 
     void IndicatorsPage::ShowPreview(json::JsonArray const& indicators, json::JsonArray const& disks)
     {
+        if (taskbarMode_) {
+            // Taskbar mode: one item per visible indicator, in the stored order. The label and the value are the tray preview's
+            // (IndicatorSpec); the drawing is the macOS style of the display mode (style_macos), resolved for the widget.
+            std::vector<settings::TaskbarPreviewSpec> items;
+            for (std::uint32_t i = 0; i < indicators.Size(); ++i) {
+                const json::JsonObject entry = indicators.GetObjectAt(i);
+                const settings::IndicatorView view = settings::ReadIndicator(entry, taskbarMode_);
+                if (!view.visible) {
+                    continue;
+                }
+                const settings::IndicatorPolicy* policy = settings::FindIndicatorPolicy(view.id);
+                const std::optional<vitalis::TrayIconSpec> spec = settings::IndicatorSpec(entry, disks, capabilities_, diskPercent_);
+                if (policy == nullptr || !spec) {
+                    continue;
+                }
+                settings::TaskbarPreviewSpec item;
+                item.id = view.id;
+                item.module = std::string(policy->module);
+                item.style = vitalis::ResolveStyle(policy->module, settings::ShownStyleOf(policy->module, taskbarMode_, view.style));
+                item.label = spec->label;
+                item.value = spec->text;
+                // The tray state codes (0 normal, 1 warning, 2 critical, 3 unavailable, 4 no thresholds) as widget states.
+                // Code 4 has no widget state of its own, so it draws as normal.
+                switch (spec->state) {
+                case 1:
+                    item.state = vitalis::WidgetItemState::Warning;
+                    break;
+                case 2:
+                    item.state = vitalis::WidgetItemState::Critical;
+                    break;
+                case 3:
+                    item.state = vitalis::WidgetItemState::Unavailable;
+                    break;
+                default:
+                    item.state = vitalis::WidgetItemState::Normal;
+                    break;
+                }
+                items.push_back(std::move(item));
+            }
+            preview_->Show(items);
+            PreviewEmpty().Visibility(items.empty() ? xaml::Visibility::Visible : xaml::Visibility::Collapsed);
+            return;
+        }
         const std::vector<vitalis::TrayIconSpec> specs = settings::PreviewSpecs(indicators, disks, capabilities_, diskPercent_);
         preview_->Show(specs);
         PreviewEmpty().Visibility(specs.empty() ? xaml::Visibility::Visible : xaml::Visibility::Collapsed);

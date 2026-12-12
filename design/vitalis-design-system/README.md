@@ -1,8 +1,10 @@
 Vitalis is a system monitor for Windows and macOS. The same app appears on two small surfaces — the tray next to the clock and the menu bar — and in panels that open from them. One visual language covers both.
 
+On Windows 11, Vitalis also draws a third surface, the taskbar widget, next to the tray icons and the panels. It is an optional, experimental mode (Settings, General page, Display card, "Taskbar (experimental)") that shows the readings in one small window on the taskbar, next to the notification area. It is off by default and exists on Windows only. Its rules are in [components/TaskbarWidget/README.md](components/TaskbarWidget/README.md).
+
 ## Principles
 
-- **Native interface.** The system draws windows, frames, menus, check boxes, lists and scroll bars. A panel taller than the desktop, and a list with more rows than fit, use the system scroll bar. Vitalis draws only two things: the tray and menu bar icons, and the graphic content inside the panels (rings, charts, process bars).
+- **Native interface.** The system draws windows, frames, menus, check boxes, lists and scroll bars. A panel taller than the desktop, and a list with more rows than fit, use the system scroll bar. Vitalis draws only three things: the tray and menu bar icons, the graphic content inside the panels (rings, charts, process bars) and, on Windows only, the taskbar widget.
 - **Everything is configurable.** Each module has visibility, display style (label + number, bar or columns on Windows; chart, columns, bars, ring, glyph or text on the Mac), order, alert thresholds and the option to turn off the alert color. No icon exists without a switch in Settings.
 - **Original vector art.** Every drawing is an SVG created for Vitalis, single-ink, on a 16 px grid. See "Originality" below before you add any art.
 - **Small first.** If a drawing does not read at 16 px on the taskbar, it does not go into the system, however good it looks when large.
@@ -21,7 +23,7 @@ Vitalis is a system monitor for Windows and macOS. The same app appears on two s
 - **Brand color.** `brand` identifies the app and the active item. Do not paint whole modules in `brand`; data color comes from `series-a` to `series-f`.
 - **Data color.** Use the series in order. The same metric keeps the same series in every panel: CPU user `series-a`, CPU system `series-b`, compressed memory `series-c`, network received `series-a` and sent `series-b`. Series that must be told apart differ in lightness, not only in hue.
 - **States.** `status-ok`, `status-warn` and `status-crit` color the meter fill. The panel header has no status line: the large value takes the color, `status-ok` keeps `ink`, `status-warn` and `status-crit` paint the value, and the unavailable state is faded. The state word is in the screen reader output and the tray tooltip. No other text takes a state color. Default thresholds: warning from 70%, critical from 90%.
-- **Typography.** System font (`sans`: Segoe UI Variable on Windows, SF Pro on the Mac). Every number uses `font-variant-numeric: tabular-nums`. Values in columns use `readout` (mono). No font file is distributed.
+- **Typography.** System font (`sans`: Segoe UI Variable Text on Windows, SF Pro on the Mac). Every number uses `font-variant-numeric: tabular-nums`. Values in columns use `readout` (mono). No font file is distributed.
 - **Space and shape.** Steps from `space-1` (4 px) to `space-6`. Cards use `radius-md`; bars and fields drawn by the app, `radius-sm`; rings and dots, `radius-round`. The panel frame and its corners belong to the system.
 - **Focus.** The app's own elements use a solid 2 px ring in `focus`. Native controls keep the system focus.
 - **Motion.** Values change without animation on the tray icons (each update is a new bitmap). Inside the panel, charts may scroll at the sampling rate; respect the system's "reduce motion" setting.

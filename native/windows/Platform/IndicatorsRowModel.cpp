@@ -1,8 +1,10 @@
 #include "IndicatorsRowModel.h"
+#include "WidgetStyles.h"
 
 #include <cstddef>
 #include <iterator>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace vitalis::settings {
@@ -33,6 +35,36 @@ std::wstring StyleNameOf(std::string_view style, const RowTexts& texts)
     return texts.styleNames[0];
 }
 
+// The canonical macOS style of a taskbar style. bars and columns are aliases of the area chart (WidgetStyles.h draws them as
+// chart), so they stand for chart; every other name is canonical. The style ComboBox lists the canonical styles only.
+std::string_view CanonicalMacosStyle(std::string_view style)
+{
+    if (style == "bars" || style == "columns") {
+        return "chart";
+    }
+    return style;
+}
+
+// The name of a macOS style in taskbar mode: the name of the drawing the style gets on Windows (ResolveStyle). The aliases bars
+// and columns share the name of the area chart, and read_write has the name of the mirrored chart.
+std::wstring MacosStyleNameOf(std::string_view style, const RowTexts& texts)
+{
+    switch (vitalis::ResolveStyle(std::string_view{}, style)) {
+    case vitalis::StyleKind::AreaChart:
+        return texts.macosStyleNames[0];
+    case vitalis::StyleKind::Ring:
+        return texts.macosStyleNames[1];
+    case vitalis::StyleKind::Glyph:
+        return texts.macosStyleNames[2];
+    case vitalis::StyleKind::MirroredChart:
+        return texts.macosStyleNames[4];
+    case vitalis::StyleKind::Text:
+    case vitalis::StyleKind::FusedNetwork:
+        break;
+    }
+    return texts.macosStyleNames[3];
+}
+
 std::wstring RateUnitNameOf(RateUnit unit, const RowTexts& texts)
 {
     const std::size_t position = PositionOf(kRateUnitChoices, unit);
@@ -49,6 +81,66 @@ std::optional<std::size_t> StyleIndexOf(std::string_view style)
         }
     }
     return std::nullopt;
+}
+
+std::string_view StyleFieldOf(bool taskbar)
+{
+    return taskbar ? std::string_view("style_macos") : std::string_view("style_windows");
+}
+
+std::vector<std::string_view> StyleValuesOf(std::string_view module, bool taskbar)
+{
+    std::vector<std::string_view> values;
+    if (!taskbar) {
+        values.assign(std::begin(kStyleValues), std::end(kStyleValues));
+        return values;
+    }
+    const vitalis::ModuleStyles* row = vitalis::FindModuleStyles(module);
+    if (row == nullptr) {
+        return values;
+    }
+    for (const std::string_view style : row->styles) {
+        if (style.empty()) {
+            // The names of the module end here.
+            break;
+        }
+        if (CanonicalMacosStyle(style) != style) {
+            // An alias (bars) stands for chart, which the list holds already.
+            continue;
+        }
+        values.push_back(style);
+    }
+    return values;
+}
+
+std::optional<std::size_t> StyleIndexIn(std::string_view module, bool taskbar, std::string_view style)
+{
+    const std::string_view wanted = taskbar ? CanonicalMacosStyle(style) : style;
+    const std::vector<std::string_view> values = StyleValuesOf(module, taskbar);
+    for (std::size_t i = 0; i < values.size(); ++i) {
+        if (values[i] == wanted) {
+            return i;
+        }
+    }
+    return std::nullopt;
+}
+
+std::string_view ShownStyleOf(std::string_view module, bool taskbar, std::string_view style)
+{
+    const std::string_view wanted = taskbar ? CanonicalMacosStyle(style) : style;
+    const std::vector<std::string_view> values = StyleValuesOf(module, taskbar);
+    for (const std::string_view value : values) {
+        if (value == wanted) {
+            return value;
+        }
+    }
+    // The mode does not offer the stored value: the default of the mode.
+    return taskbar ? vitalis::DefaultStyle(module) : kStyleValues[0];
+}
+
+std::wstring StyleChoiceName(std::string_view style, bool taskbar, const RowTexts& texts)
+{
+    return taskbar ? MacosStyleNameOf(style, texts) : StyleNameOf(style, texts);
 }
 
 std::string_view RateUnitValue(RateUnit unit)
@@ -94,7 +186,7 @@ std::wstring RowSummary(const RowSummaryInput& input, const RowTexts& texts)
     if (!input.visible) {
         return texts.hidden;
     }
-    const std::wstring style = StyleNameOf(input.style, texts);
+    const std::wstring style = StyleChoiceName(input.style, input.taskbar, texts);
     if (!input.thresholds) {
         return FormatText(texts.rate, { style, RateUnitNameOf(input.rateUnit, texts) });
     }

@@ -18,8 +18,8 @@ use crate::format::{copy_to_fixed, format_rate_bits, long_text, net_tray_in, tra
 use crate::history_rows::reading_labels;
 use crate::panel::{self, CoreCounters};
 use crate::settings::{
-    DiskSetting, GpuTrayMode, IndicatorSetting, NetUnit, Settings, DEFAULT_SCALE_MAX_C,
-    DEFAULT_SCALE_MIN_C,
+    DiskSetting, DisplayMode, GpuTrayMode, IndicatorSetting, NetUnit, Settings,
+    DEFAULT_SCALE_MAX_C, DEFAULT_SCALE_MIN_C,
 };
 use crate::state::Thresholds;
 use serde::Serialize;
@@ -119,6 +119,11 @@ pub struct LayoutSlot {
     pub alert_color: bool,
     /// Disk slot (0 to 7) of a `disk:<slot>` slot; `None` otherwise.
     pub disk_slot: Option<u8>,
+    /// Volume id of a disk slot, resolved as the engine resolves it: the probe's id of the volume
+    /// that the disk setting names (the system volume for an empty id), or the setting's own id when
+    /// the probe does not list it. The slot's history series are `disk.<id>.used|read|write`. `None`
+    /// on the slots that are not disks.
+    pub disk_id: Option<String>,
 }
 
 /// Everything [`FrameEngine::compute`] needs for one tick.
@@ -212,7 +217,9 @@ struct Snapshot {
 
 impl Layout {
     /// Builds the layout from the settings and the probe. See the module documentation for the
-    /// rules; `os_is_windows` selects `style_windows` or `style_macos`.
+    /// rules. A slot takes `style_windows` only on Windows in the notification area, that is when
+    /// `os_is_windows` is set and `display_mode` is [`DisplayMode::Tray`]. Otherwise, on macOS and
+    /// in the taskbar, it takes `style_macos`.
     pub fn build(
         settings: &Settings,
         probe: &ProbeResult,
@@ -227,7 +234,7 @@ impl Layout {
             if !module_available(probe, def.module) {
                 continue;
             }
-            let style = if os_is_windows {
+            let style = if os_is_windows && settings.display_mode == DisplayMode::Tray {
                 &setting.style_windows
             } else {
                 &setting.style_macos
@@ -241,6 +248,7 @@ impl Layout {
                 gpu_slot: None,
                 alert_color: setting.alert_color,
                 disk_slot: None,
+                disk_id: None,
             };
             match def.module {
                 Module::Disk => {
@@ -254,6 +262,7 @@ impl Layout {
                     let mut disk_slot = slot;
                     disk_slot.label = disk.label.clone();
                     disk_slot.disk_slot = Some(number);
+                    disk_slot.disk_id = Some(resolve_volume_id(probe, &disk.id));
                     add_slot(&mut slots, disk_slot);
                 }
                 Module::Gpu
@@ -274,8 +283,8 @@ impl Layout {
         Layout { revision, slots }
     }
 
-    /// The `vt_layout` JSON: `{"layout_revision": n, "slots": [...]}`. `gpu_slot` appears only on
-    /// the slots that have one.
+    /// The `vt_layout` JSON: `{"layout_revision": n, "slots": [...]}`. `gpu_slot` and `disk_id`
+    /// appear only on the slots that have them.
     pub fn to_json(&self) -> String {
         #[derive(Serialize)]
         struct Wire<'a> {
@@ -292,6 +301,8 @@ impl Layout {
             #[serde(skip_serializing_if = "Option::is_none")]
             gpu_slot: Option<u8>,
             alert_color: bool,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            disk_id: Option<&'a str>,
         }
         let wire = Wire {
             layout_revision: self.revision,
@@ -306,6 +317,7 @@ impl Layout {
                     module: slot.module.as_str(),
                     gpu_slot: slot.gpu_slot,
                     alert_color: slot.alert_color,
+                    disk_id: slot.disk_id.as_deref(),
                 })
                 .collect(),
         };
@@ -1549,7 +1561,7 @@ fn differs(previous: &VtReading, current: &VtReading) -> bool {
 mod tests {
     use super::*;
     use crate::catalog::{Module, State};
-    use crate::settings::{DiskSetting, GpuTrayMode, IndicatorSetting};
+    use crate::settings::{DiskSetting, DisplayMode, GpuTrayMode, IndicatorSetting};
     use vitalis_sensors::fake::FakeSampler;
     use vitalis_sensors::{
         ConnectionKind, CpuReading, DiskReading, GpuInfo, GpuKind, GpuReading, InterfaceCounters,
@@ -1755,6 +1767,7 @@ mod tests {
                     gpu_slot: None,
                     alert_color: true,
                     disk_slot: None,
+                    disk_id: None,
                 },
                 LayoutSlot {
                     slot: 1,
@@ -1765,12 +1778,86 @@ mod tests {
                     gpu_slot: Some(1),
                     alert_color: true,
                     disk_slot: None,
+                    disk_id: None,
                 },
             ],
         };
         assert_eq!(
             layout.to_json(),
             r#"{"layout_revision":7,"slots":[{"slot":0,"indicator":"cpu","label":"CPU","style":"number","module":"cpu","alert_color":true},{"slot":1,"indicator":"gpu","label":"GPU1","style":"number","module":"gpu","gpu_slot":1,"alert_color":true}]}"#
+        );
+    }
+
+    #[test]
+    fn disk_slots_take_the_resolved_volume_id_and_other_slots_have_none() {
+        let mut settings = Settings::default();
+        // Disk 1 names a volume that the probe lists; disk 2 names one that it does not.
+        settings.disks.push(DiskSetting {
+            slot: 1,
+            id: "vol-d".to_owned(),
+            label: "D:".to_owned(),
+            ..DiskSetting::default()
+        });
+        settings.disks.push(DiskSetting {
+            slot: 2,
+            id: "vol-x".to_owned(),
+            label: "X:".to_owned(),
+            ..DiskSetting::default()
+        });
+        settings.indicators.push(IndicatorSetting {
+            id: "disk:1".to_owned(),
+            visible: true,
+            ..IndicatorSetting::default()
+        });
+        settings.indicators.push(IndicatorSetting {
+            id: "disk:2".to_owned(),
+            visible: true,
+            ..IndicatorSetting::default()
+        });
+        let probe = ProbeResult {
+            volumes: vec![
+                volume("vol-c", true, true, 1000, Some(400)),
+                volume("vol-d", false, true, 2000, Some(500)),
+            ],
+            ..ProbeResult::default()
+        };
+        let layout = Layout::build(&settings, &probe, true, 1);
+
+        // The empty id of disk 0 takes the system volume of the probe.
+        let disk0 = &layout.slots[index_of(&layout, "disk:0")];
+        assert_eq!(disk0.disk_id.as_deref(), Some("vol-c"));
+        // An id that the probe lists keeps the probe's id.
+        let disk1 = &layout.slots[index_of(&layout, "disk:1")];
+        assert_eq!(disk1.disk_id.as_deref(), Some("vol-d"));
+        // An id that the probe does not list keeps the setting's own id.
+        let disk2 = &layout.slots[index_of(&layout, "disk:2")];
+        assert_eq!(disk2.disk_id.as_deref(), Some("vol-x"));
+        // Slots that are not disks have no disk id.
+        assert!(layout
+            .slots
+            .iter()
+            .filter(|slot| slot.module != Module::Disk)
+            .all(|slot| slot.disk_id.is_none()));
+    }
+
+    #[test]
+    fn layout_json_has_disk_id_only_on_disk_slots() {
+        let layout = Layout {
+            revision: 4,
+            slots: vec![
+                slot("cpu", Module::Cpu, "CPU"),
+                LayoutSlot {
+                    slot: 1,
+                    disk_slot: Some(0),
+                    disk_id: Some("vol-c".to_owned()),
+                    ..slot("disk:0", Module::Disk, "SSD")
+                },
+            ],
+        };
+        // The cpu slot has no disk_id member; the disk slot has one, after alert_color.
+        assert_eq!(
+            layout.to_json(),
+            r#"{"layout_revision":4,"slots":[{"slot":0,"indicator":"cpu","label":"CPU","style":"number","module":"cpu","alert_color":true},{"slot":1,"indicator":"disk:0","label":"SSD","style":"number","module":"disk","alert_color":true,"disk_id":"vol-c"}]}"#
         );
     }
 
@@ -1784,6 +1871,7 @@ mod tests {
             gpu_slot: None,
             alert_color: true,
             disk_slot: None,
+            disk_id: None,
         }
     }
 
@@ -3189,6 +3277,66 @@ mod tests {
             "proc.cpu",
         ] {
             assert!(!keeps_key(&settings, key), "{key:?} must not be kept");
+        }
+    }
+
+    /// The setting of the indicator `id`.
+    fn setting_of<'a>(settings: &'a Settings, id: &str) -> &'a IndicatorSetting {
+        settings
+            .indicators
+            .iter()
+            .find(|item| item.id == id)
+            .expect("the indicator has a setting")
+    }
+
+    #[test]
+    fn taskbar_on_windows_shows_the_macos_style_of_each_indicator() {
+        // The taskbar takes the macOS styles on Windows too: the CPU is a chart, not a number.
+        let settings = Settings {
+            display_mode: DisplayMode::Taskbar,
+            ..Settings::default()
+        };
+        let layout = Layout::build(&settings, &ProbeResult::default(), true, 1);
+        assert_eq!(layout.slots[index_of(&layout, "cpu")].style, "chart");
+        for slot in &layout.slots {
+            let item = setting_of(&settings, &slot.indicator);
+            assert_eq!(slot.style, item.style_macos, "style of {}", slot.indicator);
+        }
+    }
+
+    #[test]
+    fn tray_on_windows_shows_the_windows_style_of_each_indicator() {
+        // The tray keeps the Windows styles: the CPU is a number there.
+        let settings = Settings {
+            display_mode: DisplayMode::Tray,
+            ..Settings::default()
+        };
+        let layout = Layout::build(&settings, &ProbeResult::default(), true, 1);
+        assert_eq!(layout.slots[index_of(&layout, "cpu")].style, "number");
+        for slot in &layout.slots {
+            let item = setting_of(&settings, &slot.indicator);
+            assert_eq!(
+                slot.style, item.style_windows,
+                "style of {}",
+                slot.indicator
+            );
+        }
+    }
+
+    #[test]
+    fn macos_shows_the_macos_style_in_both_display_modes() {
+        // macOS has one style per indicator, and the display mode does not change it.
+        for display_mode in [DisplayMode::Tray, DisplayMode::Taskbar] {
+            let settings = Settings {
+                display_mode,
+                ..Settings::default()
+            };
+            let layout = Layout::build(&settings, &ProbeResult::default(), false, 1);
+            assert_eq!(layout.slots[index_of(&layout, "cpu")].style, "chart");
+            for slot in &layout.slots {
+                let item = setting_of(&settings, &slot.indicator);
+                assert_eq!(slot.style, item.style_macos, "style of {}", slot.indicator);
+            }
         }
     }
 }

@@ -78,13 +78,23 @@ inline constexpr std::size_t kMinGpusForPerGpu = 2;
 // missing or cannot be read: an unknown count is not a count of one, so the option stays enabled.
 bool PerGpuSupported(std::optional<std::size_t> gpuCount);
 
+// The Display options of the ComboBox, in its order: the tray icons, then the taskbar (experimental).
+inline constexpr int kDisplayTrayIndex = 0;
+inline constexpr int kDisplayTaskbarIndex = 1;
+// The ComboBox item to select for the stored display mode. The taskbar item is selected only when the taskbar is stored and
+// supported (Windows 11 and later); otherwise the tray item is selected. The stored value itself is not changed by this rule.
+int DisplayItemIndex(bool storedTaskbar, bool taskbarSupported);
+
 // JSON merge patches the page sends (contracts.md, settings.json). Field names and value tokens are plain ASCII.
 std::string BoolPatch(std::string_view field, bool value);
 std::string IntervalPatch(int seconds);
 std::string HistoryIntervalPatch(int seconds);
 std::string ProcessRowsPatch(int rows);
 std::string GpuModePatch(bool perGpu);
-// Resets the six General members. A null member is removed by the merge, so the core gives it its default (settings.rs,
+// The display mode (display_mode in settings.json): true for taskbar, false for tray, the default.
+std::string DisplayModePatch(bool taskbar);
+// Resets the seven General members: the update interval, the background history interval, start with Windows, the crisp icon, the GPU tray mode, the listed
+// processes and the display mode. A null member is removed by the merge, so the core gives it its default (settings.rs,
 // apply_patch). indicators, disks, latency, fps and the elevated mode are not part of it.
 std::string ResetGeneralPatch();
 

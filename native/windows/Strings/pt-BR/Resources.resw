@@ -88,6 +88,9 @@
   <data name="module.tmp.name" xml:space="preserve">
     <value>Temperatura</value>
   </data>
+  <data name="widget.list.name" xml:space="preserve">
+    <value>Indicadores do Vitalis</value>
+  </data>
   <data name="state.normal" xml:space="preserve">
     <value>Normal</value>
   </data>
@@ -132,6 +135,9 @@
   </data>
   <data name="tooltip.format" xml:space="preserve">
     <value>{0}: {1} — {2}</value>
+  </data>
+  <data name="tooltip.app" xml:space="preserve">
+    <value>Vitalis</value>
   </data>
   <data name="menu.settings" xml:space="preserve">
     <value>Configurações</value>

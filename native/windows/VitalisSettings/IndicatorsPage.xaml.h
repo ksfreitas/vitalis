@@ -51,6 +51,8 @@ namespace winrt::VitalisSettings::implementation
             winrt::Microsoft::UI::Xaml::Controls::TextBlock summary{ nullptr };
             winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch visible{ nullptr };
             winrt::Microsoft::UI::Xaml::Controls::ComboBox style{ nullptr };
+            // The display mode the style ComboBox was last filled for: taskbar mode lists the macOS styles of the module.
+            bool styleTaskbar = false;
             winrt::Microsoft::UI::Xaml::Controls::ComboBox rateUnit{ nullptr };
             winrt::Microsoft::UI::Xaml::Controls::NumberBox warn{ nullptr };
             winrt::Microsoft::UI::Xaml::Controls::NumberBox crit{ nullptr };
@@ -142,6 +144,9 @@ namespace winrt::VitalisSettings::implementation
         vitalis::settings::RowTexts texts_;
         // The taskbar theme of the system, read at each Apply: the chips are drawn on that taskbar.
         bool taskbarLight_ = false;
+        // The display mode of settings.json, read at each Apply: in taskbar mode the style ComboBox lists the macOS styles and
+        // writes style_macos; in tray mode it lists the Windows styles and writes style_windows.
+        bool taskbarMode_ = false;
         // The row whose handle is dragged, empty when no drag is running.
         std::string dragId_;
         // The geometry of that drag (valid while dragId_ is not empty).

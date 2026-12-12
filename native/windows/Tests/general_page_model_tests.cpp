@@ -216,6 +216,22 @@ TEST(general_per_gpu_stays_enabled_when_the_gpu_count_is_unknown)
     CHECK(vitalis::general::PerGpuSupported(std::nullopt));
 }
 
+TEST(general_display_item_selects_the_taskbar_only_when_it_is_stored_and_supported)
+{
+    CHECK_EQ(vitalis::general::kDisplayTrayIndex, 0);
+    CHECK_EQ(vitalis::general::kDisplayTaskbarIndex, 1);
+    CHECK_EQ(vitalis::general::DisplayItemIndex(false, true), vitalis::general::kDisplayTrayIndex);
+    CHECK_EQ(vitalis::general::DisplayItemIndex(true, true), vitalis::general::kDisplayTaskbarIndex);
+}
+
+TEST(general_display_item_shows_the_tray_when_the_taskbar_is_unsupported)
+{
+    // Below Windows 11 the taskbar item is disabled. A stored taskbar mode selects the tray item then; the stored value is
+    // not part of this rule, so the page does not save anything for it.
+    CHECK_EQ(vitalis::general::DisplayItemIndex(true, false), vitalis::general::kDisplayTrayIndex);
+    CHECK_EQ(vitalis::general::DisplayItemIndex(false, false), vitalis::general::kDisplayTrayIndex);
+}
+
 TEST(general_interval_patch_text)
 {
     CHECK(vitalis::general::IntervalPatch(5) == "{\"update_interval_s\": 5}");
@@ -235,21 +251,28 @@ TEST(general_gpu_mode_patch_text)
     CHECK(vitalis::general::GpuModePatch(false) == "{\"gpu_tray_mode\": \"busiest\"}");
 }
 
+TEST(general_display_mode_patch_text)
+{
+    CHECK(vitalis::general::DisplayModePatch(true) == "{\"display_mode\": \"taskbar\"}");
+    CHECK(vitalis::general::DisplayModePatch(false) == "{\"display_mode\": \"tray\"}");
+}
+
 TEST(general_bool_patch_text)
 {
     CHECK(vitalis::general::BoolPatch("start_at_login", true) == "{\"start_at_login\": true}");
     CHECK(vitalis::general::BoolPatch("crisp_icon", false) == "{\"crisp_icon\": false}");
 }
 
-TEST(general_reset_patch_sets_the_six_general_members_to_null)
+TEST(general_reset_patch_sets_the_seven_general_members_to_null)
 {
-    // null removes each member, so the core restores its default (settings.rs, apply_patch). The listed processes are one of
-    // the six, so the reset sets process_rows to null too.
+    // null removes each member, so the core restores its default (settings.rs, apply_patch). The reset covers seven members:
+    // the history interval, the listed processes and the display mode are among them, so the reset sets each of them to null.
     CHECK(vitalis::general::ResetGeneralPatch() ==
           "{\"update_interval_s\": null, \"history_interval_s\": null, \"start_at_login\": null, "
-          "\"crisp_icon\": null, \"gpu_tray_mode\": null, \"process_rows\": null}");
+          "\"crisp_icon\": null, \"gpu_tray_mode\": null, \"process_rows\": null, \"display_mode\": null}");
     CHECK(vitalis::general::ResetGeneralPatch().find("\"process_rows\": null") != std::string::npos);
     CHECK(vitalis::general::ResetGeneralPatch().find("\"history_interval_s\": null") != std::string::npos);
+    CHECK(vitalis::general::ResetGeneralPatch().find("\"display_mode\": null") != std::string::npos);
 }
 
 TEST(general_process_rows_patch_text)

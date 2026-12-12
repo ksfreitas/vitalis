@@ -72,3 +72,10 @@ The panel does not use the system transient backdrop (`DWMWA_SYSTEMBACKDROP_TYPE
   - A DXGI device created on the minimum-power adapter.
   - Both are a bigger change than a preference value.
 - Status: done.
+
+## Amendment (2026-12-10): taskbar widget
+
+- **Scope.** In taskbar mode (`display_mode` set to `taskbar`, ADR 0021), `Vitalis.exe` also owns one layered widget window (`TaskbarWidgetWindow`) and one UI Automation probe thread (`TaskbarProbe`, ADR 0022). Both exist only while taskbar mode is on. In tray mode there is neither.
+- **What does not change.** `Vitalis.exe` still never loads XAML or the Windows App SDK. The widget draws with Win32, Direct2D and DirectWrite, as the panels do. The probe adds the UI Automation client (`UIAutomationCore`) and COM on its own thread.
+- **COM in the resident process.** The Decision section says that the resident process loads only Win32, Direct2D and the core. That was not exact for COM. `native/windows/Vitalis/Host/CoreBridge.cpp` already starts a multithreaded apartment (MTA) on the calling thread, in `EnsureApartment`, before it parses JSON with `Windows.Data.Json`. The core calls run on the UI thread (architecture, Overview), so the UI thread takes an MTA at its first JSON parse. The probe thread initializes its own MTA.
+- The original text above is kept unchanged.

@@ -11,6 +11,7 @@
 #include "CoreBridge.h"
 #include "MessageWindow.h"
 #include "PowerEvents.h"
+#include "TaskbarHost.h"
 #include "TrayHost.h"
 #include "../Panels/PanelWindow.h"
 #include "Platform/AppPaths.h"
@@ -47,7 +48,10 @@ inline constexpr int kExitOk = 0;
 inline constexpr int kExitFailed = 1;         // window, message loop or other startup failure
 inline constexpr int kExitStartupFailed = 2;  // data folder or core could not start (no tray, no message boxes)
 
-class App final : public IMessageWindowDelegate, public ITrayHostDelegate, public IPanelWindowDelegate {
+class App final : public IMessageWindowDelegate,
+                  public ITrayHostDelegate,
+                  public IPanelWindowDelegate,
+                  public ITaskbarHostDelegate {
 public:
     App(AppPaths paths, AppOptions options);
     ~App();
@@ -72,6 +76,9 @@ public:
     void OnCapabilitiesChanged() override;
     void OnOpenSettings(WPARAM pageIndex) override;
     void OnQuitRequested() override;
+    void OnAppBarCallback(WPARAM wParam, LPARAM lParam) override;
+    void OnTaskbarProbe() override;
+    void OnDwmColorizationChanged() override;
 
     // ITrayHostDelegate
     void OnPopupOpen(std::optional<std::uint16_t> slot, const RECT& rect, POINT point) override;
@@ -88,6 +95,11 @@ public:
     void OnPanelFocusDenied(bool fallbackGranted) override;
     std::optional<HistoryResult> OnPanelQueryHistory(const std::string& seriesCsv, std::uint32_t rangeS, std::uint32_t bars) override;
 
+    // ITaskbarHostDelegate
+    void OnWidgetSelect(std::uint16_t slot, const RECT& rectScreenPx) override;
+    void OnWidgetContextMenu(POINT screenPoint) override;
+    void OnWidgetApplicationIconWanted(bool wanted) override;
+
 private:
     // Creates the core, the window, the tray and the timer. Returns kExitOk or the exit code of the failure.
     int Start();
@@ -102,6 +114,9 @@ private:
     void ApplyTickPace();
     void ShowFirstRunHint();
     void RedrawIcons();
+    // Applies the display mode (taskbar widget, T025): creates or releases the taskbar host and switches the tray between
+    // its indicator icons and the application icon. Runs at start and when the setting changes; no restart is needed.
+    void ApplyDisplayMode(DisplayMode mode);
 
     // Panel (W3, T089). The controller decides; these carry out its commands on the window and the core.
     void ApplyPanelCommands(const std::vector<vitalis::PanelCommand>& commands, const RECT& anchor);
@@ -140,13 +155,13 @@ private:
     // Finds, closes and ends the settings process when the tray menu Quit runs (OnQuitMenu).
     Win32SettingsProcessControl settingsProcessControl_;
     LANGID language_ = 0;
-    // The elevation of this process, read once at start. The Network panel's process list needs it (SetProcessListPossible).
-    bool processElevated_ = false;
     std::optional<CoreBridge> core_;
     // Declared in the order of teardown: the tray and the power events go before the window they use.
     std::optional<MessageWindow> window_;
     std::optional<PowerEvents> power_;
     std::optional<TrayHost> tray_;
+    // The taskbar widget, present only in taskbar mode. Declared after the tray, so it is destroyed before it.
+    std::optional<TaskbarHost> taskbar_;
     // The panel: lifecycle state, the window while it exists, and the module it shows. Declared after the
     // tray, so they are destroyed before it. The window object is released on a later tick (ReleaseDestroyedPanel).
     PanelController panelController_;
@@ -157,10 +172,15 @@ private:
     UINT intervalMs_ = 1000;
     bool paused_ = false;
     bool crispIcon_ = false;  // the "crisp icon" setting, applied to the tray (TrayHost::SetCrispIcon)
+    DisplayMode displayMode_ = DisplayMode::Tray;  // the display mode last applied (ApplyDisplayMode)
     bool tickRefused_ = false;
     bool exitAtStart_ = false;  // Start decided that this background start exits (ADR 0010, PlanStart)
     // The elevated mode task, read once at Start; a settings change applies start at login with it (OnSettingsChanged).
     bool taskInstalled_ = false;
+    // The elevation of this process, read once at Start. An elevated process lets the taskbar appbar message through UIPI
+    // when the taskbar host is created (ApplyDisplayMode), and tells the Network panel whether its process list is possible
+    // (SetProcessListPossible).
+    bool processElevated_ = false;
 };
 
 }  // namespace vitalis::host

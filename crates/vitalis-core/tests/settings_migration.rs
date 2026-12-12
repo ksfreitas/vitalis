@@ -1,6 +1,9 @@
 //! Tests for `settings.json` (T020): defaults, clamp on load, validation on update, the `.corrupt`
 //! backup, the atomic write and the merge patch. Each test names the rule it checks.
 
+mod common;
+
+use common::{resident_options, SharedFake, TempDir};
 use serde_json::{json, Value};
 use std::fs;
 use std::io;
@@ -11,8 +14,8 @@ use vitalis_core::catalog::{
     Module,
 };
 use vitalis_core::settings::{
-    self, DiskSetting, GpuTrayMode, IndicatorSetting, NetUnit, Settings, ValidationError,
-    SETTINGS_FILE,
+    self, DiskSetting, DisplayMode, GpuTrayMode, IndicatorSetting, NetUnit, Settings,
+    ValidationError, SETTINGS_FILE,
 };
 use vitalis_core::{Core, CoreError, CoreOptions, Os, Role};
 
@@ -1808,12 +1811,74 @@ fn disk_ids_are_at_most_128_characters_on_update() {
 }
 
 #[test]
+fn disk_ids_with_a_control_character_are_invalid_on_update() {
+    let defaults = Settings::default();
+    assert_eq!(
+        rejected(
+            &defaults,
+            &json!({"disks": [{"slot": 0, "id": "a\u{1}b", "label": "SSD"}]})
+        ),
+        error("disks[0].id", "invalid_value", None, None)
+    );
+}
+
+#[test]
+fn a_disk_id_with_a_comma_is_valid_on_update() {
+    // The history series key of a fallback id (`mount:<path>`) is sanitized, so a comma is allowed.
+    let defaults = Settings::default();
+    accepted(
+        &defaults,
+        &json!({"disks": [{"slot": 0, "id": "mount:/Volumes/Backup, 2024", "label": "SSD"}]}),
+    );
+}
+
+#[test]
 fn a_disk_id_longer_than_the_limit_is_cut_on_load() {
     let scratch = Scratch::new("disk-id-load");
     let mut value = default_value();
     value["disks"][0]["id"] = json!("a".repeat(300));
     let loaded = load_value(&scratch, &value);
     assert_eq!(loaded.disks[0].id.chars().count(), 128);
+}
+
+#[test]
+fn a_disk_id_with_a_control_character_does_not_fail_the_load() {
+    // load_value fails the test when the file is moved aside, so the load succeeds. The disk with
+    // the refused id is dropped, and its disk indicator goes with it; the other disk and the other
+    // members stay.
+    let scratch = Scratch::new("disk-id-chars-load");
+    let mut value = default_value();
+    value["update_interval_s"] = json!(4);
+    value["disks"] = json!([
+        {"slot": 0, "id": "a\u{1}b", "label": "SSD"},
+        {"slot": 2, "id": "vol2", "label": "D"},
+    ]);
+    let loaded = load_value(&scratch, &value);
+
+    assert_eq!(loaded.update_interval_s, 4);
+    let disks: Vec<(u8, &str)> = loaded
+        .disks
+        .iter()
+        .map(|disk| (disk.slot, disk.id.as_str()))
+        .collect();
+    assert_eq!(disks, vec![(2, "vol2")]);
+    assert!(loaded.indicators.iter().all(|item| item.id != "disk:0"));
+}
+
+#[test]
+fn a_disk_id_with_a_comma_is_kept_on_load() {
+    // A comma is allowed in a disk id, so the disk with the comma id is kept on load.
+    let scratch = Scratch::new("disk-id-comma-load");
+    let mut value = default_value();
+    value["disks"] = json!([{"slot": 0, "id": "mount:/Volumes/Backup, 2024", "label": "SSD"}]);
+    let loaded = load_value(&scratch, &value);
+
+    let disks: Vec<(u8, &str)> = loaded
+        .disks
+        .iter()
+        .map(|disk| (disk.slot, disk.id.as_str()))
+        .collect();
+    assert_eq!(disks, vec![(0, "mount:/Volumes/Backup, 2024")]);
 }
 
 #[test]
@@ -2298,4 +2363,96 @@ fn process_rows_reset_to_null_takes_the_default() {
         accepted(&raised, &json!({"process_rows": null})).process_rows,
         settings::DEFAULT_PROCESS_ROWS
     );
+}
+
+// Display mode (`display_mode`: the tray or the taskbar)
+
+#[test]
+fn display_mode_defaults_to_the_tray() {
+    assert_eq!(Settings::default().display_mode, DisplayMode::Tray);
+}
+
+#[test]
+fn display_mode_taskbar_is_accepted_on_update() {
+    let defaults = Settings::default();
+    assert_eq!(
+        accepted(&defaults, &json!({"display_mode": "taskbar"})).display_mode,
+        DisplayMode::Taskbar
+    );
+}
+
+#[test]
+fn display_mode_other_than_tray_or_taskbar_is_invalid_on_update() {
+    let defaults = Settings::default();
+    assert_eq!(
+        rejected(&defaults, &json!({"display_mode": "bogus"})),
+        error("display_mode", "invalid_value", None, None)
+    );
+}
+
+#[test]
+fn an_unknown_display_mode_in_a_file_loads_as_the_tray() {
+    // An unknown value is not corrupt: load_value fails the test if the file is moved aside.
+    let scratch = Scratch::new("display-mode-unknown");
+    let mut value = default_value();
+    value["display_mode"] = json!("bogus");
+    value["update_interval_s"] = json!(4);
+    let loaded = load_value(&scratch, &value);
+    assert_eq!(loaded.display_mode, DisplayMode::Tray);
+    assert_eq!(loaded.update_interval_s, 4);
+}
+
+#[test]
+fn a_missing_display_mode_in_a_file_loads_as_the_tray() {
+    let scratch = Scratch::new("display-mode-missing");
+    let mut value = default_value();
+    value
+        .as_object_mut()
+        .expect("the settings are an object")
+        .remove("display_mode");
+    assert_eq!(load_value(&scratch, &value).display_mode, DisplayMode::Tray);
+}
+
+#[test]
+fn a_taskbar_in_a_file_loads_as_the_taskbar() {
+    // A readable file with the taskbar keeps the other members: load_value fails the test if the
+    // file is moved aside.
+    let scratch = Scratch::new("display-mode-taskbar");
+    let mut value = default_value();
+    value["display_mode"] = json!("taskbar");
+    value["update_interval_s"] = json!(4);
+    let loaded = load_value(&scratch, &value);
+    assert_eq!(loaded.display_mode, DisplayMode::Taskbar);
+    assert_eq!(loaded.update_interval_s, 4);
+}
+
+#[test]
+fn a_taskbar_patch_raises_the_layout_revision_of_a_resident_handle() {
+    // A resident handle rebuilds the layout on each accepted patch, so the revision goes up.
+    let dir = TempDir::new("display-mode-revision");
+    let fake = SharedFake::new();
+    let mut core = Core::new(resident_options(dir.path()), fake.handle()).expect("resident core");
+    let revision = core.layout_revision();
+
+    core.settings_update(r#"{"display_mode":"taskbar"}"#)
+        .expect("the patch is valid");
+    assert_eq!(held(&core).display_mode, DisplayMode::Taskbar);
+    assert!(core.layout_revision() > revision, "the layout changed");
+}
+
+#[test]
+fn a_tray_patch_raises_the_layout_revision_of_a_taskbar_handle() {
+    // The other direction: a resident handle on the taskbar rebuilds the layout when the mode goes
+    // back to the tray.
+    let dir = TempDir::new("display-mode-revision-back");
+    let fake = SharedFake::new();
+    let mut core = Core::new(resident_options(dir.path()), fake.handle()).expect("resident core");
+    core.settings_update(r#"{"display_mode":"taskbar"}"#)
+        .expect("the patch is valid");
+    let revision = core.layout_revision();
+
+    core.settings_update(r#"{"display_mode":"tray"}"#)
+        .expect("the patch is valid");
+    assert_eq!(held(&core).display_mode, DisplayMode::Tray);
+    assert!(core.layout_revision() > revision, "the layout changed");
 }

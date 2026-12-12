@@ -5,7 +5,7 @@ mod common;
 
 use common::TempDir;
 use serde_json::{json, Value};
-use vitalis_core::settings::{self, Settings};
+use vitalis_core::settings::{self, DisplayMode, Settings};
 
 /// Applies `patch` to `current`, which must be accepted.
 fn apply(current: &Settings, patch: &Value) -> Settings {
@@ -204,6 +204,22 @@ fn general_reset_with_null_members_restores_only_the_general_keys() {
     assert_eq!(after.start_at_login, defaults.start_at_login);
     assert_eq!(after.crisp_icon, defaults.crisp_icon);
     assert_eq!(after.gpu_tray_mode, defaults.gpu_tray_mode);
+    assert_eq!(after.indicators, custom.indicators);
+    assert_eq!(after.disks, custom.disks);
+    assert_eq!(after.latency, custom.latency);
+    assert_eq!(after.fps, custom.fps);
+    assert_eq!(after.extra, custom.extra);
+}
+
+#[test]
+fn general_reset_of_the_display_mode_restores_the_tray_after_the_taskbar() {
+    let custom = customized();
+    let taskbar = apply(&custom, &json!({"display_mode": "taskbar"}));
+    assert_eq!(taskbar.display_mode, DisplayMode::Taskbar);
+
+    let after = apply(&taskbar, &json!({"display_mode": null}));
+    assert_eq!(after.display_mode, DisplayMode::Tray);
+    assert_eq!(after.update_interval_s, custom.update_interval_s);
     assert_eq!(after.indicators, custom.indicators);
     assert_eq!(after.disks, custom.disks);
     assert_eq!(after.latency, custom.latency);

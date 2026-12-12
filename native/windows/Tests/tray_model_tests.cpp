@@ -21,11 +21,16 @@ namespace {
 
 using vitalis::Layout;
 using vitalis::LayoutSlot;
+using vitalis::TrayMode;
 using vitalis::TrayModel;
 
-// Table key of a GUID, or "?" when the GUID is not in the table.
+// Table key of a GUID: "app" for the application icon, or "?" when the GUID is not in the table.
 std::string KeyOf(const GUID& guid)
 {
+    const GUID application = vitalis::ApplicationIconGuid();
+    if (std::memcmp(&application, &guid, sizeof(GUID)) == 0) {
+        return "app";
+    }
     for (const vitalis::TrayGuidEntry& entry : vitalis::TrayGuidTable()) {
         if (std::memcmp(&entry.guid, &guid, sizeof(GUID)) == 0) {
             return std::string(entry.key);
@@ -102,9 +107,16 @@ public:
         ++clears;
     }
 
+    HICON ApplicationIcon(std::uint32_t sizePx) override
+    {
+        lastAppIconSize = sizePx;
+        return reinterpret_cast<HICON>(static_cast<std::uintptr_t>(0xA55));
+    }
+
     int renders = 0;
     int clears = 0;
     std::uintptr_t next = 0;
+    std::uint32_t lastAppIconSize = 0;
     vitalis::IconKey lastKey;
     vitalis::TrayIconSpec lastSpec;
 };
@@ -126,6 +138,7 @@ public:
         values["state.critical"] = L"Critical";
         values["state.unavailable"] = L"Unavailable";
         values["state.no_thresholds"] = L"No alert";
+        values["tooltip.app"] = L"Vitalis";
     }
 
     std::wstring Text(std::string_view key) const override
@@ -897,4 +910,165 @@ TEST(tray_model_non_finite_levels_read_as_zero)
     reading.level = 1.5f;
     rig.model.ApplyFrame(std::vector<VtReading>{reading});
     CHECK_EQ(rig.icons.lastSpec.level, 1.0f);
+}
+
+// ---- Taskbar modes (FR-003, D-006): Indicators shows the layout icons, AppIconOnly the application icon alone, None nothing.
+
+TEST(tray_model_application_icon_mode_shows_one_icon_and_removes_the_indicators)
+{
+    Rig rig;
+    rig.model.ApplyLayout(MakeLayout(1, {Slot(0, "cpu", "CPU", "cpu"), Slot(1, "mem", "MEM", "mem")}));
+    const std::vector<VtReading> frame = {Reading(0, 0, 1, "53", "53%"), Reading(1, 0, 1, "70", "70%")};
+    rig.model.ApplyFrame(frame);
+    Take(rig.api);
+
+    rig.model.SetMode(TrayMode::AppIconOnly);
+    CHECK(Take(rig.api) == std::vector<std::string>({"delete:cpu", "delete:mem", "add:app", "version:app"}));
+    CHECK(rig.api.tips["app"] == L"Vitalis");
+    CHECK(rig.model.Mode() == TrayMode::AppIconOnly);
+
+    // The application icon is the only icon: a frame makes no shell call.
+    rig.model.ApplyFrame(frame);
+    CHECK(Take(rig.api).empty());
+}
+
+TEST(tray_model_application_icon_mode_re_adds_only_the_application_icon)
+{
+    Rig rig;
+    rig.model.ApplyLayout(MakeLayout(1, {Slot(0, "cpu", "CPU", "cpu"), Slot(1, "mem", "MEM", "mem")}));
+    rig.model.SetMode(TrayMode::AppIconOnly);
+    Take(rig.api);
+
+    rig.model.ReAddAll();
+    CHECK(Take(rig.api) == std::vector<std::string>({"add:app", "version:app"}));
+}
+
+TEST(tray_model_back_to_indicators_returns_the_layout_icons_and_removes_the_application_icon)
+{
+    Rig rig;
+    rig.model.ApplyLayout(MakeLayout(1, {Slot(0, "cpu", "CPU", "cpu"), Slot(1, "mem", "MEM", "mem")}));
+    const std::vector<VtReading> frame = {Reading(0, 0, 1, "53", "53%"), Reading(1, 0, 1, "70", "70%")};
+    rig.model.ApplyFrame(frame);
+    rig.model.SetMode(TrayMode::AppIconOnly);
+    Take(rig.api);
+
+    // A layout that changes while the application icon is shown is stored; no icon changes.
+    rig.model.ApplyLayout(MakeLayout(2, {Slot(0, "cpu", "CPU", "cpu"), Slot(1, "mem", "MEM", "mem"), Slot(2, "disk:0", "SSD", "disk")}));
+    CHECK(Take(rig.api).empty());
+
+    // The application icon goes, and the layout icons return in layout order with their last readings.
+    rig.model.SetMode(TrayMode::Indicators);
+    const std::vector<std::string> expected = {"delete:app", "add:cpu", "version:cpu", "add:mem", "version:mem",
+                                               "add:disk:0:noicon", "version:disk:0"};
+    CHECK(Take(rig.api) == expected);
+    CHECK(rig.model.Mode() == TrayMode::Indicators);
+
+    // Each returned icon is drawn on the next frame.
+    const std::vector<VtReading> next = {Reading(0, 0, 0, "53", "53%"), Reading(1, 0, 0, "70", "70%"), Reading(2, 0, 0, "25", "25%")};
+    rig.model.ApplyFrame(next);
+    CHECK(Take(rig.api) == std::vector<std::string>({"modify:cpu", "modify:mem", "modify:disk:0"}));
+}
+
+TEST(tray_model_none_mode_shows_no_icon)
+{
+    Rig rig;
+    rig.model.ApplyLayout(MakeLayout(1, {Slot(0, "cpu", "CPU", "cpu"), Slot(1, "mem", "MEM", "mem")}));
+    const std::vector<VtReading> frame = {Reading(0, 0, 1, "53", "53%"), Reading(1, 0, 1, "70", "70%")};
+    rig.model.ApplyFrame(frame);
+    Take(rig.api);
+
+    rig.model.SetMode(TrayMode::None);
+    CHECK(Take(rig.api) == std::vector<std::string>({"delete:cpu", "delete:mem"}));
+
+    // Nothing is shown: frames, re-adds and layouts make no shell call, and no application icon is added.
+    rig.model.ApplyFrame(frame);
+    rig.model.ReAddAll();
+    rig.model.ApplyLayout(MakeLayout(2, {Slot(0, "cpu", "CPU", "cpu")}));
+    CHECK(Take(rig.api).empty());
+    CHECK(rig.model.Mode() == TrayMode::None);
+}
+
+// Leaving None mode adds the layout icons back in layout order, each with its last reading, and the next frame draws them.
+TEST(tray_model_none_to_indicators_returns_layout_icons)
+{
+    Rig rig;
+    rig.model.ApplyLayout(MakeLayout(1, {Slot(0, "cpu", "CPU", "cpu"), Slot(1, "mem", "MEM", "mem")}));
+    const std::vector<VtReading> frame = {Reading(0, 0, 1, "53", "53%"), Reading(1, 0, 1, "70", "70%")};
+    rig.model.ApplyFrame(frame);
+    Take(rig.api);
+
+    rig.model.SetMode(TrayMode::None);
+    CHECK(Take(rig.api) == std::vector<std::string>({"delete:cpu", "delete:mem"}));
+
+    // Both icons are added again with their last readings: each add carries the icon, and the tooltip shows the value.
+    rig.model.SetMode(TrayMode::Indicators);
+    const std::vector<std::string> expected = {"add:cpu", "version:cpu", "add:mem", "version:mem"};
+    CHECK(Take(rig.api) == expected);
+    CHECK(rig.api.tips["cpu"] == std::wstring(L"Processor: 53% ") + wchar_t{0x2014} + L" Normal");
+    CHECK(rig.api.tips["mem"] == std::wstring(L"Memory: 70% ") + wchar_t{0x2014} + L" Normal");
+    CHECK(rig.model.Mode() == TrayMode::Indicators);
+
+    // The next frame modifies both icons, even though their readings did not change.
+    const std::vector<VtReading> next = {Reading(0, 0, 0, "53", "53%"), Reading(1, 0, 0, "70", "70%")};
+    rig.model.ApplyFrame(next);
+    CHECK(Take(rig.api) == std::vector<std::string>({"modify:cpu", "modify:mem"}));
+}
+
+TEST(tray_model_leaving_the_application_icon_mode_for_none_deletes_the_application_icon)
+{
+    Rig rig;
+    rig.model.ApplyLayout(MakeLayout(1, {Slot(0, "cpu", "CPU", "cpu")}));
+    rig.model.SetMode(TrayMode::AppIconOnly);
+    Take(rig.api);
+
+    rig.model.SetMode(TrayMode::None);
+    CHECK(Take(rig.api) == std::vector<std::string>({"delete:app"}));
+}
+
+TEST(tray_model_remove_all_in_application_icon_mode_deletes_the_application_icon)
+{
+    Rig rig;
+    rig.model.ApplyLayout(MakeLayout(1, {Slot(0, "cpu", "CPU", "cpu")}));
+    rig.model.SetMode(TrayMode::AppIconOnly);
+    Take(rig.api);
+
+    rig.model.RemoveAll();
+    CHECK(Take(rig.api) == std::vector<std::string>({"delete:app"}));
+}
+
+// A refused add of the application icon is tried again on the next frame, so the user is never left without an icon.
+TEST(tray_model_application_icon_refused_add_is_retried_on_the_next_frame)
+{
+    Rig rig;
+    rig.api.refuseNextAdd = true;
+    rig.model.SetMode(TrayMode::AppIconOnly);
+    CHECK(Take(rig.api) == std::vector<std::string>({"add:app"}));
+
+    const std::vector<VtReading> none = {};
+    rig.model.ApplyFrame(none);
+    CHECK(Take(rig.api) == std::vector<std::string>({"add:app", "version:app"}));
+}
+
+// A DPI change redraws the application icon at the new size.
+TEST(tray_model_application_icon_takes_the_new_size_on_a_dpi_change)
+{
+    Rig rig;
+    rig.model.SetMode(TrayMode::AppIconOnly);
+    Take(rig.api);
+
+    rig.metrics.px = 32;
+    rig.model.ClearCacheAndRedraw();
+    CHECK(Take(rig.api) == std::vector<std::string>({"modify:app"}));
+    CHECK_EQ(rig.icons.lastAppIconSize, std::uint32_t{32});
+}
+
+// The application icon has its own fixed GUID, pinned as it is written in TrayModel.cpp. No indicator uses it.
+TEST(tray_application_icon_guid_is_pinned_and_not_an_indicator_guid)
+{
+    const GUID pinned = {0x5b2e8c41, 0x7f3a, 0x4d96, {0x9c, 0x0e, 0x2a, 0x81, 0xd4, 0xf6, 0xb7, 0x35}};
+    const GUID application = vitalis::ApplicationIconGuid();
+    CHECK(vitalis::FormatGuid(application) == vitalis::FormatGuid(pinned));
+    for (const vitalis::TrayGuidEntry& entry : vitalis::TrayGuidTable()) {
+        CHECK(vitalis::FormatGuid(entry.guid) != vitalis::FormatGuid(application));
+    }
 }

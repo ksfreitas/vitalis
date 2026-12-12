@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file. The format foll
 
 ## Unreleased
 
+### Added
+
+- Windows: experimental taskbar mode for Windows 11, chosen with the new `display_mode` setting (`tray`, the default, or `taskbar`) in **Settings > General**. In taskbar mode the indicators are drawn as one widget on the taskbar, with the macOS chart styles, and a single Vitalis icon stays in the notification area when the widget cannot show. The mode is off by default and is not verified on hardware yet.
+
 ### Changed
 
 - Row charts: a floating chart opens on the range you chose last in a floating chart, kept until the app restarts, instead of going back to the panel's range. On Windows and macOS.

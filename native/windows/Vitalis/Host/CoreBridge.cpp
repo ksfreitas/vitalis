@@ -1,5 +1,7 @@
 #include "CoreBridge.h"
 
+#include "Platform/TaskbarRules.h"
+
 #include <windows.h>
 
 #include <winrt/base.h>
@@ -127,9 +129,9 @@ std::optional<json::IJsonValue> MemberOf(const json::JsonObject& object, const w
     return value;
 }
 
-// Reads update_interval_s, start_at_login, crisp_icon and process_rows. A missing or mistyped member keeps its default, and
-// an interval outside 1 to 10 or a count outside 1 to 50 is clamped (the core clamps them on load too). Nullopt for
-// malformed JSON or a root that is not an object.
+// Reads update_interval_s, start_at_login, crisp_icon, process_rows and display_mode. A missing or mistyped member keeps
+// its default, and an interval outside 1 to 10 or a count outside 1 to 50 is clamped (the core clamps them on load too).
+// Nullopt for malformed JSON or a root that is not an object.
 std::optional<SettingsSummary> ParseSettingsSummary(std::string_view text)
 {
     if (!EnsureApartment()) {
@@ -168,6 +170,14 @@ std::optional<SettingsSummary> ParseSettingsSummary(std::string_view text)
                 const double clamped = std::clamp(std::round(count), static_cast<double>(kMinProcessRows),
                                                   static_cast<double>(kMaxProcessRows));
                 summary.processRows = static_cast<std::size_t>(clamped);
+            }
+        }
+        // Only the exact value "taskbar" selects the widget; any other value keeps the tray.
+        if (const std::optional<json::IJsonValue> mode = MemberOf(object, L"display_mode");
+            mode && mode->ValueType() == json::JsonValueType::String) {
+            const winrt::hstring modeText = mode->GetString();
+            if (vitalis::DisplayModeOf(std::wstring_view(modeText)) == vitalis::DisplayModeValue::Taskbar) {
+                summary.displayMode = DisplayMode::Taskbar;
             }
         }
         return summary;

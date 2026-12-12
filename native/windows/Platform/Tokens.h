@@ -121,6 +121,10 @@ inline constexpr int kSpace2 = 8;
 inline constexpr int kSpace3 = 12;
 inline constexpr int kSpace4 = 16;
 inline constexpr int kSpace6 = 24;
+inline constexpr int kTaskbarWidgetPartGap = 5;
+inline constexpr int kTaskbarWidgetItemGap = 14;
+inline constexpr int kTaskbarWidgetTrayMargin = 8;
+inline constexpr int kTaskbarWidgetVerticalInset = 4;
 
 // Corner radii in logical pixels. The round radius is a percentage, kept as its number.
 inline constexpr int kRadiusSm = 4;
@@ -134,5 +138,9 @@ inline constexpr int kIconTray150 = 24;
 inline constexpr int kIconTray200 = 32;
 inline constexpr int kIconMenubar = 18;
 inline constexpr int kIconPanel = 20;
+inline constexpr int kTaskbarWidgetItemHeight = 18;
+inline constexpr int kTaskbarWidgetChartWidth = 32;
+inline constexpr int kTaskbarWidgetChartHeight = 16;
+inline constexpr int kTaskbarWidgetRingSize = 16;
 
 }  // namespace vitalis::tokens

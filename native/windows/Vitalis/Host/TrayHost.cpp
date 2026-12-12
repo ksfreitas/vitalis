@@ -1,5 +1,6 @@
 #include "TrayHost.h"
 
+#include "../Resources/resource.h"
 #include "MessageWindow.h"
 #include "Platform/IconCache.h"
 #include "Platform/Log.h"
@@ -71,6 +72,7 @@ private:
             {"state.unavailable", strings::IDS_STATE_UNAVAILABLE},
             {"state.no_thresholds", strings::IDS_STATE_NO_THRESHOLDS},
             {"tooltip.format", strings::IDS_TOOLTIP_FORMAT},
+            {"tooltip.app", strings::IDS_TOOLTIP_APP},
             {"menu.settings", strings::IDS_MENU_SETTINGS},
             {"menu.about", strings::IDS_MENU_ABOUT},
             {"menu.quit", strings::IDS_MENU_QUIT},
@@ -142,6 +144,13 @@ public:
         cache_.Clear();
     }
 
+    HICON ApplicationIcon(std::uint32_t sizePx) override
+    {
+        // The executable's icon (IDI_APP) at the requested size. LR_SHARED keeps it in the system cache, so it is never destroyed here.
+        const int size = static_cast<int>(sizePx);
+        return static_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_APP), IMAGE_ICON, size, size, LR_SHARED));
+    }
+
 private:
     HICON Create(const IconKey&) override
     {
@@ -194,6 +203,10 @@ public:
     void Delete(const GUID& id) override
     {
         shell_.Delete(id);
+        // The shell no longer knows a deleted icon, so the balloon must not name it. The next icon the shell accepts takes its place.
+        if (first_ && IsEqualGUID(*first_, id)) {
+            first_.reset();
+        }
     }
 
     bool SetVersion(const GUID& id) override
@@ -333,8 +346,11 @@ void TrayHost::OnTrayCallback(WPARAM wParam, LPARAM lParam)
         break;
     case NIN_KEYSELECT:
     case NIN_SELECT:
-        // A click or tap, or Enter or Space on a focused icon: the delegate opens the panel or toggles it.
-        if (const std::optional<TrayHit> hit = impl_->model.FindSlot(anchor)) {
+        if (impl_->model.Mode() == TrayMode::AppIconOnly) {
+            // The application icon is the only icon shown: a click or tap on it opens the context menu, as the right click does.
+            ShowContextMenu(anchor);
+        } else if (const std::optional<TrayHit> hit = impl_->model.FindSlot(anchor)) {
+            // A click or tap, or Enter or Space on a focused icon: the delegate opens the panel or toggles it.
             delegate_.OnSelect(hit->slot, hit->rect, anchor);
         }
         break;
@@ -364,7 +380,8 @@ void TrayHost::ShowContextMenu(POINT anchor)
     {
         // The window and its Direct2D and DirectWrite objects exist only while the menu is open: they are released at the
         // end of this block, before the command runs. The window runs its own modal loop, as TrackPopupMenu did.
-        TrayMenuWindow menu(entries, impl_->text.Text("app.name"), anchor);
+        // The taskbar window owns the menu, so the menu is drawn above the Start menu and the widget.
+        TrayMenuWindow menu(entries, impl_->text.Text("app.name"), anchor, FindWindowW(L"Shell_TrayWnd", nullptr));
         command = menu.Run();
     }
 
@@ -383,12 +400,17 @@ void TrayHost::ShowContextMenu(POINT anchor)
 void TrayHost::ShowDebugMenu()
 {
     // Diagnostic (--debug-open-menu): the menu opens above the taskbar of the primary monitor, its right edge at the
-    // horizontal centre of the work area.
+    // horizontal center of the work area.
     RECT work{};
     if (!SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0)) {
         return;
     }
     ShowContextMenu(POINT{(work.left + work.right) / 2, work.bottom});
+}
+
+void TrayHost::OpenContextMenu(POINT anchor)
+{
+    ShowContextMenu(anchor);
 }
 
 void TrayHost::OnTaskbarCreated()
@@ -404,6 +426,11 @@ void TrayHost::OnThemeOrDpiChanged()
 void TrayHost::SetCrispIcon(bool crisp)
 {
     impl_->model.SetCrispIcon(crisp);
+}
+
+void TrayHost::SetMode(vitalis::TrayMode mode)
+{
+    impl_->model.SetMode(mode);
 }
 
 std::optional<std::uint32_t> TrayHost::LayoutRevision() const
