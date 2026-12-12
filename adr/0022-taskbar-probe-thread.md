@@ -3,7 +3,7 @@
 **Status:** Proposed
 **Date:** 2026-12-10
 **Feature:** taskbar-widget
-**Spec:** [Feature spec](../specs/taskbar-widget/spec.md) · [Architecture](../specs/taskbar-widget/architecture.md) · [Contracts](../specs/taskbar-widget/contracts.md) · [Spike record](../specs/taskbar-widget/validation/spike-record.md)
+**Spec:** [Feature spec](../specs/archived/taskbar-widget/spec.md) · [Architecture](../specs/archived/taskbar-widget/architecture.md) · [Contracts](../specs/archived/taskbar-widget/contracts.md) · [Spike record](../specs/archived/taskbar-widget/validation/spike-record.md)
 **Related:**
 - [ADR 0021](0021-windows-taskbar-widget.md): the taskbar widget that uses the snapshots of this thread.
 - [ADR 0001](0001-two-process-windows-shell.md): amended for the COM apartments of the resident process and for the probe thread.
@@ -73,7 +73,7 @@ The resident process already starts a multithreaded apartment (MTA) on the calli
 
 ## Spike results
 
-**Date**: 2026-12-10, on KSDESK, build 10.0.26300, bottom edge. Record: [validation/spike-record.md](../specs/taskbar-widget/validation/spike-record.md). Only the rows the record marks Pass are quoted here. The session was locked during the runs. The tree rows rest on structure and rectangles, and the live values may be stale.
+**Date**: 2026-12-10, on KSDESK, build 10.0.26300, bottom edge. Record: [validation/spike-record.md](../specs/archived/taskbar-widget/validation/spike-record.md). Only the rows the record marks Pass are quoted here. The session was locked during the runs. The tree rows rest on structure and rectangles, and the live values may be stale.
 
 Pass:
 

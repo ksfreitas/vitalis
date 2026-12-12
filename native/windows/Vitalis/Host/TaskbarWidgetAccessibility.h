@@ -1,5 +1,5 @@
 #pragma once
-// UI Automation provider of the taskbar widget (T064; specs/taskbar-widget/contracts.md; architecture Decision 14; adr/0021
+// UI Automation provider of the taskbar widget (T064; specs/archived/taskbar-widget/contracts.md; architecture Decision 14; adr/0021
 // item 10). The widget window draws its indicators, so this provider exposes them as a list: the root is a List named by
 // IDS_WIDGET_LIST_NAME, and each drawn indicator is a ListItem named in the tooltip format (name, value, state), with the
 // Invoke pattern that opens its panel. Items have bounding rectangles in screen pixels. The widget never takes focus, so no

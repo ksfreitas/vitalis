@@ -3,7 +3,7 @@
 **Status:** Proposed
 **Date:** 2026-12-09
 **Feature:** popup-history-storage
-**Spec:** [Feature spec](../specs/popup-history-storage/spec.md) · [Architecture](../specs/popup-history-storage/architecture.md) · [Contracts](../specs/popup-history-storage/contracts.md)
+**Spec:** [Feature spec](../specs/archived/popup-history-storage/spec.md) · [Architecture](../specs/archived/popup-history-storage/architecture.md) · [Contracts](../specs/archived/popup-history-storage/contracts.md)
 **Related:**
 - [ADR 0002](0002-rust-samplers-crate.md): the planner and the sampler trait. Amended on 2026-12-09 for the keep set and the history gate.
 - [ADR 0004](0004-abi-binary-hot-path.md): the reply layout of `vt_history_query`. Amended on 2026-12-09.
@@ -93,7 +93,7 @@ The decisions below are architecture Decisions 2 to 8 of the feature. The full k
 - Storage: each new series adds one fixed block of 33,696 bytes (ADR 0005). The file grows with the series count and never with time. At 150 series, the file is about 5 MB. That figure is the fixed size times the count, not a measurement.
 - The first flush after the upgrade adds the new keys in one index rewrite (Decision 7).
 - The per-class clock depends on two checks that have not run yet: the IOReport channel-to-level mapping on each Apple chip (architecture R2), and the Windows wildcard counter on a hybrid processor (architecture R3). Without a hybrid machine, the hybrid check is recorded as not run.
-- Claims. Intended: the decisions above. Implemented: the core and the macOS shell in this branch; the Windows shell is pending (deferred by the owner). The unit tests with fake samplers prove the logic, not the hardware behavior. Verified: only as `specs/popup-history-storage/validation/macos-2026-12-09.md` shows (automated checks Pass; hands-on checks Not run; Windows Not run). The measured results of SC-003, SC-004 and SC-005 go into the validation records of each platform after a run. This record holds no measured value.
+- Claims. Intended: the decisions above. Implemented: the core and the macOS shell in this branch; the Windows shell is pending (deferred by the owner). The unit tests with fake samplers prove the logic, not the hardware behavior. Verified: only as `specs/archived/popup-history-storage/validation/macos-2026-12-09.md` shows (automated checks Pass; hands-on checks Not run; Windows Not run). The measured results of SC-003, SC-004 and SC-005 go into the validation records of each platform after a run. This record holds no measured value.
 
 ## Amendment
 

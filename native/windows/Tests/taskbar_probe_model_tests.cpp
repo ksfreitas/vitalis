@@ -1,4 +1,4 @@
-// TaskbarProbeModel tests (Decision 7 of specs/taskbar-widget/architecture.md, ProbeSnapshot in contracts.md).
+// TaskbarProbeModel tests (Decision 7 of specs/archived/taskbar-widget/architecture.md, ProbeSnapshot in contracts.md).
 // The element lists are excerpts of the build 26300 spike (validation/spike/uia-bottom-noautohide-dark.json)
 // with the names left out: matching never uses a name, and no name, account or window title is copied here.
 #include "TestHarness.h"

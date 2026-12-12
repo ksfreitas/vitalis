@@ -1,5 +1,5 @@
 #pragma once
-// The window of the taskbar widget (T059; specs/taskbar-widget/architecture.md Decision 4; adr/0021 item 2). One layered,
+// The window of the taskbar widget (T059; specs/archived/taskbar-widget/architecture.md Decision 4; adr/0021 item 2). One layered,
 // topmost, no-activate popup carries every drawn item of the widget. It draws into a 32-bit premultiplied DIB through a
 // software ID2D1DCRenderTarget bound to a memory DC, and it shows the DIB with UpdateLayeredWindow: the constant alpha of
 // that call fades the whole widget, so an animation never redraws the content.

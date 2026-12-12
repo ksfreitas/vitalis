@@ -3,7 +3,7 @@
 **Status:** Proposed
 **Date:** 2026-12-10
 **Feature:** taskbar-widget
-**Spec:** [Feature spec](../specs/taskbar-widget/spec.md) · [Architecture](../specs/taskbar-widget/architecture.md) · [Contracts](../specs/taskbar-widget/contracts.md) · [Spike record](../specs/taskbar-widget/validation/spike-record.md)
+**Spec:** [Feature spec](../specs/archived/taskbar-widget/spec.md) · [Architecture](../specs/archived/taskbar-widget/architecture.md) · [Contracts](../specs/archived/taskbar-widget/contracts.md) · [Spike record](../specs/archived/taskbar-widget/validation/spike-record.md)
 **Related:**
 - [ADR 0022](0022-taskbar-probe-thread.md): the UI Automation probe thread that reports the space of the tray, the clock and the app buttons in this mode.
 - [ADR 0001](0001-two-process-windows-shell.md): the two-process shell, amended for the widget window and the probe thread.
@@ -113,7 +113,7 @@ These four techniques are out. Each row gives the reason.
 
 ## Spike results
 
-**Date**: 2026-12-10, on KSDESK, build 10.0.26300, bottom edge, dark theme, with the session locked. Record: [validation/spike-record.md](../specs/taskbar-widget/validation/spike-record.md). Only the rows the record marks Pass are quoted here.
+**Date**: 2026-12-10, on KSDESK, build 10.0.26300, bottom edge, dark theme, with the session locked. Record: [validation/spike-record.md](../specs/archived/taskbar-widget/validation/spike-record.md). Only the rows the record marks Pass are quoted here.
 
 Pass:
 

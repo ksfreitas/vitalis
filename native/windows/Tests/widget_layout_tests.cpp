@@ -1,6 +1,6 @@
 // Measure tests of the taskbar widget items (T040, measure part of WidgetLayout). The text goes through a fake
 // ITextMeasure, so the expected numbers follow from the sizes in Tokens.h and the rules of
-// specs/taskbar-widget/contracts.md ("Widget drawing"). Where the contract is silent, the numbers follow the macOS
+// specs/archived/taskbar-widget/contracts.md ("Widget drawing"). Where the contract is silent, the numbers follow the macOS
 // menu bar that the widget mirrors (native/macos/Vitalis/MenuBarRendererDrawing.swift).
 //
 // The fake font is half an em per character: a text of n characters at size s measures 0.5 x n x s DIP. The

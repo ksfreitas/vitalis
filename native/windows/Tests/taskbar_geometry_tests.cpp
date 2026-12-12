@@ -1,6 +1,6 @@
 // Tests of the taskbar geometry (Platform/TaskbarGeometry.h): the edge and thickness from the appbar data, the free span
 // between the end of the task list and the start of the tray for each edge, and the DIP and pixel conversion at 100%,
-// 125% and 150%. The rectangles of the bottom-edge cases are the spike's measurements (specs/taskbar-widget/validation/
+// 125% and 150%. The rectangles of the bottom-edge cases are the spike's measurements (specs/archived/taskbar-widget/validation/
 // spike-record.md, build 26300, DPI 120). The top, left and right rectangles are not verified on hardware; they follow
 // the same rule.
 #include "TestHarness.h"

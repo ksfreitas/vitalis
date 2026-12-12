@@ -1,5 +1,5 @@
 #pragma once
-// Interpretation of the taskbar UI Automation probe (specs/taskbar-widget/architecture.md, Decision 7; ProbeSnapshot
+// Interpretation of the taskbar UI Automation probe (specs/archived/taskbar-widget/architecture.md, Decision 7; ProbeSnapshot
 // in contracts.md). Pure: no UI Automation call, no OS call and no thread. The probe thread reads the elements from
 // the cached tree and passes them here as a flat list. Elements are matched by class name and automation id, never
 // by the localized name.

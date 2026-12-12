@@ -3,7 +3,7 @@
 **Status:** Proposed
 **Date:** 2026-12-09
 **Feature:** popup-history-storage
-**Spec:** [Feature spec](../specs/popup-history-storage/spec.md) · [Architecture](../specs/popup-history-storage/architecture.md) · [Contracts](../specs/popup-history-storage/contracts.md)
+**Spec:** [Feature spec](../specs/archived/popup-history-storage/spec.md) · [Architecture](../specs/archived/popup-history-storage/architecture.md) · [Contracts](../specs/archived/popup-history-storage/contracts.md)
 **Related:**
 - [ADR 0019](0019-background-history-of-panel-readings.md): the series that the chart reads.
 - [ADR 0004](0004-abi-binary-hot-path.md): the history reply, which gains the minimum and the average (amendment of 2026-12-09).
@@ -81,7 +81,7 @@ The decisions below are architecture Decisions 9 to 11 of the feature, and they 
 - Trade-off on Windows: while a row has focus, its Left and Right keys take over from the body's arrow-key scrolling (`PanelWindow.cpp:910-912`).
 - The pixel-identical render check (R7) must pass before the chart window is added. It guards against drift in the extracted card.
 - The chart adds a 200 ms close timer and one query every 10 s while open. It adds no thread. The one-thread-per-handle rule of AGENTS.md applies to its queries.
-- Claims. Intended: the decisions above. Implemented: the core and the macOS shell in this branch; the Windows shell is pending (deferred by the owner). Verified: only as `specs/popup-history-storage/validation/macos-2026-12-09.md` shows. SC-001 (every row of FR-010 opens its chart on hover and on focus, and no process row does) is checked on each platform's hands-on checklist, which has not run.
+- Claims. Intended: the decisions above. Implemented: the core and the macOS shell in this branch; the Windows shell is pending (deferred by the owner). Verified: only as `specs/archived/popup-history-storage/validation/macos-2026-12-09.md` shows. SC-001 (every row of FR-010 opens its chart on hover and on focus, and no process row does) is checked on each platform's hands-on checklist, which has not run.
 
 ## Amendment
 

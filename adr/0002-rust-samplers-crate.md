@@ -54,7 +54,7 @@ Decision line 22 says the sources use public operating-system interfaces that ne
 
 ## Amendment 2026-12-09: history sources per module and the keep set
 
-Feature: [popup-history-storage](../specs/popup-history-storage/architecture.md), with ADR 0019. The original text above and the amendments of 2026-12-07 and 2026-12-08 are kept unchanged.
+Feature: [popup-history-storage](../specs/archived/popup-history-storage/architecture.md), with ADR 0019. The original text above and the amendments of 2026-12-07 and 2026-12-08 are kept unchanged.
 
 - **Plan and trait.** The planner returns `Plan { read, keep }`, and `Sampler::sample(read, keep, now_mono_ms)` takes both sets and the monotonic time. `keep` holds the history sources of each monitored module while its panel is closed. A sampler releases a source's handles only when the source is in neither set (ADR 0019, Decision 1). The history source table is section 6 of `contracts.md` in the feature.
 - **History gate per key family.** The gate of the amendment of 2026-12-07 becomes a gate per key family (`contracts.md` section 4). A series is recorded when the indicator named in its "Monitored by" column (`contracts.md` section 2) is visible, or keeps its history while hidden. A key with two indicators is kept when either one is. An unknown key is not recorded.

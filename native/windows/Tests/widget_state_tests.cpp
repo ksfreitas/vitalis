@@ -1,4 +1,4 @@
-// Widget state tests: every row of the widget state table in specs/taskbar-widget/contracts.md, the 3 s probe
+// Widget state tests: every row of the widget state table in specs/archived/taskbar-widget/contracts.md, the 3 s probe
 // failure, the 1 s restore of an item, and the priority between the hidden phases and the live phase.
 // The machine has no OS calls; time is passed in as integer milliseconds, so each rule is driven directly.
 #include "TestHarness.h"

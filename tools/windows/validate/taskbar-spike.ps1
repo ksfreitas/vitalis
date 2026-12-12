@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Throwaway diagnostic spike of the taskbar-widget feature (tasks T002 to T006 of specs/taskbar-widget/plan.md).
+Throwaway diagnostic spike of the taskbar-widget feature (tasks T002 to T006 of specs/archived/taskbar-widget/plan.md).
 
 .DESCRIPTION
 Runs one of five diagnostic sections against the taskbar of the current Windows session and writes the results as JSON, or prints them when -Out is omitted. The spike is read-only, with two exceptions: the autohide and fullscreen sections register a callback-only appbar (ABM_NEW and ABM_REMOVE, no position is ever set or queried), and the zorder section creates and destroys a 160 by 40 pixel test window. With -ToggleAutoHide the autohide section also sets the taskbar state (ABM_SETSTATE) and restores it at the end. Nothing else is changed. This script is a measurement aid for the spike only: it ships nowhere and is not part of the product.

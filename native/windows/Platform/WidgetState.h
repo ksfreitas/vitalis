@@ -1,5 +1,5 @@
 #pragma once
-// State machine of the taskbar widget (specs/taskbar-widget/contracts.md, widget state table). Pure: no OS
+// State machine of the taskbar widget (specs/archived/taskbar-widget/contracts.md, widget state table). Pure: no OS
 // calls, no threads, no allocation. The shell feeds it probe results, layout counts, fullscreen and auto-hide
 // facts and the time in integer milliseconds, and reads the phase back. Time matters for two rules only: the
 // 3 s probe failure and the 1 s restore of an item in the empty phase.

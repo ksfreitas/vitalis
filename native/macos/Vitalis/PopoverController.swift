@@ -438,7 +438,7 @@ final class PopoverController: NSObject, NSPopoverDelegate, PopoverPresenting {
 
     // MARK: NSPopoverDelegate
 
-    /// Risk R1 (ADR 0020, specs/popup-history-storage/architecture.md): the floating chart is a non-activating
+    /// Risk R1 (ADR 0020, specs/archived/popup-history-storage/architecture.md): the floating chart is a non-activating
     /// child window of the transient popover, and AppKit may count a click in it as a click outside the popover,
     /// which would close both and make the range buttons of the chart unusable. While a chart is shown, a click
     /// whose event window is the chart window, or whose pointer is inside the chart's frame, keeps the popover

@@ -1,5 +1,5 @@
 #pragma once
-// Measure of the taskbar widget items (T040; specs/taskbar-widget/contracts.md "Widget drawing" and the
+// Measure of the taskbar widget items (T040; specs/archived/taskbar-widget/contracts.md "Widget drawing" and the
 // TaskbarWidget README). Pure geometry in DIPs: the text widths come through ITextMeasure, so the rules run in
 // tests with a fake font and make no OS call. The placement of the items on the taskbar is the second part of
 // this file (T058).

@@ -84,7 +84,7 @@ The header and the index are CRC-protected. Any damage there moves the file to `
 
 ## Amendment 2026-12-09: more series, batched index rewrite, coalesced writes, reply statistics
 
-Feature: [popup-history-storage](../specs/popup-history-storage/architecture.md), with ADR 0019 (background history) and ADR 0020 (floating charts). The file format does not change. The header, the index layout, the 12-byte record, the three tiers, version 1, the stamp rule and the 5-minute flush stay as the Decision describes. The original text above is kept unchanged.
+Feature: [popup-history-storage](../specs/archived/popup-history-storage/architecture.md), with ADR 0019 (background history) and ADR 0020 (floating charts). The file format does not change. The header, the index layout, the 12-byte record, the three tiers, version 1, the stamp rule and the 5-minute flush stay as the Decision describes. The original text above is kept unchanged.
 
 - **More series.** Every numeric row of the module panels gets a series (FR-020; `contracts.md` section 2 of the feature). The series count grows well beyond the about 20 that the panels chart today. Each series keeps its fixed 33,696 bytes. The file grows only when a series is added, one block per series, as before, and never with time.
 - **One index rewrite per flush.** `write_batch` adds all new keys of a flush with one rewrite of the index and its atomic replace. Before this amendment, each new key cost one rewrite and one fsync.

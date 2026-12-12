@@ -24,7 +24,7 @@ struct PixelRect {
     long bottom = 0;
 };
 
-// The rectangles that the UI Automation probe reads (ProbeSnapshot in specs/taskbar-widget/contracts.md), in pixels.
+// The rectangles that the UI Automation probe reads (ProbeSnapshot in specs/archived/taskbar-widget/contracts.md), in pixels.
 struct ProbeRects {
     // The end of the task list: the last app button or, when no app is open, the Start button (or the widgets button).
     // On a top or bottom taskbar the end is the right edge; on a left or right taskbar it is the bottom edge.

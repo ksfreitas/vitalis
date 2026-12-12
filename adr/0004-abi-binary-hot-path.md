@@ -56,7 +56,7 @@ The default update interval is 3 s on macOS and 1 s on Windows. The text above s
 
 ## Amendment 2026-12-09: history reply layout and flags
 
-Feature: [popup-history-storage](../specs/popup-history-storage/contracts.md), section 3, with ADR 0019 and ADR 0020. The history reply changes in step with both shells: the macOS `CoreBridge` decoder is updated in the same change. The Windows `HistoryResult` decoder is updated with the Windows shell, which is pending (deferred by the owner); until then it does not accept the new reply. The original text above and the amendment of 2026-12-05 are kept unchanged.
+Feature: [popup-history-storage](../specs/archived/popup-history-storage/contracts.md), section 3, with ADR 0019 and ADR 0020. The history reply changes in step with both shells: the macOS `CoreBridge` decoder is updated in the same change. The Windows `HistoryResult` decoder is updated with the Windows shell, which is pending (deferred by the owner); until then it does not accept the new reply. The original text above and the amendment of 2026-12-05 are kept unchanged.
 
 The `vt_history_query` reply is a binary buffer on the cold path, freed with `vt_buffer_free`. Its layout is:
 

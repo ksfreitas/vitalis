@@ -586,3 +586,21 @@ The public interface of this feature is the C ABI documented above, at ABI versi
 - Additive changes keep version 1. Any other change bumps the version and needs an ADR.
 - The JSON documents carry their own `schema` field, which is 1 for `settings.json` and `state.json`.
 - The full contract is [`specs/archived/vitalis-system-monitor/contracts.md`](specs/archived/vitalis-system-monitor/contracts.md). It holds the window messages between the resident process and the settings process, and the file formats of `settings.json`, `state.json`, `capabilities.json` and `history.vtr`.
+
+## popup-history-storage
+
+All changes are additive to the C ABI at version 1, except the reply of `vt_history_query`, which gains a flags field (see below and ADR 0004, amendment of 2026-12-09).
+
+- Panel details JSON: every numeric row in `numbers`, and every numeric field of the card instances (`gpus[]`, `disks[]`, as `history_<field>`), may carry a `history` member with `unit` (the `VtUnit` code of the stored values) and `series` (one to four entries with `key` and an optional `role`: 1 performance cores, 2 efficiency cores, 3 download, 4 upload). A key appears only while its module is monitored.
+- Series keys: the list, with units and the indicator that monitors each key, is in section 2 of the archived contract. Keys of processes, per-core rings, up time, disk health, link data, memory type and the network "Today" totals do not exist.
+- History reply: the 24-byte header has a `flags` field in place of the reserved one. Bit 0 means the statistics are present, and the core always sets it. After `period_peak` the reply holds `period_min` and `period_avg` per series. Size: `24 + series × (bars × 8 + 12)`. A shell rejects a reply without bit 0.
+- Settings: `history_interval_s`, whole seconds from 1 to 60, default 10 (see the settings section above).
+- The full contract is [`specs/archived/popup-history-storage/contracts.md`](specs/archived/popup-history-storage/contracts.md).
+
+## taskbar-widget
+
+The public interface of this feature is the settings member `display_mode` and the layout `style` rule. The C ABI structs do not change.
+
+- `display_mode`: `tray` (default) or `taskbar`. A missing member or an unknown value on load reads as `tray`. An unknown value in an update fails with `invalid_value`, and `null` restores `tray`. The general reset sets it to `null`. macOS ignores it.
+- Layout `style`: on macOS, and on Windows with `display_mode` `taskbar`, `style` is the slot's `style_macos`; otherwise it is `style_windows`. The layout revision changes when `display_mode` changes. The styles allowed per module are in the archived contract.
+- The full contract is [`specs/archived/taskbar-widget/contracts.md`](specs/archived/taskbar-widget/contracts.md).

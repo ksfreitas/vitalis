@@ -1,5 +1,5 @@
 #pragma once
-// Direct2D drawing of the taskbar widget items (T044 to T046; specs/taskbar-widget/contracts.md "Widget drawing";
+// Direct2D drawing of the taskbar widget items (T044 to T046; specs/archived/taskbar-widget/contracts.md "Widget drawing";
 // architecture Decision 12). One item is drawn at a point of an ID2D1RenderTarget, in DIP, from the parts that
 // MeasureItem (WidgetLayout.h) gives for its spec. The sizes, weights, colors and geometry follow contracts.md and the
 // macOS menu bar (native/macos/Vitalis/MenuBarRendererDrawing.swift); the colors come from TaskbarPalette.
