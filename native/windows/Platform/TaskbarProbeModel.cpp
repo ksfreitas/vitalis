@@ -85,6 +85,12 @@ ProbeRect Union(const ProbeRect& a, const ProbeRect& b)
     return ProbeRect{left, top, right - left, bottom - top};
 }
 
+// True when two probe rectangles are equal.
+bool SameRect(const ProbeRect& a, const ProbeRect& b)
+{
+    return a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height;
+}
+
 }  // namespace
 
 std::string_view ProbeStatusName(ProbeStatus status)
@@ -168,6 +174,59 @@ bool SnapshotGate::Accept(std::uint32_t sequence)
     hasAccepted_ = true;
     last_ = sequence;
     return true;
+}
+
+void ProbeSettle::Begin()
+{
+    active_ = true;
+    hasPrevious_ = false;
+    reads_ = 0;
+}
+
+bool ProbeSettle::After(const ProbeResultModel& model)
+{
+    if (!active_) {
+        return false;
+    }
+    // A failed reading ends the run: the host counts or ignores it, and a later event or request starts a new run.
+    if (model.status != ProbeStatus::Ok) {
+        active_ = false;
+        return false;
+    }
+    ++reads_;
+    // Two equal readings in a row: the taskbar has settled.
+    if (hasPrevious_ && SameRect(model.startRect, previous_.startRect) && SameRect(model.appAreaRect, previous_.appAreaRect) &&
+        SameRect(model.trayStartRect, previous_.trayStartRect)) {
+        active_ = false;
+        return false;
+    }
+    previous_ = model;
+    hasPrevious_ = true;
+    // The cap bounds a taskbar that keeps moving: the run ends with this reading.
+    if (reads_ >= kProbeSettleMaxReads) {
+        active_ = false;
+        return false;
+    }
+    return true;
+}
+
+std::uint32_t ProbeWaitMs(std::uint64_t nowMs, bool pending, std::uint64_t debounceDueMs, std::uint64_t settleDueMs)
+{
+    // The time left until a due time, capped below kProbeWaitInfinite so a far due time never reads as "nothing due".
+    const auto remaining = [nowMs](std::uint64_t due) {
+        if (due <= nowMs) {
+            return std::uint32_t{0};
+        }
+        return static_cast<std::uint32_t>(std::min<std::uint64_t>(due - nowMs, kProbeWaitInfinite - 1u));
+    };
+    std::uint32_t wait = kProbeWaitInfinite;
+    if (pending) {
+        wait = std::min(wait, remaining(debounceDueMs));
+    }
+    if (settleDueMs != 0) {
+        wait = std::min(wait, remaining(settleDueMs));
+    }
+    return wait;
 }
 
 }  // namespace vitalis

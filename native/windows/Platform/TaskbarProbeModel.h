@@ -62,4 +62,36 @@ private:
     std::uint32_t last_ = 0;
 };
 
+// The pause between two settle readings, in ms, and the most readings one settle run may take, the first one included.
+// The Windows 11 taskbar keeps moving its elements for about 300 ms after its last StructureChanged event and raises no
+// BoundingRectangle event for that motion (measured on build 26300, 2026-12-21; ADR 0022, amendment of 2026-12-21).
+inline constexpr std::uint32_t kProbeSettleIntervalMs = 150;
+inline constexpr std::uint32_t kProbeSettleMaxReads = 8;
+
+// Decides whether the probe takes one more reading after a reading that an event or a request caused: readings follow while
+// two in a row differ in their Start, app area or tray start rectangle, at most kProbeSettleMaxReads in one run. A reading
+// whose status is not ok ends the run. Pure: the probe thread owns the clock and the wait.
+class ProbeSettle {
+public:
+    // Starts a run: the next reading is the first of the run.
+    void Begin();
+    // Takes one reading of the run. Returns true when another reading should follow after kProbeSettleIntervalMs, and false
+    // when the run ends (two equal readings, a status that is not ok, the cap, or no run started).
+    bool After(const ProbeResultModel& model);
+
+private:
+    bool active_ = false;
+    bool hasPrevious_ = false;
+    ProbeResultModel previous_;
+    std::uint32_t reads_ = 0;
+};
+
+// The wait of the probe thread when nothing is due, the same value as the Win32 INFINITE.
+inline constexpr std::uint32_t kProbeWaitInfinite = 0xFFFFFFFFu;
+
+// The wait of the probe thread before its next check, in ms: the earliest of the debounce due time (only while an event is
+// pending) and the settle due time (0 means no settle reading is due). A due time already reached gives 0, and nothing due
+// gives kProbeWaitInfinite. Pure: the thread passes the clock.
+std::uint32_t ProbeWaitMs(std::uint64_t nowMs, bool pending, std::uint64_t debounceDueMs, std::uint64_t settleDueMs);
+
 }  // namespace vitalis

@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file. The format foll
 
 ## Unreleased
 
+### Fixed
+
+- Windows: in taskbar mode, the widget follows task buttons and tray icons that appear or leave while the taskbar is still moving them, at startup and after an auto-hide taskbar is shown, instead of staying over them. Not verified on hardware yet.
+
 ## 0.1.1 - 2026-12-11
 
 ### Added
