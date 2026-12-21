@@ -1325,9 +1325,11 @@ void TaskbarHost::UpdateAutoHide(const AppBarInfo& bar)
         }
         followTaskbar_ = true;
     } else {
-        // A widget that started while the taskbar was hidden has no probe reading yet (failures are ignored then), so one is
-        // asked for now. It is asked before the WantsShown check below: without a snapshot no placement wants the widget.
-        if (!hasSnapshot_ && probe_) {
+        // While the taskbar is hidden its XAML tree is gone (observed on 2026-12-21, specs/archived/taskbar-widget/validation/
+        // probe-events-2026-12-21.md), so every probe reading fails and is ignored, and the last snapshot is from before the hide
+        // (or there is none, when the widget started while hidden). A fresh reading, with its settle readings, is asked for on
+        // every show. It is asked before the WantsShown check below: without a snapshot no placement wants the widget.
+        if (probe_) {
             probe_->RequestProbe();
         }
         // Shown again: the taskbar is fully on the monitor. The widget waits kWidgetShowSettleMs for it to stay there (a taskbar that
