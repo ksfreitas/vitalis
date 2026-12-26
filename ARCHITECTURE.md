@@ -121,6 +121,10 @@ In tray mode none of this exists: no widget window, appbar registration, hook, p
 
 Open items, recorded in ADR 0021: taskbar mode in the elevated mode (ADR 0010) is not tested yet, and keyboard-only navigation is not offered.
 
+### Popover transition (macOS)
+
+`PopoverController` creates one `NSPopover` per opening and keeps a closing one, with its content, until `popoverDidClose`. The session counts the popover as closed at `popoverWillClose`, so the extra readings stop when the transition starts. The pure rule `PopoverMotion` and the state machine decide which closes are animated, and Reduce Motion turns all of them off. The Windows panel has no transition yet ([ADR 0023](adr/0023-popup-open-close-transition.md)).
+
 ### Elevated mode (Windows, optional)
 
 The optional elevated mode (ADR 0010) makes Vitalis run elevated only when the user turns it on, for the per-process network list (ADR 0009). The state is the Task Scheduler task `\Vitalis\Vitalis`, read through `Platform/ElevatedMode` when the settings page opens and once at start. Turning the mode on or off runs `Vitalis.exe --elevated-task enable|disable` elevated once; that helper registers or deletes the task, quits the running resident through the `Vitalis.Quit` message (it leaves a running settings process alone, because the settings window starts the helper), and starts the copy that the mode needs. The decisions that keep the elevated copy safe are in `Platform/ElevatedTask` (the start decision, the single-instance rule and the helper flows, all tested with fakes): the resident's message window allows the settings messages through UIPI, the single-instance mutex can be seen by the user's unelevated processes, and the settings window is started with the token of the shell (ADR 0010, amendment 2026-12-07) so that it never runs elevated.
@@ -177,6 +181,7 @@ The optional elevated mode (ADR 0010) makes Vitalis run elevated only when the u
 - 0020: Floating row history charts in non-activating windows (Proposed, 2026-12-09).
 - 0021: Show the indicators on the Windows 11 taskbar in one layered window, as an experimental mode (Proposed, 2026-12-10).
 - 0022: Read the taskbar space through a UI Automation probe thread, alive only in taskbar mode (Proposed, 2026-12-10).
+- 0023: Open and close the popup with a short transition (Proposed, 2026-12-24).
 
 ## CodeAdvisor Conventions
 

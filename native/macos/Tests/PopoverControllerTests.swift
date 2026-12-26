@@ -25,13 +25,13 @@ final class PopoverControllerTests: XCTestCase {
     func testClickOnSameItemCloses() {
         var machine = opened(cpu)
         let effects = machine.handle(.click(cpu), now: 1)
-        XCTAssertEqual(effects, [.hide(returnFocus: true), .setPanel(nil), .visibility(false)])
+        XCTAssertEqual(effects, [.hide(returnFocus: true, animated: true), .setPanel(nil), .visibility(false)])
         XCTAssertEqual(machine.state, .closed)
     }
 
     func testClickSameEventCloses() {
         var machine = opened(cpu)
-        XCTAssertEqual(machine.handle(.clickSame, now: 1), [.hide(returnFocus: true), .setPanel(nil), .visibility(false)])
+        XCTAssertEqual(machine.handle(.clickSame, now: 1), [.hide(returnFocus: true, animated: true), .setPanel(nil), .visibility(false)])
         XCTAssertEqual(machine.state, .closed)
     }
 
@@ -44,14 +44,14 @@ final class PopoverControllerTests: XCTestCase {
     func testClickOnAnotherItemSwitchesWithoutClosingTheVisibility() {
         var machine = opened(cpu)
         let effects = machine.handle(.click(mem), now: 1)
-        XCTAssertEqual(effects, [.hide(returnFocus: false), .setPanel("mem"), .show(mem)])
+        XCTAssertEqual(effects, [.hide(returnFocus: false, animated: false), .setPanel("mem"), .show(mem)])
         XCTAssertEqual(machine.state, .open(mem))
     }
 
     func testSwitchBetweenItemsOfTheSameModuleStillSwitches() {
         var machine = opened(down)
         let effects = machine.handle(.click(up), now: 1)
-        XCTAssertEqual(effects, [.hide(returnFocus: false), .setPanel("net"), .show(up)])
+        XCTAssertEqual(effects, [.hide(returnFocus: false, animated: false), .setPanel("net"), .show(up)])
         XCTAssertEqual(machine.state, .open(up))
     }
 
@@ -69,7 +69,7 @@ final class PopoverControllerTests: XCTestCase {
 
     func testEscCloses() {
         var machine = opened(cpu)
-        XCTAssertEqual(machine.handle(.esc, now: 1), [.hide(returnFocus: true), .setPanel(nil), .visibility(false)])
+        XCTAssertEqual(machine.handle(.esc, now: 1), [.hide(returnFocus: true, animated: true), .setPanel(nil), .visibility(false)])
         XCTAssertEqual(machine.state, .closed)
     }
 
@@ -81,7 +81,7 @@ final class PopoverControllerTests: XCTestCase {
     func testPauseAndTerminateCloseWithoutFocus() {
         for event in [PopoverEvent.pause, .terminate] {
             var machine = opened(cpu)
-            XCTAssertEqual(machine.handle(event, now: 1), [.hide(returnFocus: false), .setPanel(nil), .visibility(false)])
+            XCTAssertEqual(machine.handle(event, now: 1), [.hide(returnFocus: false, animated: false), .setPanel(nil), .visibility(false)])
             XCTAssertEqual(machine.state, .closed)
             XCTAssertEqual(machine.handle(event, now: 2), [], "a second pause has nothing to close")
         }
@@ -91,13 +91,13 @@ final class PopoverControllerTests: XCTestCase {
         var machine = opened(cpu)
         XCTAssertEqual(machine.handle(.layoutRemoved(remaining: ["cpu", "mem"]), now: 1), [])
         XCTAssertEqual(machine.state, .open(cpu))
-        XCTAssertEqual(machine.handle(.layoutRemoved(remaining: ["mem"]), now: 2), [.hide(returnFocus: false), .setPanel(nil), .visibility(false)])
+        XCTAssertEqual(machine.handle(.layoutRemoved(remaining: ["mem"]), now: 2), [.hide(returnFocus: false, animated: false), .setPanel(nil), .visibility(false)])
         XCTAssertEqual(machine.state, .closed)
     }
 
     func testLayoutRebuildWithEmptyRemainingCloses() {
         var machine = opened(cpu)
-        XCTAssertEqual(machine.handle(.layoutRemoved(remaining: []), now: 1), [.hide(returnFocus: false), .setPanel(nil), .visibility(false)])
+        XCTAssertEqual(machine.handle(.layoutRemoved(remaining: []), now: 1), [.hide(returnFocus: false, animated: false), .setPanel(nil), .visibility(false)])
     }
 
     func testLayoutRemovedWhileClosedDoesNothing() {
@@ -160,7 +160,7 @@ final class PopoverControllerTests: XCTestCase {
         let log: Log
         init(log: Log) { self.log = log }
         func show(_ target: PopoverTarget) { log.lines.append("show(\(target.indicator))") }
-        func hide(returnFocus: Bool) { log.lines.append("hide(focus:\(returnFocus))") }
+        func hide(returnFocus: Bool, animated: Bool) { log.lines.append("hide(focus:\(returnFocus), animated:\(animated))") }
         func visibilityChanged(_ open: Bool) { log.lines.append("visible(\(open))") }
     }
 
@@ -191,7 +191,7 @@ final class PopoverControllerTests: XCTestCase {
         rig.session.handle(.click(cpu))
         rig.log.lines.removeAll()
         rig.session.handle(.esc)
-        XCTAssertEqual(rig.log.lines, ["hide(focus:true)", "setPanel(none)", "visible(false)"])
+        XCTAssertEqual(rig.log.lines, ["hide(focus:true, animated:true)", "setPanel(none)", "visible(false)"])
         XCTAssertFalse(rig.session.isOpen)
     }
 
@@ -200,7 +200,7 @@ final class PopoverControllerTests: XCTestCase {
         rig.session.handle(.click(cpu))
         rig.log.lines.removeAll()
         rig.session.handle(.click(mem))
-        XCTAssertEqual(rig.log.lines, ["hide(focus:false)", "setPanel(mem)", "show(mem)"])
+        XCTAssertEqual(rig.log.lines, ["hide(focus:false, animated:false)", "setPanel(mem)", "show(mem)"])
         XCTAssertEqual(rig.session.openTarget, mem)
     }
 
@@ -217,11 +217,11 @@ final class PopoverControllerTests: XCTestCase {
         rig.session.handle(.click(cpu))
         rig.log.lines.removeAll()
         rig.session.handle(.pause)
-        XCTAssertEqual(rig.log.lines, ["hide(focus:false)", "setPanel(none)", "visible(false)"])
+        XCTAssertEqual(rig.log.lines, ["hide(focus:false, animated:false)", "setPanel(none)", "visible(false)"])
         rig.session.handle(.click(mem))
         rig.log.lines.removeAll()
         rig.session.handle(.layoutRemoved(remaining: ["cpu"]))
-        XCTAssertEqual(rig.log.lines, ["hide(focus:false)", "setPanel(none)", "visible(false)"])
+        XCTAssertEqual(rig.log.lines, ["hide(focus:false, animated:false)", "setPanel(none)", "visible(false)"])
     }
 
     func testSessionDoesNotShowWhenTheCoreRefusesThePanel() {

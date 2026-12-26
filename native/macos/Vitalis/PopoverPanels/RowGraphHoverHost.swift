@@ -237,6 +237,8 @@ final class RowGraphHoverHost: ObservableObject {
     /// The frame of the row the chart was placed for, kept to reopen on the same row when its meaning changes.
     private var shownFrame = CGRect.zero
     private var armedDeadline: Int?
+    /// True once the popover started to close for good: no event opens a chart after that.
+    private var isClosing = false
 
     /// - Parameters:
     ///   - resolver: finds a row of the open panel by id; nil when it has no history.
@@ -369,6 +371,13 @@ final class RowGraphHoverHost: ObservableObject {
         pendingFrame = nil
     }
 
+    /// The popover started to close and goes for good: the chart goes as in `popoverClosed`, and no row can open one
+    /// again while the popover is still on screen.
+    func popoverClosing() {
+        popoverClosed()
+        isClosing = true
+    }
+
     // MARK: Anchors
 
     func register(_ id: String, anchor: RowGraphAnchor) {
@@ -382,6 +391,7 @@ final class RowGraphHoverHost: ObservableObject {
     // MARK: Private
 
     private func send(_ event: RowGraphEvent, frame: CGRect? = nil) {
+        guard !isClosing else { return }
         pendingFrame = frame
         let effects = hover.handle(event, now: clock())
         for effect in effects { apply(effect) }

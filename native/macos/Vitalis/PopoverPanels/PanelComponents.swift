@@ -4,6 +4,7 @@ import SwiftUI
 // Shared pieces of the module panels (design PopoverPanel, ModuleDetails): the theme from the generated tokens,
 // the layout numbers, the type styles, the card, the header and the lists. Nothing here animates: values change
 // without a transition, which also honors the system "reduce motion" setting (FR-036).
+// The popover as a whole opens and closes with the system transition (ADR 0023).
 
 // MARK: - Layout and type
 
@@ -92,8 +93,8 @@ struct PanelTheme {
     }
 }
 
-/// True when the system asks for less motion. The panels never animate, so this only documents the rule and lets
-/// a test assert it.
+/// True when the system asks for less motion. The panel content never animates. The popover that holds it does, and
+/// reads this to turn its transition off (ADR 0023).
 enum PanelMotion {
     static var reduceMotionRequested: Bool {
         NSWorkspace.shared.accessibilityDisplayShouldReduceMotion

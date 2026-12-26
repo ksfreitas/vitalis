@@ -2165,7 +2165,8 @@ final class PanelRenderTests: XCTestCase {
 
     func testThePanelsNeverAnimate() {
         // The panels set no animation anywhere: `panelNoAnimation` clears the transaction below the scaffold and no
-        // file of the folder calls `withAnimation`. The system setting is only read, never needed.
+        // file of the folder calls `withAnimation`. The panel content does not read the system setting; the popover
+        // that holds it does (ADR 0023).
         _ = PanelMotion.reduceMotionRequested
         var transaction = Transaction(animation: .default)
         transaction.animation = nil

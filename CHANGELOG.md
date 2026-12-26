@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file. The format foll
 
 ## Unreleased
 
+### Changed
+
+- macOS: the popover opens and closes with the system transition, except with Reduce Motion on. A click on another item still replaces the popover at once. Windows is unchanged. The hands-on checks of this change have not run.
+
 ## 0.1.1 - 2026-12-11
 
 ### Added

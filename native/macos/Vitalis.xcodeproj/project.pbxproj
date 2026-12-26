@@ -55,6 +55,7 @@
 		286A9D45F786C4098E972B16 /* SettingsRules.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACEC448DC10E60DD6D96D97A /* SettingsRules.swift */; };
 		2BA6E38DC53DF4EF8A07E760 /* PanelModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B1DEDCBA6D8DAD4CF4FF8D9 /* PanelModel.swift */; };
 		2BBA48B683AF93A8C116E7AE /* SettingsRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = ADDD9C5B106087B382F79080 /* SettingsRootView.swift */; };
+		2DAA5B0E5B7B5C607527A4AE /* PopoverMotion.swift in Sources */ = {isa = PBXBuildFile; fileRef = 352E5B80DA4BD55A00365BD8 /* PopoverMotion.swift */; };
 		2F615785010B8766FD854BA3 /* PanelComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A828808306D37E4E29E18E7 /* PanelComponents.swift */; };
 		2FAD9342D5206F499FC6C007 /* SettingsWindowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49116F5BB303E572E23BC4A9 /* SettingsWindowTests.swift */; };
 		300795FAD34D394634C87B31 /* Tokens.swift in Sources */ = {isa = PBXBuildFile; fileRef = 91E114C3C47AB79D51FA80B8 /* Tokens.swift */; };
@@ -79,6 +80,7 @@
 		4B3E2F8038F517FBBA415FA5 /* MenuBarStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2990ECC3F4D42D62BC2603C /* MenuBarStyle.swift */; };
 		5014E3E0CC4951CDB22F0D33 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 430966286BF26B493FE9F0C2 /* Localizable.strings */; };
 		501B40B2C3D19BDF5F18FCD3 /* GeneralPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C3252E4F33A35C5A2D76E2F /* GeneralPage.swift */; };
+		50A7D0C0A58BE0D4C273FF75 /* PopoverLifecycleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21512164CE7661DCAB27AF37 /* PopoverLifecycleTests.swift */; };
 		5118F3AE8EFF8E8CB92AC3D6 /* PanelFormat.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5298444C9CB9A8AA3A24F0E5 /* PanelFormat.swift */; };
 		5174CF1FA7DD02392D8C33A4 /* RowGraphPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46C9D39D36D3C403078147F5 /* RowGraphPanel.swift */; };
 		5179845892B835B8D4D080D4 /* Settings.strings in Resources */ = {isa = PBXBuildFile; fileRef = F1A755E93E35416AB93B1B0D /* Settings.strings */; };
@@ -103,6 +105,7 @@
 		6A5CC62908E4D4DFF2C0A33A /* PanelRange.swift in Sources */ = {isa = PBXBuildFile; fileRef = D098BD0FB62C3EF790DF58E4 /* PanelRange.swift */; };
 		6B213688006122DF3095E313 /* SettingsCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90CA19FDD496876EF09FA729 /* SettingsCore.swift */; };
 		6BD327E6291BD0B77A5F843C /* ItemMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = 664415CDDDDDEDB626059776 /* ItemMenu.swift */; };
+		6D2C15A5F3DACA879D2499DE /* PopoverMotion.swift in Sources */ = {isa = PBXBuildFile; fileRef = 352E5B80DA4BD55A00365BD8 /* PopoverMotion.swift */; };
 		6D346DCF6C621B85C979F828 /* TemperaturePanelView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4803BA2CCCE21A5C897C2156 /* TemperaturePanelView.swift */; };
 		6EB705B29B09D61417A88A51 /* SubtitleLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 952B8311428345B6E87DA9EA /* SubtitleLayout.swift */; };
 		6F45369EABD2047940D60B8B /* Activity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 214E1D3C2284FF49A8C14C68 /* Activity.swift */; };
@@ -112,6 +115,7 @@
 		7A28314F127031BD949B1B7D /* RowGraphStats.swift in Sources */ = {isa = PBXBuildFile; fileRef = 207892D38510B43D7C75FFED /* RowGraphStats.swift */; };
 		7AAEE7CA0FCCA28F37C8244E /* MenuBarRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61A1ED4970ACD9B93FA4CD8C /* MenuBarRenderer.swift */; };
 		7CE4F8A09A398A9AA3E9D209 /* RowGraphRules.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9314DCB6DBA6ACB89CAD5BF3 /* RowGraphRules.swift */; };
+		7CE9C6D60A0E974EC0F1575E /* PopoverMotionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE49B7399D5B61F1506A9872 /* PopoverMotionTests.swift */; };
 		7E3D8932E2BF92970D851D32 /* ActivityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C08834E8431C577380EAE52D /* ActivityTests.swift */; };
 		7F4D82F465A9E9B4958C379D /* NetworkLinkTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83A1BF99900149FC0E58DD08 /* NetworkLinkTests.swift */; };
 		82C8FBB5BDFEFA0AD9FE27BD /* VitalisGlyphs.swift in Sources */ = {isa = PBXBuildFile; fileRef = A622FA250CAFACB999112009 /* VitalisGlyphs.swift */; };
@@ -212,12 +216,14 @@
 		1F9EC07CD689F1D9147C9496 /* pt-BR */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "pt-BR"; path = "pt-BR.lproj/MenuBar.strings"; sourceTree = "<group>"; };
 		207892D38510B43D7C75FFED /* RowGraphStats.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RowGraphStats.swift; sourceTree = "<group>"; };
 		214E1D3C2284FF49A8C14C68 /* Activity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Activity.swift; sourceTree = "<group>"; };
+		21512164CE7661DCAB27AF37 /* PopoverLifecycleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PopoverLifecycleTests.swift; sourceTree = "<group>"; };
 		242A63DBD2E3785062AB02B2 /* en-US */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "en-US"; path = "en-US.lproj/Popover.strings"; sourceTree = "<group>"; };
 		29CEFE3788D104D634C0660A /* CoreBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreBridge.swift; sourceTree = "<group>"; };
 		2CE69A269B6C8EA1CF4DAA9E /* PanelDetailsReading.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PanelDetailsReading.swift; sourceTree = "<group>"; };
 		2F226DA9A75D463ECFAC279A /* ModulePanelFactory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModulePanelFactory.swift; sourceTree = "<group>"; };
 		30A553A457CB55627000F220 /* PanelsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PanelsTests.swift; sourceTree = "<group>"; };
 		348D2B5155ADFCC59646C96B /* Vitalis-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "Vitalis-Bridging-Header.h"; sourceTree = "<group>"; };
+		352E5B80DA4BD55A00365BD8 /* PopoverMotion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PopoverMotion.swift; sourceTree = "<group>"; };
 		39A00D2651CFF12C932335D6 /* SettingsModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsModel.swift; sourceTree = "<group>"; };
 		3DC770FE300F778378D75E8B /* THIRD-PARTY-NOTICES.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = "THIRD-PARTY-NOTICES.md"; sourceTree = "<group>"; };
 		3E004556E73345F7CCAFB855 /* RowGraphHoverHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RowGraphHoverHostTests.swift; sourceTree = "<group>"; };
@@ -295,6 +301,7 @@
 		D0FBB2E9CA7F053712E2F1FC /* RowGraphModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RowGraphModel.swift; sourceTree = "<group>"; };
 		D740A872C9F8474D991CA4C3 /* SettingsStrings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsStrings.swift; sourceTree = "<group>"; };
 		D8CE008E08D59A3D42B22AFB /* AboutPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AboutPage.swift; sourceTree = "<group>"; };
+		DE49B7399D5B61F1506A9872 /* PopoverMotionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PopoverMotionTests.swift; sourceTree = "<group>"; };
 		E33B3ECEAABA603076862667 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		EC873AD70E2C82F41D0224F1 /* SettingsModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsModelTests.swift; sourceTree = "<group>"; };
 		F21C90A7341E9F3580927157 /* pt-BR */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "pt-BR"; path = "pt-BR.lproj/Panels.strings"; sourceTree = "<group>"; };
@@ -326,6 +333,7 @@
 				545CAAC8362D216E9D184BA9 /* MenuBarRendererModel.swift */,
 				A2990ECC3F4D42D62BC2603C /* MenuBarStyle.swift */,
 				9CDEFA88610BAC5BF8421B39 /* PopoverController.swift */,
+				352E5B80DA4BD55A00365BD8 /* PopoverMotion.swift */,
 				F86009E2CC77EFF7504EF581 /* StatusItemFusion.swift */,
 				9F47867B84DA771433E01010 /* StatusItems.swift */,
 				91E114C3C47AB79D51FA80B8 /* Tokens.swift */,
@@ -452,6 +460,8 @@
 				47A3F0687590BC065BABB0DE /* NetworkProcessesTests.swift */,
 				30A553A457CB55627000F220 /* PanelsTests.swift */,
 				50C1A32F61ADCEEDC059F81B /* PopoverControllerTests.swift */,
+				21512164CE7661DCAB27AF37 /* PopoverLifecycleTests.swift */,
+				DE49B7399D5B61F1506A9872 /* PopoverMotionTests.swift */,
 				3E004556E73345F7CCAFB855 /* RowGraphHoverHostTests.swift */,
 				CE80B170C0C1D84DAF82D413 /* RowGraphModelTests.swift */,
 				808179680E9F166811030E8C /* RowGraphPanelTests.swift */,
@@ -648,6 +658,7 @@
 				1CBB9D1EC0B4D7C5B5D5C0D3 /* PanelStrings.swift in Sources */,
 				01FE81B40207D1AC4C53A354 /* PanelTexts.swift in Sources */,
 				64472343537477A3FED0C7D1 /* PopoverController.swift in Sources */,
+				2DAA5B0E5B7B5C607527A4AE /* PopoverMotion.swift in Sources */,
 				B11EECEEA21575C632423AB9 /* RangeSelectorView.swift in Sources */,
 				878BCF6FCA4AEC32AE9CD1DC /* RowGraphCard.swift in Sources */,
 				EDF5AE02C1B19419057D11F0 /* RowGraphHoverHost.swift in Sources */,
@@ -728,6 +739,9 @@
 				C3480453489C90194B5767B0 /* PanelsTests.swift in Sources */,
 				E2665557BC2CC55B61F88475 /* PopoverController.swift in Sources */,
 				0CB97658D47C97EA92AC6901 /* PopoverControllerTests.swift in Sources */,
+				50A7D0C0A58BE0D4C273FF75 /* PopoverLifecycleTests.swift in Sources */,
+				6D2C15A5F3DACA879D2499DE /* PopoverMotion.swift in Sources */,
+				7CE9C6D60A0E974EC0F1575E /* PopoverMotionTests.swift in Sources */,
 				08C23CEB428BA7417F21D1A2 /* RangeSelectorView.swift in Sources */,
 				F1A06B92023533171DD7E39C /* RowGraphCard.swift in Sources */,
 				E39C865E206E2D9A4EAE83B5 /* RowGraphHoverHost.swift in Sources */,

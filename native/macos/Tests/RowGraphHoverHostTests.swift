@@ -297,6 +297,18 @@ final class RowGraphHoverHostTests: XCTestCase {
         XCTAssertEqual(presenterCount, 2)
     }
 
+    func testAClosingPopoverOpensNoChartAgain() {
+        host.rowHovered("cpu.user", frame: rowA, entered: true)
+        host.popoverClosing()
+        XCTAssertFalse(presenter.isShown)
+
+        host.rowHovered("cpu.system", frame: rowA, entered: true)
+        host.rowFocused("cpu.user", frame: rowA, entered: true)
+        XCTAssertFalse(presenter.isShown)
+        XCTAssertEqual(presenterCount, 1)
+        XCTAssertNil(host.model)
+    }
+
     func testTheWindowIsMadeOnlyOnTheFirstHover() {
         XCTAssertEqual(presenterCount, 0)
         host.rowHovered("cpu.user", frame: rowA, entered: true)
