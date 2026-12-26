@@ -1,7 +1,7 @@
 # Validation: popup open and close transition, macOS
 
 **Feature**: `popup-open-transition` ([spec](../spec.md), [architecture](../architecture.md), [plan](../plan.md)). Plan task T014, and the record part of T028.
-**Date**: 2026-12-24; on-screen run and second test run 2026-12-26.
+**Date**: 2026-12-24; on-screen run and second test run 2026-12-26. Settings window size: 2026-12-26.
 **Machine**: `Mac17,12`, Apple M5 Pro, macOS 27.3.1, one display on 2026-12-24, two on 2026-12-26.
 **Build**: version 0.1.1 plus the uncommitted changes of branch `popup-open-transition` (base `21a410c`).
 
@@ -19,6 +19,8 @@ Claims, kept apart:
 - `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets --locked -- -D warnings`: Pass. `cargo test --workspace --all-targets --locked`: 1444 passed, 0 failed, 17 ignored. Pass.
 - `tools/tests/test-design-english.sh` and `tools/tests/test-strings-parity.sh`: Pass.
 - The PanelFade tests of the Windows part, compiled and run on the Mac with `c++ -Wall -Wextra -Werror`: 9 tests (8 of PanelFade and 1 of the harness), 0 failed. Not built with MSVC.
+- Settings window size (US-006), 2026-12-26, on `4ba5b72` plus this change: `scripts/build-macos.sh --test`: 722 tests, 3 skipped, 0 failures. Pass. The skips are two opt-in `SettingsWindowTests` and `testAfterTheTransitionAClosedPopoverIsReleased`, whose transition did not end in that session. `scripts/build-macos.sh` (release build): Pass. The sizing tests of the Windows part, compiled and run on the Mac with `c++ -std=c++17 -Wall -Wextra -Werror`: 26 tests, 0 failed. Not built with MSVC.
+- Pictures of the pages at the minimum size, made by the tests, offscreen: the General page and the Menu bar page were looked at. No control was cut off; on the Menu bar page the item names wrap onto two or three lines.
 
 ## Idle CPU (SC-006)
 
@@ -82,6 +84,9 @@ Observed, not judged: in this build the content of the panel went on changing af
 | 17 | Second display: with a popup open, a click on another item there closes the old one at once | Not run | |
 | 18 | Keyboard: focus stays on the item after Esc, and Esc works in a popup opened while the previous one closes | Not run | |
 | 19 | A closing popup takes no click: click a range button during the fade and nothing changes | Not run | |
+| 20 | The Settings window opens at 1100 x 800, or at the visible area of a screen that cannot hold it (SC-008) | Not run | |
+| 21 | It cannot be resized below 760 x 560 and has no maximum (SC-008) | Not run | |
+| 22 | Every Settings page at the minimum size: nothing cut off | Not run | |
 
 To run the build: `open build/macos/Vitalis.app` (quit any running Vitalis first).
 

@@ -304,7 +304,7 @@ final class SettingsRulesTests: XCTestCase {
         let origin = SettingsWindowController.centeredOrigin(size: CGSize(width: 880, height: 640), in: visible)
         XCTAssertEqual(origin.x, 1440 + (1920 - 880) / 2)
         XCTAssertEqual(origin.y, (1055 - 640) / 2 - 0.0, accuracy: 1)
-        XCTAssertEqual(SettingsLayout.windowSize, CGSize(width: 880, height: 640))
+        XCTAssertEqual(SettingsLayout.windowSize, CGSize(width: 1100, height: 800))
     }
 
     // MARK: Strings

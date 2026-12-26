@@ -1,7 +1,7 @@
 # Feature Specification: Popup open and close transition
 
 **Feature Branch**: `popup-open-transition`
-**Input**: owner request of 2026-12-22 (this session). In short: the detail popup of Vitalis should appear with the same transition as the popup of the owner's sibling app `telaviva-oled`, on macOS and on Windows.
+**Input**: owner request of 2026-12-22 (this session). In short: the detail popup of Vitalis should appear with the same transition as the popup of the owner's sibling app `telaviva-oled`, on macOS and on Windows. On 2026-12-26 the owner added one item to this feature: the Settings window has the same size on macOS and on Windows, the one of `telaviva-oled` (US-006).
 
 ## Context and Understanding
 
@@ -35,6 +35,7 @@ The transition never makes the app feel slower: the popup starts to appear as qu
 - **US-003**: As a user, I see the popup leave with a matching transition when I dismiss it.
 - **US-004**: As a user who turned on "reduce motion" (macOS) or turned off animation effects (Windows), I see the popup appear and disappear at once.
 - **US-005**: As a user who clicks quickly, I always get the popup I asked for, even when I click during a transition.
+- **US-006**: As a user of both systems, I see the Settings window open with the same size as the one of `telaviva-oled`.
 
 ### Functional Requirements
 
@@ -52,12 +53,13 @@ The transition never makes the app feel slower: the popup starts to appear as qu
 - **FR-012**: The transition MUST create no timer, thread or memory use that outlives it (AGENTS.md, "Lightness first").
 - **FR-013**: On Windows, the transition MUST look right with the taskbar on any edge, on any monitor and scale, with rounded corners and shadow, and in light, dark and high contrast themes.
 - **FR-014**: The motion rule of the design package, the user guide, the changelog and the code comments that say the panels never animate MUST be updated in the same change. The decision MUST be recorded in an ADR.
+- **FR-015**: On both platforms the Settings window MUST open at 1100 x 800 (points on macOS, DIP on Windows), smaller only when the screen cannot hold it, with a minimum of 760 x 560 and no maximum. The widths of the sidebar and of the navigation pane do not change (Decision 6).
 
 ### Out of scope
 
 - The tray icons, the menu bar items and the taskbar widget itself, including its existing fade.
 - Animation of values, charts or lists inside the popup.
-- The small floating chart shown when hovering a row, the right-click menu and the Settings window (Decision 5).
+- The small floating chart shown when hovering a row, the right-click menu and the Settings window (Decision 5; the size of that window is a separate requirement, FR-015).
 - A Vitalis setting to turn the transition on or off: the system setting decides.
 - Any change to `telaviva-oled`.
 
@@ -72,12 +74,14 @@ The transition never makes the app feel slower: the popup starts to appear as qu
 - **SC-005**: In 20 fast repeated clicks on one indicator, and 20 alternating between two, the popup is never stuck, blank, duplicated or left open.
 - **SC-006**: With no popup open, idle CPU use, wakeups and memory do not grow compared with the version before the change, measured with the existing scripts on the same machine.
 - **SC-007**: All existing automated checks pass. The rules for reduced motion and for clicks during a transition have automated tests.
+- **SC-008**: On both platforms the Settings window opens at 1100 x 800 on a screen that holds it and cannot be resized below 760 x 560.
 
 ## How it should be tested
 
 - Automated: the open and close rules, including clicks during a transition and the reduced-motion choice, are tested without a real window, like the existing `PopoverControllerTests.swift` and `panel_controller_tests.cpp`. On Windows, the progress of the effect over time is tested the same way as the widget fade (`widget_animation_tests.cpp`).
 - Hands-on on macOS: SC-001, SC-002, SC-004 and SC-005.
 - Hands-on on a Windows PC: SC-002 to SC-005, with the taskbar at least at the bottom and one other edge, from the tray icon and from the widget. It cannot be done on this Mac, so the Windows part stays "implemented" and not "verified" until that run is recorded.
+- Settings window size: the sizing rules have automated tests (`SettingsViewLogicTests.swift`, `SettingsWindowTests.swift`, `window_sizing_tests.cpp`); SC-008 also needs a hands-on check on each platform.
 
 ## Clarification Needed
 
@@ -92,6 +96,7 @@ The owner was asked on 2026-12-22, with one recommended option per question, and
 3. **Changing indicator with the popup open.** The old popup leaves at once and the new one opens with the transition. Not chosen: change with no transition.
 4. **Size changes while open.** They stay immediate. Not chosen: the system animation.
 5. **Other surfaces.** Only the main popup changes. Not chosen: the floating row chart.
+6. **Settings window size** (2026-12-26). The owner asked for the size of `telaviva-oled` on both platforms. The macOS maximum size is removed, because `telaviva-oled` has none. The rule that shows only icons in the Windows navigation below 780 DIP stays, because only the size was asked for: at the minimum width the Vitalis navigation shows icons, and the one of `telaviva-oled` does not.
 
 ## Notes
 

@@ -7,6 +7,7 @@ All notable changes to this project are documented in this file. The format foll
 ### Changed
 
 - macOS: the popover opens and closes with the system transition, except with Reduce Motion on. A click on another item still replaces the popover at once. Windows is unchanged. The hands-on checks of this change have not run.
+- Windows and macOS: the settings window has the same size on both. It opens at 1100 x 800, smaller on a screen that cannot hold it, and its minimum is 760 x 560. On macOS it no longer has a maximum size. The hands-on checks of this change have not run.
 
 ## 0.1.1 - 2026-12-11
 

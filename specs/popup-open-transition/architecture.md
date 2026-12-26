@@ -91,6 +91,16 @@ One rule on both platforms:
 **What**: macOS reads `accessibilityDisplayShouldReduceMotion` (through the existing `PanelMotion`). Windows reads `SPI_GETCLIENTAREAANIMATION` through a new `ClientAreaAnimationEnabled()`; if the read fails, there is no transition. Both are read when a popup opens and when it closes.
 **Why**: FR-004, with no observer and no cost while nothing opens. macOS does not document whether the popover follows Reduce Motion by itself, so the app decides.
 
+### Decision 8: The Settings window takes the size of `telaviva-oled`
+
+**What**: it opens at 1100 x 800 and its minimum is 760 x 560, in points on macOS and in DIP on Windows. No maximum. On macOS `SettingsLayout.openingSize(visible:)` cuts the opening size to the visible area of the screen. On Windows `SettingsDefaultSize` and `SettingsMinimumSize` already cut both sizes to the work area, so only the constants change.
+
+**Why**: FR-015. `telaviva-oled` uses these numbers on both platforms (`native/macos/TelaViva/SettingsWindowLayout.swift`, `native/windows/TelaViva/SettingsWindow.xaml.cpp`, read on 2026-12-26).
+
+**Alternatives Considered**: keep the macOS maximum of 956 x 1200, which does not allow the width of 1100; copy also the sidebar and navigation widths of `telaviva-oled`, which was not asked for (its ADR 0056 keeps them per platform).
+
+**Trade-offs**: on macOS the form column is narrower at the new minimum (500 pt, was 560 pt), and the item names of the Menu bar page wrap onto more lines. On Windows the navigation shows only icons at the minimum width. On macOS the margins beside the column grow with the window.
+
 ## Architecture Overview
 
 Before: a click ends in `show` or `ShowWindow`, and a dismissal ends in `close` or `DestroyWindow`, each in one frame. After: the same calls and the same order, with two differences. The popup's picture may outlive the popup's state by a fraction of a second, and only the picture does: for the core, the timers and the click rules the popup is closed as soon as it is dismissed.
@@ -177,6 +187,8 @@ void ClosePanel(bool animate = false);
 **US-004: less motion.** Files: `PopoverMotion`, `PanelMotion`, `SystemMotion`. Test: rule tests; hands-on with the system setting changed while the app runs.
 
 **US-005: fast clicks.** Files: `PopoverController`, `StatusItems`, `App::OpenPanel`, `App::SwitchPanel`. Test: session tests, fade out during a fade in, hands-on series of 20 clicks.
+
+**US-006: Settings window size.** Files: `SettingsComponents.swift`, `SettingsWindowController.swift`, `WindowSizing.h`, `RenderPageOptions.h`. Depends on nothing, not on gate R1. Test: sizing tests on both platforms; hands-on on each.
 
 ## Integration Points
 

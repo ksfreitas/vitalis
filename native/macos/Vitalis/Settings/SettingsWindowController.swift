@@ -3,7 +3,8 @@ import Darwin
 import SwiftUI
 
 /// The settings window (T136): one window in the style of the macOS System Settings, opened from the right-click menu of an
-/// item. It opens at `SettingsLayout.windowSize` and resizes between `SettingsLayout.minimumSize` and `SettingsLayout.maximumSize`.
+/// item. It opens at `SettingsLayout.openingSize` on its screen and has no maximum size; it never shrinks below
+/// `SettingsLayout.minimumSize`.
 ///
 /// There is one instance. Opening it again brings the open window to the front, on the requested tab. Closing it frees the
 /// window, the views and the model, so nothing of the window stays resident while it is closed. The core handle is the one
@@ -62,8 +63,6 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     func show(tab: SettingsTab, on screen: NSScreen? = nil) {
         if let window, let navigation {
             navigation.select(tab)
-            // Set again on each show: a layout pass of the content may have reset the maximum since the window opened.
-            window.contentMaxSize = SettingsLayout.maximumSize
             bringToFront(window)
             return
         }
@@ -81,7 +80,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         // view sizes the window: the user resizes it above that minimum.
         host.sizingOptions = [.minSize]
 
-        let size = SettingsLayout.windowSize
+        // The visible area of the screen is read first, so the window never opens larger than the screen it opens on.
+        let visible = (screen ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
+        let size = visible.map { SettingsLayout.openingSize(visible: $0.size) } ?? SettingsLayout.windowSize
         // The sidebar runs under the title bar, as in System Settings, so the content extends under the toolbar.
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
@@ -90,12 +91,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         window.contentViewController = host
         window.setContentSize(size)
         window.contentMinSize = SettingsLayout.minimumSize
-        // The window stops at the largest size that still holds its content: a wider one would only widen the empty margins.
-        window.contentMaxSize = SettingsLayout.maximumSize
         window.collectionBehavior = [.moveToActiveSpace]
         window.delegate = self
         window.setAccessibilityLabel(strings.string("settings.window.title"))
-        let visible = (screen ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
         if let visible {
             window.setFrameOrigin(SettingsWindowController.centeredOrigin(size: window.frame.size, in: visible))
         } else {
@@ -113,9 +111,6 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             split.setPosition(SettingsLayout.sidebarWidth.ideal, ofDividerAt: 0)
         }
         bringToFront(window)
-        // The hosting controller of the content can reset the maximum during the layout above, so the cap is set once more after
-        // the window is laid out and ordered front. `windowWillResize` clamps a live resize to the same limits as a second guard.
-        window.contentMaxSize = SettingsLayout.maximumSize
     }
 
     /// Brings `window` to the front on the first try, also when the app is hidden, the window is miniaturized or another app is
@@ -173,13 +168,11 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         }
     }
 
-    /// Clamps a live resize of the window to the frame sizes of `SettingsLayout.minimumSize` and `SettingsLayout.maximumSize`. AppKit
-    /// applies the content limits too, but the content limits can be reset, so the frame is held to them here as well.
+    /// Holds a live resize to the frame size of `SettingsLayout.minimumSize`. AppKit applies the content minimum too, but the content
+    /// minimum can be reset, so the frame is held to it here as well. The window has no maximum, so a larger request is kept.
     func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
         let minimum = sender.frameRect(forContentRect: NSRect(origin: .zero, size: SettingsLayout.minimumSize)).size
-        let maximum = sender.frameRect(forContentRect: NSRect(origin: .zero, size: SettingsLayout.maximumSize)).size
-        return NSSize(width: min(max(frameSize.width, minimum.width), maximum.width),
-                      height: min(max(frameSize.height, minimum.height), maximum.height))
+        return NSSize(width: max(frameSize.width, minimum.width), height: max(frameSize.height, minimum.height))
     }
 
     // MARK: Main menu

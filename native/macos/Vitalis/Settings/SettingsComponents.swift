@@ -7,7 +7,7 @@ import SwiftUI
 
 enum SettingsLayout {
     /// The size the window opens at.
-    static let windowSize = CGSize(width: 880, height: 640)
+    static let windowSize = CGSize(width: 1100, height: 800)
     /// The sidebar column. The ideal width holds the longest section title in both languages with its colored icon on one line and
     /// comfortable padding; the user can drag it between the minimum, which never truncates a title, and the maximum.
     static let sidebarWidth: (min: CGFloat, ideal: CGFloat, max: CGFloat) = (230, 260, 340)
@@ -21,17 +21,14 @@ enum SettingsLayout {
     /// The margin the design gives a page on each side of its column (the `.scroll` padding of
     /// `components/MacSettings/preview.html`, 24 px).
     static let pageSideMargin: CGFloat = 24
-    /// Points the largest window may exceed the sum of sidebar, column and page margins by: the split divider and the rounding of
-    /// the margins.
-    static let windowWidthTolerance: CGFloat = 8
-    /// The smallest size of the window: the sidebar at its ideal width and the full column of the general pages. Narrower, the
-    /// column would lose part of its width, and the rows wrap their controls instead.
-    static let minimumSize = CGSize(width: sidebarWidth.ideal + formMaxWidth, height: 520)
-    /// The largest size of the window: the sidebar at its ideal width, the widest column and the page margins on both sides, so the
-    /// window never grows past its content and the extra width would only add empty space at each side. The design sets no
-    /// height; the cap is generous and only bounds the window. It is an estimate, not a measurement, to be checked on the Mac.
-    static let maximumSize = CGSize(width: sidebarWidth.ideal + menuBarFormMaxWidth + 2 * pageSideMargin + windowWidthTolerance,
-                                    height: 1200)
+    /// The smallest size of the window, the same as on Windows. When the pane is narrower than the form column, the column takes the
+    /// whole pane and the rows wrap their controls.
+    static let minimumSize = CGSize(width: 760, height: 560)
+    /// The size the window opens at on a screen whose visible area is `visible`: `windowSize`, cut down on each axis so the window
+    /// never opens larger than its screen.
+    static func openingSize(visible: CGSize) -> CGSize {
+        CGSize(width: min(windowSize.width, visible.width), height: min(windowSize.height, visible.height))
+    }
     /// The shortest row.
     static let rowMinHeight: CGFloat = 40
     /// The width of the item picture in a row.

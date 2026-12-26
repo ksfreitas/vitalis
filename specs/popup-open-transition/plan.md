@@ -1,10 +1,10 @@
 # Tasks: Popup open and close transition
 
-**Branch**: `popup-open-transition` **Specs**: [spec.md](spec.md) **Architecture**: [architecture.md](architecture.md) **Status**: In Progress ⏰ (macOS implemented, hands-on checks not run; Windows phases not started)
+**Branch**: `popup-open-transition` **Specs**: [spec.md](spec.md) **Architecture**: [architecture.md](architecture.md) **Status**: In Progress ⏰ (macOS implemented, hands-on checks not run; Windows phases 4 and 5 not started; Phase 6 open only on the Windows PC)
 
 Conventions for every task: tests first, seen failing before the code (AGENTS.md). Code comments and docs in en-US. No new user-visible string, setting or ABI change. The quality gates (`cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --all-targets --locked`) pass before each commit. Phases tagged **[Mac]** run on the Mac, phases tagged **[Win]** need the Windows PC, and phases without a tag run anywhere.
 
-Story map: US-001 macOS opening, US-002 Windows opening, US-003 closing, US-004 less motion, US-005 fast clicks. The phases follow the two shells, because each shell delivers all its stories in the same files. "Decision N" is a decision of architecture.md.
+Story map: US-001 macOS opening, US-002 Windows opening, US-003 closing, US-004 less motion, US-005 fast clicks, US-006 Settings window size. The phases follow the two shells, because each shell delivers all its stories in the same files. "Decision N" is a decision of architecture.md.
 
 Times are for Claude Code to do the tasks and are rough: most of it is waiting for builds and tests, which was not measured. The hands-on checks are the owner's time and are listed apart.
 
@@ -80,6 +80,20 @@ Times are for Claude Code to do the tasks and are rough: most of it is waiting f
 
 **Owner's time**: ~30 min for T023, with the measuring time of T024 apart.
 
+## Phase 6: Settings window size (US-006) ⏳ (~10 min on the PC, plus the build)
+
+**Goal**: the Settings window has the size of `telaviva-oled` on both platforms: opens at 1100 x 800, minimum 760 x 560, no maximum (FR-015, Decision 8). **Independent Test**: open the Settings window and try to shrink it, on each platform. This phase does not depend on Phases 4 and 5 or on gate R1.
+
+- [x] T031 [US6] macOS, tests first: `SettingsComponents.swift` and `SettingsWindowController.swift` (new sizes, `openingSize(visible:)`, no maximum) and their tests.
+- [x] T032 [US6] Windows sizing rules, tests first: `Platform/WindowSizing.h`, `Platform/RenderPageOptions.h`, `window_sizing_tests.cpp`, `render_page_options_tests.cpp`, the first size of `tools/windows/validate/render-settings-pages.ps1` and the stale minimum in a comment of `RenderPageMode.cpp`. Compiled and run on the Mac with `c++` only.
+- [x] T033 [US6] Update `docs/user-guide.md` and `CHANGELOG.md`.
+- [ ] T034 [US6] [Win] Run `scripts/build-windows.ps1` (MSVC warning level 4, then `tests.exe`) and compare failures with the known list of the machine. Run `tools/windows/validate/render-settings-pages.ps1` and look at the pictures of every page at 1100 x 800 and 640 x 640.
+- [ ] T035 [US6] [Win] Add to `validation/windows.md` the hands-on rows, all "Not run", and hand them to the owner: the window opens at 1100 x 800 at 100% and at a larger scale; smaller on a work area that cannot hold it; it cannot be resized below 760 x 560; every page at the minimum (icons only in the navigation) and maximized; on a second monitor if there is one.
+
+**Checkpoint**: ✋ Windows build and render checked; hands-on rows handed to the owner.
+
+**Notes** (2026-12-26): T031 to T033 done on the Mac. The record is in `validation/macos.md`. Nothing of this phase was built or run on Windows.
+
 ## Final Phase: Polish ⏰ (~5 min, plus the gates)
 
 - [x] T025 [P] Extend the Motion rule in `design/vitalis-design-system/README.md`: the panel as a whole appears and leaves with a short transition, the system one on macOS; its content does not animate; with "reduce motion" there is none; on Windows it still appears and leaves at once until Phase 5.
@@ -102,6 +116,7 @@ Phase 3 and Phase 5 -> Final Phase
 ```
 
 - Phase 3 and Phases 4 and 5 do not depend on each other.
+- Phase 6 depends on no other phase. T034 -> T035.
 - Phase 3: T006 -> T007 -> T009 -> T010 -> T011 -> T013 -> T014, because they share `PopoverController.swift`. T008 can run beside T006 and T007 but must be ready for T011. The part of T012 in `PanelComponents.swift` is independent; its header comment of `PopoverController.swift` goes after T011.
 - Phase 5: T018 -> T019 -> T020 -> T021 -> T022. T017 can run beside T018 but must be ready for T020.
 - Final Phase: T025 to T027 touch different files. If macOS ships first, they describe macOS only and the Windows part follows with Phase 5.

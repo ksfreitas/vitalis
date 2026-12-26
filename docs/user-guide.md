@@ -262,7 +262,7 @@ The page has three sections, **Startup**, **Tray** and **Administrator mode**, a
 - **Display** (card): **Tray icons**, the default, or **Taskbar (experimental)**. Taskbar mode needs Windows 11. Elsewhere the option is shown disabled, with the reason. See [Taskbar mode (experimental)](#taskbar-mode-experimental).
 - **Run as administrator** (in **Administrator mode**): turns the optional elevated mode on or off. Windows asks for confirmation once, and the Vitalis icons restart. The switch shows the state of the Task Scheduler task. Under the switch, Settings shows the state of the sensor driver, see [Hardware sensors on Windows](#hardware-sensors-on-windows). While the mode is off, the network process list does not appear. See [Elevated mode](#elevated-mode-optional).
 
-The window is at least 640 by 560 pixels at 100% scale. Below 780 pixels wide the navigation shows only its icons; each icon's name appears as a tooltip.
+The window opens at 1100 by 800 pixels at 100% scale, smaller on a screen that cannot hold it, and is at least 760 by 560 pixels. Below 780 pixels wide the navigation shows only its icons; each icon's name appears as a tooltip.
 
 ### Indicators
 
@@ -464,6 +464,6 @@ The items below are the settings that differ or are new on macOS. Their hands-on
 - **Wi-Fi temperature** (Network panel, and as a zone in the Temperature panel): it reads the SMC key `TW0P`, which the community's key tables name as the Wi-Fi module.
 - **Temperature scale** (**Settings > Indicators**: open the **Temperature** or **Graphics card temperature** row, with the chart or ring style): the lowest and the highest degree of the scale, 0 to 95 °C by default. The two ends need at least 20 °C between them. Windows uses a fixed scale of 20 to 100 °C.
 - **Check for updates automatically** (**Settings > About**): on by default. Vitalis checks for a newer version at most every 6 hours. It only tells you, and it never downloads or installs anything. Each check asks GitHub, which sees your IP address. To stop the checks, turn the switch off. A choice you already made is kept.
-- **Settings window**: it opens at 880 by 640 points and can be resized from 820 by 520 up to 956 by 1200 points. When an indicator's options sheet is taller than the sheet allows, the sheet scrolls.
+- **Settings window**: it opens at 1100 by 800 points, smaller on a screen that cannot hold it, and can be resized down to 760 by 560 points, with no maximum size. When an indicator's options sheet is taller than the sheet allows, the sheet scrolls.
 - **Network unit** (the menu bar settings, **Unit** of **Download** or **Upload**): the same units and letters as on Windows, with bit/s as the default for new installations. An existing installation keeps its unit.
 - **Popover transition**: the popover opens and closes with the macOS system transition. A click on another item replaces the popover at once. With **Reduce motion** on (System Settings, Accessibility, Display), the popover appears and disappears at once. On Windows the panel appears and disappears at once. Its hands-on checks have not run.

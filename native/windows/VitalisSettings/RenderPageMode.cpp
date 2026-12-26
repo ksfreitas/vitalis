@@ -10,7 +10,7 @@
 //   and screen capture do not: a locked session gives a black picture.
 // - Mica is not in the picture (RenderTargetBitmap draws the visual tree, not the system backdrop). The bitmap is composited
 //   over the solid base colour of the theme (0x202020 dark, 0xF3F3F3 light), so the PNG has no transparent pixels.
-// - The window's minimum size (880 x 640 DIP, SettingsWindow) is lifted for the render only, by a subclass that runs after
+// - The window's minimum size (760 x 560 DIP, SettingsWindow) is lifted for the render only, by a subclass that runs after
 //   the window's own. A 640 x 640 request then gives a 640 x 640 picture, so the layout below the product minimum is visible.
 // - The data folder: VITALIS_DATA_DIR when it is an absolute path (AppPaths honors it), otherwise an empty folder of this
 //   run in the temp folder. The pages read default settings, and %LOCALAPPDATA%\Vitalis is neither read nor written. The

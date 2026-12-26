@@ -5,7 +5,7 @@
 //   VitalisSettings.exe --render-page <general|indicators|disks|optional|about|gallery> --out <file.png>
 //       [--width <DIP>] [--height <DIP>] [--theme dark|light] [--lang pt-BR|en-US] [--locale pt-BR|en-US]
 //
-// --width and --height are the window size in DIP, a whole number from 200 to 4000; the defaults are 1040 and 760. --theme
+// --width and --height are the window size in DIP, a whole number from 200 to 4000; the defaults are 1100 and 800. --theme
 // defaults to dark. --lang fixes the language of the texts and --locale the number style, for renders that do not depend on
 // the machine; without them the system's are used. Each flag is given at most once and takes one value.
 //
@@ -26,8 +26,8 @@ inline constexpr int kRenderPageExitFailed = 1;
 inline constexpr int kRenderPageExitUsage = 3;
 
 // The default window size and the limits of a requested size, in DIP.
-inline constexpr unsigned kRenderPageDefaultWidth = 1040;
-inline constexpr unsigned kRenderPageDefaultHeight = 760;
+inline constexpr unsigned kRenderPageDefaultWidth = 1100;
+inline constexpr unsigned kRenderPageDefaultHeight = 800;
 inline constexpr unsigned kRenderPageMinDip = 200;
 inline constexpr unsigned kRenderPageMaxDip = 4000;
 
