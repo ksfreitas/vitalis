@@ -95,7 +95,7 @@ $shortcutDescription = 'Vitalis'
 # The PawnIO files (ADR 0018) are part of the package. The optional elevated mode installs PawnIO from them; this script
 # only copies them.
 $requiredFiles = @(
-    $exeName, $settingsExeName, 'Install-Vitalis.ps1', 'Uninstall-Vitalis.ps1',
+    $exeName, $settingsExeName, 'Vitalis.pri', 'Install-Vitalis.ps1', 'Uninstall-Vitalis.ps1',
     'pawnio\PawnIO_setup.exe',
     'pawnio\modules\AMDFamily17.bin', 'pawnio\modules\IntelMSR.bin', 'pawnio\modules\LpcIO.bin',
     'pawnio\modules\SmbusPIIX4.bin', 'pawnio\modules\SmbusI801.bin'

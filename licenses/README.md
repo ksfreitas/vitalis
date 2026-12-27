@@ -138,15 +138,21 @@ The fourteen icons of the settings window (gear, bars, disk, sliders, info, drag
 - **Provenance**: `docs/assets/vitalis-app-1024.png` and `docs/assets/vitalis-app.svg` are copies of `design/vitalis-design-system/assets/Logo/vitalis-app-1024.png` and `vitalis-app.svg`. The SHA-256 values of each pair are equal (checked 2026-12-07).
 - **Ownership and license**: the same design package as above. It is not a third-party asset.
 
+## Tray context menu and line icons from telaviva-oled (`native/windows/Vitalis/TrayMenuWindow.xaml`, `TrayMenuWindow.xaml.cpp`, `Host/LineIcon.cpp`)
+
+- **Provenance**: the owner's repository telaviva-oled, `native/windows/TelaViva/TrayMenuWindow.xaml`, `TrayMenuWindow.xaml.cpp` and `Host/LineIcon.cpp`. The Vitalis menu copies its markup and code, and three of its line icons (gear, info and power), with the changes the Vitalis menu needs: its own string table, the placement of `Platform/TrayMenuPlacement`, and the DPI of the monitor under the icon. The copied files keep the template header "Copyright (c) Microsoft Corporation. Licensed under the MIT License."
+- **Ownership and license**: MIT, `Copyright (c) 2026 Cássio de Freitas e Silva`, from the `LICENSE` file of telaviva-oled. The code is used under the project's MIT license.
+- **Use**: code only. No image file or font file is added.
+
 ## Microsoft packages and files
 
-### Windows App SDK 2.5.1 (settings process)
+### Windows App SDK 2.5.1 (settings process and tray menu)
 
-**Status: accepted exception (owner decision, 2026-12-07).** The license is not an open-source license; the owner accepts the Microsoft terms as a named exception to the open-source-only rule (ADR 0001, amendment of 2026-12-07). The facts are recorded below.
+**Status: accepted exception (owner decision, 2026-12-07).** The license is not an open-source license; the owner accepts the Microsoft terms as a named exception to the open-source-only rule (ADR 0001, amendment of 2026-12-07). That decision was taken for the settings process; the tray menu of `Vitalis.exe` loads the same runtime since 2026-12-27. The facts are recorded below.
 
-- **Package**: `Microsoft.WindowsAppSDK` 2.5.1, referenced by `native/windows/VitalisSettings/VitalisSettings.vcxproj:48`. Its nuspec depends on `Microsoft.WindowsAppSDK.Runtime` 2.5.1 and on the other `Microsoft.WindowsAppSDK.*` packages it lists (Base, Foundation, InteractiveExperiences, WinUI, DWrite, Widgets, AI, ML and Search). Checked in the NuGet cache on 2026-12-07.
+- **Package**: `Microsoft.WindowsAppSDK` 2.5.1, referenced by `native/windows/VitalisSettings/VitalisSettings.vcxproj:48` and `native/windows/Vitalis/Vitalis.vcxproj:16`. Its nuspec depends on `Microsoft.WindowsAppSDK.Runtime` 2.5.1 and on the other `Microsoft.WindowsAppSDK.*` packages it lists (Base, Foundation, InteractiveExperiences, WinUI, DWrite, Widgets, AI, ML and Search). Checked in the NuGet cache on 2026-12-07.
 - **Source**: NuGet, `https://api.nuget.org/v3/index.json` (from the package's `.nupkg.metadata`). Project: https://github.com/microsoft/windowsappsdk (nuspec `projectUrl`).
-- **Use**: `VitalisSettings` only (WinUI 3, unpackaged, self-contained: `VitalisSettings.vcxproj:37` and `:40`). `Vitalis.exe` never loads it (ADR 0001).
+- **Use**: `VitalisSettings` (WinUI 3, unpackaged, self-contained: `VitalisSettings.vcxproj:37` and `:40`), and `Vitalis.exe`, whose tray context menu is a WinUI 3 window that loads this runtime on the first open of the menu (`native/windows/Vitalis/Vitalis.vcxproj:16` and `:50`, the same settings). ADR 0001 covers the settings process; the tray menu decision is recorded in ADR 0008.
 - **Files shipped**: `packaging/windows/build-app.ps1` copies the `VitalisSettings` build output, which holds the runtime files, into the app folder (lines 160 to 173). It then removes the names in `$unusedComponents` (lines 201 to 219: DirectML.dll, onnxruntime.dll and the AI, vision, semantic search, workload, imaging and image creation files). The files that remain depend on the build output, which this entry does not list.
 - **License**: Microsoft Software License Terms, the `license.txt` of the package, copied unchanged to `licenses/WINDOWSAPPSDK-LICENSE.txt` (12,637 bytes, SHA-256 `5B11E634...`). The same file is in the `Microsoft.WindowsAppSDK` and `Microsoft.WindowsAppSDK.Runtime` packages. These terms are not an open-source license. Section 3(a)(i) says that files binplaced by the NuGet package are permitted to be redistributed. Section 3(b) lists conditions for "any code you distribute", and the owner accepts them for the binplaced files (ADR 0001 amendment). Section 4(e) bars distribution of the software except distributable code.
 - **Notices**: the package's `NOTICE.txt` (340,893 bytes) lists third-party components that the runtime includes, for example Newtonsoft.Json 13.0.1 under the MIT license. It is not in `licenses/`. The owner decides whether to add it.
@@ -157,7 +163,7 @@ The fourteen icons of the settings window (gear, bars, disk, sliders, info, drag
 
 **Status: recorded** from the package in the NuGet cache, checked 2026-12-07.
 
-- **Use**: the C++/WinRT build tool (`bin\cppwinrt.exe`) and the build targets of the package. Referenced by `native/windows/VitalisSettings/VitalisSettings.vcxproj:49`, `native/windows/Vitalis/Vitalis.vcxproj:14`, `native/windows/Platform/Platform.vcxproj:14` and `native/windows/Tests/Tests.vcxproj:14`. Its files are not copied into the zip.
+- **Use**: the C++/WinRT build tool (`bin\cppwinrt.exe`) and the build targets of the package. Referenced by `native/windows/VitalisSettings/VitalisSettings.vcxproj:49`, `native/windows/Vitalis/Vitalis.vcxproj:17`, `native/windows/Platform/Platform.vcxproj:14` and `native/windows/Tests/Tests.vcxproj:14`. Its files are not copied into the zip.
 - **License**: MIT, `Copyright (c) Microsoft Corporation.`, from the package's `LICENSE` file (1,141 bytes).
 - **Source**: https://github.com/Microsoft/cppwinrt (nuspec `projectUrl`).
 - **License file**: not copied, because the package files are not redistributed as such.

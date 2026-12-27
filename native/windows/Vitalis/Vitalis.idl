@@ -1,0 +1,10 @@
+// Runtime classes of Vitalis.exe. The application class is generated from MenuApp.xaml.
+namespace Vitalis
+{
+    // The tray context menu window. Implementation-only members (SetCommandHandler, ShowAt) are reached through get_self.
+    [default_interface]
+    runtimeclass TrayMenuWindow : Microsoft.UI.Xaml.Window
+    {
+        TrayMenuWindow();
+    }
+}

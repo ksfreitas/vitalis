@@ -40,4 +40,9 @@ private:
     std::int64_t durationMs_ = 0;
 };
 
+// What a panel window that is fading out does with a message (ADR 0023): it takes no input, changes nothing it shows and is
+// not offered to UI Automation.
+enum class PanelClosingMessage { Swallow, SystemDefault, Handle };
+PanelClosingMessage PanelClosingRoute(unsigned message);
+
 }  // namespace vitalis

@@ -1,5 +1,10 @@
 #include "PanelFade.h"
 
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
 #include <cmath>
 
 namespace vitalis {
@@ -53,6 +58,28 @@ void PanelFade::Start(double from, double to, std::int64_t durationMs, std::int6
     startMs_ = nowMs;
     durationMs_ = durationMs;
     active_ = true;
+}
+
+PanelClosingMessage PanelClosingRoute(unsigned message)
+{
+    switch (message) {
+    case WM_MOUSEMOVE:
+    case WM_MOUSELEAVE:
+    case WM_MOUSEWHEEL:
+    case WM_LBUTTONDOWN:
+    case WM_LBUTTONUP:
+    case WM_KEYDOWN:
+    case WM_VSCROLL:
+    case WM_DPICHANGED:
+        return PanelClosingMessage::Swallow;
+    case WM_ACTIVATE:
+    case WM_SETFOCUS:
+    case WM_KILLFOCUS:
+    case WM_GETOBJECT:
+        return PanelClosingMessage::SystemDefault;
+    default:
+        return PanelClosingMessage::Handle;
+    }
 }
 
 }  // namespace vitalis

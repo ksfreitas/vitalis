@@ -3,7 +3,7 @@
 // item 10). The widget window draws its indicators, so this provider exposes them as a list: the root is a List named by
 // IDS_WIDGET_LIST_NAME, and each drawn indicator is a ListItem named in the tooltip format (name, value, state), with the
 // Invoke pattern that opens its panel. Items have bounding rectangles in screen pixels. The widget never takes focus, so no
-// element is keyboard focusable. It follows the rules of TrayMenuAccessibility:
+// element is keyboard focusable. It follows the rules of the panel providers (Panels/PanelAccessibility.h):
 //   - nothing is built until a client asks for the root (WM_GETOBJECT with UiaRootObjectId);
 //   - an invoke is posted to the widget window, so the delegate runs on the UI thread;
 //   - structure and name events are raised only while a client listens (UiaClientsAreListening).

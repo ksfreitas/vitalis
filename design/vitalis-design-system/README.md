@@ -4,7 +4,7 @@ On Windows 11, Vitalis also draws a third surface, the taskbar widget, next to t
 
 ## Principles
 
-- **Native interface.** The system draws windows, frames, menus, check boxes, lists and scroll bars. A panel taller than the desktop, and a list with more rows than fit, use the system scroll bar. Vitalis draws only three things: the tray and menu bar icons, the graphic content inside the panels (rings, charts, process bars) and, on Windows only, the taskbar widget.
+- **Native interface.** The system draws windows, frames, check boxes, lists and scroll bars. On Windows, the tray menu is a WinUI 3 window with the controls and the backdrop of Windows, so Windows draws its rows and Vitalis draws none of the menu. A panel taller than the desktop, and a list with more rows than fit, use the system scroll bar. Vitalis draws only three things: the tray and menu bar icons, the graphic content inside the panels (rings, charts, process bars) and, on Windows only, the taskbar widget.
 - **Everything is configurable.** Each module has visibility, display style (label + number, bar or columns on Windows; chart, columns, bars, ring, glyph or text on the Mac), order, alert thresholds and the option to turn off the alert color. No icon exists without a switch in Settings.
 - **Original vector art.** Every drawing is an SVG created for Vitalis, single-ink, on a 16 px grid. See "Originality" below before you add any art.
 - **Small first.** If a drawing does not read at 16 px on the taskbar, it does not go into the system, however good it looks when large.
@@ -31,6 +31,8 @@ On Windows 11, Vitalis also draws a third surface, the taskbar widget, next to t
 ## Iconography
 
 **Panel and Mac glyphs.** The glyphs in `assets/Icons` live on a 16 × 16 px grid, with 1 px strokes on half-pixel coordinates (`x.5`) and fills on whole-pixel coordinates. Single ink, black `#000000` (mask): the app applies `ink`, `tray-ink` or the system ink. No gradient, shadow or embedded color.
+
+**Windows tray menu.** The menu is the component of the sibling app telaviva-oled (ADR 0008, amendment of 2026-12-27), and it keeps that component's own line icons (gear, info and power), drawn in code at 16 px with a 1.5 px stroke by `native/windows/Vitalis/Host/LineIcon.cpp`, from paths on a 24 × 24 grid. They are an exception to the glyph rules above.
 
 **Windows tray icon: label on top, number below.** The tray is small and must be read at a glance, so each icon says *what* and *how much* always in the same place:
 

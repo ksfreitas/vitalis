@@ -38,7 +38,7 @@ copy of ping.exe that runs from the install folder, and the test asserts that it
 
 .PARAMETER PackageDir
 Package folder to install and uninstall instead of the fake package, for example dist\Vitalis. It must
-contain Vitalis.exe, VitalisSettings.exe, licenses\ and pawnio\. A relative path resolves from the current folder.
+contain Vitalis.exe, VitalisSettings.exe, Vitalis.pri, licenses\ and pawnio\. A relative path resolves from the current folder.
 
 .PARAMETER RequireTaskChecks
 Count a skipped elevated mode task check as a failed check. The CI workflow passes it, so the task checks cannot be
@@ -343,7 +343,7 @@ if (-not [string]::IsNullOrWhiteSpace($PackageDir)) {
         exit 1
     }
     $packageSource = (Resolve-Path -LiteralPath $PackageDir).ProviderPath
-    $missingParts = @(@('Vitalis.exe', 'VitalisSettings.exe', 'licenses', 'pawnio') | Where-Object {
+    $missingParts = @(@('Vitalis.exe', 'VitalisSettings.exe', 'Vitalis.pri', 'licenses', 'pawnio') | Where-Object {
         -not (Test-Path -LiteralPath (Join-Path $packageSource $_))
     })
     if ($missingParts.Count -gt 0) {
@@ -409,6 +409,7 @@ try {
         New-Item -ItemType Directory -Force -Path (Join-Path $pkg 'licenses'), (Join-Path $pkg 'runtime\sub') | Out-Null
         Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\ping.exe') -Destination (Join-Path $pkg 'Vitalis.exe')
         Set-Content -LiteralPath (Join-Path $pkg 'VitalisSettings.exe') -Value 'fake settings app' -Encoding ascii
+        Set-Content -LiteralPath (Join-Path $pkg 'Vitalis.pri') -Value 'fake resource index' -Encoding ascii
         Set-Content -LiteralPath (Join-Path $pkg 'licenses\LICENSE-TEST.txt') -Value 'fake license' -Encoding ascii
         Set-Content -LiteralPath (Join-Path $pkg 'runtime\sub\payload.bin') -Value 'fake runtime file' -Encoding ascii
         # One fake file per name in $pawnioFiles, so the install's required-file check and the hash checks run on them.
@@ -436,6 +437,16 @@ try {
             Write-Host "Installer script ${scriptName}: from $scriptOrigin"
         }
     }
+
+    # A package without the resource index of the tray menu is not complete (ADR 0008): the installer refuses it.
+    $priPath = Join-Path $pkg 'Vitalis.pri'
+    $priAside = Join-Path $root 'Vitalis.pri'
+    Move-Item -LiteralPath $priPath -Destination $priAside
+    $r = Invoke-Script -ScriptPath $installScript -Arguments $installArgs
+    $priText = (($r.Output + $r.Error) -join ' ')
+    Assert-Check 'install 0: a package without Vitalis.pri is refused' (($r.ExitCode -ne 0) -and ($priText -match 'Vitalis\.pri')) ("exit code $($r.ExitCode): " + $priText)
+    Assert-Check 'install 0: nothing is installed' (-not (Test-Path -LiteralPath $installDir))
+    Move-Item -LiteralPath $priAside -Destination $priPath
 
     # Install 1: fresh install. Launch at login is on by default (FR-024).
     $r = Invoke-Script -ScriptPath $installScript -Arguments $installArgs

@@ -185,3 +185,12 @@ Dated 2026-12-11. This amends item 6, the statement that no icon shows while the
 - **Stored mode.** The stored `display_mode` does not change. The tray icons are a runtime state of the resident process only.
 - **Verification.** Hands-on checks with a real full-screen app are Not run.
 
+## Amendment 2026-12-27: the tray menu is the WinUI 3 window
+
+Dated 2026-12-27. This amends the Context statement that no window, timer or drawing object exists between two openings of the tray menu, the 2026-12-10 amendment of ADR 0001 ("`Vitalis.exe` still never loads XAML"), and the "Raise and menu" paragraph of the 2026-12-11 amendment. The original text stays as written.
+
+- **No window between openings.** ADR 0008 is amended on 2026-12-27: the tray menu is a WinUI 3 window, created at the first right click and kept hidden until the process exits. Taskbar mode does not change this. The widget, its hooks, its appbar, its probe thread and its animation timer are as the Decision and the Lightness section state. In tray mode they still do not exist.
+- **Owner of the menu window.** The 2026-12-11 paragraph says that the context menu window has the taskbar window as its owner. The WinUI 3 menu sets no owner. It is always on top, and each show raises it to the top of the topmost windows instead. Whether that keeps it above the Start menu and the taskbar is not verified on screen. The last change was not seen, because the session was locked.
+- **Right click on the widget.** Item 10 is unchanged: a right click on the widget opens the tray menu at the cursor. It is not verified on hardware.
+- The original text stays as written.
+

@@ -1062,6 +1062,61 @@ TEST(tray_model_application_icon_takes_the_new_size_on_a_dpi_change)
     CHECK_EQ(rig.icons.lastAppIconSize, std::uint32_t{32});
 }
 
+namespace {
+
+// Two rectangles are the same when every edge is.
+bool SameRect(const RECT& a, const RECT& b)
+{
+    return a.left == b.left && a.top == b.top && a.right == b.right && a.bottom == b.bottom;
+}
+
+}  // namespace
+
+// IconRectAt gives the rectangle a keyboard request is measured from. In AppIconOnly mode that is the application icon, whatever the anchor.
+TEST(tray_model_icon_rect_in_application_icon_mode_is_the_application_icon)
+{
+    Rig rig;
+    rig.model.ApplyLayout(MakeLayout(1, {Slot(0, "cpu", "CPU", "cpu"), Slot(1, "mem", "MEM", "mem")}));
+    rig.model.SetMode(TrayMode::AppIconOnly);
+    rig.api.rects["app"] = RECT{100, 1000, 124, 1024};
+
+    const std::optional<RECT> inside = rig.model.IconRectAt(POINT{110, 1010});
+    CHECK(inside.has_value());
+    if (inside) {
+        CHECK(SameRect(*inside, RECT{100, 1000, 124, 1024}));
+    }
+    const std::optional<RECT> outside = rig.model.IconRectAt(POINT{5, 5});
+    CHECK(outside.has_value());
+    if (outside) {
+        CHECK(SameRect(*outside, RECT{100, 1000, 124, 1024}));
+    }
+}
+
+// Without a rectangle from the shell there is no icon to measure from, so the answer is nullopt.
+TEST(tray_model_icon_rect_in_application_icon_mode_without_a_rectangle_is_empty)
+{
+    Rig rig;
+    rig.model.ApplyLayout(MakeLayout(1, {Slot(0, "cpu", "CPU", "cpu")}));
+    rig.model.SetMode(TrayMode::AppIconOnly);
+
+    CHECK(!rig.model.IconRectAt(POINT{10, 10}).has_value());
+}
+
+// In Indicators mode (the default) IconRectAt is the icon that FindSlot picks for the anchor.
+TEST(tray_model_icon_rect_in_indicators_mode_is_the_icon_at_the_anchor)
+{
+    Rig rig;
+    rig.model.ApplyLayout(MakeLayout(1, {Slot(0, "cpu", "CPU", "cpu"), Slot(1, "mem", "MEM", "mem")}));
+    rig.api.rects["cpu"] = RECT{0, 0, 20, 20};
+    rig.api.rects["mem"] = RECT{20, 0, 40, 20};
+
+    const std::optional<RECT> icon = rig.model.IconRectAt(POINT{30, 10});
+    CHECK(icon.has_value());
+    if (icon) {
+        CHECK(SameRect(*icon, RECT{20, 0, 40, 20}));
+    }
+}
+
 // The application icon has its own fixed GUID, pinned as it is written in TrayModel.cpp. No indicator uses it.
 TEST(tray_application_icon_guid_is_pinned_and_not_an_indicator_guid)
 {

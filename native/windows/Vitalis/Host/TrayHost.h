@@ -66,15 +66,14 @@ public:
     void OnTaskbarCreated();
 
     // Diagnostic (--debug-open-menu): opens the context menu above the primary taskbar, at the center of its work area.
-    // The menu runs its own modal loop, so the call returns when the menu closes.
+    // The menu is shown on its own thread, so the call returns at once.
     void ShowDebugMenu();
 
-    // Opens the context menu at a screen point, as a right click does (the taskbar widget's right click). The menu runs its
-    // own modal loop, so the call returns when the menu closes. A request while the menu is open is dropped.
+    // Opens the context menu at a screen point, as a right click does (the taskbar widget's right click). The menu is shown on
+    // its own thread, so the call returns at once. A request while the menu is open moves it to the new point.
     void OpenContextMenu(POINT anchor);
 
-    // WM_SETTINGCHANGE "ImmersiveColorSet" or WM_DPICHANGED: clears the icon cache, redraws every icon and
-    // refreshes the menu theme.
+    // WM_SETTINGCHANGE "ImmersiveColorSet" or WM_DPICHANGED: clears the icon cache and redraws every icon.
     void OnThemeOrDpiChanged();
 
     // The "crisp icon" setting (SettingsSummary::crispIcon). A change redraws every icon that has a reading.
@@ -96,7 +95,10 @@ public:
 
 private:
     struct Impl;
-    void ShowContextMenu(POINT anchor);
+    // Shows the context menu. fromKeyboard is true when the request came from the keyboard, so the menu takes focus.
+    void ShowContextMenu(POINT anchor, bool fromKeyboard);
+    // Runs the command of a chosen item, on the main thread, after the menu has hidden.
+    void runMenuCommand(UINT command);
 
     std::unique_ptr<Impl> impl_;
     HWND window_;

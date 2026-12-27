@@ -94,6 +94,6 @@ The mode is off by default. It is chosen in Settings, General page, Display card
 
 - It has its own fixed identifier, distinct from the indicator icons. Image: the application icon. Tooltip: "Vitalis".
 - It is shown only in taskbar mode, while the widget starts, while it is unavailable or while zero items fit. It is never shown while the widget is hidden for full screen.
-- A left or right click opens the existing tray menu, with Settings and quit.
+- A left or right click opens the existing tray menu: Settings, About, a divider and Quit.
 
 **Input.** A left click on an item opens that indicator's panel, next to the item. A right click opens the tray menu at the cursor. The widget never takes keyboard focus. Screen readers get one list item per indicator, with its name, value and state, and can invoke it to open the panel. Keyboard-only users reach the readings through a screen reader or through tray mode.

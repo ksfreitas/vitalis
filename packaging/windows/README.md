@@ -32,8 +32,10 @@ The scripts never install components. Missing items are reported with the step t
 
 ## Output
 
-- `dist\Vitalis\`: `Vitalis.exe` (resident app, plain Win32), `VitalisSettings.exe` (settings app, WinUI 3 on the
-  self-contained Windows App SDK runtime), the runtime files that the settings app loads, `LICENSE`, `licenses\` and `pawnio\`. The `pawnio\` folder holds the PawnIO installer `PawnIO_setup.exe`, its `modules\`, `licenses\`, `README.md` and `SHA256SUMS` (ADR 0018).
+- `dist\Vitalis\`: `Vitalis.exe` (resident app, Win32, with its WinUI 3 tray menu on the self-contained Windows App SDK
+  runtime, which it loads at the first right click), `VitalisSettings.exe` (settings app, WinUI 3 on the same runtime),
+  `Vitalis.pri` and `VitalisSettings.pri` (resource indexes), the runtime files that the two apps load, `LICENSE`,
+  `licenses\` and `pawnio\`. The `pawnio\` folder holds the PawnIO installer `PawnIO_setup.exe`, its `modules\`, `licenses\`, `README.md` and `SHA256SUMS` (ADR 0018).
 - The zip holds the same folder at its root, plus the installer scripts when they exist. It holds no marker file
   (`.vitalis-dist` or `.vitalis-installed`) and no font file.
 - `build-app.ps1` fails when the app folder holds a font file (`.ttf`, `.otf`, `.ttc`, `.woff`, `.woff2`, `.eot`,
@@ -98,14 +100,14 @@ skipped counts. It exits 1 when a check fails.
 - `-RequireTaskChecks` turns a skipped elevated mode task check into a failed check. The checks use a scratch task
   that a least-privilege account can register; when it cannot, the checks are skipped. The CI workflow passes the switch.
 
-The package folder must hold `Vitalis.exe`, `VitalisSettings.exe`, `licenses\` and `pawnio\`. A relative path resolves from the
+The package folder must hold `Vitalis.exe`, `VitalisSettings.exe`, `Vitalis.pri`, `licenses\` and `pawnio\`. A relative path resolves from the
 current folder. The test never writes the real HKCU Run key and never creates `%LOCALAPPDATA%\Vitalis` or
 `%LOCALAPPDATA%\Programs\Vitalis`.
 
 ## Continuous integration
 
 The native job in `.github/workflows/windows.yml` runs `build-windows.ps1` (build, package and tests). Then it checks the release
-zip: the required entries (`LICENSE`, `licenses/`, `Vitalis.exe`, `VitalisSettings.exe` and the two installer scripts),
+zip: the required entries (`LICENSE`, `licenses/`, `Vitalis.exe`, `VitalisSettings.exe`, `Vitalis.pri` and the two installer scripts),
 no marker, `.sha256` or font entry, and the SHA-256 of the zip against its `.sha256` file. Then
 `Test-InstallRoundTrip.ps1 -RequireTaskChecks` runs twice: without a parameter, and with `-PackageDir dist\Vitalis`.
 After that it uploads the zip and its `.sha256`. The round trips run on the folder, not on the zip; the zip check covers the zip.

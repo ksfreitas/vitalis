@@ -1075,22 +1075,12 @@ LRESULT PanelWindow::Dispatch(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPa
         // A window that is fading out is a picture only (ADR 0023): it takes no input, changes nothing it shows and is not
         // offered to UI Automation.
         if (closing_) {
-            switch (message) {
-            case WM_MOUSEMOVE:
-            case WM_MOUSELEAVE:
-            case WM_MOUSEWHEEL:
-            case WM_LBUTTONDOWN:
-            case WM_LBUTTONUP:
-            case WM_KEYDOWN:
-            case WM_VSCROLL:
-            case WM_DPICHANGED:
+            switch (PanelClosingRoute(message)) {
+            case PanelClosingMessage::Swallow:
                 return 0;
-            case WM_ACTIVATE:
-            case WM_SETFOCUS:
-            case WM_KILLFOCUS:
-            case WM_GETOBJECT:
+            case PanelClosingMessage::SystemDefault:
                 return DefWindowProcW(hwnd, message, wParam, lParam);
-            default:
+            case PanelClosingMessage::Handle:
                 break;
             }
         }

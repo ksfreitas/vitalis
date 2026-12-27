@@ -4,7 +4,7 @@
 
 Vitalis is a lightweight system monitor for Windows 10 22H2, Windows 11 (x64) and macOS 14 or later on Apple Silicon. The shared core and the Windows app are built; the macOS app is implemented (phases M1 to M3), and its hands-on checks are done and recorded as Pass. A Rust core owns the platform-free logic: settings, the metric catalog, thresholds and states, number formatting, history, daily totals and the logic of the optional network features. It also exports the C ABI. A sibling Rust crate owns the platform samplers. Each platform has a thin native shell that owns the clock, the operating-system surfaces, power and session events, and HTTP.
 
-On Windows the always-running process is plain Win32 with Direct2D and no XAML. The WinUI 3 settings window runs in its own process, which exists only while the window is open. A settings process that outlived its window is closed by Quit in the tray menu. On macOS, which is implemented (phases M1 to M3) and whose hands-on checks are done and recorded as Pass, one Swift and AppKit process hosts the menu bar items, the popovers and a SwiftUI settings window.
+On Windows the always-running process is Win32 with Direct2D panels. Its tray context menu is a WinUI 3 window, loaded at the first right click and kept until the process exits (ADR 0008, amendment of 2026-12-27). The WinUI 3 settings window runs in its own process, which exists only while the window is open. A settings process that outlived its window is closed by Quit in the tray menu. On macOS, which is implemented (phases M1 to M3) and whose hands-on checks are done and recorded as Pass, one Swift and AppKit process hosts the menu bar items, the popovers and a SwiftUI settings window.
 
 This document summarizes the design. The full text, with alternatives and trade-offs, is in the feature folder:
 
@@ -17,7 +17,7 @@ Implementation follows the plan. Nothing is verified on hardware until its valid
 
 ## Decisions
 
-1. **Two processes on Windows.** `Vitalis.exe` is plain Win32 and never loads XAML; `VitalisSettings.exe` (WinUI 3) runs only while its window is open. A settings process that outlived its window is closed by Quit in the tray menu.
+1. **Two processes on Windows.** `Vitalis.exe` is Win32, and it loads XAML only for its tray context menu, from the first right click (ADR 0008, amendment of 2026-12-27); `VitalisSettings.exe` (WinUI 3) runs only while its window is open. A settings process that outlived its window is closed by Quit in the tray menu.
 2. **Panels are Win32 popups drawn with Direct2D.** Each panel is a tool window anchored to its tray icon, with a small UI Automation provider for screen readers.
 3. **Samplers live in Rust, in their own crate.** `vitalis-sensors` implements a `Sampler` trait per source, and `vitalis-core` depends on it only through the trait.
 4. **The shell owns the clock.** One coalescable timer calls `vt_tick`; the core is synchronous and starts no thread of its own.
@@ -41,7 +41,7 @@ ADRs 0001 to 0007 (plan tasks T009 to T013) record decisions 1, 3, 4, 5, 6, 12 a
 - **`crates/vitalis-sensors`**: the `Sampler` trait and the reading structs, the `fake` sampler for tests, and `windows/` and `macos/` modules with one file per source.
 - **`include/vitalis_core.h`**: the hand-written C ABI header.
 - **`native/windows/Platform/`**: the UI-free static library (tray renderer, icon cache, efficiency controller, HTTP, paths, log, settings IPC and login item).
-- **`native/windows/Vitalis/`**: the resident app, with `Host/` for the tray and message window and `Panels/` for the charts, layouts and accessibility.
+- **`native/windows/Vitalis/`**: the resident app, with `Host/` for the tray, the message windows and the menu thread host, `Panels/` for the charts, layouts and accessibility, and the WinUI 3 tray menu (`TrayMenuWindow`, `MenuApp`), which runs on the menu thread.
 - **`native/windows/VitalisSettings/`**: the WinUI 3 settings process, with General, Indicators, Disks, Optional and About pages.
 - **`native/windows/Strings/`** and **`native/macos/`**: shell strings in pt-BR and en-US. The macOS app (core bridge, status items, menu bar renderer, popovers and settings) is implemented (phases M1 to M3); its hands-on checks are done and recorded as Pass.
 - **`tools/gen-tokens`** and **`tools/gen-assets`**: build-time generators from the design package. They are not shipped.
@@ -72,8 +72,8 @@ Status 2026-12-08. Released as v0.1.0 on 2026-12-08 with the macOS zip. The Wind
 
 ### Processes and IPC (Windows)
 
-- `Vitalis.exe` has one message window, of class `Vitalis.Resident`, guarded by the mutex `Local\Vitalis.Resident`. A second start posts `Vitalis.OpenSettings` to that window and exits. Each panel is a `Vitalis.Panel` window, created when the panel opens and destroyed when it closes.
-- `VitalisSettings.exe` has its own single-instance mutex, `Local\Vitalis.Settings`. It is unpackaged and self-contained, pinned to Windows App SDK 2.5.1 and C++/WinRT 3.0.260818.1. The resident project references only the C++/WinRT headers (for `Windows.Data.Json`), so only the settings process loads XAML.
+- `Vitalis.exe` has one message window, of class `Vitalis.Resident`, guarded by the mutex `Local\Vitalis.Resident`. It also has a hidden window of class `Vitalis.TrayMenuHost`, which receives the commands and the state of the tray menu thread. A second start posts `Vitalis.OpenSettings` to the `Vitalis.Resident` window and exits. Each panel is a `Vitalis.Panel` window, created when the panel opens and destroyed when it closes.
+- `VitalisSettings.exe` has its own single-instance mutex, `Local\Vitalis.Settings`. It is unpackaged and self-contained, pinned to Windows App SDK 2.5.1 and C++/WinRT 3.0.260818.1. `Vitalis.exe` references the same Windows App SDK 2.5.1 runtime, self-contained, for its tray menu, so the resident process loads XAML from the first right click on. The settings process is the only one that hosts the settings window.
 - The settings messages are registered once per process in `Platform/SettingsIpc`: `Vitalis.SettingsChanged` (to the resident window), `Vitalis.CapabilitiesChanged` (broadcast to top-level windows) and `Vitalis.OpenSettings` (wParam is the settings page index). `Vitalis.PanelA11yRequest` is a fourth registered message, used inside the resident process to carry UI Automation requests to a panel window.
 - Both executables ask Windows for the integrated (power-saving) GPU through the per-app preference in `HKCU\Software\Microsoft\DirectX\UserGpuPreferences`, which the installer also writes and which an existing entry never overwrites (ADR 0001 amendment, 2026-12-07).
 
@@ -102,7 +102,7 @@ Status 2026-12-08. Released as v0.1.0 on 2026-12-08 with the macOS zip. The Wind
 
 ### Tray context menu (Windows)
 
-The right-click menu of an indicator is a topmost popup window drawn with Direct2D (`Host/TrayMenuWindow`), created when it opens and destroyed when it closes. Its geometry and keyboard model are pure (`Platform/TrayMenuLayout`); its drawing is in `Platform/TrayMenuDraw`. It has its own UI Automation provider (`Host/TrayMenuAccessibility`). The native HMENU of the first version is gone (ADR 0008, amendment of 2026-12-06).
+The right-click menu of an indicator, and of the taskbar widget, is the WinUI 3 window of telaviva-oled, inside `Vitalis.exe` (ADR 0008, amendment of 2026-12-27). It has Settings, About, a divider and Quit, with line icons and the system backdrop. Nothing XAML exists until the first right click (or the diagnostic `--debug-open-menu` start). That click starts the menu thread, a single-threaded apartment that runs the XAML application (`Host/TrayMenuHost.cpp`, `MenuApp.xaml.cpp`). The window is then kept, hidden, until the process exits. Its commands return to the main thread as a message posted to `Vitalis.TrayMenuHost`. The placement is the pure `Platform/TrayMenuPlacement`, which `tests.exe` checks. The Direct2D window of the 2026-12-06 amendment, with its own UI Automation provider, is gone. The accessible names of the rows come from the XAML controls.
 
 ### Taskbar widget (Windows, experimental)
 
@@ -139,7 +139,7 @@ The optional elevated mode (ADR 0010) makes Vitalis run elevated only when the u
 ### Packaging and CI (Windows)
 
 - `scripts/build-windows.ps1` runs MSBuild on `native/windows/Vitalis.sln` (targets `Vitalis`, `VitalisSettings` and `Tests`), then `packaging/windows/build-app.ps1`, then `tests.exe`. The `BuildRustCore` target runs `tools/windows/build-rust.ps1`, so cargo builds the core inside MSBuild.
-- `packaging/windows/build-app.ps1` packages the last build without running MSBuild. It writes `dist/Vitalis`, removes the Windows App SDK files that the settings process never loads (an explicit list), and writes the release zip with its `.sha256` file; `-NoZip` skips both. `scripts/build-windows.ps1` runs it after MSBuild, so one command writes the package and runs the tests. The zip is deterministic: entries are sorted ordinally, the timestamps are fixed, and `Install-Vitalis.ps1` and `Uninstall-Vitalis.ps1` sit at its root.
+- `packaging/windows/build-app.ps1` packages the last build without running MSBuild. It writes `dist/Vitalis`, removes the Windows App SDK files that Vitalis never loads (an explicit list), and writes the release zip with its `.sha256` file; `-NoZip` skips both. `scripts/build-windows.ps1` runs it after MSBuild, so one command writes the package and runs the tests. The zip is deterministic: entries are sorted ordinally, the timestamps are fixed, and `Install-Vitalis.ps1` and `Uninstall-Vitalis.ps1` sit at its root.
 - `Install-Vitalis.ps1` and `Uninstall-Vitalis.ps1` install per user. `Test-InstallRoundTrip.ps1` runs the install and the uninstall in scratch folders and a scratch registry key.
 - macOS: `packaging/macos/build-app.sh` builds the app with `scripts/build-macos.sh`, signs it ad-hoc and writes `Vitalis-<version>-macos-arm64.zip` with its `.sha256` file. `packaging/macos/smoke-test.sh` starts the unpacked app once. The zip is not notarized. `.github/workflows/macos.yml` uploads the zip as a workflow artifact only. The GitHub Release asset is attached outside CI.
 - `.github/workflows/windows.yml` (windows-2022) has two jobs. `rust` runs the format check, clippy with `-D warnings` and the workspace tests. `native` runs `build-windows.ps1` (build, package and tests), two round trips of `Test-InstallRoundTrip.ps1`, and uploads the zip and its `.sha256`. `.github/workflows/macos.yml` ("macOS checks") runs on the `macos-15` runner with two jobs: `rust` runs the Rust gates, and `native` runs the app tests, builds the release zip and runs its smoke test. GitHub retired the `macos-14` runner image, so the workflow moved to `macos-15`.
@@ -155,23 +155,23 @@ The optional elevated mode (ADR 0010) makes Vitalis run elevated only when the u
 
 - There is no `Panels/PanelLayouts`. Each module has its own panel content class (`Panels/CpuPanelContent`, `GpuPanelContent`, `MemoryPanelContent`, `DiskPanelContent`, `NetworkPanelContent`, `TemperaturePanelContent`), built by `PanelContentFactory` on the shared base `ModulePanelContent`.
 - The strings are one `.resw` file per area and language (for example `Settings.Indicators.resw` and `Panels.Gpu.resw`), plus `Resources.resw`, not one file per language.
-- `Host/` holds `App`, `CoreBridge`, `MessageWindow`, `TrayHost`, `PowerEvents`, `TrayMenuWindow` and `TrayMenuAccessibility`, the context menu of ADR 0008 (a Direct2D window since its amendment of 2026-12-06).
+- `Host/` holds `App`, `CoreBridge`, `MessageWindow`, `TrayHost`, `PowerEvents` and `TrayMenuHost`, which runs the menu thread of ADR 0008 (amendment of 2026-12-27). The menu window is `Vitalis/TrayMenuWindow.xaml`, with `MenuApp.xaml`.
 - `Platform/` also holds units the plan does not list, among them `PanelSizing`, `PanelA11yModel`, `GpuPanelModel`, `ChartGeometry`, `ChartReadout`, `RangeSelection`, `ProcessRows`, `WindowSizing`, `Win32Efficiency` and `UpdateChecker`.
 - `crates/vitalis-core/src/` also has `engine.rs` and `panel.rs`. `panel.rs` ranks the processes of a panel and keeps `process_rows` of them on both systems (1 to 50; default 4 on Windows and 10 on macOS).
 
 ### ADR index
 
-- 0001: Two-process Windows shell with Win32 Direct2D panels (Accepted; amended 2026-12-06).
+- 0001: Two-process Windows shell with Win32 Direct2D panels (Accepted; amended 2026-12-06, 2026-12-07, 2026-12-10 and 2026-12-27).
 - 0002: Platform samplers in a separate Rust crate (Accepted).
-- 0003: The shell owns the clock and the core is synchronous (Accepted).
+- 0003: The shell owns the clock and the core is synchronous (Accepted; amended 2026-12-07 and 2026-12-27).
 - 0004: Binary hot path and JSON cold path in the C ABI (Accepted; amended 2026-12-05, 2026-12-07, 2026-12-08 and 2026-12-09).
 - 0005: Persistent history in a fixed-size tiered round-robin file (Accepted; amended 2026-12-06 and 2026-12-09).
 - 0006: Network use limited to the update check and the ICMP latency probe (Accepted; amended 2026-12-06).
 - 0007: Private IOReport and IOHIDEventSystemClient APIs for macOS readings (Proposed since 2026-12-07; macOS readings implemented; hands-on checks done and recorded as Pass).
-- 0008: Tray context menu, first a native menu with the undocumented dark-mode opt-in, then a custom drawn Direct2D window (Accepted; amended 2026-12-06).
+- 0008: Tray context menu, first a native menu with the undocumented dark-mode opt-in, then a custom drawn Direct2D window, then the WinUI 3 window of telaviva-oled (Accepted; amended 2026-12-06, 2026-12-07 and 2026-12-27).
 - 0009: Per-process network usage from ETW, only while the Network panel is open and only elevated (Accepted).
 - 0010: Optional elevated mode, a logon task with highest privileges (Accepted).
-- 0011: Platform-free Rust core behind a C ABI, with thin native shells per platform, built for minimum CPU and memory (Accepted, 2026-12-07).
+- 0011: Platform-free Rust core behind a C ABI, with thin native shells per platform, built for minimum CPU and memory (Accepted, 2026-12-07; amended 2026-12-08, 2026-12-10 and 2026-12-27).
 - 0012: XcodeGen generates the macOS Xcode project from `native/macos/project.yml`, and the generated project is committed (Accepted, 2026-12-07).
 - 0013: Solid-state disk health from the public NVMe SMART plug-in of IOKit, for the macOS Disk panel (Proposed since 2026-12-08; amended 2026-12-08).
 - 0014: Draw the macOS menu bar items into a layer (Accepted, 2026-12-08).
@@ -181,9 +181,9 @@ The optional elevated mode (ADR 0010) makes Vitalis run elevated only when the u
 - 0018: Windows hardware sensors in two tiers, the second through the bundled read-only PawnIO driver (Accepted, 2026-12-08).
 - 0019: Background history of panel readings (Proposed, 2026-12-09).
 - 0020: Floating row history charts in non-activating windows (Proposed, 2026-12-09).
-- 0021: Show the indicators on the Windows 11 taskbar in one layered window, as an experimental mode (Proposed, 2026-12-10).
+- 0021: Show the indicators on the Windows 11 taskbar in one layered window, as an experimental mode (Proposed, 2026-12-10; amended 2026-12-11 and 2026-12-27).
 - 0022: Read the taskbar space through a UI Automation probe thread, alive only in taskbar mode (Proposed, 2026-12-10).
-- 0023: Open and close the popup with a short transition (Proposed, 2026-12-24).
+- 0023: Open and close the popup with a short transition (Proposed, 2026-12-24; amended 2026-12-26).
 
 ## CodeAdvisor Conventions
 
@@ -204,7 +204,7 @@ Windows is built. macOS is implemented (phases M1 to M3), and its hands-on check
 - **Core.** `crates/vitalis-core` holds the platform-free logic and exports the C ABI in `include/vitalis_core.h`. It returns codes and numbers, not display text, and starts no thread.
 - **Samplers.** `crates/vitalis-sensors` holds the `Sampler` trait, the Windows samplers, the macOS samplers and a fake sampler for tests. The macOS samplers are implemented; their hands-on checks are done and recorded as Pass.
 - **Tick.** The shell owns the clock and calls `vt_tick`. The planner decides what each tick reads, and a disabled indicator is not sampled.
-- **Windows shell.** `Vitalis.exe` is the resident Win32 process, with tray icons and click-opened Direct2D panels, and it never loads XAML. `VitalisSettings.exe` is the WinUI 3 settings window and runs only while it is open. A settings process that outlived its window is closed by Quit in the tray menu. The settings process writes `settings.json` through the core.
+- **Windows shell.** `Vitalis.exe` is the resident Win32 process, with tray icons and click-opened Direct2D panels. It loads XAML only for its tray context menu, from the first right click (ADR 0008, amendment of 2026-12-27). `VitalisSettings.exe` is the WinUI 3 settings window and runs only while it is open. A settings process that outlived its window is closed by Quit in the tray menu. The settings process writes `settings.json` through the core.
 - **Files.** `settings.json`, `state.json`, `capabilities.json` and `history.vtr` (a fixed-size round-robin file, no database) live under `%LOCALAPPDATA%\Vitalis\`.
 - **Network.** Only the update check and the ICMP latency probe, each with an ADR (ADR 0006).
 - **Elevation.** None by default. The optional elevated mode (ADR 0010) runs Vitalis elevated only for the per-process network list (ADR 0009).

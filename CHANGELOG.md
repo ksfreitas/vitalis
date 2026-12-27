@@ -4,6 +4,13 @@ All notable changes to this project are documented in this file. The format foll
 
 ## Unreleased
 
+### Changed
+
+- Windows: the right-click menu of the tray icons and of the taskbar widget is the WinUI 3 menu of telaviva-oled, with Settings, About, a divider before Quit, line icons and the system backdrop. The Direct2D menu is gone. On Windows 11 build 26300 at 125% scale, the menu opened with its rows, Escape and a click outside closed it, About opened the settings page and Quit exited. Not verified yet: the light theme, high contrast, the right click of the taskbar widget, a second monitor, Windows 10 and a screen reader.
+- Windows: the first right click loads the WinUI 3 runtime into `Vitalis.exe`, and that memory stays until the app exits. Measured on 2026-12-27 on Windows 11 build 26300, private memory was 30.7 to 39.8 MB before the first right click and 88.1 to 93.4 MB after it, against 38.9 to 39.4 MB with the menu of 0.1.3.
+- Windows: in the tray menu, Home and End move to the first and last row.
+- Windows: if the tray menu cannot start, a system menu with the same three items appears.
+
 ## 0.1.3 - 2026-12-26
 
 ### Changed

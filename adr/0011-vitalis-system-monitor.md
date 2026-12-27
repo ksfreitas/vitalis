@@ -94,3 +94,11 @@ The constraint "No elevation by default, no drivers, no services" (Non-Obvious C
 - **Lifetime.** It is alive only while taskbar mode is on. It starts when the mode starts and is joined when the mode stops. In tray mode there is no probe thread.
 - **Core rule.** It never calls the core. The core still starts no thread, and a shell still calls one core handle from one thread, the UI thread.
 - The original text above is kept unchanged.
+
+## Amendment 2026-12-27: tray menu in WinUI 3, inside Vitalis.exe
+
+- **Windows shell (Decision, and Consequences line 29).** `Vitalis.exe` is Win32 with Direct2D panels. Its tray context menu is a WinUI 3 window, loaded at the first right click and kept until the process exits (ADR 0008, amendment of 2026-12-27). `VitalisSettings.exe` is unchanged.
+- **Tray context menu (line 31).** The Direct2D window is replaced by the WinUI 3 menu. "A native menu first, then a Direct2D window" is now history, and the menu is the one of ADR 0008.
+- **Processes (line 63) and the Windows App SDK (line 64).** The resident process loads Win32, Direct2D and the core. From the first right click it also loads XAML and the Windows App SDK 2.5.1 runtime for its menu. The settings process is still the only one that hosts the settings window.
+- **Threads (line 77).** The tray menu thread joins the allowed extra threads. It starts at the first right click, lasts until the process exits and never calls the core.
+- The original text above is kept unchanged.

@@ -179,7 +179,7 @@ jobs:
           finally { $archive.Dispose() }
 
           $problems = @()
-          foreach ($name in @('LICENSE', 'Vitalis.exe', 'VitalisSettings.exe', 'Install-Vitalis.ps1', 'Uninstall-Vitalis.ps1')) {
+          foreach ($name in @('LICENSE', 'Vitalis.exe', 'VitalisSettings.exe', 'Vitalis.pri', 'Install-Vitalis.ps1', 'Uninstall-Vitalis.ps1')) {
               if ($entries -cnotcontains $name) { $problems += "missing entry: $name" }
           }
           if (@($entries | Where-Object { $_ -clike 'licenses/*' }).Count -eq 0) { $problems += 'missing entries: licenses/' }

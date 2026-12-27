@@ -79,3 +79,12 @@ The panel does not use the system transient backdrop (`DWMWA_SYSTEMBACKDROP_TYPE
 - **What does not change.** `Vitalis.exe` still never loads XAML or the Windows App SDK. The widget draws with Win32, Direct2D and DirectWrite, as the panels do. The probe adds the UI Automation client (`UIAutomationCore`) and COM on its own thread.
 - **COM in the resident process.** The Decision section says that the resident process loads only Win32, Direct2D and the core. That was not exact for COM. `native/windows/Vitalis/Host/CoreBridge.cpp` already starts a multithreaded apartment (MTA) on the calling thread, in `EnsureApartment`, before it parses JSON with `Windows.Data.Json`. The core calls run on the UI thread (architecture, Overview), so the UI thread takes an MTA at its first JSON parse. The probe thread initializes its own MTA.
 - The original text above is kept unchanged.
+
+## Amendment (2026-12-27): the tray menu loads XAML in Vitalis.exe
+
+- The Context, the Decision and the amendments of 2026-12-07 and 2026-12-10 say that `Vitalis.exe` never loads XAML or the Windows App SDK. That no longer holds. The tray context menu is a WinUI 3 window of `Vitalis.exe`, the same component as telaviva-oled (ADR 0008, amendment of 2026-12-27). Its first right click loads the XAML framework and the self-contained Windows App SDK 2.5.1 runtime into the resident process, which keeps them until it exits. Before the first right click, nothing XAML exists, except in the diagnostic start with `--debug-open-menu`.
+- The settings process is unchanged. It is still the only process that hosts the settings window, and it still exits when that window closes.
+- Panels, the tray icons, the taskbar widget (ADR 0021) and its probe (ADR 0022) are unchanged. They stay Win32, Direct2D and UI Automation.
+- The exception of the amendment of 2026-12-07 covers the runtime files for both processes. Its sentence that `Vitalis.exe` never loads them no longer holds.
+- The cost of the XAML runtime in the resident process is measured in ADR 0008.
+- The original text above is kept unchanged.
