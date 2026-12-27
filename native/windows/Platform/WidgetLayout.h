@@ -74,11 +74,14 @@ ItemMeasure MeasureItem(const ItemSpec& spec, const ITextMeasure& measure, bool 
 // ---- Placement (T058) ----
 //
 // Places the measured items on the taskbar (architecture.md, Decision 8). Frame: DIP, x from the taskbar's left edge
-// and y from its top edge. The span runs along the taskbar axis from spanBegin to spanEnd; spanEnd is the tray side.
+// and y from its top edge. The span runs along the taskbar axis from spanBegin to spanEnd.
+// spanEnd is the tray side on the right; on the left (fromBegin) it is the Start button side.
 // thickness is the taskbar size across that axis.
-//   - Horizontal: items left to right, the last one ends at spanEnd, 14 DIP apart, centered across the thickness.
-//   - Vertical: items top to bottom, the last one ends at spanEnd, centered across the thickness. An item wider than
-//     the thickness minus 2 x 4 DIP takes its compact form; still too wide, it cannot be shown.
+//   - Horizontal: items left to right, 14 DIP apart, centered across the thickness. By default the last one ends at
+//     spanEnd (next to the tray); with fromBegin the first one starts at spanBegin (the left position).
+//   - Vertical: items top to bottom, centered across the thickness. By default the last one ends at spanEnd; with
+//     fromBegin the first one starts at spanBegin. An item wider than the thickness minus 2 x 4 DIP takes its compact
+//     form; still too wide, it cannot be shown.
 // Items come in the user's layout order. When the span is short, the last items are dropped first.
 
 // Most items the widget holds. The storage is fixed: a placement makes no heap use.
@@ -104,6 +107,8 @@ struct PlacementInput {
     bool vertical = false;
     std::array<PlacementItem, kMaxWidgetItems> items{};  // layout order: the first is the last to be dropped
     std::size_t itemCount = 0;                           // above kMaxWidgetItems, the rest is ignored
+    // true for the left position: the items stack from spanBegin; else they end at spanEnd
+    bool fromBegin = false;
 };
 
 // Where one shown item is drawn.

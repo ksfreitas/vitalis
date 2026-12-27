@@ -323,24 +323,38 @@ PlacementResult WidgetPlacer::Place(const PlacementInput& input, std::int64_t no
         }
     }
 
-    // The shown items stack back from the tray side: the last one ends at spanEnd, each earlier one ends a gap before.
     PlacementResult result;
     result.count = shown_;
-    float cursor = input.spanEnd;
-    for (std::size_t index = shown_; index > 0; --index) {
-        const std::size_t item = index - 1;
+    // One shown item from alongStart to alongEnd on the taskbar axis, centered across the thickness.
+    const auto place = [&](std::size_t item, float alongStart, float alongEnd) {
         const AxisSize& size = sizes[item];
-        const float alongStart = cursor - size.along;
         const float acrossStart = (input.thickness - size.across) / 2.0f;
         WidgetSlot& slot = result.slots[item];
         slot.index = item;
         slot.compact = size.compact;
         if (input.vertical) {
-            slot.rect = WidgetRect{acrossStart, alongStart, acrossStart + size.across, cursor};
+            slot.rect = WidgetRect{acrossStart, alongStart, acrossStart + size.across, alongEnd};
         } else {
-            slot.rect = WidgetRect{alongStart, acrossStart, cursor, acrossStart + size.across};
+            slot.rect = WidgetRect{alongStart, acrossStart, alongEnd, acrossStart + size.across};
         }
-        cursor = alongStart - kItemGap;
+    };
+    if (input.fromBegin) {
+        // The first item starts at spanBegin, each later one a gap after the one before.
+        float cursor = input.spanBegin;
+        for (std::size_t item = 0; item < shown_; ++item) {
+            const float alongEnd = cursor + sizes[item].along;
+            place(item, cursor, alongEnd);
+            cursor = alongEnd + kItemGap;
+        }
+    } else {
+        // The shown items stack back from the tray side: the last one ends at spanEnd, each earlier one ends a gap before.
+        float cursor = input.spanEnd;
+        for (std::size_t index = shown_; index > 0; --index) {
+            const std::size_t item = index - 1;
+            const float alongStart = cursor - sizes[item].along;
+            place(item, alongStart, cursor);
+            cursor = alongStart - kItemGap;
+        }
     }
     last_ = result;
     return result;

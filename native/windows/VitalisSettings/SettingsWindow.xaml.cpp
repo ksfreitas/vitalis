@@ -288,6 +288,12 @@ namespace winrt::VitalisSettings::implementation
                 info->ptMinTrackSize = POINT{ minimum.width, minimum.height };
             }
         }
+        if (message == WM_ACTIVATE && LOWORD(wParam) != WA_INACTIVE) {
+            // The shown page may need to read what changed while the window was in the background.
+            if (vitalis::settings::IRefreshablePage* page = PageFor(current_)) {
+                page->OnWindowActivated();
+            }
+        }
         if (message == WM_NCDESTROY) {
             // Nothing may reach this object after its window is gone, so the subclass is removed first.
             RemoveWindowSubclass(hwnd, &SettingsWindow::SubclassProc, kSubclassId);

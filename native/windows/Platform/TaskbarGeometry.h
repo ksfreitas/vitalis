@@ -1,6 +1,6 @@
 #pragma once
 // Taskbar geometry of the taskbar widget, as pure functions (no OS calls): the edge and the thickness of the taskbar from
-// its appbar data, the free span on the taskbar axis between the end of the task list and the start of the tray, and
+// its appbar data, the free span on the taskbar axis, at either side of the icons, and
 // the conversion between DIP and pixels. Rectangles are in physical pixels, laid out as a Win32 RECT (right and bottom
 // exclusive). DIP are 96 per inch. Tests: native/windows/Tests/taskbar_geometry_tests.cpp.
 
@@ -24,14 +24,25 @@ struct PixelRect {
     long bottom = 0;
 };
 
+// The side of the taskbar the widget is placed on: next to the notification area (Right) or before the Start button
+// (Left). On a left or right taskbar, Left is the top and Right is the bottom.
+enum class WidgetSide {
+    Left,
+    Right,
+};
+
 // The rectangles that the UI Automation probe reads (ProbeSnapshot in specs/archived/taskbar-widget/contracts.md), in pixels.
 struct ProbeRects {
-    // The end of the task list: the last app button or, when no app is open, the Start button (or the widgets button).
+    // The end of the task list: the last app button or, when no app is open, the Start button.
     // On a top or bottom taskbar the end is the right edge; on a left or right taskbar it is the bottom edge.
     PixelRect taskAreaEnd;
     // The start of the tray: the first notification area element. On a top or bottom taskbar the start is the left
     // edge; on a left or right taskbar it is the top edge.
     PixelRect trayStart;
+    // The Start button: the left side ends before it.
+    PixelRect start;
+    // The Widgets button; empty when it is not drawn. It limits the side it is on.
+    PixelRect widgets;
 };
 
 // The space that the widget may use along the taskbar, in pixels.
@@ -56,11 +67,14 @@ std::optional<TaskbarEdge> EdgeFromAppBar(unsigned int abeEdge);
 // right one. Zero or less when the rectangle is empty.
 long TaskbarThickness(TaskbarEdge edge, PixelRect taskbarRect);
 
-// The free span of the widget on the taskbar at dpi (0 counts as 96). It runs from the end of the task list plus the
-// tray margin (8 DIP) to the start of the tray minus the same margin. The span is invalid when the taskbar has no
-// thickness or when the task list ends after the tray starts. When the two margins leave no room, the span is valid and
-// empty (end equals begin).
-FreeSpan ComputeFreeSpan(TaskbarEdge edge, PixelRect taskbarRect, const ProbeRects& probeRects, unsigned int dpi);
+// The free span of the widget on the taskbar at dpi (0 counts as 96), with the 8 DIP margin at both ends.
+// Right: from the end of the task list to the start of the tray, or to the Widgets button when it lies between them.
+// Left: from the begin of the taskbar, or the end of the Widgets button when it ends before the Start button, to the Start
+// button. The span is invalid when the taskbar has no thickness, when the task list ends after the tray starts (Right),
+// or when the Start button begins before the taskbar (Left). When the margins leave no room, the span is valid and empty
+// (end equals begin).
+FreeSpan ComputeFreeSpan(TaskbarEdge edge, PixelRect taskbarRect, const ProbeRects& probeRects, unsigned int dpi,
+                         WidgetSide side = WidgetSide::Right);
 
 // A length in DIP to physical pixels at dpi (0 counts as 96): dip * dpi / 96, rounded half away from zero, so 17.5 gives
 // 18 and 1.25 gives 1.

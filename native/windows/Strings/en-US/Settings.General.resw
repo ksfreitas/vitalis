@@ -29,28 +29,43 @@
     <value>Restore defaults</value>
   </data>
   <data name="settings.general.reset.help" xml:space="preserve">
-    <value>Resets the update interval, start with Windows, the graphics cards, the crisp icon, the listed processes and the display mode to their defaults. Administrator mode does not change.</value>
+    <value>Resets the update interval, start with Windows, the graphics cards, the crisp icon, the listed processes, the display mode and the taskbar position to their defaults. Administrator mode does not change.</value>
   </data>
   <data name="settings.general.start_at_login.name" xml:space="preserve">
     <value>Start with Windows</value>
   </data>
   <data name="settings.general.start_at_login.help" xml:space="preserve">
-    <value>Vitalis opens in the tray when you sign in to your account.</value>
+    <value>Vitalis opens when you sign in.</value>
   </data>
   <data name="settings.general.display.name" xml:space="preserve">
     <value>Display</value>
   </data>
   <data name="settings.general.display.help" xml:space="preserve">
-    <value>Choose where Vitalis shows the indicators. The taskbar mode is experimental.</value>
+    <value>Choose where Vitalis shows the indicators.</value>
   </data>
   <data name="settings.general.display.tray" xml:space="preserve">
     <value>Tray icons</value>
   </data>
   <data name="settings.general.display.taskbar" xml:space="preserve">
-    <value>Taskbar (experimental)</value>
+    <value>Taskbar</value>
   </data>
   <data name="settings.general.display.taskbar_unavailable" xml:space="preserve">
     <value>Taskbar mode needs Windows 11.</value>
+  </data>
+  <data name="settings.general.position.name" xml:space="preserve">
+    <value>Position on the taskbar</value>
+  </data>
+  <data name="settings.general.position.help" xml:space="preserve">
+    <value>Side of the taskbar where the indicators appear.</value>
+  </data>
+  <data name="settings.general.position.left" xml:space="preserve">
+    <value>Left</value>
+  </data>
+  <data name="settings.general.position.right" xml:space="preserve">
+    <value>Right</value>
+  </data>
+  <data name="settings.general.position.needs_centered" xml:space="preserve">
+    <value>The left position needs a centered taskbar in Windows.</value>
   </data>
   <data name="settings.general.update_interval.name" xml:space="preserve">
     <value>Update interval</value>
@@ -107,13 +122,13 @@
     <value>Turn on administrator mode?</value>
   </data>
   <data name="settings.general.elevated.enable.body" xml:space="preserve">
-    <value>Vitalis will start with administrator rights from Task Scheduler when you sign in to your account, and it installs the sensor driver that reads processor, board and memory temperatures and fans. Windows asks for your confirmation once. The Vitalis icons in the tray will restart.</value>
+    <value>Vitalis will start with administrator rights from Task Scheduler when you sign in to your account, and it installs the sensor driver that reads processor, board and memory temperatures and fans. Windows asks for your confirmation once. Vitalis will restart.</value>
   </data>
   <data name="settings.general.elevated.disable.title" xml:space="preserve">
     <value>Turn off administrator mode?</value>
   </data>
   <data name="settings.general.elevated.disable.body" xml:space="preserve">
-    <value>Vitalis will stop starting with administrator rights, and its Task Scheduler task will be removed. Windows asks for your confirmation once. The Vitalis icons in the tray will restart.</value>
+    <value>Vitalis will stop starting with administrator rights, and its Task Scheduler task will be removed. Windows asks for your confirmation once. Vitalis will restart.</value>
   </data>
   <data name="settings.general.elevated.working" xml:space="preserve">
     <value>Waiting for Windows to confirm</value>

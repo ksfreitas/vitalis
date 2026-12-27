@@ -11,14 +11,16 @@ The consumer provides the native window (Mica, system title bar), the Windows Ap
 **General**
 
 - Startup: Start with Windows (`ToggleSwitch`) and Update interval (`ComboBox` with 0.5 s, 1 s, 2 s and 5 s, instead of a numeric field).
+- Display: `ComboBox` with Tray icons and Taskbar.
+- Position on the taskbar: `ComboBox` with Left and Right, and a note that the left position needs a centered taskbar in Windows.
 - Listed processes: `NumberBox` with a number from 1 to 50.
 - Tray: Multiple graphics cards (`ComboBox`, instead of radio buttons) and Crisp icon (100% scale).
 
 **Indicators**
 
 - At the top, the preview on the light and dark bars side by side, at 150%, with the clock.
-- One `SettingsExpander` per indicator. The `HeaderIcon` is the real tray icon, drawn at 32 px on a 40 px square in the taskbar color. The description summarizes the style and the thresholds, or says "Hidden in the tray".
-- In the header: drag handle on the left (`ListView` with `CanReorderItems`), "Show in the tray" switch on the right. Dragging replaces the up and down buttons.
+- One `SettingsExpander` per indicator. The `HeaderIcon` is the real tray icon, drawn at 32 px on a 40 px square in the taskbar color. The description summarizes the style and the thresholds, or says "Hidden".
+- In the header: drag handle on the left (`ListView` with `CanReorderItems`), "Show" switch on the right. Dragging replaces the up and down buttons.
 - Inside: Style, Thresholds (Warning and Critical in `NumberBox` with the unit), Color the value on alert, Keep history while hidden. Download and upload swap Thresholds for Unit (Automatic, KiB/s, MiB/s, bit/s).
 - "Restore defaults" next to the section title.
 
@@ -35,7 +37,7 @@ The consumer provides the native window (Mica, system title bar), the Windows Ap
 **About**
 
 - Card with the app icon at 40 px, name, version, license and author.
-- Informational `InfoBar` "Keep the indicators visible" with a button that opens `ms-settings:taskbar`.
+- Informational `InfoBar` "Keep the indicators visible", shown in tray mode only, with a button that opens `ms-settings:taskbar`.
 - Updates in a card with a button; Licenses in a `SettingsExpander`.
 
 **Narrow window**

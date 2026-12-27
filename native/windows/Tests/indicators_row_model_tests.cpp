@@ -162,10 +162,10 @@ TEST(indicators_row_summary_hidden_and_unavailable_both_languages)
     const Entries en = ReadIndicatorStrings("en-US");
 
     // A hidden row reads hidden, whatever its style and limits.
-    CHECK_EQ(settings::RowSummary(Thresholds("number", false, L"70%", L"90%"), TextsOf(pt)), std::wstring(L"Oculto na bandeja"));
-    CHECK_EQ(settings::RowSummary(Thresholds("number", false, L"70%", L"90%"), TextsOf(en)), std::wstring(L"Hidden in the tray"));
-    CHECK_EQ(settings::RowSummary(Rate(false, settings::RateUnit::Mib), TextsOf(pt)), std::wstring(L"Oculto na bandeja"));
-    CHECK_EQ(settings::RowSummary(Rate(false, settings::RateUnit::Mib), TextsOf(en)), std::wstring(L"Hidden in the tray"));
+    CHECK_EQ(settings::RowSummary(Thresholds("number", false, L"70%", L"90%"), TextsOf(pt)), std::wstring(L"Oculto"));
+    CHECK_EQ(settings::RowSummary(Thresholds("number", false, L"70%", L"90%"), TextsOf(en)), std::wstring(L"Hidden"));
+    CHECK_EQ(settings::RowSummary(Rate(false, settings::RateUnit::Mib), TextsOf(pt)), std::wstring(L"Oculto"));
+    CHECK_EQ(settings::RowSummary(Rate(false, settings::RateUnit::Mib), TextsOf(en)), std::wstring(L"Hidden"));
 
     // An explicitly unavailable row says so before anything else, hidden or not.
     settings::RowSummaryInput dimmed = Thresholds("number", true, L"70%", L"90%");

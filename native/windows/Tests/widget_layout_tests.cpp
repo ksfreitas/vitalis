@@ -555,3 +555,64 @@ TEST(WidgetPlacerRestorePendingWhileTheRestoreWaits)
     CHECK_EQ(placer.Place(input, 3000).count, static_cast<std::size_t>(3));
     CHECK(!placer.RestorePending());
 }
+
+// ---- Stacking from the begin of the span (the left position) ----
+
+TEST(WidgetPlacerFromBeginItemsStartAtTheSpanBeginAndAreCentered)
+{
+    vitalis::PlacementInput input = MakeInput(false, 100.0f, 400.0f, 48.0f);
+    input.fromBegin = true;
+    AddPlainItem(input, 20.0f, 18.0f);
+    AddPlainItem(input, 30.0f, 18.0f);
+    vitalis::WidgetPlacer placer;
+    const vitalis::PlacementResult result = placer.Place(input, 0);
+    CHECK_EQ(result.count, static_cast<std::size_t>(2));
+    CHECK(SameRect(result.slots[0].rect, 100.0f, 15.0f, 120.0f, 33.0f));
+    CHECK(SameRect(result.slots[1].rect, 134.0f, 15.0f, 164.0f, 33.0f));
+    const auto first = placer.HitTest(vitalis::WidgetPoint{110.0f, 24.0f});
+    CHECK(first.has_value());
+    if (first.has_value()) {
+        CHECK_EQ(first->index, static_cast<std::size_t>(0));
+    }
+    const auto second = placer.HitTest(vitalis::WidgetPoint{150.0f, 24.0f});
+    CHECK(second.has_value());
+    if (second.has_value()) {
+        CHECK_EQ(second->index, static_cast<std::size_t>(1));
+    }
+    CHECK(!placer.HitTest(vitalis::WidgetPoint{127.0f, 24.0f}).has_value());
+}
+
+TEST(WidgetPlacerFromBeginDropsFromTheEndOfTheOrderAndRestoresAfterOneSecond)
+{
+    vitalis::PlacementInput input = MakeInput(false, 0.0f, 400.0f, 48.0f);
+    input.fromBegin = true;
+    AddPlainItem(input, 100.0f, 18.0f);
+    AddPlainItem(input, 100.0f, 18.0f);
+    AddPlainItem(input, 100.0f, 18.0f);
+    vitalis::WidgetPlacer placer;
+    CHECK_EQ(placer.Place(input, 0).count, static_cast<std::size_t>(3));
+
+    input.spanEnd = 214.0f;
+    const vitalis::PlacementResult dropped = placer.Place(input, 1000);
+    CHECK_EQ(dropped.count, static_cast<std::size_t>(2));
+    CHECK(SameRect(dropped.slots[0].rect, 0.0f, 15.0f, 100.0f, 33.0f));
+    CHECK(SameRect(dropped.slots[1].rect, 114.0f, 15.0f, 214.0f, 33.0f));
+
+    input.spanEnd = 400.0f;
+    CHECK_EQ(placer.Place(input, 2000).count, static_cast<std::size_t>(2));
+    CHECK_EQ(placer.Place(input, 3000).count, static_cast<std::size_t>(3));
+}
+
+TEST(WidgetPlacerFromBeginVerticalItemsStartAtTheTop)
+{
+    vitalis::PlacementInput input = MakeInput(true, 10.0f, 400.0f, 48.0f);
+    input.fromBegin = true;
+    AddPlainItem(input, 22.0f, 18.0f);
+    AddItem(input, 59.0f, 18.0f, 32.0f, 34.0f);
+    vitalis::WidgetPlacer placer;
+    const vitalis::PlacementResult result = placer.Place(input, 0);
+    CHECK_EQ(result.count, static_cast<std::size_t>(2));
+    CHECK(result.slots[1].compact);
+    CHECK(SameRect(result.slots[0].rect, 13.0f, 10.0f, 35.0f, 28.0f));
+    CHECK(SameRect(result.slots[1].rect, 8.0f, 42.0f, 40.0f, 76.0f));
+}

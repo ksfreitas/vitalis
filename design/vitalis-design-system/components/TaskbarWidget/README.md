@@ -1,6 +1,6 @@
-The taskbar widget is an optional mode of Windows 11 in which the indicators are drawn in one small window on the primary taskbar, next to the notification area. It is the third surface of Vitalis, after the tray icons and the panels, and it exists on Windows only. The macOS menu bar keeps its own items.
+The taskbar widget is a mode of Windows 11, the default on new installations, in which the indicators are drawn in one small window on the primary taskbar, at the left (before the Start button) or at the right (next to the notification area). It is the third surface of Vitalis, after the tray icons and the panels, and it exists on Windows only. The macOS menu bar keeps its own items.
 
-The mode is off by default. It is chosen in Settings, General page, Display card, with the option "Taskbar (experimental)". In tray mode, the default, the notification area icons stay as described in `WindowsTray`. Switching to tray mode releases the widget, its hooks, its appbar and its probe thread.
+The mode is the default on new installations on Windows 11. It is chosen in Settings, General page, Display card, with the option "Taskbar"; tray mode is the other choice, and the notification area icons stay as described in `WindowsTray`. Switching to tray mode releases the widget, its hooks, its appbar and its probe thread.
 
 **Sizes.** All sizes are in DIP, equal to the macOS points. Every edge is snapped to the device pixel: round(v × scale) / scale. The values are the `taskbar-widget-*` tokens of `tokens.json`.
 
@@ -55,8 +55,16 @@ The mode is off by default. It is chosen in Settings, General page, Display card
 
 **Layout.** The widget sits in the free span of the taskbar, along its long axis: from the end of the app buttons plus 8 DIP to the start of the notification area minus 8 DIP.
 
-- Horizontal taskbar (top or bottom edge): items run from left to right, right-aligned to the notification area, 14 apart, centered on the thickness of the taskbar.
-- Vertical taskbar (left or right edge): items stack from top to bottom, bottom-aligned to the notification area, 14 apart.
+- Horizontal taskbar (top or bottom edge): items run from left to right, 14 apart, centered on the thickness of the taskbar. On Right they are right-aligned to the notification area; on Left they start at the start of the free room.
+- Vertical taskbar (left or right edge): items stack from top to bottom, 14 apart. On Right they are bottom-aligned to the notification area; on Left they start at the top of the free room.
+
+**Position on the taskbar.** The setting **Position on the taskbar** chooses the side of the widget: Left or Right. Right is the default.
+
+- Left stacks the widget from the start of the free room, before the Start button, and after the Windows Widgets button when that button is shown. It needs a centered taskbar; otherwise the widget shows at the right and the choice is kept.
+- Right ends the widget next to the notification area, or before the Widgets button when that button is between the app buttons and the tray.
+- Both sides keep the same 8 DIP margin, 14 DIP gap, drop order (last items first) and 1 s restore.
+- A change of side places the widget at once.
+- On a vertical taskbar, Left is the top and Right is the bottom.
 
 **Compact form (vertical taskbar).** An item wider than the taskbar thickness minus 2 × 4 DIP is drawn in its compact form: the stack above the chart (18 DIP + 16 DIP high). If it is still too wide, it counts as not fitting.
 
@@ -75,20 +83,19 @@ The mode is off by default. It is chosen in Settings, General page, Display card
 - Label: ink at 0.65. Dim: ink at 0.5. Label dim: ink at 0.35.
 - Accent: ink. For a warning or a critical state, `status-warn` or `status-crit`, when the alert color of that indicator is on. The value takes the accent for warning and critical.
 - The status colors come from the same set as the chosen ink.
-- The palette does not read the transparency setting. With transparency on, a bright wallpaper can lower the contrast. The hands-on validation record checks this case.
-
+- The palette does not read the transparency setting. With transparency on, a bright wallpaper can lower the contrast.
 **Hide and fade.**
 
 - Taskbar state: the taskbar counts as hidden as soon as any part of it is off its monitor, and as shown only when all of it is on the monitor. The rule does not depend on the direction of travel.
 - Auto-hide animations: when the taskbar starts to hide, the widget fades out over 100 ms while it moves with the taskbar, following the taskbar's real position. When the taskbar shows again, the widget waits until the taskbar is fully visible and stable for 150 ms, then fades in over 100 ms in place. Both fades are linear in opacity. A taskbar that starts to hide and turns back does not make the widget flicker: the widget comes back only after a full, stable show.
-- Full screen: when a full-screen app runs on the widget's monitor, the widget hides at once (transparent, no drawing), and the application icon does not show. It returns when the full-screen state ends. The state applies when the foreground window is on that monitor and covers all of it, unless it is the desktop or the shell; or when the shell reports a full-screen app on that monitor; or when the system reports a full-screen, busy or presentation state while the foreground window is on that monitor. The shell's full-screen report is taken to apply to the widget's monitor. Whether Windows sends it per monitor is not verified.
+- Full screen: when a full-screen app runs on the widget's monitor, the widget hides at once (transparent, no drawing), and the application icon does not show. It returns when the full-screen state ends. The state applies when the foreground window is on that monitor and covers all of it, unless it is the desktop or the shell; or when the shell reports a full-screen app on that monitor; or when the system reports a full-screen, busy or presentation state while the foreground window is on that monitor. The shell's full-screen report is taken to apply to the widget's monitor.
 
 **Availability and fallback.**
 
 - The option is disabled in Settings, with the reason, when the Windows build is below 22000. A stored taskbar choice on such a build keeps the tray icons, and Settings selects Tray icons without changing the stored value.
 - The widget is not drawn until the taskbar rectangle is read and the probe reports OK.
 - The widget is unavailable when the probe reports a status other than OK for 3 s, or when the taskbar rectangle cannot be read. It returns when the probe reports OK again.
-- Taskbar mode never shows the per-indicator tray icons.
+- Taskbar mode shows the per-indicator tray icons only while the widget is hidden for full screen, and when the widget cannot be created.
 
 **Application icon.** While the widget is unavailable or empty, one tray icon stands in for it.
 

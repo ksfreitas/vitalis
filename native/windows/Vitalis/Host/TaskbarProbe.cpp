@@ -611,7 +611,10 @@ vitalis::ProbeResultModel ProbeWorker::Read()
     }
     views.push_back(vitalis::ProbedElement{trayInfo_.className, trayInfo_.automationId, trayInfo_.controlType,
                                            trayInfo_.bounds});
-    return vitalis::Interpret(views, buildNumber_);
+    vitalis::ProbeResultModel result = vitalis::Interpret(views, buildNumber_);
+    // The alignment is read with each reading, so ProbeSettle sees a change of it.
+    result.centered = vitalis::IsTaskbarCentered(vitalis::ReadTaskbarRegistryValues().alignment);
+    return result;
 }
 
 HRESULT ProbeWorker::Resolve(HWND taskbar)
@@ -672,6 +675,8 @@ void ProbeWorker::Post(const vitalis::ProbeResultModel& model)
     snapshot.startRect = model.startRect;
     snapshot.appAreaRect = model.appAreaRect;
     snapshot.trayStartRect = model.trayStartRect;
+    snapshot.widgetsRect = model.widgetsRect;
+    snapshot.centered = model.centered;
     const std::uint32_t sequence = snapshot.sequence;
     signal_->Publish(snapshot);
     if (PostMessageW(notifyWindow_, snapshotMessage_, 0, 0) == FALSE) {
@@ -735,6 +740,52 @@ void ProbeWorker::RemovePropertyWatch(Watch& watch)
     watch.registered = false;
 }
 
+// The change notification of the Explorer advanced key (TaskbarAl and TaskbarDa). The event is auto-reset and the
+// notification is one-shot, so the caller registers again after each signal. The object closes both handles when it
+// goes out of scope on the probe thread.
+class RegistryWatch {
+public:
+    RegistryWatch() = default;
+    ~RegistryWatch()
+    {
+        if (key_ != nullptr) {
+            RegCloseKey(key_);
+        }
+        if (event_ != nullptr) {
+            CloseHandle(event_);
+        }
+    }
+    RegistryWatch(const RegistryWatch&) = delete;
+    RegistryWatch& operator=(const RegistryWatch&) = delete;
+
+    // Opens the key and creates the event. Returns ERROR_SUCCESS, or the Win32 error of the failed step.
+    DWORD Open()
+    {
+        HKEY key = nullptr;
+        const LONG opened =
+            RegOpenKeyExW(HKEY_CURRENT_USER, vitalis::kExplorerAdvancedKey, 0, KEY_NOTIFY | KEY_QUERY_VALUE, &key);
+        if (opened != ERROR_SUCCESS) {
+            return static_cast<DWORD>(opened);
+        }
+        key_ = key;
+        event_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        return event_ != nullptr ? ERROR_SUCCESS : GetLastError();
+    }
+    // Registers for the next value change; it signals the event once. Returns ERROR_SUCCESS or the Win32 error.
+    DWORD Register()
+    {
+        return static_cast<DWORD>(RegNotifyChangeKeyValue(key_, FALSE, REG_NOTIFY_CHANGE_LAST_SET, event_, TRUE));
+    }
+    HANDLE Event() const
+    {
+        return event_;
+    }
+
+private:
+    HKEY key_ = nullptr;
+    HANDLE event_ = nullptr;
+};
+
 // The body of the probe thread: the apartment, the worker, one reading at once, then the wait loop until Stop.
 void RunProbe(std::shared_ptr<detail::ProbeSignal> signal, HWND notifyWindow, UINT snapshotMessage, vitalis::Log* log)
 {
@@ -751,6 +802,20 @@ void RunProbe(std::shared_ptr<detail::ProbeSignal> signal, HWND notifyWindow, UI
         worker.PostFailure(vitalis::ProbeStatus::ComError);
         return;
     }
+    // Registered before the values are read, so a change between the two is not lost. A failed step is logged once;
+    // the probe then goes on without the notification and nothing retries.
+    RegistryWatch registry;
+    DWORD registryStatus = registry.Open();
+    if (registryStatus == ERROR_SUCCESS) {
+        registryStatus = registry.Register();
+    }
+    bool watching = registryStatus == ERROR_SUCCESS;
+    if (!watching) {
+        LogFailure(log, vitalis::LogLevel::Notice, "the registry notification cannot be set up",
+                   HRESULT_FROM_WIN32(registryStatus));
+    }
+    vitalis::TaskbarRegistryValues last = vitalis::ReadTaskbarRegistryValues();
+
     // Each reading that an event or a request caused starts a settle run: the Windows 11 taskbar keeps moving its elements for
     // about 300 ms after its last StructureChanged event and raises no event for that motion (ADR 0022, amendment of
     // 2026-12-21). The first reading starts one too. settleDueMs is 0 while no settle reading is due.
@@ -763,10 +828,27 @@ void RunProbe(std::shared_ptr<detail::ProbeSignal> signal, HWND notifyWindow, UI
         // remainder of its debounce, and a settle run waits for its next reading.
         const DWORD timeout = vitalis::ProbeWaitMs(GetTickCount64(), signal->pending.load(),
                                                    signal->lastEventMs.load() + kDebounceMs, settleDueMs);
-        const HANDLE handles[2] = {signal->stop, signal->wake};
-        const DWORD waited = WaitForMultipleObjects(2, handles, FALSE, timeout);
+        const HANDLE handles[3] = {signal->stop, signal->wake, registry.Event()};
+        const DWORD count = watching ? 3UL : 2UL;
+        const DWORD waited = WaitForMultipleObjects(count, handles, FALSE, timeout);
         if (waited == WAIT_OBJECT_0 || waited == WAIT_FAILED) {
             return;
+        }
+        if (watching && waited == WAIT_OBJECT_0 + 2) {
+            // Registered again before the read, so a change during the read is not lost.
+            const DWORD again = registry.Register();
+            if (again != ERROR_SUCCESS) {
+                LogFailure(log, vitalis::LogLevel::Notice, "the registry notification cannot be registered again",
+                           HRESULT_FROM_WIN32(again));
+                watching = false;
+            }
+            // Only a changed value is an event; it then takes the debounce and settle path of the other events.
+            const vitalis::TaskbarRegistryValues values = vitalis::ReadTaskbarRegistryValues();
+            if (values != last) {
+                last = values;
+                signal->lastEventMs.store(GetTickCount64());
+                signal->pending.store(true);
+            }
         }
 
         const bool requested = signal->requested.exchange(false);

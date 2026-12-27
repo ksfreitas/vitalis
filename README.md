@@ -5,7 +5,7 @@
 <h1 align="center">Vitalis</h1>
 
 <p align="center">
-  A lightweight system monitor for the Windows notification area and the macOS menu bar.
+  A lightweight system monitor for the Windows taskbar and the macOS menu bar.
 </p>
 
 <p align="center">
@@ -21,7 +21,7 @@
 
 ## What it does
 
-Vitalis has no main window. On Windows, each enabled indicator is one small icon in the notification area. On macOS, it is one item in the menu bar. Each shows one live reading.
+Vitalis has no main window. On Windows 11, by default the enabled indicators are drawn in one widget on the taskbar. In tray mode, and on Windows 10, each enabled indicator is one small icon in the notification area. On macOS, it is one item in the menu bar. Each shows one live reading.
 
 - **Indicators.** Processor (`CPU`), graphics (`GPU`, or one icon per GPU), memory (`MEM`), the system disk (`SSD`, with up to eight disks in total), network download and upload (`DN` and `UP`) are on by default. Temperature (`TMP`), graphics temperature (`GTP`) and video memory (`VRAM`) are off by default. Each indicator shows its number, a bar, or the last five samples as columns.
 - **Panels.** Click an indicator, or press Enter or Space on it, to open its panel. Hovering shows only the tooltip. A panel shows the current value and its state, the secondary numbers, and a history chart with ranges from 1 hour to 7 days. The processor, graphics, memory and disk panels also list the processes that use each resource most: `process_rows` of them (1 to 50), set by **Listed processes** in Settings. The default is 4 on Windows and 10 on macOS.
@@ -41,7 +41,7 @@ The Windows requirements are Windows 10 version 22H2 or Windows 11, 64-bit. The 
 | Area | State |
 | --- | --- |
 | Windows | Implemented. The shared core, the tray indicators, the panels, the settings window, the history, the optional readings and the installer are in the repository. Automated tests pass on the last run. The hands-on checks on Windows are done and recorded as Pass. |
-| Taskbar mode | Implemented on Windows 11 as an experimental option, off by default. Not verified on hardware yet, see [specs/archived/taskbar-widget/validation/](specs/archived/taskbar-widget/validation/). |
+| Taskbar mode | Implemented on Windows 11 as the default display mode, with a left or right position on the taskbar. On Windows 10 the tray icons show. |
 | Hardware checks | Done. The hands-on checks on macOS and Windows are recorded as Pass in [`specs/archived/vitalis-system-monitor/validation/`](specs/archived/vitalis-system-monitor/validation/). |
 | macOS | Implemented, and its automated checks pass on one Mac. The hands-on checks are done and recorded as Pass, see [`specs/archived/vitalis-system-monitor/validation/macos-checklist.md`](specs/archived/vitalis-system-monitor/validation/macos-checklist.md). |
 | Update check | Configured for `ksfreitas/vitalis`. It tells you about a newer release and never downloads or installs anything. |

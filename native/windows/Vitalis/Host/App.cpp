@@ -350,6 +350,9 @@ int App::Start()
         return kExitFailed;
     }
 
+    // The widget side is set before the host is made: the setting read above, or the right side when the settings cannot be read.
+    taskbarPosition_ = settings ? settings->taskbarPosition : vitalis::WidgetSide::Right;
+
     // The display mode (taskbar widget, T025) comes before the layout, so that in taskbar mode the indicator icons are
     // never added to the notification area and removed again: the setting read above, or the tray when it cannot be read.
     ApplyDisplayMode(settings ? settings->displayMode : DisplayMode::Tray);
@@ -394,9 +397,9 @@ int App::Start()
         tray_->ShowDebugMenu();
     }
 
-    // The first-run hint is a balloon on the tray icons, so it waits until the shell has accepted one.
-    // TakeFirstRunHint persists the flag, so it is called only when the hint can be shown.
-    if (tray_->HasIcons() && core_->TakeFirstRunHint()) {
+    // The first-run hint is a balloon about the tray icons, so it is shown only when they are in use, and waits until the
+    // shell has accepted one. TakeFirstRunHint persists the flag, so it is called only when the hint can be shown.
+    if (vitalis::FirstRunHintDue(taskbar_.has_value(), tray_->HasIcons()) && core_->TakeFirstRunHint()) {
         ShowFirstRunHint();
     }
     return kExitOk;
@@ -560,6 +563,7 @@ void App::ApplyDisplayMode(DisplayMode mode)
             // in the Starting state, which wants it. Later changes come from the host through OnWidgetApplicationIconWanted.
             tray_->SetMode(vitalis::TrayMode::AppIconOnly);
         }
+        taskbar_->SetPosition(taskbarPosition_);
         taskbar_->Start(*core_);
         return;
     }
@@ -567,10 +571,21 @@ void App::ApplyDisplayMode(DisplayMode mode)
     if (mode == DisplayMode::Taskbar) {
         log_.log(LogLevel::Notice, "taskbar mode is not supported on this Windows build; keeping the tray");
     }
+    const bool hadWidget = taskbar_.has_value();
+    ShowIndicatorIcons();
+    if (hadWidget) {
+        log_.log(LogLevel::Info, "display mode: tray");
+    }
+}
+
+void App::ShowIndicatorIcons()
+{
+    if (!tray_) {
+        return;
+    }
     if (taskbar_) {
         taskbar_->Stop();
         taskbar_.reset();
-        log_.log(LogLevel::Info, "display mode: tray");
     }
     // No widget is left, so no full-screen hide is in effect and no application icon is wanted (runtime state only).
     fullscreenTray_ = false;
@@ -603,6 +618,16 @@ void App::OnTick()
         tray_->ApplyFrame(*core_, *frame);
         if (taskbar_) {
             taskbar_->ApplyFrame(*core_, *frame);
+            // Without a widget the user would keep one icon and no reading, so the indicator icons come back. The
+            // stored mode stays, and the next start of Vitalis tries the widget again.
+            if (taskbar_->StartFailed()) {
+                log_.log(LogLevel::Error, "taskbar: the widget could not be created; the tray icons are shown");
+                ShowIndicatorIcons();
+                // The same gate as at start: the balloon about the tray icons is due once the widget is gone.
+                if (vitalis::FirstRunHintDue(taskbar_.has_value(), tray_->HasIcons()) && core_->TakeFirstRunHint()) {
+                    ShowFirstRunHint();
+                }
+            }
         }
         // The core rewrote capabilities.json. The settings window refreshes through this broadcast (T105).
         if (frame->capabilitiesChanged()) {
@@ -708,6 +733,11 @@ void App::OnSettingsChanged()
     crispIcon_ = settings->crispIcon;
     if (tray_) {
         tray_->SetCrispIcon(crispIcon_);
+    }
+    // The widget side follows the setting at once; a host made by the display mode change below starts with it.
+    taskbarPosition_ = settings->taskbarPosition;
+    if (taskbar_) {
+        taskbar_->SetPosition(taskbarPosition_);
     }
     // The display mode changes at once, with no restart. Only a change of the setting reaches ApplyDisplayMode.
     if (settings->displayMode != displayMode_) {

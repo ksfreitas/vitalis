@@ -201,7 +201,7 @@ bool PerGpuMember(json::JsonObject const& object)
     return std::wstring_view(mode) == L"per_gpu";
 }
 
-// True when display_mode is taskbar. A missing or other value is tray, the default.
+// True when display_mode is taskbar. A missing or other value is tray, as the core reads a file without the member.
 bool TaskbarModeMember(json::JsonObject const& object)
 {
     const std::optional<json::IJsonValue> value = FindMember(object, L"display_mode");
@@ -210,6 +210,17 @@ bool TaskbarModeMember(json::JsonObject const& object)
     }
     const winrt::hstring mode = value->GetString();
     return std::wstring_view(mode) == L"taskbar";
+}
+
+// True when taskbar_position is left. A missing or other value is false.
+bool TaskbarPositionLeftMember(json::JsonObject const& object)
+{
+    const std::optional<json::IJsonValue> value = FindMember(object, L"taskbar_position");
+    if (!value || value->ValueType() != json::JsonValueType::String) {
+        return false;
+    }
+    const winrt::hstring position = value->GetString();
+    return std::wstring_view(position) == L"left";
 }
 
 // The application resources resolve the theme keys (SettingsControls.cpp, ElevatedModeCard.cpp). Looked up at each use, so
@@ -333,7 +344,7 @@ namespace winrt::VitalisSettings::implementation
                     Loc(vitalis::strings::IDS_SETTINGS_GENERAL_START_AT_LOGIN_HELP));
         startAtLoginToggle_.Toggled([this](auto const&, auto const&) { OnStartAtLoginToggled(); });
 
-        // Display: the tray icons or the taskbar (experimental). The taskbar option is disabled below Windows 11, and the reason
+        // Display: the tray icons or the taskbar. The taskbar option is disabled below Windows 11, and the reason
         // is shown under the box.
         taskbarSupported_ = vitalis::IsTaskbarModeSupported(vitalis::CurrentBuild());
         displayBox_ = xc::ComboBox();
@@ -351,6 +362,22 @@ namespace winrt::VitalisSettings::implementation
         });
         displayUnavailable_ = MakeNote(Loc(vitalis::strings::IDS_SETTINGS_GENERAL_DISPLAY_TASKBAR_UNAVAILABLE), captionStyle);
         displayUnavailable_.Visibility(taskbarSupported_ ? xaml::Visibility::Collapsed : xaml::Visibility::Visible);
+
+        // Position: the side of the taskbar the widget is on. UpdatePositionCard decides when it is enabled.
+        positionBox_ = xc::ComboBox();
+        positionBox_.MinWidth(160);
+        xc::ComboBoxItem leftItem;
+        leftItem.Content(winrt::box_value(Loc(vitalis::strings::IDS_SETTINGS_GENERAL_POSITION_LEFT)));
+        xc::ComboBoxItem rightItem;
+        rightItem.Content(winrt::box_value(Loc(vitalis::strings::IDS_SETTINGS_GENERAL_POSITION_RIGHT)));
+        positionBox_.Items().Append(leftItem);
+        positionBox_.Items().Append(rightItem);
+        NameControl(positionBox_, Loc(vitalis::strings::IDS_SETTINGS_GENERAL_POSITION_NAME),
+                    Loc(vitalis::strings::IDS_SETTINGS_GENERAL_POSITION_HELP));
+        positionBox_.SelectionChanged([this](auto const&, xc::SelectionChangedEventArgs const&) {
+            OnPositionSelected(positionBox_.SelectedIndex());
+        });
+        positionNote_ = MakeNote(Loc(vitalis::strings::IDS_SETTINGS_GENERAL_POSITION_NEEDS_CENTERED), captionStyle);
 
         intervalBox_ = xc::ComboBox();
         intervalBox_.MinWidth(160);
@@ -432,17 +459,21 @@ namespace winrt::VitalisSettings::implementation
         children.push_back(Card(HeaderIcon(pageResources, L"", L"", L"Icon.Power"),
                                 Loc(vitalis::strings::IDS_SETTINGS_GENERAL_START_AT_LOGIN_NAME),
                                 Loc(vitalis::strings::IDS_SETTINGS_GENERAL_START_AT_LOGIN_HELP), startAtLoginToggle_));
-        children.push_back(Card(HeaderIcon(pageResources, L"", L"", L""),
+        children.push_back(Card(HeaderIcon(pageResources, L"", L"", L"UiIcon.ui.display"),
                                 Loc(vitalis::strings::IDS_SETTINGS_GENERAL_DISPLAY_NAME),
                                 Loc(vitalis::strings::IDS_SETTINGS_GENERAL_DISPLAY_HELP), displayBox_));
         children.push_back(displayUnavailable_);
+        children.push_back(Card(HeaderIcon(pageResources, L"", L"", L"UiIcon.ui.position"),
+                                Loc(vitalis::strings::IDS_SETTINGS_GENERAL_POSITION_NAME),
+                                Loc(vitalis::strings::IDS_SETTINGS_GENERAL_POSITION_HELP), positionBox_));
+        children.push_back(positionNote_);
         children.push_back(Card(HeaderIcon(pageResources, L"Icon.Clock", L"Icon.Clock.StrokeWidth", L""),
                                 Loc(vitalis::strings::IDS_SETTINGS_GENERAL_UPDATE_INTERVAL_NAME),
                                 Loc(vitalis::strings::IDS_SETTINGS_GENERAL_UPDATE_INTERVAL_HELP), intervalBox_));
         children.push_back(Card(HeaderIcon(pageResources, L"Icon.Clock", L"Icon.Clock.StrokeWidth", L""),
                                 Loc(vitalis::strings::IDS_SETTINGS_GENERAL_HISTORY_INTERVAL_NAME),
                                 Loc(vitalis::strings::IDS_SETTINGS_GENERAL_HISTORY_INTERVAL_HELP), historyIntervalBox_));
-        children.push_back(Card(HeaderIcon(pageResources, L"", L"", L""),
+        children.push_back(Card(HeaderIcon(pageResources, L"", L"", L"UiIcon.ui.list"),
                                 Loc(vitalis::strings::IDS_SETTINGS_GENERAL_PROCESS_ROWS_NAME),
                                 Loc(vitalis::strings::IDS_SETTINGS_GENERAL_PROCESS_ROWS_HELP), processRowsBox_));
         children.push_back(vitalis::settings::ui::MakeSectionTitle(
@@ -477,6 +508,12 @@ namespace winrt::VitalisSettings::implementation
         UpdateGpuAvailability();
     }
 
+    void GeneralPage::OnWindowActivated()
+    {
+        // The taskbar alignment may have changed in Windows Settings while the window was in the background.
+        UpdatePositionCard();
+    }
+
     void GeneralPage::ShowStoredSettings()
     {
         std::optional<json::JsonObject> settings;
@@ -497,6 +534,7 @@ namespace winrt::VitalisSettings::implementation
         stored_.processRows = ProcessRowsMember(*settings);
         stored_.perGpu = PerGpuMember(*settings);
         stored_.taskbarMode = TaskbarModeMember(*settings);
+        stored_.positionLeft = TaskbarPositionLeftMember(*settings);
 
         // The controls take the stored values with their change events suppressed, so nothing is saved back.
         const ScopedFlag populating(populating_, true);
@@ -504,11 +542,13 @@ namespace winrt::VitalisSettings::implementation
         crispIconToggle_.IsOn(stored_.crispIcon);
         // Below Windows 11 the taskbar item is disabled and the tray item is selected. The stored value is left as it is.
         displayBox_.SelectedIndex(general::DisplayItemIndex(stored_.taskbarMode, taskbarSupported_));
+        positionBox_.SelectedIndex(general::PositionItemIndex(stored_.positionLeft));
         PopulateIntervalChoices(stored_.updateIntervalS);
         PopulateHistoryIntervalChoices(stored_.historyIntervalS);
         ShowProcessRows(stored_.processRows);
         gpuModeBox_.SelectedIndex(general::GpuModeIndex(stored_.perGpu));
         UpdateGpuAvailability();
+        UpdatePositionCard();
     }
 
     void GeneralPage::PopulateIntervalChoices(int storedSeconds)
@@ -574,6 +614,7 @@ namespace winrt::VitalisSettings::implementation
         resetButton_.IsEnabled(available);
         perGpuItem_.IsEnabled(available && perGpuSupported_);
         taskbarItem_.IsEnabled(available && taskbarSupported_);
+        UpdatePositionCard();
     }
 
     void GeneralPage::UpdateGpuAvailability()
@@ -590,6 +631,17 @@ namespace winrt::VitalisSettings::implementation
         perGpuSupported_ = general::PerGpuSupported(gpuCount);
         gpuModeUnavailable_.Visibility(perGpuSupported_ ? xaml::Visibility::Collapsed : xaml::Visibility::Visible);
         perGpuItem_.IsEnabled(available_ && perGpuSupported_);
+    }
+
+    void GeneralPage::UpdatePositionCard()
+    {
+        // The position applies to the taskbar widget only. A centered taskbar lets the widget sit at either end; on a
+        // left-aligned taskbar the box is disabled and the note says why.
+        const bool shown = stored_.taskbarMode && taskbarSupported_;
+        const bool centered = vitalis::IsTaskbarCentered(vitalis::ReadTaskbarRegistryValues().alignment);
+        const general::PositionCardState state = general::PositionCardStateFor(shown, centered);
+        positionBox_.IsEnabled(available_ && state.enabled);
+        positionNote_.Visibility(state.noteShown ? xaml::Visibility::Visible : xaml::Visibility::Collapsed);
     }
 
     bool GeneralPage::SavePatch(std::string const& patchJson)
@@ -748,6 +800,21 @@ namespace winrt::VitalisSettings::implementation
         }
         if (SavePatch(general::DisplayModePatch(taskbar))) {
             stored_.taskbarMode = taskbar;
+            UpdatePositionCard();
+        }
+    }
+
+    void GeneralPage::OnPositionSelected(int index)
+    {
+        if (populating_ || index < 0) {
+            return;
+        }
+        const bool left = index == general::kPositionLeftIndex;
+        if (left == stored_.positionLeft) {
+            return;
+        }
+        if (SavePatch(general::TaskbarPositionPatch(left))) {
+            stored_.positionLeft = left;
         }
     }
 

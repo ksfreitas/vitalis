@@ -71,7 +71,7 @@ pub struct VtReading {
     pub long_text: [u8; 20],
 }
 
-const _: () = assert!(std::mem::size_of::<VtReading>() == 64);
+const _: () = assert!(size_of::<VtReading>() == 64);
 
 /// One frame: the C ABI struct `VtFrame`. `readings` points into the engine that produced it and is
 /// valid until the next `compute` or until the engine is dropped.
@@ -217,13 +217,15 @@ struct Snapshot {
 
 impl Layout {
     /// Builds the layout from the settings and the probe. See the module documentation for the
-    /// rules. A slot takes `style_windows` only on Windows in the notification area, that is when
-    /// `os_is_windows` is set and `display_mode` is [`DisplayMode::Tray`]. Otherwise, on macOS and
-    /// in the taskbar, it takes `style_macos`.
+    /// rules. A slot takes `style_windows` only on Windows when the indicators are in the
+    /// notification area, that is when `display_mode` is [`DisplayMode::Tray`] or the system has no
+    /// taskbar mode (`taskbar_supported` is false). Otherwise, on macOS and in the taskbar, it
+    /// takes `style_macos`.
     pub fn build(
         settings: &Settings,
         probe: &ProbeResult,
         os_is_windows: bool,
+        taskbar_supported: bool,
         revision: u32,
     ) -> Layout {
         let mut slots = Vec::new();
@@ -234,7 +236,9 @@ impl Layout {
             if !module_available(probe, def.module) {
                 continue;
             }
-            let style = if os_is_windows && settings.display_mode == DisplayMode::Tray {
+            let style = if os_is_windows
+                && (settings.display_mode == DisplayMode::Tray || !taskbar_supported)
+            {
                 &setting.style_windows
             } else {
                 &setting.style_macos
@@ -1634,7 +1638,12 @@ mod tests {
 
     #[test]
     fn default_layout_shows_the_visible_indicators_in_catalog_order() {
-        let layout = Layout::build(&Settings::default(), &ProbeResult::default(), true, 3);
+        // `style_windows` applies on Windows only in the notification area.
+        let settings = Settings {
+            display_mode: DisplayMode::Tray,
+            ..Settings::default()
+        };
+        let layout = Layout::build(&settings, &ProbeResult::default(), true, true, 3);
         assert_eq!(layout.revision, 3);
         let ids: Vec<&str> = layout.slots.iter().map(|s| s.indicator.as_str()).collect();
         assert_eq!(ids, ["cpu", "gpu", "mem", "disk:0", "net.down", "net.up"]);
@@ -1657,7 +1666,7 @@ mod tests {
             memory: Err(Reason::UnsupportedOs),
             ..ProbeResult::default()
         };
-        let layout = Layout::build(&Settings::default(), &probe, true, 1);
+        let layout = Layout::build(&Settings::default(), &probe, true, true, 1);
         assert!(!layout.slots.iter().any(|s| s.indicator == "mem"));
         assert_eq!(labels(&layout), ["CPU", "GPU", "SSD", "DN", "UP"]);
     }
@@ -1671,14 +1680,20 @@ mod tests {
             visible: true,
             ..IndicatorSetting::default()
         });
-        let layout = Layout::build(&settings, &ProbeResult::default(), true, 1);
+        let layout = Layout::build(&settings, &ProbeResult::default(), true, true, 1);
         assert!(!layout.slots.iter().any(|s| s.indicator == "bat"));
         assert_eq!(labels(&layout), ["CPU", "GPU", "MEM", "SSD", "DN", "UP"]);
     }
 
     #[test]
     fn macos_layout_takes_the_macos_styles() {
-        let layout = Layout::build(&Settings::default(), &ProbeResult::default(), false, 1);
+        let layout = Layout::build(
+            &Settings::default(),
+            &ProbeResult::default(),
+            false,
+            true,
+            1,
+        );
         let styles: Vec<&str> = layout.slots.iter().map(|s| s.style.as_str()).collect();
         assert_eq!(
             styles,
@@ -1693,7 +1708,7 @@ mod tests {
             ..Settings::default()
         };
         let probe = probe_with_gpus(vec![gpu(1, Some(80.0), None), gpu(0, Some(30.0), None)]);
-        let layout = Layout::build(&settings, &probe, true, 1);
+        let layout = Layout::build(&settings, &probe, true, true, 1);
         let gpu_slots = of_module(&layout, Module::Gpu);
         let gpu_labels: Vec<&str> = gpu_slots.iter().map(|s| s.label.as_str()).collect();
         assert_eq!(gpu_labels, ["GPU0", "GPU1"]);
@@ -1705,7 +1720,7 @@ mod tests {
     #[test]
     fn busiest_layout_has_a_single_gpu_slot() {
         let probe = probe_with_gpus(vec![gpu(0, Some(30.0), None), gpu(1, Some(80.0), None)]);
-        let layout = Layout::build(&Settings::default(), &probe, true, 1);
+        let layout = Layout::build(&Settings::default(), &probe, true, true, 1);
         let gpu_slots = of_module(&layout, Module::Gpu);
         assert_eq!(gpu_slots.len(), 1);
         assert_eq!(gpu_slots[0].label, "GPU");
@@ -1724,7 +1739,7 @@ mod tests {
             }
         }
         let probe = probe_with_gpus(vec![gpu(0, Some(30.0), None), gpu(1, Some(80.0), None)]);
-        let layout = Layout::build(&settings, &probe, true, 1);
+        let layout = Layout::build(&settings, &probe, true, true, 1);
         assert_eq!(
             labels(&layout),
             ["CPU", "GPU0", "GPU1", "GTP", "VRAM", "MEM", "SSD", "DN", "UP"]
@@ -1745,7 +1760,7 @@ mod tests {
             visible: true,
             ..IndicatorSetting::default()
         });
-        let layout = Layout::build(&settings, &ProbeResult::default(), true, 1);
+        let layout = Layout::build(&settings, &ProbeResult::default(), true, true, 1);
         let disks = of_module(&layout, Module::Disk);
         let disk_labels: Vec<&str> = disks.iter().map(|s| s.label.as_str()).collect();
         assert_eq!(disk_labels, ["SSD", "D:"]);
@@ -1821,7 +1836,7 @@ mod tests {
             ],
             ..ProbeResult::default()
         };
-        let layout = Layout::build(&settings, &probe, true, 1);
+        let layout = Layout::build(&settings, &probe, true, true, 1);
 
         // The empty id of disk 0 takes the system volume of the probe.
         let disk0 = &layout.slots[index_of(&layout, "disk:0")];
@@ -2015,7 +2030,7 @@ mod tests {
 
     #[test]
     fn vt_reading_is_64_bytes_with_the_header_offsets() {
-        assert_eq!(std::mem::size_of::<VtReading>(), 64);
+        assert_eq!(size_of::<VtReading>(), 64);
         assert_eq!(std::mem::offset_of!(VtReading, value), 8);
         assert_eq!(std::mem::offset_of!(VtReading, level), 12);
         assert_eq!(std::mem::offset_of!(VtReading, columns), 16);
@@ -2158,7 +2173,7 @@ mod tests {
             volumes: volumes.clone(),
             ..ProbeResult::default()
         };
-        let layout = Layout::build(&settings, &probe, true, 1);
+        let layout = Layout::build(&settings, &probe, true, true, 1);
         let sample = |used: u64, rx: u64, read: u64| {
             let mut sample = cpu_sample(1000 + used, 2000 + used, 1000 + used);
             sample.network = net_sample(&[(7, rx)]).network;
@@ -2736,7 +2751,7 @@ mod tests {
             })),
             ..Sample::default()
         };
-        let layout = Layout::build(&settings, &probe, true, 1);
+        let layout = Layout::build(&settings, &probe, true, true, 1);
         let mut engine = FrameEngine::new();
         let readings = run_in(&mut engine, &settings, &probe, &layout, &sample, 0);
         let disk0 = index_of(&layout, "disk:0");
@@ -2768,7 +2783,7 @@ mod tests {
             volumes: vec![volume("vol-c", true, true, 1000, Some(400))],
             ..ProbeResult::default()
         };
-        let layout = Layout::build(&settings, &probe, true, 1);
+        let layout = Layout::build(&settings, &probe, true, true, 1);
         let disconnected = Sample {
             disk: Some(Ok(DiskReading {
                 volumes: vec![
@@ -2805,7 +2820,7 @@ mod tests {
             volumes: volumes.clone(),
             ..ProbeResult::default()
         };
-        let layout = Layout::build(&settings, &probe, true, 1);
+        let layout = Layout::build(&settings, &probe, true, true, 1);
         let disk = |read: u64| Sample {
             disk: Some(Ok(DiskReading {
                 volumes: volumes.clone(),
@@ -3296,11 +3311,31 @@ mod tests {
             display_mode: DisplayMode::Taskbar,
             ..Settings::default()
         };
-        let layout = Layout::build(&settings, &ProbeResult::default(), true, 1);
+        let layout = Layout::build(&settings, &ProbeResult::default(), true, true, 1);
         assert_eq!(layout.slots[index_of(&layout, "cpu")].style, "chart");
         for slot in &layout.slots {
             let item = setting_of(&settings, &slot.indicator);
             assert_eq!(slot.style, item.style_macos, "style of {}", slot.indicator);
+        }
+    }
+
+    #[test]
+    fn taskbar_without_taskbar_support_shows_the_windows_style_of_each_indicator() {
+        // Windows 10 has no taskbar widget, so the tray runs even when the display mode is taskbar:
+        // the CPU is a number there, as in the tray.
+        let settings = Settings {
+            display_mode: DisplayMode::Taskbar,
+            ..Settings::default()
+        };
+        let layout = Layout::build(&settings, &ProbeResult::default(), true, false, 1);
+        assert_eq!(layout.slots[index_of(&layout, "cpu")].style, "number");
+        for slot in &layout.slots {
+            let item = setting_of(&settings, &slot.indicator);
+            assert_eq!(
+                slot.style, item.style_windows,
+                "style of {}",
+                slot.indicator
+            );
         }
     }
 
@@ -3311,7 +3346,7 @@ mod tests {
             display_mode: DisplayMode::Tray,
             ..Settings::default()
         };
-        let layout = Layout::build(&settings, &ProbeResult::default(), true, 1);
+        let layout = Layout::build(&settings, &ProbeResult::default(), true, true, 1);
         assert_eq!(layout.slots[index_of(&layout, "cpu")].style, "number");
         for slot in &layout.slots {
             let item = setting_of(&settings, &slot.indicator);
@@ -3331,7 +3366,7 @@ mod tests {
                 display_mode,
                 ..Settings::default()
             };
-            let layout = Layout::build(&settings, &ProbeResult::default(), false, 1);
+            let layout = Layout::build(&settings, &ProbeResult::default(), false, true, 1);
             assert_eq!(layout.slots[index_of(&layout, "cpu")].style, "chart");
             for slot in &layout.slots {
                 let item = setting_of(&settings, &slot.indicator);

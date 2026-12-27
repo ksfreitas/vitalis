@@ -346,6 +346,7 @@ fn the_temperature_panel_orders_the_power_rows_from_the_largest() {
         decimal_sep: ".".to_owned(),
         group_sep: ",".to_owned(),
         os: Os::Macos,
+        taskbar_supported: true,
     };
     let mut core = Core::new(options, Some(Box::new(fake))).expect("a resident core");
     core.set_panel(Some(Module::Tmp));

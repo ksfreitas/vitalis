@@ -7,11 +7,11 @@
 // Copied from the owner's design package:
 // design/vitalis-design-system/components/WindowsSettings/preview.html, the SVG symbol sprite on line 75
 // (symbols i-gear, i-bars, i-disk, i-sliders, i-info, i-drag, i-chev, i-plus, i-pin, i-refresh, i-license,
-// i-ping, i-frames, i-pixel). Values are copied as written. The one construction the generator adds is the
-// knockout of the sliders knobs, which the sprite draws with a background fill;
-// tools/gen-assets/src/ui_icons.rs turns it into a cut of the strokes. The stroke parameters default to the
-// SVG defaults (width 1, butt caps, miter joins, miter limit 4) only where the sprite leaves them out; here
-// every stroke width is written out.
+// i-ping, i-frames, i-pixel, i-display, i-position, i-list). Values are copied as written. The one
+// construction the generator adds is the knockout of the sliders knobs, which the sprite draws with a
+// background fill; tools/gen-assets/src/ui_icons.rs turns it into a cut of the strokes. The stroke parameters
+// default to the SVG defaults (width 1, butt caps, miter joins, miter limit 4) only where the sprite leaves
+// them out; here every stroke width is written out.
 //
 // Each icon is fill-only: its strokes are outlined and its knockouts are cut, so one NonZero fill draws it. Geometry is
 // in view box units (kViewBoxSize); the shell scales the view box to its control. No colour is stored: the shell paints
@@ -53,9 +53,12 @@ enum class IconId : std::uint8_t {
     UiPing,
     UiFrames,
     UiPixel,
+    UiDisplay,
+    UiPosition,
+    UiList,
 };
 
-inline constexpr std::size_t kIconCount = 14;
+inline constexpr std::size_t kIconCount = 17;
 
 // One icon: its id, its name (as in the JSON, for example "nav.general") and its fill commands.
 struct Icon {
@@ -671,6 +674,130 @@ inline constexpr PathCommand kUiPixelCommands[] = {
     {PathVerb::Close, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f},
 };
 
+inline constexpr PathCommand kUiDisplayCommands[] = {
+    {PathVerb::Move, 1.5f, 2.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 15.0f, 2.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 15.0f, 14.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 1.0f, 14.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 1.0f, 2.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Close, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Move, 1.5f, 3.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 1.5f, 2.5f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 2.0f, 2.5f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 2.0f, 13.5f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 1.5f, 13.5f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 1.5f, 13.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 14.5f, 13.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 14.5f, 13.5f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 14.0f, 13.5f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 14.0f, 2.5f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 14.5f, 2.5f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 14.5f, 3.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 1.5f, 3.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Close, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Move, 1.5f, 10.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 14.5f, 10.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 14.5f, 11.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 1.5f, 11.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 1.5f, 10.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Close, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Move, 9.0f, 11.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 13.0f, 11.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 13.0f, 13.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 9.0f, 13.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Close, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+};
+
+inline constexpr PathCommand kUiPositionCommands[] = {
+    {PathVerb::Move, 1.5f, 2.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 15.0f, 2.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 15.0f, 8.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 1.0f, 8.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 1.0f, 2.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Close, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Move, 1.5f, 3.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 1.5f, 2.5f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 2.0f, 2.5f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 2.0f, 7.5f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 1.5f, 7.5f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 1.5f, 7.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 14.5f, 7.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 14.5f, 7.5f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 14.0f, 7.5f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 14.0f, 2.5f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 14.5f, 2.5f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 14.5f, 3.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 1.5f, 3.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Close, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Move, 3.0f, 4.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 7.0f, 4.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 7.0f, 6.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 3.0f, 6.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Close, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Move, 3.5f, 11.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 12.5f, 11.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 12.5f, 12.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 3.5f, 12.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 3.5f, 11.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Close, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Move, 5.854f, 9.854f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 3.854f, 11.854f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 3.5f, 11.5f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 3.854f, 11.146f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 5.854f, 13.146f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 5.146f, 13.854f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 2.793f, 11.5f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 5.146f, 9.146f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 5.854f, 9.854f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Close, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Move, 10.854f, 9.146f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 13.207f, 11.5f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 10.854f, 13.854f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 10.146f, 13.146f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 12.146f, 11.146f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 12.5f, 11.5f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 12.146f, 11.854f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 10.146f, 9.854f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 10.854f, 9.146f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Close, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+};
+
+inline constexpr PathCommand kUiListCommands[] = {
+    {PathVerb::Move, 2.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 5.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 5.0f, 4.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 2.0f, 4.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Close, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Move, 2.0f, 6.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 5.0f, 6.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 5.0f, 9.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 2.0f, 9.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Close, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Move, 2.0f, 11.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 5.0f, 11.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 5.0f, 14.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 2.0f, 14.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Close, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Move, 7.0f, 2.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 14.0f, 2.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 14.0f, 3.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 7.0f, 3.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 7.0f, 2.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Close, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Move, 7.0f, 7.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 12.0f, 7.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 12.0f, 8.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 7.0f, 8.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 7.0f, 7.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Close, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Move, 7.0f, 12.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 10.0f, 12.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 10.0f, 13.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 7.0f, 13.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Line, 7.0f, 12.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {PathVerb::Close, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+};
+
 inline constexpr Icon kIcons[] = {
     {IconId::NavGeneral, "nav.general", kNavGeneralCommands, 84},
     {IconId::NavIndicators, "nav.indicators", kNavIndicatorsCommands, 18},
@@ -686,6 +813,9 @@ inline constexpr Icon kIcons[] = {
     {IconId::UiPing, "ui.ping", kUiPingCommands, 22},
     {IconId::UiFrames, "ui.frames", kUiFramesCommands, 32},
     {IconId::UiPixel, "ui.pixel", kUiPixelCommands, 50},
+    {IconId::UiDisplay, "ui.display", kUiDisplayCommands, 31},
+    {IconId::UiPosition, "ui.position", kUiPositionCommands, 51},
+    {IconId::UiList, "ui.list", kUiListCommands, 33},
 };
 
 // Returns the icon with this id.

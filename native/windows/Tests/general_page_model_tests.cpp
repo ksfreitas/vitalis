@@ -232,6 +232,39 @@ TEST(general_display_item_shows_the_tray_when_the_taskbar_is_unsupported)
     CHECK_EQ(vitalis::general::DisplayItemIndex(false, false), vitalis::general::kDisplayTrayIndex);
 }
 
+TEST(general_position_item_selects_left_or_right_by_the_stored_alignment)
+{
+    CHECK_EQ(vitalis::general::kPositionLeftIndex, 0);
+    CHECK_EQ(vitalis::general::kPositionRightIndex, 1);
+    CHECK_EQ(vitalis::general::PositionItemIndex(true), vitalis::general::kPositionLeftIndex);
+    CHECK_EQ(vitalis::general::PositionItemIndex(false), vitalis::general::kPositionRightIndex);
+}
+
+TEST(general_position_card_is_disabled_and_hides_the_note_when_taskbar_mode_is_not_shown)
+{
+    // Taskbar mode not shown: the card is disabled and the note is hidden, for either alignment.
+    const auto leftAligned = vitalis::general::PositionCardStateFor(false, false);
+    CHECK(!leftAligned.enabled);
+    CHECK(!leftAligned.noteShown);
+    const auto centered = vitalis::general::PositionCardStateFor(false, true);
+    CHECK(!centered.enabled);
+    CHECK(!centered.noteShown);
+}
+
+TEST(general_position_card_is_disabled_with_a_note_when_taskbar_mode_is_shown_and_left_aligned)
+{
+    const auto state = vitalis::general::PositionCardStateFor(true, false);
+    CHECK(!state.enabled);
+    CHECK(state.noteShown);
+}
+
+TEST(general_position_card_is_enabled_without_a_note_when_taskbar_mode_is_shown_and_centered)
+{
+    const auto state = vitalis::general::PositionCardStateFor(true, true);
+    CHECK(state.enabled);
+    CHECK(!state.noteShown);
+}
+
 TEST(general_interval_patch_text)
 {
     CHECK(vitalis::general::IntervalPatch(5) == "{\"update_interval_s\": 5}");
@@ -257,22 +290,31 @@ TEST(general_display_mode_patch_text)
     CHECK(vitalis::general::DisplayModePatch(false) == "{\"display_mode\": \"tray\"}");
 }
 
+TEST(general_taskbar_position_patch_text)
+{
+    CHECK(vitalis::general::TaskbarPositionPatch(true) == "{\"taskbar_position\": \"left\"}");
+    CHECK(vitalis::general::TaskbarPositionPatch(false) == "{\"taskbar_position\": \"right\"}");
+}
+
 TEST(general_bool_patch_text)
 {
     CHECK(vitalis::general::BoolPatch("start_at_login", true) == "{\"start_at_login\": true}");
     CHECK(vitalis::general::BoolPatch("crisp_icon", false) == "{\"crisp_icon\": false}");
 }
 
-TEST(general_reset_patch_sets_the_seven_general_members_to_null)
+TEST(general_reset_patch_sets_the_eight_general_members_to_null)
 {
-    // null removes each member, so the core restores its default (settings.rs, apply_patch). The reset covers seven members:
-    // the history interval, the listed processes and the display mode are among them, so the reset sets each of them to null.
+    // null removes each member, so the core restores its default (settings.rs, apply_patch). The reset covers eight members:
+    // the history interval, the listed processes, the display mode and the taskbar position are among them, so the reset
+    // sets each of them to null.
     CHECK(vitalis::general::ResetGeneralPatch() ==
           "{\"update_interval_s\": null, \"history_interval_s\": null, \"start_at_login\": null, "
-          "\"crisp_icon\": null, \"gpu_tray_mode\": null, \"process_rows\": null, \"display_mode\": null}");
+          "\"crisp_icon\": null, \"gpu_tray_mode\": null, \"process_rows\": null, \"display_mode\": null, "
+          "\"taskbar_position\": null}");
     CHECK(vitalis::general::ResetGeneralPatch().find("\"process_rows\": null") != std::string::npos);
     CHECK(vitalis::general::ResetGeneralPatch().find("\"history_interval_s\": null") != std::string::npos);
     CHECK(vitalis::general::ResetGeneralPatch().find("\"display_mode\": null") != std::string::npos);
+    CHECK(vitalis::general::ResetGeneralPatch().find("\"taskbar_position\": null") != std::string::npos);
 }
 
 TEST(general_process_rows_patch_text)

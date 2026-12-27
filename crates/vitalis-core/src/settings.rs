@@ -85,8 +85,8 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Every user choice stored in `settings.json`.
 ///
-/// Missing members take the value of [`Settings::default`]. Members that the schema does not know
-/// are kept in `extra` and written back unchanged.
+/// Missing members take the value of [`Settings::default`], except `display_mode`, which reads as
+/// the tray. Members that the schema does not know are kept in `extra` and written back unchanged.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -110,9 +110,19 @@ pub struct Settings {
     /// How the GPU indicator picks its reading when several GPUs exist.
     pub gpu_tray_mode: GpuTrayMode,
     /// Windows only: where the indicators are shown, the notification area (`"tray"`) or the taskbar
-    /// widget (`"taskbar"`). Absent or unknown in a file means the tray.
-    #[serde(deserialize_with = "lenient_display_mode")]
+    /// widget (`"taskbar"`). The default is the taskbar, for a new installation. A file without the
+    /// member, or with an unknown value, means the tray: it belongs to an installation that already
+    /// shows the tray icons.
+    #[serde(
+        default = "display_mode_when_absent",
+        deserialize_with = "lenient_display_mode"
+    )]
     pub display_mode: DisplayMode,
+    /// Windows only: the side of the taskbar the widget is placed on, next to the notification area
+    /// (`"right"`, the default) or at the left (`"left"`). It keeps the user's choice; the Windows shell
+    /// decides the side in effect. Absent or unknown in a file means the right.
+    #[serde(deserialize_with = "lenient_taskbar_position")]
+    pub taskbar_position: TaskbarPosition,
     /// Indicators in display order.
     pub indicators: Vec<IndicatorSetting>,
     /// Monitored disks, at most 8, with unique slots from 0 to 7.
@@ -143,11 +153,28 @@ pub enum GpuTrayMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DisplayMode {
-    /// The notification area (`"tray"`). The default.
-    #[default]
+    /// The notification area (`"tray"`).
     Tray,
-    /// The taskbar widget (`"taskbar"`).
+    /// The taskbar widget (`"taskbar"`). The default.
+    #[default]
     Taskbar,
+}
+
+/// `display_mode` of a settings file without the member, and of a file that cannot be used: the tray,
+/// not the default of a new installation.
+fn display_mode_when_absent() -> DisplayMode {
+    DisplayMode::Tray
+}
+
+/// The side of the taskbar the widget is placed on (`taskbar_position`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskbarPosition {
+    /// Next to the notification area (`"right"`). The default.
+    #[default]
+    Right,
+    /// At the left of the taskbar (`"left"`).
+    Left,
 }
 
 /// One entry of `indicators`: visibility, styles, thresholds and alert options of an indicator.
@@ -375,7 +402,8 @@ impl Default for Settings {
             start_at_login: true,
             crisp_icon: false,
             gpu_tray_mode: GpuTrayMode::Busiest,
-            display_mode: DisplayMode::Tray,
+            display_mode: DisplayMode::Taskbar,
+            taskbar_position: TaskbarPosition::Right,
             indicators: default_indicators(),
             disks: vec![DiskSetting::default()],
             latency: LatencySettings::default(),
@@ -477,11 +505,13 @@ pub fn validate(settings: &Settings) -> Result<(), ValidationError> {
 
 /// Reads `settings.json` from `dir`.
 ///
-/// A missing file gives the defaults and creates nothing. Invalid JSON moves the file to
-/// `settings.json.corrupt` (overwriting an older one) and gives the defaults; when the move fails,
-/// the file stays and `corrupt_not_moved` is set. A file that exists but cannot be read (a sharing
-/// violation, access denied, a directory in its place) gives the defaults, is left alone and sets
-/// `unreadable`. Stored values out of range are clamped.
+/// A missing file gives the plain defaults and creates nothing. Invalid JSON moves the file to
+/// `settings.json.corrupt` (overwriting an older one), gives the defaults with `display_mode`
+/// on the tray and writes them back, so a later load also gives the tray. When the move fails,
+/// the file stays, nothing is written and `corrupt_not_moved` is set. A file that exists but
+/// cannot be read (a sharing violation, access denied, a directory in its place) gives the
+/// defaults with `display_mode` on the tray, is left alone and sets `unreadable`. Stored values
+/// out of range are clamped.
 pub fn load(dir: &Path) -> LoadOutcome {
     let path = dir.join(SETTINGS_FILE);
     let mut outcome = LoadOutcome {
@@ -496,6 +526,7 @@ pub fn load(dir: &Path) -> LoadOutcome {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return outcome,
         Err(_) => {
             outcome.unreadable = true;
+            outcome.settings.display_mode = display_mode_when_absent();
             return outcome;
         }
     };
@@ -505,7 +536,12 @@ pub fn load(dir: &Path) -> LoadOutcome {
             outcome.settings = settings;
         }
         None => {
+            outcome.settings.display_mode = display_mode_when_absent();
             let moved = move_aside(&path);
+            // The next load must not read the missing file as a new installation.
+            if moved {
+                let _ = store(dir, &outcome.settings);
+            }
             outcome.corrupt_backup = moved;
             outcome.corrupt_not_moved = !moved;
         }
@@ -543,18 +579,25 @@ pub fn store(dir: &Path, settings: &Settings) -> Result<(), io::Error> {
 /// also drops the `disk:<slot>` indicators whose disk is no longer listed; no other patch drops
 /// anything. A network `unit` of `auto` is stored as absent. Out-of-range values are not clamped:
 /// they return the [`ValidationError`] that names the field. A fraction in `update_interval_s`,
-/// `history_interval_s` or a disk `slot`, and a `display_mode` other than `tray` or `taskbar`, is `invalid_value`,
-/// and a result above the file limit is `too_long`. Nothing is written.
+/// `history_interval_s` or a disk `slot`, a `display_mode` other than `tray` or `taskbar`, and a
+/// `taskbar_position` other than `right` or `left`, is `invalid_value`, and a result above the file
+/// limit is `too_long`. Nothing is written.
 pub fn apply_patch(current: &Settings, patch_json: &str) -> Result<Settings, ValidationError> {
     let patch = parse_patch(patch_json.as_bytes())?;
     reject_fractions(&patch)?;
     reject_unknown_display_mode(&patch)?;
+    reject_unknown_taskbar_position(&patch)?;
     let mut merged = serde_json::to_value(current).map_err(|_| invalid_value("settings"))?;
     merge_patch(&mut merged, &patch);
     let mut settings: Settings = match serde_json::from_value(merged.clone()) {
         Ok(settings) => settings,
         Err(_) => return Err(invalid_value(type_error_field(&merged))),
     };
+    // The merge removes a member that the patch sets to `null`, and a missing `display_mode` reads as the
+    // tray (see `display_mode_when_absent`). A reset asks for the default.
+    if is_reset(&patch, "display_mode") {
+        settings.display_mode = DisplayMode::default();
+    }
     if is_reset(&patch, "indicators") || is_reset(&patch, "disks") {
         drop_disk_indicators_without_disk(&mut settings);
     }
@@ -671,6 +714,18 @@ fn reject_unknown_display_mode(patch: &Value) -> Result<(), ValidationError> {
     });
     if unknown {
         return Err(invalid_value("display_mode"));
+    }
+    Ok(())
+}
+
+/// Refuses a `taskbar_position` that is neither `"right"` nor `"left"`, for the same reason as
+/// [`reject_unknown_display_mode`]. `null` is allowed: it resets the member to its default.
+fn reject_unknown_taskbar_position(patch: &Value) -> Result<(), ValidationError> {
+    let unknown = patch
+        .get("taskbar_position")
+        .is_some_and(|value| !value.is_null() && !matches!(value.as_str(), Some("right" | "left")));
+    if unknown {
+        return Err(invalid_value("taskbar_position"));
     }
     Ok(())
 }
@@ -1268,6 +1323,18 @@ fn lenient_display_mode<'de, D: Deserializer<'de>>(
     Ok(match value.as_str() {
         Some("taskbar") => DisplayMode::Taskbar,
         _ => DisplayMode::Tray,
+    })
+}
+
+/// Reads `taskbar_position`. Only the text `"left"` gives the left; any other value reads as the right, so
+/// the load never fails for it.
+fn lenient_taskbar_position<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<TaskbarPosition, D::Error> {
+    let value = Value::deserialize(deserializer)?;
+    Ok(match value.as_str() {
+        Some("left") => TaskbarPosition::Left,
+        _ => TaskbarPosition::Right,
     })
 }
 

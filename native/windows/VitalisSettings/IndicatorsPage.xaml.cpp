@@ -10,6 +10,7 @@
 #include "Platform/IndicatorDragLayout.h"
 #include "Platform/NumberFormat.h"
 #include "Platform/SettingsLayout.h"
+#include "Platform/TaskbarSupport.h"
 #include "Platform/Tokens.h"
 #include "Platform/VolumeUsageReader.h"
 #include "Platform/WidgetStyles.h"
@@ -537,7 +538,8 @@ namespace winrt::VitalisSettings::implementation
         // The rows are rebuilt below, so a drag that runs now ends first (no order is changed).
         EndDrag();
         capabilities_ = std::move(capabilities);
-        taskbarMode_ = settings::TaskbarModeOf(stored);
+        // Without taskbar support the tray runs whatever is stored, so the page shows the mode that runs.
+        taskbarMode_ = settings::TaskbarModeOf(stored) && vitalis::IsTaskbarModeSupported(vitalis::CurrentBuild());
         taskbarLight_ = settings::IndicatorsPreview::SystemUsesLightTaskbar();
         const json::JsonArray indicators = ArrayOf(stored, L"indicators");
         const json::JsonArray disks = ArrayOf(stored, L"disks");
@@ -1056,7 +1058,8 @@ namespace winrt::VitalisSettings::implementation
         // The copy is the array of the patch: the stored settings are only changed by the core.
         json::JsonArray next = settings::CopyArray(ArrayOf(*stored, L"indicators"));
         // The display mode of the stored settings decides how the rows are grouped (in taskbar mode the network pair is one row).
-        if (!edit(next, settings::TaskbarModeOf(*stored))) {
+        // Without taskbar support the tray runs whatever is stored, so the mode that runs is used.
+        if (!edit(next, settings::TaskbarModeOf(*stored) && vitalis::IsTaskbarModeSupported(vitalis::CurrentBuild()))) {
             return;
         }
         Commit(*core, *stored, next);

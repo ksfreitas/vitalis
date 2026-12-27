@@ -1,6 +1,7 @@
 #include "CoreBridge.h"
 
 #include "Platform/TaskbarRules.h"
+#include "Platform/TaskbarSupport.h"
 
 #include <windows.h>
 
@@ -82,7 +83,8 @@ std::string LocaleSeparator(LCTYPE type, std::string_view fallback)
     return ToUtf8(std::wstring_view(buffer, static_cast<std::size_t>(count - 1))).value_or(std::string(fallback));
 }
 
-// The options document of vt_create (contracts.md, "C ABI"): data_dir, role, decimal_sep, group_sep and os.
+// The options document of vt_create (contracts.md, "C ABI"): data_dir, role, decimal_sep, group_sep, os and
+// taskbar_supported.
 std::optional<std::string> BuildOptionsJson(const CoreBridgeOptions& options, const std::string& decimalSep,
                                             const std::string& groupSep)
 {
@@ -91,8 +93,9 @@ std::optional<std::string> BuildOptionsJson(const CoreBridgeOptions& options, co
         return std::nullopt;
     }
     const std::string role = options.role == CoreRole::Settings ? "settings" : "resident";
+    const std::string taskbarSupported = vitalis::IsTaskbarModeSupported(vitalis::CurrentBuild()) ? "true" : "false";
     return "{\"data_dir\":" + JsonQuote(*dataDir) + ",\"role\":\"" + role + "\",\"decimal_sep\":" + JsonQuote(decimalSep) +
-           ",\"group_sep\":" + JsonQuote(groupSep) + ",\"os\":\"windows\"}";
+           ",\"group_sep\":" + JsonQuote(groupSep) + ",\"os\":\"windows\",\"taskbar_supported\":" + taskbarSupported + "}";
 }
 
 // Starts a multithreaded apartment on this thread unless it has one already. RPC_E_CHANGED_MODE means
@@ -129,9 +132,9 @@ std::optional<json::IJsonValue> MemberOf(const json::JsonObject& object, const w
     return value;
 }
 
-// Reads update_interval_s, start_at_login, crisp_icon, process_rows and display_mode. A missing or mistyped member keeps
-// its default, and an interval outside 1 to 10 or a count outside 1 to 50 is clamped (the core clamps them on load too).
-// Nullopt for malformed JSON or a root that is not an object.
+// Reads update_interval_s, start_at_login, crisp_icon, process_rows, display_mode and taskbar_position. A missing or mistyped
+// member keeps its default, and an interval outside 1 to 10 or a count outside 1 to 50 is clamped (the core clamps them on
+// load too). Nullopt for malformed JSON or a root that is not an object.
 std::optional<SettingsSummary> ParseSettingsSummary(std::string_view text)
 {
     if (!EnsureApartment()) {
@@ -179,6 +182,12 @@ std::optional<SettingsSummary> ParseSettingsSummary(std::string_view text)
             if (vitalis::DisplayModeOf(std::wstring_view(modeText)) == vitalis::DisplayModeValue::Taskbar) {
                 summary.displayMode = DisplayMode::Taskbar;
             }
+        }
+        // Only the exact value "left" selects the left side; any other value keeps the right side.
+        if (const std::optional<json::IJsonValue> position = MemberOf(object, L"taskbar_position");
+            position && position->ValueType() == json::JsonValueType::String) {
+            const winrt::hstring positionText = position->GetString();
+            summary.taskbarPosition = vitalis::WidgetSideOf(std::wstring_view(positionText));
         }
         return summary;
     } catch (...) {

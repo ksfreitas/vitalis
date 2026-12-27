@@ -6,11 +6,11 @@ This guide describes the Windows app as it is in this repository. The macOS app 
 
 ## What Vitalis is
 
-Vitalis is a small system monitor for the Windows notification area, next to the clock, and for the macOS menu bar. In tray mode, each enabled indicator is one square icon. It shows one live reading: processor, graphics, memory, disk, network download, network upload or temperature.
+Vitalis is a small system monitor for the Windows taskbar widget (the default on Windows 11), for the Windows notification area next to the clock, and for the macOS menu bar. In tray mode, each enabled indicator is one square icon. It shows one live reading: processor, graphics, memory, disk, network download, network upload or temperature.
 
 Clicking an icon opens a panel. Pressing Enter or Space on a focused icon does the same. Hovering over an icon shows its tooltip. The panel shows the current value and a history chart. For the processor, graphics, memory and disk, it also lists the processes that use the resource most.
 
-Vitalis has no main window. Settings, About and Quit are in the tray menu, which opens with a right-click on an icon. On Windows, Quit also closes the Settings app if it is still running, and ends it after 2 seconds if it does not close.
+Vitalis has no main window. Settings, About and Quit are in the tray menu, which opens with a right-click on an icon or on the widget. On Windows, Quit also closes the Settings app if it is still running, and ends it after 2 seconds if it does not close.
 
 Vitalis is built to be light. It reads only what a visible indicator or an open panel needs. A disabled indicator is not sampled, has no timer, writes no history and makes no network request. This is implemented, and a run with every indicator hidden measured only the CPU. The measured cost is recorded in [`validation/resource-baseline.md`](../specs/archived/vitalis-system-monitor/validation/resource-baseline.md).
 
@@ -61,24 +61,33 @@ The uninstaller stops Vitalis and removes the program files, the Start menu shor
 
 ## Show the icons on Windows 11
 
-Windows 11 can hide new notification area icons. The first time Vitalis has icons to show, it displays a message that says so. To make the icons visible, use either of these:
+In tray mode, and on Windows 10, Vitalis shows its indicators as tray icons. Windows 11 can hide new notification area icons. In tray mode, the first time Vitalis has icons to show, it displays a message that says so. To make the icons visible, use either of these:
 
 - Open **Settings > Personalization > Taskbar > Other system tray icons** and turn Vitalis on. This is the path the Vitalis message gives.
 - Open the hidden icons menu next to the clock and drag the Vitalis icon to the taskbar.
 
-## Taskbar mode (experimental)
+## Taskbar mode
 
-Taskbar mode is an experimental option for Windows 11. It draws the indicators on the taskbar instead of in the notification area. The tray icons stay the default, and the mode is off until you turn it on. This section describes the behavior of the mode as implemented. Its hands-on checks are not recorded yet, so the mode is not verified on any PC.
+Taskbar mode draws the indicators on the taskbar instead of in the notification area. It is the default display mode. A new installation starts in this mode, and a user who has never saved a setting moves to it when Vitalis updates. A settings file saved before this default keeps **Tray icons** until you choose **Taskbar**.
 
-### Turn it on
+### Choose the mode
 
-Open **Settings**, go to the **General** page, and in the **Display** card choose **Taskbar (experimental)**. Choose **Tray icons** to go back. Your other settings stay as they are when you switch.
+Open **Settings**, go to the **General** page, and in the **Display** card choose **Taskbar**. Choose **Tray icons** to go back. Your other settings stay as they are when you switch.
 
-The option needs Windows 11. On Windows 10 it is shown disabled, with the reason.
+The option needs Windows 11. On Windows 10 it is shown disabled, with the reason. The tray icons show, and the stored choice is kept.
+
+### Position on the taskbar
+
+Open **Settings**, go to the **General** page, and in the **Position on the taskbar** card choose **Left** or **Right**. The default is **Right**.
+
+- **Left**: the widget sits before the Start button. When the Windows Widgets button is on, the widget sits after it.
+- **Right**: the widget sits next to the notification area. When the Widgets button is there, the widget ends before it.
+
+On a vertical taskbar, **Left** is the top end and **Right** is the bottom end. The card is disabled in tray mode. It is also disabled, with a note, on a Windows taskbar aligned to the left. The choice is kept, and the widget shows at the right until the taskbar is centered again.
 
 ### What the widget shows
 
-With taskbar mode on, the indicators you have turned on are drawn in one widget on the taskbar, next to the notification area. The widget uses the chart styles of the macOS menu bar. On a taskbar at the bottom or the top of the screen, the indicators sit side by side. On a taskbar at the left or the right, they stack. The widget follows the taskbar on each edge. It is drawn on the taskbar of the primary monitor only.
+With taskbar mode on, the indicators you have turned on are drawn in one widget on the taskbar, at the position you choose in [Position on the taskbar](#position-on-the-taskbar). The widget uses the chart styles of the macOS menu bar. On a taskbar at the bottom or the top of the screen, the indicators sit side by side. On a taskbar at the left or the right, they stack. The widget follows the taskbar on each edge. It is drawn on the taskbar of the primary monitor only.
 
 Choose the style of each indicator in **Settings > Indicators**, under **Style**. In taskbar mode the list offers these styles:
 
@@ -94,7 +103,9 @@ Download and upload share one item when both are shown. Its chart is mirrored, w
 
 ### When the widget is not shown
 
-If the widget cannot be shown, if no indicator fits beside the notification area, or if Explorer does not expose the taskbar elements that Vitalis needs, Vitalis shows one Vitalis icon in the notification area instead. In taskbar mode the indicators have no tray icons of their own. The Vitalis icon is the only one, and its clicks open the Vitalis menu, so you can open **Settings** or quit. The steps in [Show the icons on Windows 11](#show-the-icons-on-windows-11) apply to this icon.
+If the widget cannot be created, the indicators show as tray icons until Vitalis starts again. The stored mode does not change.
+
+If the widget is unavailable for another reason, if no indicator fits beside the notification area, or if Explorer does not expose the taskbar elements that Vitalis needs, Vitalis shows one Vitalis icon in the notification area instead. In that case the indicators have no tray icons of their own. The Vitalis icon is the only one, and its clicks open the Vitalis menu, so you can open **Settings** or quit. The steps in [Show the icons on Windows 11](#show-the-icons-on-windows-11) apply to this icon.
 
 When there is room for only some indicators, the widget drops the last ones in your order and keeps the first ones. When apps, tray icons or the clock change, the widget moves or drops indicators so that it does not cover them. A dropped indicator comes back when its space stays free for a short moment. When there is room for none, the widget disappears and the Vitalis icon takes its place.
 
@@ -109,7 +120,7 @@ When there is room for only some indicators, the widget drops the last ones in y
 
 - Click an indicator in the widget to open its panel. The panel opens next to the widget.
 - Right-click the widget to open the same menu as the tray icons.
-- The widget never takes keyboard focus, so it cannot be reached with the keyboard alone. For keyboard use of the panels, switch to tray icons, the default.
+- The widget never takes keyboard focus, so it cannot be reached with the keyboard alone. For keyboard use of the panels, switch to tray icons.
 
 ## Indicators
 
@@ -133,7 +144,7 @@ Up to eight disks can be monitored. Disk 0 is the system volume. See [Disks](#di
 
 ### Icon styles
 
-Each indicator can use one of three styles, chosen in **Settings > Indicators > Style**:
+In tray mode, and on Windows 10, each indicator can use one of three styles, chosen in **Settings > Indicators > Style**:
 
 - **Number**: the label and the number.
 - **Bar**: the label and a horizontal bar that shows the level.
@@ -249,11 +260,11 @@ A **System** row appears only when the machine reports power for the whole syste
 
 The UI checks of the Settings pages of version 0.1.0 are done and recorded as Pass (SC-011 in the [Windows checklist](../specs/archived/vitalis-system-monitor/validation/windows-checklist.md)), except the background history interval of version 0.1.1, which is done, as reported by the owner on 2026-12-11. The records in [`specs/archived/popup-history-storage/validation/`](../specs/archived/popup-history-storage/validation/) still list their rows as recorded, some of them Partial or Not run, and no measured value is recorded for the rest.
 
-Open Settings from the tray menu: right-click the Vitalis icon and choose **Settings**. Settings is a separate window with five pages: **General**, **Indicators**, **Disks**, **Optional** and **About**. The window can be resized. It runs only while it is open. A settings process that outlived its window is closed by Quit in the tray menu.
+Open Settings from the tray menu: right-click the Vitalis icon, or the widget in taskbar mode, and choose **Settings**. Settings is a separate window with five pages: **General**, **Indicators**, **Disks**, **Optional** and **About**. The window can be resized. It runs only while it is open. A settings process that outlived its window is closed by Quit in the tray menu.
 
 ### General
 
-The page has three sections, **Startup**, **Tray** and **Administrator mode**, and a **Display** card. **Restore defaults** (next to the Startup section title) resets the update interval, the background history interval, start with Windows, the GPU tray mode, the crisp icon, the listed processes and the display mode, which goes back to **Tray icons**. It does not change administrator mode.
+The page has three sections, **Startup**, **Tray** and **Administrator mode**, and two cards, **Display** and **Position on the taskbar**. **Restore defaults** (next to the Startup section title) resets the update interval, the background history interval, start with Windows, the GPU tray mode, the crisp icon, the listed processes, the display mode, which goes back to **Taskbar**, and the taskbar position, which goes back to **Right**. It does not change administrator mode.
 
 - **Start with Windows**: start at sign-in. See [Install](#install-on-windows).
 - **Update interval**: 1 s, 2 s, 3 s, 5 s or 10 s, 1 s by default. The app never samples more often than once per second. A higher interval makes the app lighter, and the tray values refresh at this rate. A value stored by hand outside this list (for example 4 s) stays in the list as an extra choice. While the panel is open, the app updates once per second whatever the setting, and it returns to the setting when the panel closes.
@@ -261,7 +272,8 @@ The page has three sections, **Startup**, **Tray** and **Administrator mode**, a
 - **Listed processes**: how many processes each detail panel lists, from 1 to 50, 4 by default on Windows. More rows make the panels taller, and a panel taller than the work area scrolls.
 - **GPU tray mode** (in **Tray**): **One icon, the busiest** (the default), or **One icon per GPU**. The second option needs two or more GPUs.
 - **Crisp icon (100% scale)**: draws the icon numbers with a hand-set pixel font at 100% scale, which is sharper at that size. It applies only at 100% scale. Values with three digits use the vector drawing.
-- **Display** (card): **Tray icons**, the default, or **Taskbar (experimental)**. Taskbar mode needs Windows 11. Elsewhere the option is shown disabled, with the reason. See [Taskbar mode (experimental)](#taskbar-mode-experimental).
+- **Display** (card): **Tray icons** or **Taskbar** (the default). Taskbar mode needs Windows 11. Elsewhere the option is shown disabled, with the reason. See [Taskbar mode](#taskbar-mode).
+- **Position on the taskbar** (card, after **Display**): **Left** or **Right** (the default). It is disabled in tray mode and on a left-aligned Windows taskbar. See [Position on the taskbar](#position-on-the-taskbar).
 - **Run as administrator** (in **Administrator mode**): turns the optional elevated mode on or off. Windows asks for confirmation once, and the Vitalis icons restart. The switch shows the state of the Task Scheduler task. Under the switch, Settings shows the state of the sensor driver, see [Hardware sensors on Windows](#hardware-sensors-on-windows). While the mode is off, the network process list does not appear. See [Elevated mode](#elevated-mode-optional).
 
 The window opens at 1100 by 800 pixels at 100% scale, smaller on a screen that cannot hold it, and is at least 760 by 560 pixels. Below 780 pixels wide the navigation shows only its icons; each icon's name appears as a tooltip.
@@ -269,7 +281,7 @@ The window opens at 1100 by 800 pixels at 100% scale, smaller on a screen that c
 ### Indicators
 
 - **Preview**: the tray as it looks on a **Light taskbar** and on a **Dark taskbar**, in the order of the list. Side by side when the page is wide enough, one below the other when it is narrow. A disk indicator shows the used share of its volume, read when the page opens.
-- **Order and appearance**: one row per indicator. Each row shows its tray icon, its name and a summary such as `Number · warning at 70% · critical at 90%`. The switch in the header is **Show in the tray**. Open the row to change its **Style**, its **Thresholds** (**Warning** and **Critical**), **Color the value on alert** and **Keep history while hidden**. A rate (**DN** and **UP**) has a **Unit** instead of thresholds: Automatic, KiB/s, MiB/s or bit/s.
+- **Order and appearance**: one row per indicator. Each row shows its tray icon, its name and a summary such as `Number · warning at 70% · critical at 90%`. The switch in the header is **Show**. Open the row to change its **Style**, its **Thresholds** (**Warning** and **Critical**), **Color the value on alert** and **Keep history while hidden**. A rate (**DN** and **UP**) has a **Unit** instead of thresholds: Automatic, KiB/s, MiB/s or bit/s.
 - In taskbar mode the Download and Upload indicators are one row, Network, and its switch, style and unit apply to both.
 - **Move an indicator**: drag the handle at the left of its row to a new place, open the row's menu with the right mouse button or the Menu key to choose **Move up**, **Move down**, **Move to the start** or **Move to the end**, or select the row and press Alt+Up or Alt+Down.
 - **Restore defaults** (beside the list heading): after a confirmation, the order, visibility, styles and thresholds of all indicators go back to the defaults, and the unit of **DN** and **UP** goes back to bit/s.
@@ -294,7 +306,7 @@ The optional readings are described in [Optional readings](#optional-readings).
 ### About
 
 - The version and the MIT license of Vitalis.
-- **Keep the indicators visible**: Windows 11 can hide new icons. The card has the steps to pin Vitalis and an **Open taskbar settings** button, which opens the taskbar page of Settings. See [Show the icons on Windows 11](#show-the-icons-on-windows-11). Vitalis reports a newer version and offers the release page. It never downloads or installs anything. See [Privacy and network use](#privacy-and-network-use).
+- **Keep the indicators visible** (shown in tray mode only): Windows 11 can hide new icons. The card has the steps to pin Vitalis and an **Open taskbar settings** button, which opens the taskbar page of Settings. See [Show the icons on Windows 11](#show-the-icons-on-windows-11). Vitalis reports a newer version and offers the release page. It never downloads or installs anything. See [Privacy and network use](#privacy-and-network-use).
 - In a build with no release repository set, About shows **Updates are not configured** and sends no request. The repository is set to `ksfreitas/vitalis`, so a build from this source checks that repository.
 - **Third-party licenses**: the MIT license line of Vitalis, and the **Licenses…** button, which opens a window with the text of the third-party licenses and a **Close** button. The text is read from the `licenses` folder next to `VitalisSettings.exe`. If the notices file is not in the build, the window says so.
 
@@ -380,7 +392,7 @@ On Windows, to remove your data, quit Vitalis and delete the folder, or run the 
 
 ## Troubleshooting
 
-**An icon is missing.** Check that **Show in the tray** is on for it in **Settings > Indicators**. Then check the hidden icons menu next to the clock. See [Show the icons on Windows 11](#show-the-icons-on-windows-11).
+**An icon is missing.** In tray mode, check that **Show** is on for it in **Settings > Indicators**. Then check the hidden icons menu next to the clock. See [Show the icons on Windows 11](#show-the-icons-on-windows-11).
 
 **A value shows a dash, or Unavailable.** Open the panel. It gives the reason. The reasons include **Hardware not found**, **Sensor not available**, **Driver does not report this value**, **Disk disconnected**, **Offline**, **Target not configured** and **Operating system not supported**.
 

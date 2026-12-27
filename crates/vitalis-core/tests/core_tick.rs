@@ -11,7 +11,7 @@ use vitalis_core::capabilities;
 use vitalis_core::catalog::Module;
 use vitalis_core::frame::VT_FRAME_CAPABILITIES_CHANGED;
 use vitalis_core::history::query::decode;
-use vitalis_core::settings::{self, Settings};
+use vitalis_core::settings::{self, DisplayMode, Settings};
 use vitalis_core::{Activity, Core, CoreError};
 use vitalis_sensors::{
     FpsReading, LatencyReading, MemoryPressure, ProbeResult, Reason, SensorStatus, SensorStatuses,
@@ -440,9 +440,17 @@ fn invalid_settings_json_is_moved_aside_and_the_defaults_load_with_a_diagnostic(
     let mut core = resident(&dir, &fake);
 
     assert!(dir.path().join("settings.json.corrupt").exists());
-    assert!(!dir.path().join("settings.json").exists());
+    assert!(
+        dir.path().join("settings.json").is_file(),
+        "the defaults are written back, so the next load gives the tray"
+    );
     let loaded: Settings = serde_json::from_str(&core.settings_json()).expect("settings JSON");
-    assert_eq!(loaded, Settings::default());
+    // A file was there, so the installation is not new: the defaults apply, on the tray.
+    let expected = Settings {
+        display_mode: DisplayMode::Tray,
+        ..Settings::default()
+    };
+    assert_eq!(loaded, expected);
     let diagnostics = String::from_utf8(core.diagnostics_drain()).expect("UTF-8 lines");
     assert!(diagnostics.contains("settings_corrupt"), "{diagnostics}");
 }

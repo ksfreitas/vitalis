@@ -6,19 +6,29 @@ All notable changes to this project are documented in this file. The format foll
 
 ## 0.1.2 - 2026-12-27
 
+### Added
+
+- Windows: in taskbar mode, the widget can sit at the left of the taskbar, before the Start button and beside the Widgets button when it is on. Choose **Left** or **Right** in **Settings > General > Position on the taskbar** (`taskbar_position`). The left position needs a centered taskbar.
+- Windows: icons for the Display, Position on the taskbar and Listed processes cards of the General page.
+
 ### Changed
 
 - macOS: the popover opens and closes with the system transition, except with Reduce Motion on. A click on another item still replaces the popover at once. The hands-on checks of this change have not run.
 - Windows: the panel fades in (150 ms) and out (100 ms), except with animation effects turned off in Windows. A click on another indicator replaces the panel, and the new one fades in. The hands-on checks of this change have not run.
 - Windows and macOS: the settings window has the same size on both. It opens at 1100 x 800, smaller on a screen that cannot hold it, and its minimum is 760 x 560. On macOS it no longer has a maximum size. The hands-on checks of this change have not run.
-- Windows: the right-click menu of the tray icons and of the taskbar widget is the WinUI 3 menu of telaviva-oled, with Settings, About, a divider before Quit, line icons and the system backdrop. The Direct2D menu is gone. On Windows 11 build 26300 at 125% scale, the menu opened with its rows, Escape and a click outside closed it, About opened the settings page and Quit exited. Not verified yet: the light theme, high contrast, the right click of the taskbar widget, a second monitor, Windows 10 and a screen reader.
+- Windows: the right-click menu of the tray icons and of the taskbar widget is the WinUI 3 menu of telaviva-oled, with Settings, About, a divider before Quit, line icons and the system backdrop. The Direct2D menu is gone. On Windows 11 build 26300 at 125% scale, the menu opened with its rows, Escape and a click outside closed it, About opened the settings page and Quit exited. Not verified yet: the light theme, high contrast, a second monitor, Windows 10 and a screen reader.
 - Windows: the first right click loads the WinUI 3 runtime into `Vitalis.exe`, and that memory stays until the app exits. Measured on 2026-12-27 on Windows 11 build 26300, private memory was 30.7 to 39.8 MB before the first right click and 88.1 to 93.4 MB after it, against 38.9 to 39.4 MB with the previous Direct2D menu.
 - Windows: in the tray menu, Home and End move to the first and last row.
 - Windows: if the tray menu cannot start, a system menu with the same three items appears.
+- Windows: taskbar mode is no longer experimental and is the default on new installations on Windows 11. A user who never saved a setting moves to taskbar mode on update. An existing settings file keeps its choice, and one without a choice keeps the tray icons.
+- Windows: at the right, the widget also keeps clear of the Widgets button.
+- Windows: if the widget cannot be created, the tray icons of the indicators are shown.
+- Windows: the first-run hint and the About page notice about tray icons appear only in tray mode.
+- Windows: the toggle on the Indicators page is **Show**.
 
 ### Fixed
 
-- Windows: in taskbar mode, the widget follows task buttons and tray icons that appear or leave while the taskbar is still moving them, at startup and after an auto-hide taskbar is shown, instead of staying over them. Not verified on hardware yet.
+- Windows: in taskbar mode, the widget follows task buttons and tray icons that appear or leave while the taskbar is still moving them, at startup and after an auto-hide taskbar is shown, instead of staying over them.
 
 ## 0.1.1 - 2026-12-11
 
@@ -30,7 +40,7 @@ All notable changes to this project are documented in this file. The format foll
 - Frequency row in the Processor panel on Windows and macOS, with one clock series for each core class that the platform reports.
 - The history query reply gives the period minimum and average of each series.
 - Design package: the `RowHoverGraph` component, with its README and preview, in en-US.
-- Windows: experimental taskbar mode for Windows 11, chosen with the new `display_mode` setting (`tray`, the default, or `taskbar`) in **Settings > General**. In taskbar mode the indicators are drawn as one widget on the taskbar, with the macOS chart styles, and a single Vitalis icon stays in the notification area when the widget cannot show. The mode is off by default and is not verified on hardware yet.
+- Windows: experimental taskbar mode for Windows 11, chosen with the new `display_mode` setting (`tray`, the default, or `taskbar`) in **Settings > General**. In taskbar mode the indicators are drawn as one widget on the taskbar, with the macOS chart styles, and a single Vitalis icon stays in the notification area when the widget cannot show. The mode is off by default.
 
 ### Changed
 
