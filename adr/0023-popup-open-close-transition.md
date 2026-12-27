@@ -3,7 +3,7 @@
 **Status:** Proposed
 **Date:** 2026-12-24
 **Feature:** popup-open-transition
-**Spec:** [Feature spec](../specs/popup-open-transition/spec.md) · [Architecture](../specs/popup-open-transition/architecture.md)
+**Spec:** [Feature spec](../specs/archived/popup-open-transition/spec.md) · [Architecture](../specs/archived/popup-open-transition/architecture.md)
 **Related:**
 - [ADR 0020](0020-floating-row-history-charts.md): the row chart closes at once when the popup starts to close. A click in the chart still keeps the popup open.
 - [ADR 0021](0021-windows-taskbar-widget.md): the taskbar widget already fades a window by its opacity.
@@ -25,7 +25,7 @@ The macOS transition was measured on 2026-12-24 with a throwaway program, on one
 
 - Intended: the decisions below.
 - Implemented: the macOS decisions (1 to 4 and 7) and, since the amendment of 2026-12-26, the Windows decisions (4 to 7).
-- Verified: the automated checks, the idle CPU measurement and the rows marked Pass in the automated on-screen run of [the macOS record](../specs/popup-open-transition/validation/macos.md), and on Windows what [the Windows record](../specs/popup-open-transition/validation/windows.md) marks Pass. The transition as used by hand is not verified on either platform. The timings above are measurements, not a validation record.
+- Verified: the automated checks, the idle CPU measurement and the rows marked Pass in the automated on-screen run of [the macOS record](../specs/archived/popup-open-transition/validation/macos.md), and on Windows what [the Windows record](../specs/archived/popup-open-transition/validation/windows.md) marks Pass. The transition as used by hand is not verified on either platform. The timings above are measurements, not a validation record.
 
 ## Decision
 
@@ -85,7 +85,7 @@ The macOS transition was measured on 2026-12-24 with a throwaway program, on one
 
 ## Amendment (2026-12-26): the Windows part
 
-Gate R1 passed on a Windows 11 PC: the Direct2D picture, the rounded corners, the shadow, both scroll bars and the hit test follow the layered window, so Decision 5 stands as written and `CS_DROPSHADOW` stays. The record is [validation/windows.md](../specs/popup-open-transition/validation/windows.md). Decisions 4 to 7 are implemented. Two details were settled in the code:
+Gate R1 passed on a Windows 11 PC: the Direct2D picture, the rounded corners, the shadow, both scroll bars and the hit test follow the layered window, so Decision 5 stands as written and `CS_DROPSHADOW` stays. The record is [validation/windows.md](../specs/archived/popup-open-transition/validation/windows.md). Decisions 4 to 7 are implemented. Two details were settled in the code:
 
 - A window whose fade in was armed but not started is destroyed without a fade out, because nothing of it was seen.
 - `ArmFadeIn` forgets a fade that is running, so a timer message already queued changes nothing.

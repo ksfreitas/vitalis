@@ -367,7 +367,7 @@ final class PopoverLifecycleTests: XCTestCase {
 
     // The chart tests activate the item or ask the popover to close (`performClose`), with a chart that has no window.
     // How macOS delivers a real click, with the real chart as a child window of the popover, is not covered here: it
-    // is checked by hand (specs/popup-open-transition/validation/macos.md, rows 7, 8 and 10).
+    // is checked by hand (specs/archived/popup-open-transition/validation/macos.md, rows 7, 8 and 10).
     func testASecondClickWithAChartShownClosesThePopoverAndTheChart() throws {
         let chart = attachChart()
         _ = try open("cpu")

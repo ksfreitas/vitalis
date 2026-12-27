@@ -302,3 +302,20 @@ A bug fix of the experimental taskbar widget (Windows). At startup, and whenever
 - **Auto-hide show.** The host asks for a probe reading on every show of an auto-hide taskbar, because readings taken while it is hidden fail and are ignored.
 - **Evidence.** The events and the hidden tree were observed with a .NET UI Automation client on the owner's PC (`specs/archived/taskbar-widget/validation/probe-events-2026-12-21.md`).
 - **Sources.** The archived plan is [plan.md](specs/archived/taskbar-widget-stale-position-at-startup/plan.md). The decision record is the amendment of 2026-12-21 of [ADR 0022](adr/0022-taskbar-probe-thread.md).
+
+## popup-open-transition — 2026-12-27
+
+Implemented on macOS and on Windows, and the feature is finalized. The fade itself is described in [Popup transition](#popup-transition) above. What this feature changed in the architecture:
+
+- **macOS popup.** It uses the system popover transition, with no custom effect. `NSPopover.animates` is true unless Reduce Motion is on. A close caused by pause, sleep, session inactive, layout change or quit is immediate (ADR 0023, Decisions 1 and 4).
+- **Windows panel.** It fades in for 150 ms and out for 100 ms, in place, with no movement. The pure model `Platform/PanelFade` gives the opacity, and a 16 ms timer exists only during a fade (ADR 0023, Decision 5).
+- **Animation effects off.** On Windows, `ClientAreaAnimationEnabled()` (`Platform/SystemMotion`) is read at each opening and closing, and a failed read means no transition. On macOS, Reduce Motion does the same. The popup then appears and leaves at once (ADR 0023, Decision 7).
+- **Closing window.** A Windows panel that is fading out takes no input: it drops mouse, wheel, key and activation messages, and it lets clicks reach the window beneath (`WS_EX_TRANSPARENT`). It destroys itself at the end of the fade (ADR 0023, Decision 6).
+- **Settings window.** On both platforms it has one size: it opens at 1100 x 800 (points on macOS, DIP on Windows), smaller only when the screen cannot hold it, with a minimum of 760 x 560 and no maximum (spec FR-015; feature architecture, Decision 8).
+
+**Status.** From the validation records, [macOS](specs/archived/popup-open-transition/validation/macos.md) and [Windows](specs/archived/popup-open-transition/validation/windows.md):
+
+- Checked on the Mac: the automated checks (`scripts/build-macos.sh --test` with no failure, and the release build) and the idle CPU of the menu bar app, with no growth seen in two runs. An on-screen run posted events to the popovers, not a real mouse or keyboard. Its rows passed, except the row chart closed by a click outside or by a second click, which was not determined.
+- Checked on the Windows PC: gate R1 (the Direct2D picture, the rounded corners, the shadow and the scroll bars follow the window opacity), the build and `tests.exe` with no failure, `render-panels.ps1` and `render-settings-pages.ps1`, and the fade in scripted runs of a temporary build.
+- Not checked: every hands-on row on both platforms, all Not run. On Windows: the opening time (SC-002), not determined and at risk; `run-panel-check.ps1` and the idle cost, not run. On macOS: wakeups and memory, not run (the idle CPU check is Partial).
+- **Sources.** The archived spec files are in `specs/archived/popup-open-transition/`: [spec.md](specs/archived/popup-open-transition/spec.md), [architecture.md](specs/archived/popup-open-transition/architecture.md), [plan.md](specs/archived/popup-open-transition/plan.md) and `validation/`. The decision record is [ADR 0023](adr/0023-popup-open-close-transition.md).
