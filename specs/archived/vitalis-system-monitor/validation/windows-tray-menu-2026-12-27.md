@@ -5,7 +5,7 @@
 | Item | Value |
 |---|---|
 | Machine | The development PC, Windows 11 build 26300, display scale 125%, pt-BR, primary monitor 3840 x 2160 |
-| Build | Release x64 of version 0.1.4, branch `tray-menu-winui`, not elevated, temporary data folder (`VITALIS_DATA_DIR`, `VITALIS_NO_LOGIN_ITEM=1`) |
+| Build | Release x64 (numbered 0.1.4 when it was measured, before the version was set back to 0.1.2), branch `tray-menu-winui`, not elevated, temporary data folder (`VITALIS_DATA_DIR`, `VITALIS_NO_LOGIN_ITEM=1`) |
 | Method | Values from `Get-Process` (private memory, working set, thread count), 15 s after start, with the menu open, and 10 s after closing. Right clicks were simulated by posting the tray callback message to the resident window, or `WM_RBUTTONUP` to the taskbar widget window. Keys were sent to the menu while it was in front. Focus was read with UI Automation. |
 
 ## First build of the port (runtime loaded at process start)
@@ -13,7 +13,7 @@
 - Before the first right click: private 31.8 MB, working set 54.0 MB, 7 threads.
 - First open: private 114.4 MB, working set 160.5 MB, 46 threads. 10 s after closing: private 127.5 MB, working set 174.6 MB, 50 threads.
 - Three later runs, menu closed after use: 84.4 to 98.8 MB private.
-- Version 0.1.3 (Direct2D menu), same steps: 39.4 MB private before the request, 38.9 MB 10 s after.
+- Previous Direct2D menu (build numbered 0.1.3), same steps: 39.4 MB private before the request, 38.9 MB 10 s after.
 
 ## After the review fixes (runtime loaded at the first right click)
 
