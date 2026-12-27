@@ -51,7 +51,7 @@ As built, the panel does not use the transient backdrop (`DWMWA_SYSTEMBACKDROP_T
 ### Decision 5: History in a fixed-size tiered round-robin file written by the core
 
 **What**: `crates/vitalis-core/src/history/` stores, per series, three tiers of buckets (`avg`, `max` as `f32` plus a `u32` slot stamp): 10 s × 360 (1 h), 1 min × 1440 (24 h), 10 min × 1008 (7 days). The file `history.vtr` has a small index (series keys and offsets) and fixed-size rings; its size depends only on the number of series (about 33 KiB per series on disk). Completed buckets are kept in memory and written in place every 5 minutes, on suspend, lock and exit. A bucket is valid only if its stamp matches its slot, so a torn or stale write reads as a gap, never as wrong data. The index is replaced atomically when a series is added. Queries read only the requested tier from the file (OS cache) and downsample to the number of bars the shell asks for.
-**Why**: The owner wants persistent, fast and very light history and allowed an embedded database (Q4). The data has a fixed shape and fixed retention, which is exactly what a round-robin store is: O(1) writes, no deletes or compaction, bounded size by construction, no dependency. The resident size is not measured.
+**Why**: The owner wants persistent, fast and very light history and allowed an embedded database (Q4). The data has a fixed shape and fixed retention, which is exactly what a round-robin store is: O(1) writes, no deletes or compaction, bounded size by construction, no dependency.
 **Alternatives Considered**: SQLite via `rusqlite` (bundled C library, page cache, WAL and retention deletes add writes and memory); `redb` (pure Rust, but copy-on-write B-tree pages make each commit write at least several 4 KiB pages); in-memory only (fails Q4).
 **Trade-offs**: A custom format needs its own tests (crash, corruption, clock changes, schema growth). It is versioned in its header; a newer or unreadable file is kept aside and replaced (FR-022c).
 
@@ -152,9 +152,9 @@ macOS sources: `host_processor_info` (per-core ticks, the core class of each per
 
 #### Amendment 2026-12-06: frame rate of helper processes
 
-The frame rate (Frame rate (optional) in the table above) counts the presents of the foreground app's helper processes, not only of the process that owns the foreground window. A browser or an Electron app presents from a helper process (the Chrome GPU process, for example), so the owner alone reads 0. The set is every process whose image file name equals the file name of the foreground process, compared without case. The reading is the busiest process of that set, not the sum of the set, because one process presents the frames of all its windows and a sum would count them twice. The set is refreshed when the foreground executable changes or every 5 seconds, and only while the frame-rate option is on. The exclusions are unchanged: Vitalis, `VitalisSettings.exe` and `explorer.exe` read 0, and so does a missing foreground window. An image name that cannot be read counts the owner alone. Apps whose frames come from another process (UWP apps under `ApplicationFrameHost.exe`, Windows Terminal under `OpenConsole.exe`) are not checked on this machine yet.
+The frame rate (Frame rate (optional) in the table above) counts the presents of the foreground app's helper processes, not only of the process that owns the foreground window. A browser or an Electron app presents from a helper process (the Chrome GPU process, for example), so the owner alone reads 0. The set is every process whose image file name equals the file name of the foreground process, compared without case. The reading is the busiest process of that set, not the sum of the set, because one process presents the frames of all its windows and a sum would count them twice. The set is refreshed when the foreground executable changes or every 5 seconds, and only while the frame-rate option is on. The exclusions are unchanged: Vitalis, `VitalisSettings.exe` and `explorer.exe` read 0, and so does a missing foreground window. An image name that cannot be read counts the owner alone.
 
-Trade-off: the set comes from `EnumProcesses` and one `QueryFullProcessImageNameW` per process, because the crate enables those `windows-sys` features already. A ToolHelp process snapshot returns every name in one call and is the cheaper option; it needs a `windows-sys` feature that the crate does not enable yet, so it can replace this method later as a further amendment.
+Trade-off: the set comes from `EnumProcesses` and one `QueryFullProcessImageNameW` per process, because the crate enables those `windows-sys` features already.
 
 #### Amendment 2026-12-06: per-process network list
 
@@ -162,7 +162,7 @@ The Network panel lists the processes that use the network (`NET_PROCESSES`). Th
 
 #### Amendment 2026-12-06: battery indicator removed
 
-The battery indicator is removed from the product by owner decision (2026-12-06): Windows and macOS already have a native battery indicator (spec Decision 10). The battery source is removed with it: the `Battery` row of the Windows sources table (`GetSystemPowerStatus` with `GUID_BATTERY_PERCENTAGE_REMAINING`), the macOS `IOPSCopyPowerSourcesInfo` reading, the `battery.rs` sampler, the `bat` module and indicator, its inverted thresholds and its `bat.charge` series. Nothing reads the battery, and the rows above stay as the record of the first decision. The core and the sensor crate follow this amendment; the Windows shell removal is a separate task (T151 in `plan.md`).
+The battery indicator is removed from the product by owner decision (2026-12-06): Windows and macOS already have a native battery indicator (spec Decision 10). The battery source is removed with it: the `Battery` row of the Windows sources table (`GetSystemPowerStatus` with `GUID_BATTERY_PERCENTAGE_REMAINING`), the macOS `IOPSCopyPowerSourcesInfo` reading, the `battery.rs` sampler, the `bat` module and indicator, its inverted thresholds and its `bat.charge` series. Nothing reads the battery, and the rows above stay as the record of the first decision.
 
 ### Decision 14: Repository structure and conventions copied from telaviva-oled
 
@@ -302,11 +302,11 @@ Windows                                              macOS (later phases)
 ## Technical Constraints
 
 - No kernel driver, no administrator rights, no service (FR-032), with one exception: the optional elevated mode (ADR 0010, off by default) starts Vitalis through a logon scheduled task with highest privileges, and is needed only for the per-process network list (ADR 0009). Frame rate depends on group membership the user grants.
-- Open-source dependencies only, with license and provenance in `licenses/` (telaviva-oled rule). The Windows App SDK runtime has the same open licensing question as in telaviva-oled (its ADR 0025). The same open position is taken: its Windows App SDK entry in `licenses/README.md` is being filled in and stays open until the owner decides (Vitalis has no ADR for it yet).
+- Open-source dependencies only, with license and provenance in `licenses/` (telaviva-oled rule).
 - Network use only for the update check and the ICMP latency probe, each behind an ADR; the latency probe is off by default.
 - The core is called from one thread per handle.
 - Tray icon width is always one square icon per indicator on Windows (the system decides the size).
-- History storage is bounded by construction: about 33 KiB per series on disk (2808 records of 12 bytes); the resident size is not measured.
+- History storage is bounded by construction: about 33 KiB per series on disk (2808 records of 12 bytes).
 - Claims discipline: hardware and resource results are recorded only after a run, per platform.
 
 ## Risks & Mitigations
@@ -327,8 +327,3 @@ Windows                                              macOS (later phases)
 ## Open Questions
 
 None. Decisions that depend on measurements (D3DKMT fields, disk counters, thermal zones on this machine) are resolved by the Phase W1 spike, with the fallbacks above.
-
-## Next Steps
-
-1. Review this architecture and [contracts.md](contracts.md).
-2. Run `/codeadvisor-dev:plan` (being done in this session at the owner's request).

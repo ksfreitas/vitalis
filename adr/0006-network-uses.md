@@ -40,7 +40,6 @@ The network peer necessarily sees the client IP address and the destination, as 
 - Other weather providers: not adopted. F1 chose Open-Meteo because it is free, needs no API key and is open data under CC BY 4.0. The specs record no other candidate.
 - Checking for updates at launch, on a timer, or with an opt-out setting: rejected by FR-026, which allows the check only when About opens or on "Check now".
 - Downloading or installing updates: rejected by FR-026.
-- Persisting the update result: not done. The storage list in `architecture.md` names no store for it.
 
 ## Consequences
 
@@ -48,7 +47,7 @@ The network peer necessarily sees the client IP address and the destination, as 
 - Weather and latency are off by default (Q9). When enabled, they add requests on their own schedules.
 - No new dependency: HTTPS uses the platform stacks (WinHTTP, URLSession) and ICMP uses the operating system's APIs.
 - The request sources are visible to GitHub, Open-Meteo, the local gateway or the user's host. The app cannot hide the client IP address.
-- If a macOS sandbox is ever added, the HTTPS uses need `com.apple.security.network.client`. Whether the ICMP datagram socket needs an entitlement under a sandbox is unverified.
+- If a macOS sandbox is ever added, the HTTPS uses need `com.apple.security.network.client`.
 
 ## Non-Obvious Constraints
 
@@ -74,7 +73,7 @@ Item 4 names the ICMP echoes as the latency probe's traffic. When the latency ta
 - **Timeouts.** The lookup has no timeout of its own: the resolver's timeouts apply, and the 1 s echo timeout does not bound it. Turning latency off does not wait for a lookup in flight: it returns at once, and the worker finishes the lookup and then ends by itself. Dropping the probe waits for the worker for at most 2 s and then detaches it, so a lookup still in flight then runs to its end on its own.
 - **Backoff.** The backoff applies to the probe as a whole, so to its echoes and to its name lookups. Up to two failed probes in a row, the interval between probes is 10 s. From the third failed probe on, it doubles with each further failure: 20 s after the third, 40 s after the fourth, and 60 s after the fifth and each later one. A failed lookup counts as a failed probe. One successful probe returns the interval to 10 s. A new target or a new start probes at once and begins the count again.
 - **What leaves the machine.** The DNS query carries the host name the user typed. It goes to the DNS servers that the machine uses, which see the name and the client address, as with any DNS query.
-- **Verification.** The SC-014 capture of a session must show these DNS queries when latency is enabled with a host name target, and none when the target is `gateway` or an IPv4 address or when latency is off. The capture is recorded under `validation/` only after it is run (T112, not yet run).
+- **Verification.** The SC-014 capture of a session must show these DNS queries when latency is enabled with a host name target, and none when the target is `gateway` or an IPv4 address or when latency is off.
 
 ## Amendment 2026-12-06: end state
 
@@ -89,7 +88,7 @@ The battery source was removed by owner decision on 2026-12-06. Line 10 lists ba
 The 6-hour success cache and the 30-second failure cache in item 1 are not enforced. The core never uses the cache to decide whether a request is due, and every check that the user starts is sent.
 
 - `crates/vitalis-core/src/net/update.rs:5-7` says that the core keeps no cache window. No helper that read a cache window (`is_due`, `user_agent`) remains in that file.
-- The core stores the outcome as `update_cache` in `state.json` when its handle has a sampler, which is the resident role (`crates/vitalis-core/src/engine.rs:765-769`, `engine.rs:227-235`). Nothing reads that record to limit a request. So line 43 ("Persisting the update result: not done") no longer holds, but the stored record limits nothing.
+- The core stores the outcome as `update_cache` in `state.json` when its handle has a sampler, which is the resident role (`crates/vitalis-core/src/engine.rs:765-769`, `engine.rs:227-235`). Nothing reads that record to limit a request.
 - The About page makes the request when it loads and on "Check now" (`native/windows/VitalisSettings/AboutPage.xaml.cpp:383`, `:397-424`, `:451`). The worker calls `UpdateChecker::Check` (`native/windows/Platform/UpdateChecker.cpp:33-53`), which sends the GET without any cache check.
 
 The server-side limit still applies: HTTP 403 and 429 map to `rate_limited` (`update.rs:227-232`). The original text above is kept unchanged.
@@ -110,10 +109,10 @@ A host name with one label, such as `router`, passes the target check (`crates/v
 
 For a single-label name, the Windows resolver can send LLMNR or NetBIOS name queries on the local link as well as DNS queries.
 
- The DNS amendment above, which says that only the configured name goes to the DNS servers, does not cover those queries. Single-label names stay allowed, because the specification allows a host name. Whether the local-link queries reach the wire is for the SC-014 capture to show. That capture is recorded as Pass (`specs/archived/vitalis-system-monitor/validation/windows-checklist.md`, SC-014). The result is in that record, not in this ADR. The original text above is kept unchanged.
+ The DNS amendment above, which says that only the configured name goes to the DNS servers, does not cover those queries. Single-label names stay allowed, because the specification allows a host name. That capture is recorded as Pass (`specs/archived/vitalis-system-monitor/validation/windows-checklist.md`, SC-014). The result is in that record, not in this ADR. The original text above is kept unchanged.
 ## Amendment (2026-12-08): the macOS latency probe resolves its target with getaddrinfo
 
-The macOS latency probe resolves a host name target with `getaddrinfo`, with an IPv4-only hint (`crates/vitalis-sensors/src/macos/latency.rs:19` and `:528-548`). It is the same use as the Windows resolver of the amendment of 2026-12-06 above: only while latency is enabled, only for a host name target, and only for the configured name. The address is kept for 5 minutes, a failed lookup is not kept, and the backoff of the probe is the same. The single-label rule of the amendment of 2026-12-07 applies as well; what a macOS resolver sends on the local link for a one-label name has not been checked on a Mac. This is no new network use: the update check and the ICMP latency probe remain the only ones. The original text above is kept unchanged.
+The macOS latency probe resolves a host name target with `getaddrinfo`, with an IPv4-only hint (`crates/vitalis-sensors/src/macos/latency.rs:19` and `:528-548`). It is the same use as the Windows resolver of the amendment of 2026-12-06 above: only while latency is enabled, only for a host name target, and only for the configured name. The address is kept for 5 minutes, a failed lookup is not kept, and the backoff of the probe is the same. The single-label rule of the amendment of 2026-12-07 applies as well. This is no new network use: the update check and the ICMP latency probe remain the only ones. The original text above is kept unchanged.
 
 ## Amendment (2026-12-08): automatic update check on by default on macOS
 

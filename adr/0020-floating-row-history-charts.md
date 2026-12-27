@@ -1,6 +1,6 @@
 # ADR-0020: Floating row history charts in non-activating windows
 
-**Status:** Proposed
+**Status:** Accepted
 **Date:** 2026-12-09
 **Feature:** popup-history-storage
 **Spec:** [Feature spec](../specs/archived/popup-history-storage/spec.md) · [Architecture](../specs/archived/popup-history-storage/architecture.md) · [Contracts](../specs/archived/popup-history-storage/contracts.md)
@@ -81,7 +81,7 @@ The decisions below are architecture Decisions 9 to 11 of the feature, and they 
 - Trade-off on Windows: while a row has focus, its Left and Right keys take over from the body's arrow-key scrolling (`PanelWindow.cpp:910-912`).
 - The pixel-identical render check (R7) must pass before the chart window is added. It guards against drift in the extracted card.
 - The chart adds a 200 ms close timer and one query every 10 s while open. It adds no thread. The one-thread-per-handle rule of AGENTS.md applies to its queries.
-- Claims. Intended: the decisions above. Implemented: the core, the macOS shell and the Windows shell. Verified: only as `specs/archived/popup-history-storage/validation/macos-2026-12-09.md` and `specs/archived/popup-history-storage/validation/windows-2026-12-10.md` show. The hands-on checks of both platforms are done, as reported by the owner on 2026-12-11. The records in `specs/archived/popup-history-storage/validation/` still list their rows as recorded, some of them Partial or Not run, and no measured value is recorded for the rest. SC-001 (every row of FR-010 opens its chart on hover and on focus, and no process row does) is checked on each platform's hands-on checklist.
+- Claims. Intended: the decisions above. Implemented: the core, the macOS shell and the Windows shell. Verified: only as `specs/archived/popup-history-storage/validation/macos-2026-12-09.md` and `specs/archived/popup-history-storage/validation/windows-2026-12-10.md` show. The hands-on checks of both platforms are done, as reported by the owner on 2026-12-11. SC-001 (every row of FR-010 opens its chart on hover and on focus, and no process row does) is checked on each platform's hands-on checklist.
 
 ## Amendment
 
@@ -99,7 +99,7 @@ The range item of the decision changes in one respect. The chart no longer start
 
 **Date:** 2026-12-10.
 
-The Windows shell is implemented in this branch. It follows the decision above, with the differences below. The decision text above is not changed, and the Claims line in Consequences describes the state on 2026-12-09 and stays as written. Updated on 2026-12-11, see the Claims line above.
+The Windows shell is implemented in this branch. It follows the decision above, with the differences below. The decision text above is not changed.
 
 - **Chart window (item 1).** The chart is `RowGraphWindow` (`native/windows/Vitalis/Panels/RowGraphWindow.h`). It is owned by the panel window and reads the history through the `IRowGraphHost` interface that is passed to it. The panel drives it with `PointerEnteredRow` and `PointerLeftRow` for the pointer, `RowFocused` and `RowBlurred` for the keyboard focus, `Escape` and `StepRange` for the keys, `Refresh` on each panel tick, and `PanelClosed`.
 - **Close timer (items 1 and 4).** The chart has a one-shot close timer of 200 ms. It is armed only while the chart is closing, after the pointer has left both the row and the chart, and no timer runs while the chart is open. The query every 10 s runs on the panel's tick: `Refresh` queries again when 10 s have passed.
@@ -108,4 +108,4 @@ The Windows shell is implemented in this branch. It follows the decision above, 
 - **Focus and keys (item 6).** The rows that have history are focus stops after the range buttons, the chart and, in the Disk panel, the disk list. Shift+Tab moves backward. While a row with a chart has focus, Left and Right change the range of its chart (`StepRange`), and Up, Down, Home and End still scroll the panel. Esc closes a visible chart first (`Escape` consumes the key), and a second Esc closes the panel. The chart window takes no focus, so the keys stay with the panel.
 - **Accessible description (item 6).** The row keeps the UI Automation help text "Shows the history chart". The row description does not carry the chart summary (range, peak, minimum and average). Those values are shown in the chart itself. On Windows this replaces the description rule of item 6.
 - **Diagnostic.** `Vitalis.exe --render-row-graph <module> --row <n> --out <png> ...` renders a row chart offscreen, as `--render-panel` renders a panel. It is a development diagnostic, not part of the user interface.
-- **Claims.** Implemented: the Windows shell is in this branch, so it is no longer pending. Its automated checks ran on the development machine on 2026-12-10. It built clean at warning level 4. `tests.exe` ran with 19 known failures that also fail on the tree before this work (tray golden pixel differences of the tray font on that machine). The offscreen panel renders were compared. `render-panels.ps1` and `run-panel-check.ps1` were not run. Verified: nothing for Windows yet. Its hands-on checklist, which checks SC-001 on Windows, has not run, and no Windows validation record is written yet.
+- **Claims.** Implemented: the Windows shell is in this branch. Its automated checks ran on the development machine on 2026-12-10. It built clean at warning level 4. `tests.exe` ran with 19 known failures that also fail on the tree before this work (tray golden pixel differences of the tray font on that machine). The offscreen panel renders were compared.

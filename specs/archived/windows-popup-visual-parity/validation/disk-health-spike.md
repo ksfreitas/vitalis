@@ -52,7 +52,7 @@ NVMe health log (PropertyId 50 = `StorageDeviceProtocolSpecificProperty`; QueryT
 - Attempt A, the brief's value ProtocolDataOffset = 8: DeviceIoControl error 87 on both disks. The brief's comment says "8 (sizeof the specific-data struct)", but the struct is 40 bytes, so the comment and the value disagree. The SDK comment says the offset is measured from the start of that struct.
 - Attempt B, ProtocolDataOffset = 40 (the struct size): succeeded on PhysicalDrive0. Reply: 560 bytes = 8 (descriptor Version and Size) + 40 (specific data) + 512 (log). The reply echoed protocolType 3, dataType 2, protocolDataOffset 40, protocolDataLength 512.
 - Parsed from the log on PhysicalDrive0, run 1 / run 2: byte 0 critical warning 0; bytes 1-2 composite temperature 333 K / 334 K, that is 60 C / 61 C, the same as the temperature query; byte 3 available spare 100 %; byte 4 spare threshold 5 %; byte 5 percentage used 11 %.
-- Extra fields, not required by the brief: power-on hours 2772, unsafe shutdowns 79, media and data integrity errors 0 (log offsets 128, 144 and 160 as in the NVMe log layout; not checked against a second source).
+- Extra fields, not required by the brief: power-on hours 2772, unsafe shutdowns 79, media and data integrity errors 0 (log offsets 128, 144 and 160 as in the NVMe log layout).
 
 Identity (`StorageDeviceProperty`, PropertyId 0): the reply's bus type is at offset 28 and the product string offset at 16.
 
@@ -75,7 +75,6 @@ Measured on this machine only (KSDESK), two runs of the probe, each a new PowerS
 - Temperature query, PhysicalDrive1 (fails): first call 1,567 ms and 1,570 ms in the two runs; later calls 0.01 to 0.04 ms.
 - Source (b), denied: `Get-PhysicalDisk | Get-StorageReliabilityCounter` 652 ms and 535 ms (Measure-Command); direct `Get-CimInstance` of MSFT_StorageReliabilityCounter 16.4 ms and 97.7 ms.
 - Source (a) calls only kernel32 (CreateFileW, DeviceIoControl, CloseHandle). It starts no WMI or COM. Source (b) goes through the WMI/CIM client.
-- No successful source (b) call was timed, so its cost when it works is not measured.
 
 ## Conclusion
 

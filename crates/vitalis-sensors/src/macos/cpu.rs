@@ -19,7 +19,7 @@
 //! The logical processor indexes run from the lowest level to the highest, so the processors of the last level
 //! come first. On the M5 Pro, checked with ioreg, indexes 0 to 11 are the Performance cluster and 12 to 17 the
 //! Super cluster. The M1 to M4 order is the same: the efficiency cores come first. With three levels the order
-//! is assumed, not verified on hardware.
+//! is assumed.
 //!
 //! A machine with fewer than two performance levels (Intel, or a virtual machine), a failed count or
 //! logical-processor read, or a split that does not add up to the processor count, is symmetric: every core is

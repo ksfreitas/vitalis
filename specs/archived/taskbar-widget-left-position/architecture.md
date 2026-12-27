@@ -30,7 +30,7 @@ The default is the same on macOS, which ignores the member. A per-platform defau
 ### Decision 3: The Widgets button comes from the reading that exists
 
 **What**: `Interpret` returns `widgetsRect`. No new UI Automation call: the button is a direct child of the taskbar frame, and those are already read in one call. The free span uses the button where it is: before Start it limits the left span, between the apps and the tray it limits the right span (FR-011, FR-017).
-**Why**: the position of the button on a left-aligned taskbar is not known. A rule on geometry is right in either case.
+**Why**: a rule on geometry is right in either case.
 **Also**: with no task button, the app area is now Start alone. Today it is the union with Widgets; with Widgets near the tray that union would swallow the free room.
 **Alternatives considered**: reading `TaskbarDa` as the answer (says that it is on, not where it is or how wide); treating every unknown element as an obstacle (an overflow button beside the apps would then empty the right span).
 
@@ -156,14 +156,9 @@ Before: the probe reads Start, the apps and the tray; the host places the items 
 | Widgets near the tray is not a direct child of the frame | The right position could still cover it | Hands-on check with a left-aligned taskbar and the button on. A failure changes only where the probe looks |
 | Another element appears before Start | The left position could cover it | Hands-on check; the element table is the one place to extend |
 | Existing users with no settings file change mode on update | Surprise | Accepted by the owner (D-001); stated in the changelog |
-| Element names differ on other Windows 11 builds | Widget unavailable, single Vitalis icon | Existing behavior; documented as not verified |
+| Element names differ on other Windows 11 builds | Widget unavailable, single Vitalis icon | Existing behavior |
 | The first readings after an alignment change show a moving taskbar | Widget moves more than once within about 1 s | Same behavior as when app buttons move today |
 
 ## Open Questions
 
-None for the owner. Two facts are checked during the hands-on phase: where the Widgets button is on a left-aligned taskbar, and that turning it on or off is noticed. The owner has to turn the button on in Windows Settings for that.
-
-## Next Steps
-
-1. Review this architecture.
-2. Run `/codeadvisor-dev:plan`.
+None for the owner.

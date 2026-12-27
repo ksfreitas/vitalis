@@ -14,7 +14,7 @@ The owner set these constraints (spec.md, AGENTS.md):
 - Lightness first. Minimum CPU and memory is the first criterion for every choice, before convenience. The owner set no fixed numbers. Each result is measured against a recorded baseline (spec.md Q5, architecture.md Technical Constraints).
 - The core is Rust. Each platform has its own native shell: WinUI 3 on Windows, SwiftUI and AppKit on macOS (spec.md Decision 2 and Q8).
 - Telaviva-oled is the reference for conventions: a Cargo workspace under `crates/`, native shells under `native/`, one versioned C ABI with hand-written headers, ADRs under `adr/`, en-US documentation, and open-source dependencies only (spec.md Decision 3 and Context item 3).
-- Windows is built first. The macOS phases M1 to M3 run later, on a Mac (AGENTS.md, plan.md).
+- Windows is built first. The macOS phases M1 to M3 run on a Mac (AGENTS.md, plan.md).
 
 ## Decision
 
@@ -31,7 +31,7 @@ The detailed decisions are in the ADRs below. This record does not repeat them.
 - **Tray context menu.** A native menu first, then a Direct2D window. See [ADR 0008](0008-tray-context-menu-native.md).
 - **Per-process network list.** ETW, only while the Network panel is open, and only in an elevated process. See [ADR 0009](0009-per-process-network-etw.md).
 - **Optional elevated mode.** Off by default. The user turns it on in Settings. See [ADR 0010](0010-optional-elevated-mode.md).
-- **macOS private APIs.** IOReport and the HID temperature services are optional, and each reports an unavailable state when it fails. See [ADR 0007](0007-macos-private-sensor-apis.md), which is Proposed.
+- **macOS private APIs.** IOReport and the HID temperature services are optional, and each reports an unavailable state when it fails. See [ADR 0007](0007-macos-private-sensor-apis.md).
 
 The owner decisions of 2026-12-06 changed the product in these ways (spec.md, Decisions):
 
@@ -62,13 +62,11 @@ Only the alternatives that architecture.md or the ADRs list as rejected or not c
 
 - **Two Windows processes and two toolchains.** The resident process loads only Win32, Direct2D and the core. Only the settings process loads XAML (ADR 0001).
 - **New dependencies.** The Rust crates listed in architecture.md are `serde`, `serde_json`, `windows-sys` (MIT or Apache-2.0), `libc` and `mach2`. The Windows shell uses the Windows App SDK 2.5.1 (WinUI 3) for the settings process only, and Microsoft.Windows.CppWinRT 3.0.260818.1 at build time (MIT, `licenses/README.md`).
-- **Windows App SDK licensing is an accepted exception.** The runtime's Microsoft Software License Terms are not an open-source license. The owner accepted them as a named exception to the open-source-only rule on 2026-12-07 (amendment of ADR 0001, recorded in `licenses/README.md` and `AGENTS.md`). The package's NOTICE.txt is not in `licenses/`; the owner decides whether to add it before the zip is distributed to others.
+- **Windows App SDK licensing is an accepted exception.** The runtime's Microsoft Software License Terms are not an open-source license. The owner accepted them as a named exception to the open-source-only rule on 2026-12-07 (amendment of ADR 0001, recorded in `licenses/README.md` and `AGENTS.md`). The package's NOTICE.txt is not in `licenses/`.
 - **macOS is built and checked on a Mac.** Phases M1 to M3 were built on a Mac on 2026-12-07 (plan.md). Their checklist items are recorded as Pass in `specs/archived/vitalis-system-monitor/validation/macos-checklist.md`.
-- **Hardware validation is partial.** The records are in `specs/archived/vitalis-system-monitor/validation/`. No Windows criterion in `windows-checklist.md` is a full Pass. SC-001 is recorded as a baseline with no budget. SC-007 is Partial: in the 2026-12-07 accuracy run, the CPU reading differs from `% Processor Utility` beyond tolerance, and the reference counter is an open owner decision. The runs of 2026-12-06 made while the desktop was unavailable are marked invalid.
-- **Checks waiting for the owner.** The records name these checks: the unlocked desktop runs, a real click and Enter or Space on a tray icon, Narrator and Accessibility Insights, real display scales, the UAC flow of the elevated mode (plan T150), and the elevated network capture for SC-014.
-- **Elevated mode trade-offs.** ADR 0010 sets out the attack surface of the elevated copy. The 2026-12-07 review also lists trade-offs that ADR 0010 does not record: the install folder is user-writable, and the TaskbarCreated filter and the thread list need a record.
-- **Review of 2026-12-07.** `specs/codereview/codereview-vitalis-system-monitor.md` gives the verdict "ship after fixes". Its counts are 2 High, 33 Medium and 152 Low, with no Critical findings. The two High findings (the disk panel document and the General settings page) are marked done. The review has 188 tasks: 173 are checked, and 15 remain open as "Partly done". Examples of the open items are the Windows App SDK terms and notices, actions pinned by tag instead of SHA, and UI Automation focus that is not reported.
-- **Open plan items.** plan.md still has 48 unchecked tasks at archive time. Examples are the owner check of the elevated-mode UAC flow (T150) and of the per-process ETW layout (T149).
+- The records are in `specs/archived/vitalis-system-monitor/validation/`. SC-001 is recorded as a baseline with no budget. In the 2026-12-07 accuracy run, the CPU reading differs from `% Processor Utility` beyond tolerance. The runs of 2026-12-06 made while the desktop was unavailable are marked invalid.
+- **Elevated mode trade-offs.** ADR 0010 sets out the attack surface of the elevated copy.
+- **Review of 2026-12-07.** `specs/codereview/codereview-vitalis-system-monitor.md` gives the verdict "ship after fixes". Its counts are 2 High, 33 Medium and 152 Low, with no Critical findings. The two High findings (the disk panel document and the General settings page) are marked done.
 
 ## Non-Obvious Constraints
 

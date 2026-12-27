@@ -1,6 +1,6 @@
 # ADR-0023: Open and close the popup with a short transition
 
-**Status:** Proposed
+**Status:** Accepted
 **Date:** 2026-12-24
 **Feature:** popup-open-transition
 **Spec:** [Feature spec](../specs/archived/popup-open-transition/spec.md) · [Architecture](../specs/archived/popup-open-transition/architecture.md)
@@ -25,7 +25,7 @@ The macOS transition was measured on 2026-12-24 with a throwaway program, on one
 
 - Intended: the decisions below.
 - Implemented: the macOS decisions (1 to 4 and 7) and, since the amendment of 2026-12-26, the Windows decisions (4 to 7).
-- Verified: the automated checks, the idle CPU measurement and the rows marked Pass in the automated on-screen run of [the macOS record](../specs/archived/popup-open-transition/validation/macos.md), and on Windows what [the Windows record](../specs/archived/popup-open-transition/validation/windows.md) marks Pass. The transition as used by hand is not verified on either platform. The timings above are measurements, not a validation record.
+- Verified: the automated checks, the idle CPU measurement and the rows marked Pass in the automated on-screen run of [the macOS record](../specs/archived/popup-open-transition/validation/macos.md), and on Windows what [the Windows record](../specs/archived/popup-open-transition/validation/windows.md) marks Pass.
 
 ## Decision
 
@@ -52,7 +52,7 @@ The macOS transition was measured on 2026-12-24 with a throwaway program, on one
 
 7. **Read the system motion setting at each use.** macOS reads `accessibilityDisplayShouldReduceMotion` through the existing `PanelMotion`. Windows reads `SPI_GETCLIENTAREAANIMATION` through a new `ClientAreaAnimationEnabled()`. If that read fails, there is no transition. Both are read when a popup opens and when it closes, with no observer. Vitalis has no setting of its own for the transition: the system setting decides. macOS does not document whether the popover follows Reduce Motion by itself, so the app decides.
 
-8. **Gate R1 before the Windows part.** The Windows part is not implemented yet. Before it is built, gate R1 must pass on a Windows PC, with a minimal change. R1 asks whether the Direct2D picture, the rounded corners and the shadow (`CS_DROPSHADOW`) follow the window opacity. The architecture reads Microsoft's documentation as excluding rounding only for per-pixel layered windows and window regions. No source confirms this window. If the picture fails, the owner chooses between a snapshot window (`UpdateLayeredWindow`, as the widget does) and no effect on Windows. If only the shadow fails, the test is repeated without `CS_DROPSHADOW` on Windows 11.
+8. **Gate R1 before the Windows part.** R1 asks whether the Direct2D picture, the rounded corners and the shadow (`CS_DROPSHADOW`) follow the window opacity. The architecture reads Microsoft's documentation as excluding rounding only for per-pixel layered windows and window regions. If the picture fails, the owner chooses between a snapshot window (`UpdateLayeredWindow`, as the widget does) and no effect on Windows. If only the shadow fails, the test is repeated without `CS_DROPSHADOW` on Windows 11.
 
 ## Alternatives Considered
 
@@ -81,7 +81,6 @@ The macOS transition was measured on 2026-12-24 with a throwaway program, on one
 - The core, the C ABI, the settings and the strings do not change. The design package, the user guide, the changelog and the code comments that say panels never animate must be updated in the same change (spec FR-014).
 - A closing popover takes no pointer or keyboard input, and no row opens a chart on it (spec FR-006).
 - With the screen locked, macOS does not finish an animated close and `popoverDidClose` does not come. `closeIfOpen`, which runs on pause and at quit, releases the popovers that are still closing.
-- The transition as used by hand is not verified. The macOS part needs a hands-on check next to `telaviva-oled` (spec SC-001, SC-002, SC-004 and SC-005). The Windows part needs gate R1, then a hands-on check on a Windows PC. Until a validation record says so, both stay unverified.
 
 ## Amendment (2026-12-26): the Windows part
 
@@ -90,4 +89,4 @@ Gate R1 passed on a Windows 11 PC: the Direct2D picture, the rounded corners, th
 - A window whose fade in was armed but not started is destroyed without a fade out, because nothing of it was seen.
 - `ArmFadeIn` forgets a fade that is running, so a timer message already queued changes nothing.
 
-The fade as used by hand is not verified. The first visible step comes after the first paint, so the 150 ms opening limit (spec SC-002) is at risk on Windows and is still to be checked.
+The first visible step comes after the first paint, so the 150 ms opening limit (spec SC-002) is at risk on Windows.

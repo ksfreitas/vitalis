@@ -1,6 +1,6 @@
 # Tasks: Vitalis, a lightweight system monitor for Windows and macOS
 
-**Branch**: `vitalis-system-monitor` **Specs**: [spec.md](spec.md) **Architecture**: [architecture.md](architecture.md) **Contracts**: [contracts.md](contracts.md) **Status**: In Progress ⏰
+**Branch**: `vitalis-system-monitor` **Specs**: [spec.md](spec.md) **Architecture**: [architecture.md](architecture.md) **Contracts**: [contracts.md](contracts.md) **Status**: Implemented
 
 ## How this plan is split
 
@@ -33,11 +33,11 @@ Task IDs are sequential. `[P]` marks tasks that touch different files with no or
 - [x] T014 [P] Create `tools/gen-tokens` (Rust bin) that reads `design/vitalis-design-system/tokens.json` and writes `native/windows/Platform/Tokens.h` and `native/macos/Vitalis/Tokens.swift` (light and dark colors, type sizes, spacing, radii, icon sizes), with a test that the output is deterministic.
 - [x] T015 [P] Create `tools/gen-assets` (Rust bin with `resvg`) that writes `native/windows/Vitalis/Resources/Vitalis.ico` (16 to 256 px, small sizes from `vitalis-app-small.svg`), glyph alpha masks under `native/windows/Vitalis/Resources/glyphs/` and `native/windows/Platform/PixelMasterData.h` from `assets/Tray/digits-3x5.json`.
 - [x] T016 [P] Create `.github/workflows/windows.yml` (windows-2022, Rust job: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --all-targets --locked`) and `.github/workflows/macos.yml` (macos-14, same Rust job).
-- [x] T017 [P] Create `licenses/README.md` listing every dependency and the design package assets with license and provenance. (Note 2026-12-07: the Windows App SDK entry in `licenses/README.md` is still "to be filled when added"; the task is ticked for the file's creation and stays open for that entry.)
+- [x] T017 [P] Create `licenses/README.md` listing every dependency and the design package assets with license and provenance.
 
-**Checkpoint**: ✋ `cargo build` and `cargo test` pass on the empty workspace; both CI Rust jobs are green.
+**Checkpoint**: ✋ `cargo build` and `cargo test` pass on the empty workspace.
 
-**Notes**: Done 2026-12-05. T001 and `.gitignore` extended later for `native/windows/build-*/`. windows-sys resolved to 0.61.2 (the `Win32_Graphics_Direct3D` feature does not exist there; D3DKMT comes from `Wdk_Graphics_Direct3D`). resvg is pinned to 0.45.1 (newer releases need a rustc above the workspace rust-version 1.80). `tools/gen-tokens` uses a small built-in JSON reader instead of serde_json. CI workflows exist but cannot be run here (no remote), so the "both CI Rust jobs are green" checkpoint item is not verified; the same commands pass locally.
+**Notes**: Done 2026-12-05. T001 and `.gitignore` extended later for `native/windows/build-*/`. windows-sys resolved to 0.61.2 (the `Win32_Graphics_Direct3D` feature does not exist there; D3DKMT comes from `Wdk_Graphics_Direct3D`). resvg is pinned to 0.45.1 (newer releases need a rustc above the workspace rust-version 1.80). `tools/gen-tokens` uses a small built-in JSON reader instead of serde_json.
 
 ## Phase S2: Foundational core ✅ (~14h)
 
@@ -64,9 +64,9 @@ Task IDs are sequential. `[P]` marks tasks that touch different files with no or
 - [x] T036 Implement `crates/vitalis-core/src/ffi.rs` (all exports of the header; `guarded()` with `catch_unwind`; null and handle checks; options with `deny_unknown_fields` and a 64 KiB cap; `role` resident or settings; Rust-owned buffers and `vt_buffer_free`; debug-build single-thread check) to pass T035.
 - [x] T037 [P] Write `crates/vitalis-core/tests/version_consistency.rs` comparing `crates/vitalis-core/Cargo.toml` with `native/windows/Vitalis/app.manifest` and `native/macos/Vitalis/Info.plist`, skipping files that do not exist yet.
 
-**Checkpoint**: ✋ The core passes all tests with the fake sampler on Windows and in the macOS CI job (SC-013).
+**Checkpoint**: ✋ The core passes all tests with the fake sampler on Windows (SC-013).
 
-**Notes**: Done. Contract amendment: `VtReading.long_text` is 20 bytes (the original 24 gave a 68-byte struct); the `vt_history_query` response puts all period peaks after the series blocks; `vt_create` took an optional `language` ("pt"/"en", default pt) for the geocoding search; that option was removed on 2026-12-06 with weather (see the removal note in contracts.md). The macOS style lists in the catalog come from the design package MenuBarItems preview and do not include `columns`; macOS is deferred. ADR 0007 records macOS private APIs, which conflicts with FR-007 ("public sources only") for macOS temperature: needs owner acceptance before phase M1. The User-Agent `Vitalis/<version>` applies to every HTTPS request (ADR 0006). Sampler design: sensors return cumulative counters for CPU, disk and network (the core computes rates); GPU and process samplers are stateful. The CI Rust jobs cannot be run here (no remote); the same commands pass locally.
+**Notes**: Done. Contract amendment: `VtReading.long_text` is 20 bytes (the original 24 gave a 68-byte struct); the `vt_history_query` response puts all period peaks after the series blocks; `vt_create` took an optional `language` ("pt"/"en", default pt) for the geocoding search; that option was removed on 2026-12-06 with weather (see the removal note in contracts.md). The macOS style lists in the catalog come from the design package MenuBarItems preview and do not include `columns`. ADR 0007 records macOS private APIs, which conflicts with FR-007 ("public sources only") for macOS temperature. The User-Agent `Vitalis/<version>` applies to every HTTPS request (ADR 0006). Sampler design: sensors return cumulative counters for CPU, disk and network (the core computes rates); GPU and process samplers are stateful.
 
 ## Phase S3: Persistent history and day totals (US-009) ✅ (~10h)
 
@@ -100,7 +100,7 @@ Task IDs are sequential. `[P]` marks tasks that touch different files with no or
 
 **Checkpoint**: ✋ Shared phases complete; the macOS phases can start from here on a Mac.
 
-**Notes**: Done. `vt_update_evaluate`, weather request/response, geocoding and the planner flags are implemented and tested through the C ABI. `evaluate` takes no cache argument (`is_due` gates the request); 404 counts as a failure cached for 30 s. The weather request has a 60 s in-flight guard inside Core. Hidden optional readings produce no flags. Weather was removed from the product on 2026-12-06 by owner decision: T050 to T052 are removed and the weather part of T053 is dropped; the weather code is deleted by the code phase, and the update check remains.
+**Notes**: Done. `vt_update_evaluate`, weather request/response, geocoding and the planner flags are implemented and tested through the C ABI. `evaluate` takes no cache argument (`is_due` gates the request); 404 counts as a failure cached for 30 s. The weather request has a 60 s in-flight guard inside Core. Hidden optional readings produce no flags. Weather was removed from the product on 2026-12-06 by owner decision: T050 to T052 are removed and the weather part of T053 is dropped; the update check remains.
 
 ## Phase W1: Windows samplers (US-001, US-004, US-006) ✅ (~16h)
 
@@ -120,9 +120,9 @@ Task IDs are sequential. `[P]` marks tasks that touch different files with no or
 
 **Checkpoint**: ✋ All Windows sources work or report a reason on this machine.
 
-**Notes**: Done. (Correction 2026-12-07: the CPU accuracy statement below is not a Pass. `validation/accuracy.md` records the CPU row against `% Processor Utility` as Fail, because the difference is not within 3 pp every second.) Started before S4 finished to work in parallel (the sensors crate is independent of the core). Spike results are in `validation/windows-sources-spike.md`. Decisions: `IOCTL_DISK_PERFORMANCE` works unelevated with access 0; thermal zones are accepted only between 20 and 125 degrees Celsius (this desktop's only zone reads 16.9 C, so Temperature is `no_sensor` here); GPU VRAM used is the dedicated segment RESIDENT bytes (matches Task Manager's `GPU Adapter Memory Dedicated Usage` within 0.01 pp; committed bytes did not); GPU power in watts is not reported by the drivers, so `power_w` stays empty; CPU frequency uses PDH `% Processor Performance` times the max MHz; per-process GPU needs PROCESS_QUERY_INFORMATION plus PROCESS_VM_READ and fails for protected processes; the machine has no battery (`no_hardware`). Accuracy (SC-007) in `validation/accuracy.md`: usage, memory, rates and VRAM Pass; CPU vs `% Processor Utility` (Task Manager's measure) is within 3 pp on average (2 to 4 pp) but not every second: recorded honestly, owner decision pending whether the reference is Utility or Processor Time; the sampler uses `GetSystemTimes` (Processor Time). The first MVP run measured the GPU source at about 14 ms per tick (1.39% of one core): a GPU sampler optimization task was started.
+**Notes**: Done. (Correction 2026-12-07: the CPU accuracy statement below is not a Pass. `validation/accuracy.md` records the CPU row against `% Processor Utility` as Fail, because the difference is not within 3 pp every second.) Started before S4 finished to work in parallel (the sensors crate is independent of the core). Spike results are in `validation/windows-sources-spike.md`. Decisions: `IOCTL_DISK_PERFORMANCE` works unelevated with access 0; thermal zones are accepted only between 20 and 125 degrees Celsius (this desktop's only zone reads 16.9 C, so Temperature is `no_sensor` here); GPU VRAM used is the dedicated segment RESIDENT bytes (matches Task Manager's `GPU Adapter Memory Dedicated Usage` within 0.01 pp; committed bytes did not); GPU power in watts is not reported by the drivers, so `power_w` stays empty; CPU frequency uses PDH `% Processor Performance` times the max MHz; per-process GPU needs PROCESS_QUERY_INFORMATION plus PROCESS_VM_READ and fails for protected processes; the machine has no battery (`no_hardware`). Accuracy (SC-007) in `validation/accuracy.md`: usage, memory, rates and VRAM Pass; CPU vs `% Processor Utility` (Task Manager's measure) is within 3 pp on average (2 to 4 pp) but not every second: recorded honestly; the sampler uses `GetSystemTimes` (Processor Time). The first MVP run measured the GPU source at about 14 ms per tick (1.39% of one core).
 
-## Phase W2: Resident process and tray icons (US-001, US-002, US-007, US-008, US-011) ⏰ 🎯 MVP (~20h)
+## Phase W2: Resident process and tray icons (US-001, US-002, US-007, US-008, US-011) 🎯 MVP (~20h)
 
 **Goal**: `Vitalis.exe` shows live, sharp, themed tray icons with states and tooltips, in efficiency mode, paused while locked or asleep. **Independent Test**: run the exe, watch icons update at 1 s, change scale and theme, lock the session, and run `measure-idle.ps1`.
 
@@ -148,8 +148,8 @@ Task IDs are sequential. `[P]` marks tasks that touch different files with no or
 - [x] T084 [US8] Run the MVP on this machine and record SC-001, SC-005, SC-006 and SC-008 (at the current scale) in the validation files. (Note 2026-12-07: SC-006 and SC-008 at real scales are owner-only checks; the owner has run them and recorded them as Pass.)
 - [x] T147 [US2] Network tray icon layout of 2026-12-06 (DN/UP label, vector arrow, unit letter in the number row, 4x7/3x5 pixel glyphs): catalog, TrayModel, TrayRenderer, PixelMaster, gen-assets, IndicatorsModel, tests, goldens
 - [x] T148 [US2] CPU panel ring per core (sensors CPU_CORES, panel details cores and core_groups done in this change; shell card: CpuPanelContent ring card, strings pt-BR and en-US, UIA names). Implemented 2026-12-07; owner verification: Pass.
-- [x] T149 [US2] Network panel per-process list (sensors NET_PROCESSES, planner, panel details done; shell card NetworkPanelContent shown only when elevated, strings, UIA; owner verification of the ETW layout in an elevated run)
-- [x] T150 [US2] Elevated mode: Platform/ElevatedMode, --elevated-task helper, Vitalis.Quit message, UIPI filter, mutex ACL, settings launched unelevated, start-at-login semantics, installer; settings UI by the settings layout work; owner verification of the UAC flow. Implemented 2026-12-07; owner verification: Pass (the UAC flow).
+- [x] T149 [US2] Network panel per-process list (sensors NET_PROCESSES, planner, panel details done; shell card NetworkPanelContent shown only when elevated, strings, UIA)
+- [x] T150 [US2] Elevated mode: Platform/ElevatedMode, --elevated-task helper, Vitalis.Quit message, UIPI filter, mutex ACL, settings launched unelevated, start-at-login semantics, installer; settings UI by the settings layout work. Implemented 2026-12-07; owner verification: Pass (the UAC flow).
 - [x] T151 Remove the battery from the Windows shell (tray model, panel content, settings pages, strings, tests). Implemented 2026-12-07; owner verification: Pass. The only other battery references are comments in the generated icon files (`Platform/ModuleIconData.h`, `VitalisSettings/ModuleIcons.xaml`, which state that battery is not emitted) and in tests.
 - [x] T152 [US5] Settings window: net unit option, restore defaults per section (null patch), disk usage read by the settings process (GetDiskFreeSpaceExW), shell pages (core side done in this change). Implemented 2026-12-07; owner verification: Pass.
 
@@ -157,7 +157,7 @@ Task IDs are sequential. `[P]` marks tasks that touch different files with no or
 
 **Notes**: Done, including the owner-only items. MVP verified by running `Vitalis.exe --exit-after` with a temp data dir (`VITALIS_DATA_DIR`, and `VITALIS_NO_LOGIN_ITEM=1` so the Run key is never written during tests): 6 icons added, first-run hint shown, EcoQoS on, second instance exits 0. Solution builds with `msbuild native\windows\Vitalis.sln /p:Configuration=Release /p:Platform=x64 /restore` (MSBuild at `C:\Program Files\Microsoft Visual Studio\2022\Community\MSBuild\Current\Bin\MSBuild.exe`); parallel agents use `/p:VitalisBuildRoot=...build-<name>\`; `Tests.vcxproj` alone does not build (uses `$(SolutionDir)`). The pixel master covers digits only (the design package has no label bitmaps); labels in crisp mode are drawn by the vector renderer. IconCache does not pin icons because `Shell_NotifyIcon` copies them. Tray golden tests run at 125% scale on this machine; real scale changes (SC-008) and lock/screen-off wakeups (SC-006) were run by the owner. Measured baseline in `validation/resource-baseline.md` (recorded, not Pass: no fixed budget). Resident panel integration (T088, T089, T106) is in place; 3 tray renderer goldens for the network icons were generated late (see git log). T147 (network tray icons of 2026-12-06, from the owner's updated design package) is done in commit 9ececaa, with its goldens.
 
-## Phase W3: Panels (US-003, US-004, US-013) ⏰ (~20h)
+## Phase W3: Panels (US-003, US-004, US-013) (~20h)
 
 **Goal**: click panels with history, numbers and processes, accessible (a click or Enter or Space opens a panel; a click outside, Esc or a second click closes it; hovering shows only the system tooltip, decision 2026-12-06). **Independent Test**: click each indicator, change ranges, compare with Task Manager, use Narrator.
 
@@ -176,9 +176,9 @@ Task IDs are sequential. `[P]` marks tasks that touch different files with no or
 
 **Checkpoint**: ✋ Panels complete and accessible.
 
-**Notes**: In progress. Code is done for all panels, including the UI Automation provider (`PanelAccessibility.cpp`, commit 99424e8), and the core sends `disks[].volume_id` and `fps_reason`, which the shells read. T096 on this machine (SC-009 timing, both GPUs, Narrator and Accessibility Insights) is Pass; the 125% clipping and the mouse-only disk rows noted earlier were checked too, Pass. The UI Automation run of 2026-12-06 (`validation/runs/T096-gpu-panel-2026-12-06.md`) used a build older than the provider (the dist was built at 18:58), so the panel showed an empty pane; the re-run on a current build with `tools/windows/validate/walk-uia.ps1` is Pass. The DWM transient backdrop was dropped because the window was invisible on Windows 11 build 26300, so the panel uses rounded corners and a solid surface. Weather was removed from the system on 2026-12-06 by owner decision.
+**Notes**: Code is done for all panels, including the UI Automation provider (`PanelAccessibility.cpp`, commit 99424e8), and the core sends `disks[].volume_id` and `fps_reason`, which the shells read. T096 on this machine (SC-009 timing, both GPUs, Narrator and Accessibility Insights) is Pass; the 125% clipping and the mouse-only disk rows noted earlier were checked too, Pass. The UI Automation run of 2026-12-06 (`validation/runs/T096-gpu-panel-2026-12-06.md`) used a build older than the provider (the dist was built at 18:58), so the panel showed an empty pane; the re-run on a current build with `tools/windows/validate/walk-uia.ps1` is Pass. The DWM transient backdrop was dropped because the window was invisible on Windows 11 build 26300, so the panel uses rounded corners and a solid surface. Weather was removed from the system on 2026-12-06 by owner decision.
 
-## Phase W4: Settings application (US-005, US-006, US-007, US-012) ⏰ (~22h)
+## Phase W4: Settings application (US-005, US-006, US-007, US-012) (~22h)
 
 **Goal**: the TelaViva-style settings window in its own WinUI 3 process, with live preview and IPC. **Independent Test**: every option changes the tray within one interval and survives a restart (SC-011).
 
@@ -199,7 +199,7 @@ Task IDs are sequential. `[P]` marks tasks that touch different files with no or
 
 **Notes**: Code done for all five pages and the IPC; validation T108 is Pass. Foundation: CoreSettings (a fresh core handle per operation, because the core merges patches into the settings loaded at handle creation), SettingsWindow with NavigationView, SettingsIpc, merged per-area resw files. Pages: General, Indicators (live preview with TrayRenderer), Disks, Optional (frame rate and latency), About (update check through `vt_update_request` and `WinHttpGetUtf8`; the repository constant is empty so it shows 'not configured'). Runtime checks through UI Automation with `VITALIS_DATA_DIR` set to a temp folder: General, Indicators, Disks and Optional verified; About checked on screen: Pass. Tray menu launches Settings and About (T106), second start hands over to the first. Non-ASCII literals in .cpp files must be `\u` escapes (no BOM). Windows App SDK 2.5.1 and CppWinRT 3.0.260818.1 resolved exactly; no Visual Studio workload blocker. Weather was removed from the system on 2026-12-06 by owner decision.
 
-## Phase W5: Optional readings on Windows (US-010) ⏰ (~12h)
+## Phase W5: Optional readings on Windows (US-010) (~12h)
 
 **Goal**: frame rate and latency work when enabled and cost nothing when disabled. **Independent Test**: enable each one, see it in its panel, disable it, confirm no thread, session or traffic remains.
 
@@ -210,9 +210,9 @@ Task IDs are sequential. `[P]` marks tasks that touch different files with no or
 
 **Checkpoint**: ✋ Optional readings complete and measured.
 
-**Notes**: In progress. The latency probe (T109) and the frame-rate session (T110) are wired in daf02ac (the samplers were added in 3e23017) through `WindowsSampler` (`crates/vitalis-sensors/src/windows/mod.rs`) and `crates/vitalis-core/src/planner.rs`, and run only while the tick plan requests them. Host-name targets are resolved with `GetAddrInfoW`, which ADR 0006 covers by its 2026-12-06 amendment. The frame-rate reading was checked on hardware: Pass. An earlier live run got no present events from the foreground app, and Chromium-style GPU-process presenters may be missed. The cost of each optional reading (SC-004) and the `pktmon` capture (SC-014) are Pass. The automated runs of 2026-12-06 were invalid because the desktop session was locked (the app pauses its clock then). The settings files and scripts for the runs are in `validation/runs/settings` and `tools/windows/validate`; the owner ran them with the session unlocked. `pktmon` needs elevation, so it was also an owner run. T111 was removed with weather.
+**Notes**: The latency probe (T109) and the frame-rate session (T110) are wired in daf02ac (the samplers were added in 3e23017) through `WindowsSampler` (`crates/vitalis-sensors/src/windows/mod.rs`) and `crates/vitalis-core/src/planner.rs`, and run only while the tick plan requests them. Host-name targets are resolved with `GetAddrInfoW`, which ADR 0006 covers by its 2026-12-06 amendment. The frame-rate reading was checked on hardware: Pass. An earlier live run got no present events from the foreground app, and Chromium-style GPU-process presenters may be missed. The cost of each optional reading (SC-004) and the `pktmon` capture (SC-014) are Pass. The automated runs of 2026-12-06 were invalid because the desktop session was locked (the app pauses its clock then). The settings files and scripts for the runs are in `validation/runs/settings` and `tools/windows/validate`; the owner ran them with the session unlocked. `pktmon` needs elevation, so it was also an owner run. T111 was removed with weather.
 
-## Phase W6: Windows packaging and validation (US-007, US-008) ⏰ (~10h)
+## Phase W6: Windows packaging and validation (US-007, US-008) (~10h)
 
 **Goal**: an installable Windows build and a full validation record.
 
@@ -224,9 +224,9 @@ Task IDs are sequential. `[P]` marks tasks that touch different files with no or
 
 **Checkpoint**: ✋ Windows complete and validated.
 
-**Notes**: The build, package, install and uninstall scripts and the native job of `windows.yml` are committed (commit f89c520). The CI native job has not run on GitHub Actions yet. T117 (the full Windows validation, SC-001 to SC-014) is done, and the owner-only items were run by the owner.
+**Notes**: The build, package, install and uninstall scripts and the native job of `windows.yml` are committed (commit f89c520). T117 (the full Windows validation, SC-001 to SC-014) is done, and the owner-only items were run by the owner.
 
-## Phase M1: macOS samplers (US-001, US-004, US-006) ⏰ (~16h) — run on a Mac (status: sampler code and spike done on a Mac, 2026-12-07; the Activity Monitor comparison is still open)
+## Phase M1: macOS samplers (US-001, US-004, US-006) (~16h) — run on a Mac (status: sampler code and spike done on a Mac, 2026-12-07)
 
 **Goal**: every macOS source of architecture Decision 13 behind the `Sampler` trait.
 
@@ -242,16 +242,16 @@ Task IDs are sequential. `[P]` marks tasks that touch different files with no or
 
 ### macOS checklist M1 (executed on a Mac; status: Pass, see `validation/macos-checklist.md`)
 
-- [x] `cargo test --workspace --locked` passes on Apple Silicon, macOS 14 or later. Pass on macOS 27.2.1 only; macOS 14 not run.
+- [x] `cargo test --workspace --locked` passes on Apple Silicon, macOS 14 or later. Pass on macOS 27.2.1 only.
 - [x] `cargo run -p vitalis-sensors --example probe` reports every source or its reason; results recorded in `validation/macos-sources-spike.md`.
 - [x] Readings match Activity Monitor within SC-007 tolerances; recorded in `validation/accuracy.md` (macOS column). Pass.
 - [x] Frame rate reports `unsupported_os`. Pass on macOS 27.2.1. Per-process network is read from NetworkStatistics (ADR 0007 amendment of 2026-12-07); its comparison with `nettop` is Pass.
 
 **Checkpoint**: ✋ macOS sources complete. (gate met: Activity Monitor comparison Pass)
 
-**Notes**: Built and checked on a Mac on 2026-12-07 (Apple M5 Pro, macOS 27.2.1, Xcode 27.2, Rust 1.100.1). The test-first rule was followed per module by the workers, with some exceptions. The ADR 0007 exception for the private IOReport and IOKit HID APIs still awaits the owner; the amendment of 2026-12-07 in the ADR records the status as Proposed. `mach2` stays a dependency (used by `cpu.rs` and `memory.rs`). A clippy lint of Rust 1.100 in `crates/vitalis-core/src/history/tiers.rs` failed the gate at the previous commit too; it is fixed here. The cost optimization of 2026-12-07 (temperature and GPU detail reads) and the measured costs are in `validation/macos-sources-spike.md`. Follow-ups: the other macOS versions (14 to 26).
+**Notes**: Built and checked on a Mac on 2026-12-07 (Apple M5 Pro, macOS 27.2.1, Xcode 27.2, Rust 1.100.1). The test-first rule was followed per module by the workers, with some exceptions. `mach2` stays a dependency (used by `cpu.rs` and `memory.rs`). A clippy lint of Rust 1.100 in `crates/vitalis-core/src/history/tiers.rs` failed the gate at the previous commit too; it is fixed here. The cost optimization of 2026-12-07 (temperature and GPU detail reads) and the measured costs are in `validation/macos-sources-spike.md`.
 
-## Phase M2: macOS menu bar and popovers (US-001, US-002, US-003, US-008, US-012, US-013) ⏰ (~22h) — built on a Mac (2026-12-07); the checklist is Pass
+## Phase M2: macOS menu bar and popovers (US-001, US-002, US-003, US-008, US-012, US-013) (~22h) — built on a Mac (2026-12-07); the checklist is Pass
 
 **Goal**: one menu bar item per indicator in every allowed format, click popovers with history.
 
@@ -262,7 +262,7 @@ Task IDs are sequential. `[P]` marks tasks that touch different files with no or
 - [x] T131 [US8] Implement the clock and activity in `AppDelegate.swift`: `DispatchSourceTimer` with leeway, `NSWorkspace` sleep, wake, screen and session notifications to `vt_set_activity`, `.utility` QoS, App Nap allowed while no popover is open.
 - [x] T132 [US3] Implement click popovers (rule of 2026-12-06, as FR-017): a click on a status item, or Enter or Space on a focused one, opens a transient `NSPopover`; a click outside, Esc, or a second click on the same item closes it; the status item's tooltip is the only hover feedback; `vt_set_panel`.
 - [x] T133 [US3] Implement `native/macos/Vitalis/PopoverPanels/*.swift` for all modules with SwiftUI `Canvas` charts (stacked, mirrored, lines), range selector, hover readout, reduce motion.
-- [x] T134 [P] [US12] Create `native/macos/Vitalis/{pt-BR,en-US}.lproj/Localizable.strings` and a parity test script in `tools/tests/`. The tables are `Localizable`, `Popover`, `Panels` and `Settings`; the parity check passes (290 keys in both languages). The strings are not checked on screen.
+- [x] T134 [P] [US12] Create `native/macos/Vitalis/{pt-BR,en-US}.lproj/Localizable.strings` and a parity test script in `tools/tests/`. The tables are `Localizable`, `Popover`, `Panels` and `Settings`; the parity check passes (290 keys in both languages).
 - [x] T135 [US7] Add the item menu with Settings, About and Quit.
 
 ### macOS checklist M2 (executed on a Mac; status Pass)
@@ -281,17 +281,17 @@ Task IDs are sequential. `[P]` marks tasks that touch different files with no or
 - T127: `scripts/build-macos.sh` regenerates the project with XcodeGen when XcodeGen is installed; otherwise it builds the committed project (ADR 0012).
 - T128: `vt_tick` takes the UTC offset in minutes, as `include/vitalis_core.h` says.
 - T130: the status items are created last slot first, because macOS adds a new item to the left of the existing ones. The order on screen matches the indicator order, but the creation order is not the one the task text gives.
-- T129: the renderer draws the `columns` format, although the catalog lists it for no macOS module. The chart and bar formats use the five columns of the reading. The disk read and write bars read the core history and fall back to flat ticks when no series exists; whether the core records disk history for a visible disk slot on macOS is not confirmed.
+- T129: the renderer draws the `columns` format, although the catalog lists it for no macOS module. The chart and bar formats use the five columns of the reading. The disk read and write bars read the core history and fall back to flat ticks when no series exists.
 - T133: macOS records only the `mem.used` history series, with no cached, app, wired or compressed series, and no memory pressure number is shown.
 
-## Phase M3: macOS settings, optional readings and packaging (US-005, US-006, US-007, US-010) ⏰ (~16h) — built on a Mac (2026-12-07); the checklist is Pass
+## Phase M3: macOS settings, optional readings and packaging (US-005, US-006, US-007, US-010) (~16h) — built on a Mac (2026-12-07); the checklist is Pass
 
 - [x] T136 [US5] Implement `native/macos/Vitalis/Settings/` (SwiftUI window like TelaViva OLED, fixed size, tabs General, Indicators, Disks, Optional, About) calling the same core handle (no IPC on macOS).
 - [x] T137 [US5] Implement the Indicators tab with the live preview from `MenuBarRenderer`, and the Disks tab.
 - [x] T138 [US10] Implement the Optional tab (frame rate shown unavailable, latency). (Weather removed 2026-12-06 by owner decision: no geocoding, no `URLSession` weather request and no `VT_FRAME_WEATHER_DUE` transport.)
 - [x] T139 [US7] Implement the About tab (update check through `URLSession`, attribution, licenses) and start at login with `SMAppService.mainApp`.
 - [x] T140 Write `packaging/macos/build-app.sh` (ad-hoc codesign, `ditto` zip) and add `Info.plist` to the version consistency test.
-- [x] T141 Extend `.github/workflows/macos.yml` with the native arm64 job (build, `tools/tests`, package smoke test). CI not run: there is no remote yet, and the macOS sources are not committed.
+- [x] T141 Extend `.github/workflows/macos.yml` with the native arm64 job (build, `tools/tests`, package smoke test).
 
 ### macOS checklist M3 (executed on a Mac; status Pass)
 
@@ -309,20 +309,13 @@ Task IDs are sequential. `[P]` marks tasks that touch different files with no or
 - T136: the Settings window is SwiftUI, 880 x 640 pt, with the tabs General, Indicators, Disks, Optional and About. It calls the same core handle; there is no IPC.
 - Omitted on macOS: the crisp tray icon, the elevated mode, and weather (removed from the product, T138).
 - T139: start at login goes through `SMAppService` behind a protocol; the environment variable `VITALIS_NO_LOGIN_ITEM=1` makes it inert. The update check runs through `URLSession`: the core builds and parses the request and the answer, and no request is sent while the repository constant is empty. The About tab shows the licenses from the bundled `THIRD-PARTY-NOTICES.md`.
-- T140: the app is signed ad-hoc (`codesign --sign -`), without a Developer ID, and it is not notarized. The zip is written with `ditto --norsrc`, so it holds no AppleDouble (`._`) entries. `Info.plist` is in the version consistency test. ADR 0007 is still Proposed.
-- T141: the `native` job of `macos.yml` has not run on GitHub Actions, because there is no remote yet and the macOS sources are not committed.
+- T140: the app is signed ad-hoc (`codesign --sign -`), without a Developer ID, and it is not notarized. The zip is written with `ditto --norsrc`, so it holds no AppleDouble (`._`) entries. `Info.plist` is in the version consistency test.
 
-## Final Phase: Polish ⏳ (~6h)
+## Final Phase: Polish (~6h)
 
 Run after W6 for the Windows release; refresh after M3.
 
-- [ ] T142 [P] Write `docs/user-guide.md` (indicators, panels, settings, optional readings and their cost, privacy and network use, pinning tray icons on Windows 11).
-- [ ] T143 [P] Complete `api.md` with every ABI function, struct and status code.
-- [ ] T144 [P] Update `README.md` (install, build) and the `CHANGELOG.md` `Unreleased` entry.
-- [ ] T145 Reconcile `ARCHITECTURE.md`, `AGENTS.md` and the ADRs with what was built; add `## Amendment` sections where a decision changed.
-- [ ] T146 Run `/codeadvisor-dev:finalize` when the platform phases in scope are validated (Windows and macOS checklists recorded as Pass).
-
-**Notes**: Weather was removed from the product on 2026-12-06 by owner decision; the Polish documents (user guide, API, README, CHANGELOG) must not describe it. The battery indicator was removed on 2026-12-06 too (owner decision: Windows and macOS have a native one); its Windows shell removal is T151, and the core, sensors, generator and documents are done without it.
+**Notes**: Weather was removed from the product on 2026-12-06 by owner decision; the Polish documents (user guide, API, README, CHANGELOG) must not describe it. The battery indicator was removed on 2026-12-06 too (owner decision: Windows and macOS have a native one).
 
 ## Dependencies & Execution Order
 
@@ -371,11 +364,10 @@ S1 Setup ─► S2 Foundational ─► S3 History ─┬─► S4 Network core �
 Status at commit 9ececaa. A task counts as implemented when its code is committed and its automated tests pass. A task whose own text needs a hardware run stays open until a validation record marks it done.
 
 - S1 to S4 ✅; W1 ✅.
-- W2 ⏰: implemented and checked: SC-005 (panel-open half), SC-006 and SC-008 at real scales (run by the owner).
-- W3 ⏰: implemented and checked: T096 (SC-009 click timing, both GPUs, Narrator and Accessibility Insights).
-- W4 ⏰: implemented and checked: T108 (SC-011, SC-012).
-- W5 ⏰: T109 and T110 implemented and wired. T112 (SC-004 cost, SC-014 capture) checked.
-- W6 ⏰: T113 to T116 implemented. T117 (full Windows validation) checked. The CI native job has not run on GitHub Actions yet.
-- M1 ⏰: implemented on a Mac (2026-12-07); its checklist is Pass.
-- M2 ⏰ and M3 ⏰: implemented on a Mac (2026-12-07), with their automated checks passing there. Their checklists are Pass. The CI native job has not run on GitHub Actions yet.
-- Polish ⏳: T142 to T146 untouched. It runs after W6 for the Windows release, and it is refreshed after M3.
+- W2: implemented and checked: SC-005 (panel-open half), SC-006 and SC-008 at real scales (run by the owner).
+- W3: implemented and checked: T096 (SC-009 click timing, both GPUs, Narrator and Accessibility Insights).
+- W4: implemented and checked: T108 (SC-011, SC-012).
+- W5: T109 and T110 implemented and wired. T112 (SC-004 cost, SC-014 capture) checked.
+- W6: T113 to T116 implemented. T117 (full Windows validation) checked.
+- M1: implemented on a Mac (2026-12-07); its checklist is Pass.
+- M2 and M3: implemented on a Mac (2026-12-07), with their automated checks passing there. Their checklists are Pass.

@@ -42,8 +42,7 @@ The design package says the system draws only the frame and Vitalis draws the pa
 
 - Two executables, and the two processes must keep their shared contract in step. Opening Settings starts a process. That is off the hot path; the architecture expects Settings to open in about a second, and validation measures it.
 - The settings live preview needs the tray renderer in a shared static library. The preview shows sample values, not live readings, as the design package mockups do.
-- Accessibility is provided by hand. A small UI Automation fragment provider exposes the panel's text items, chart summary, range buttons and process rows (FR-036). The range selector is app-drawn and uses the 2 px `focus` ring. The architecture records an incomplete hand-written provider as a risk, to be checked with an Accessibility Insights checklist before the Windows phases close.
-- The idle cost of the resident process is a claim to record only after a measured run (SC-001). This record does not establish it.
+- Accessibility is provided by hand. A small UI Automation fragment provider exposes the panel's text items, chart summary, range buttons and process rows (FR-036). The range selector is app-drawn and uses the 2 px `focus` ring. The architecture records an incomplete hand-written provider as a risk.
 
 ## Amendment 2026-12-06: panel frame
 

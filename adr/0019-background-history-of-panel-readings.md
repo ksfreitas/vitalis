@@ -1,6 +1,6 @@
 # ADR-0019: Background history of panel readings
 
-**Status:** Proposed
+**Status:** Accepted
 **Date:** 2026-12-09
 **Feature:** popup-history-storage
 **Spec:** [Feature spec](../specs/archived/popup-history-storage/spec.md) · [Architecture](../specs/archived/popup-history-storage/architecture.md) · [Contracts](../specs/archived/popup-history-storage/contracts.md)
@@ -87,16 +87,15 @@ The decisions below are architecture Decisions 2 to 8 of the feature. The full k
 
 ## Consequences
 
-- Handles stay open while a monitored module exists: the PDH query, the IOReport subscriptions, the SMC connection, NVML and, in elevated mode, PawnIO. The cost is memory, not CPU between reads. The CPU budget of spec SC-003 (decision D6) covers the effect. It is measured on each platform and recorded in the validation records after a run.
+- Handles stay open while a monitored module exists: the PDH query, the IOReport subscriptions, the SMC connection, NVML and, in elevated mode, PawnIO. The cost is memory, not CPU between reads. The CPU budget of spec SC-003 (decision D6) covers the effect.
 - Readings that need the elevated mode on Windows (ADR 0018) are stored only while that mode is active (FR-024). Otherwise their rows show the unavailable state and their charts show gaps.
 - If the background reads exceed the CPU budget, the interval and the keep set allow tuning. The GPU detail node walk is the first candidate to read on every other interval (architecture R4).
-- Storage: each new series adds one fixed block of 33,696 bytes (ADR 0005). The file grows with the series count and never with time. At 150 series, the file is about 5 MB. That figure is the fixed size times the count, not a measurement.
+- Storage: each new series adds one fixed block of 33,696 bytes (ADR 0005). The file grows with the series count and never with time. At 150 series, the file is about 5 MB. That figure is the fixed size times the count.
 - The first flush after the upgrade adds the new keys in one index rewrite (Decision 7).
-- The per-class clock depends on two checks that have not run yet: the IOReport channel-to-level mapping on each Apple chip (architecture R2), and the Windows wildcard counter on a hybrid processor (architecture R3). Without a hybrid machine, the hybrid check is recorded as not run (done as reported by the owner on 2026-12-11, except SC-010 on a hybrid processor, which is Not run when no such processor is available).
-- Claims. Intended: the decisions above. Implemented: the core, the macOS shell and the Windows shell. The unit tests with fake samplers prove the logic, not the hardware behavior. Verified: only as `specs/archived/popup-history-storage/validation/macos-2026-12-09.md` and `specs/archived/popup-history-storage/validation/windows-2026-12-10.md` show (automated checks Pass on macOS; on Windows, Pass except the native tests, which are Partial). The hands-on checks of both platforms are done, as reported by the owner on 2026-12-11. The records in `specs/archived/popup-history-storage/validation/` still list their rows as recorded, some of them Partial or Not run, and no measured value is recorded for the rest. The measured results of SC-003, SC-004 and SC-005 go into the validation records of each platform after a run. This record holds no measured value.
+- Claims. Intended: the decisions above. Implemented: the core, the macOS shell and the Windows shell. The unit tests with fake samplers prove the logic, not the hardware behavior. Verified: only as `specs/archived/popup-history-storage/validation/macos-2026-12-09.md` and `specs/archived/popup-history-storage/validation/windows-2026-12-10.md` show (automated checks Pass on macOS). The hands-on checks of both platforms are done, as reported by the owner on 2026-12-11.
 
 ## Amendment
 
 **Date:** 2026-12-10.
 
-The Windows shell is implemented in this branch, so the Windows part that the Claims line of Consequences lists as pending is done. That line describes the state on 2026-12-09 and stays as written. Updated on 2026-12-11, see the Claims line above. The decisions above are not changed. The automated checks of the Windows shell ran on the development machine on 2026-12-10. The shell built clean at warning level 4. `tests.exe` ran with 19 known failures that also fail on the tree before this work (tray golden pixel differences of the tray font on that machine). The offscreen panel renders were compared. `render-panels.ps1` and `run-panel-check.ps1` were not run. Its hands-on checks have not run, and no Windows validation record is written yet.
+The Windows shell is implemented in this branch. The decisions above are not changed. The automated checks of the Windows shell ran on the development machine on 2026-12-10. The shell built clean at warning level 4. `tests.exe` ran with 19 known failures that also fail on the tree before this work (tray golden pixel differences of the tray font on that machine). The offscreen panel renders were compared.

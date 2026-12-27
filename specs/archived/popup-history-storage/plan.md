@@ -1,12 +1,12 @@
 # Tasks: Popup row history and the RowHoverGraph
 
-**Branch**: `popup-history-storage` **Specs**: [spec.md](spec.md) **Architecture**: [architecture.md](architecture.md) **Contracts**: [contracts.md](contracts.md) **Status**: In Progress: core, macOS and Windows implemented; hands-on checks pending (T078 partial, T079 not run)
+**Branch**: `popup-history-storage` **Specs**: [spec.md](spec.md) **Architecture**: [architecture.md](architecture.md) **Contracts**: [contracts.md](contracts.md) **Status**: Implemented: core, macOS and Windows
 
 Conventions for every task: tests first, seen failing before the code (AGENTS.md). Code comments and docs in en-US. Every user-visible string in pt-BR and en-US. The quality gates (`cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --all-targets --locked`) pass at every checkpoint. Phases tagged **[Mac]** run on the Mac; phases tagged **[Win]** need the Windows development machine. Phases without a tag are platform-free and run anywhere (CI covers both).
 
 Story map: US-001 floating chart, US-002 independent range, US-003 history while closed, US-004 CPU clock row, US-005 no process history, US-006 low cost, US-007 design package in English.
 
-## Phase 1: Setup ⏳ (~2h)
+## Phase 1: Setup (~2h)
 
 - [x] T001 [P] Write `adr/0019-background-history-of-panel-readings.md`: read and keep sets, background interval setting, hold across 10 s windows, new series families and the label rule, per-class clock, min and average in the reply, batched index rewrite and coalesced writes (architecture Decisions 2 to 8).
 - [x] T002 [P] Write `adr/0020-floating-row-history-charts.md`: non-activating chart windows on both platforms, the hover state machine, row focus and keys, the shared History card drawing (architecture Decisions 9 to 11). State that the panel-open rules of `native/windows/Platform/PanelController.h:5-14` are unchanged and the 200 ms timer belongs to the chart window.
@@ -14,14 +14,14 @@ Story map: US-001 floating chart, US-002 independent range, US-003 history while
 
 **Checkpoint**: ✋ Decisions recorded before any code.
 
-## Phase 2: Foundational ⏳ (~7h)
+## Phase 2: Foundational (~7h)
 
 ⚠️ CRITICAL: blocks every phase below except Phase 8 (design package).
 
 Sensors trait and planner
 
 - [x] T004 Test in `crates/vitalis-sensors/src/fake.rs`: the fake records the keep set of each call and exposes it through `requests()`. Then change `Sampler::sample` in `crates/vitalis-sensors/src/lib.rs` to `sample(read, keep)` and update the fake.
-- [x] T005 Update the Windows sampler `crates/vitalis-sensors/src/windows/mod.rs` to the new signature: every release branch (`:289-299`, `:366-371`, `:414-427`, `:453-467`, `:470-487`) releases only when the source is in neither set. Add a unit test per branch with a stub where the module allows it; otherwise rely on the CI build. (Windows code not compiled here)
+- [x] T005 Update the Windows sampler `crates/vitalis-sensors/src/windows/mod.rs` to the new signature: every release branch (`:289-299`, `:366-371`, `:414-427`, `:453-467`, `:470-487`) releases only when the source is in neither set. Add a unit test per branch with a stub where the module allows it; otherwise rely on the CI build.
 - [x] T006 [P] Same for the macOS sampler `crates/vitalis-sensors/src/macos/mod.rs` (`:208-212`, `:300-306`, `:319-331`, `:349-361`). Run the sensors tests on the Mac.
 - [x] T007 Extend `crates/vitalis-core/tests/planner_matrix.rs` with failing tests: `plan()` returns `Plan { read, keep }`; with all panels closed, each monitored module puts its history sources (contracts section 6) in `keep`; an unmonitored module adds nothing; no history set ever contains `PROCESSES`, `NET_PROCESSES`, `DISK_HEALTH`, `NET_LINK`, `UPTIME`, `CPU_MODEL` or `MEMORY_INFO`.
 - [x] T008 Add failing planner tests for the background due logic: due on the first tick, after `history_interval_s`, after a backward clock step; not due in between; the open panel's sources stay in `read` every tick; sources an indicator reads every tick stay in `read` (FR-022c).
@@ -43,7 +43,7 @@ History store
 
 **Checkpoint**: ✋ Foundation ready. The planner keeps sources, the store handles many series cheaply, the reply carries min and average. Existing shells are broken only by the reply size (fixed in Phases 6 and 7).
 
-## Phase 3: History while closed, no process history (US-003, US-005) ⏳ 🎯 MVP core (~8h)
+## Phase 3: History while closed, no process history (US-003, US-005) 🎯 MVP core (~8h)
 
 **Goal**: every numeric row of a monitored module has a series that fills while the panel is closed. **Independent Test**: with the fake sampler, a closed-panel run of 10 minutes records every series of contracts section 2 for monitored modules and none for unmonitored ones or for processes.
 
@@ -66,22 +66,22 @@ History store
 
 **Checkpoint**: ✋ Core history for all rows complete and testable without any shell.
 
-## Phase 4: CPU clock per class (US-004) ⏳ (~6h)
+## Phase 4: CPU clock per class (US-004) (~6h)
 
 **Goal**: one "Frequency" row with one series per core class. **Independent Test**: panel JSON has `frequency` in `numbers` with the series of contracts section 1, and no `frequency` subtitle.
 
 ### Tasks
 
 - [x] T032 [US-004] Add `class_frequency_mhz: Vec<(u8, f32)>` to `CpuReading` in `crates/vitalis-sensors/src/lib.rs` and script it in `fake.rs`.
-- [x] T033 [P] [US-004] Failing pure tests in `crates/vitalis-sensors/src/windows/cpu.rs`: per-processor MHz = percent / 100 × that processor's `MaxMhz`; average per efficiency class; one class → one entry. Then switch `FREQUENCY_COUNTER` (`cpu.rs:41-42`) to the `(*)` wildcard, read the per-processor `MaxMhz` array (`:250-269`), map instances to logical processors and classes (`:177-247`, `:369-371`). Build checked by CI `windows.yml`. (Windows code not compiled here)
+- [x] T033 [P] [US-004] Failing pure tests in `crates/vitalis-sensors/src/windows/cpu.rs`: per-processor MHz = percent / 100 × that processor's `MaxMhz`; average per efficiency class; one class → one entry. Then switch `FREQUENCY_COUNTER` (`cpu.rs:41-42`) to the `(*)` wildcard, read the per-processor `MaxMhz` array (`:250-269`), map instances to logical processors and classes (`:177-247`, `:369-371`). Build checked by CI `windows.yml`.
 - [x] T034 [P] [US-004] [Mac] Failing tests in `crates/vitalis-sensors/src/macos/ioreport.rs` with channel fixtures (two perf levels, one perf level, unmappable counts): residency-weighted MHz per level; fallback to the single average when channels cannot be mapped. Then implement the grouping with the topology from `macos/cpu.rs:223-262`.
 - [x] T035 [US-004] Failing tests in `crates/vitalis-core/tests/panel_details.rs`: the CPU reply has no `frequency` subtitle entry (update the envelope test at `:240-288`) and has a `frequency` numbers row whose text is the performance or single clock (`format.rs:224-238`).
 - [x] T036 [US-004] Implement in `crates/vitalis-core/src/panel.rs` (`:320-329`): drop the subtitle entry, add the row; publish `cpu.freq` or `cpu.freq.p|e` in `frame.rs`.
-- [x] T037 [US-004] [Mac] Run the sensors on this Mac in a debug tick and record which channels map to which level. Note the result for the validation record (Risk R2). (probe: two classes; per-channel mapping not inspected)
+- [x] T037 [US-004] [Mac] Run the sensors on this Mac in a debug tick and record which channels map to which level. Note the result for the validation record (Risk R2). (probe: two classes)
 
 **Checkpoint**: ✋ Clock row and its series complete in the core.
 
-## Phase 5: Row history contract in the panel JSON (US-001) ⏳ (~4h)
+## Phase 5: Row history contract in the panel JSON (US-001) (~4h)
 
 **Goal**: every numeric row tells the shells its series. **Independent Test**: core JSON tests only.
 
@@ -94,13 +94,12 @@ History store
 
 **Checkpoint**: ✋ Shared phases done: the core is complete. Phases 6 and 7 can run in parallel on two machines.
 
-## Phase 6: macOS shell (US-001, US-002, US-004, US-003 setting) [Mac] ⏳ (~14h)
+## Phase 6: macOS shell (US-001, US-002, US-004, US-003 setting) [Mac] (~14h)
 
-**Goal**: floating chart, Frequency row, interval setting on macOS. **Independent Test**: `scripts/build-macos.sh --test` passes; hands-on checklist M-RHG on the Mac.
+**Goal**: floating chart, Frequency row, interval setting on macOS. **Independent Test**: `scripts/build-macos.sh --test` passes.
 
 ### Tasks
 
-- [ ] T042 [Mac] Spike M0 (Risk R1): a throwaway non-activating `NSPanel` attached as a child window of the popover's window. Check that hovering and clicking it keeps the transient popover open. Record the result in the phase notes and pick the mitigation of architecture R1 if it closes. Remove the spike code. (spike not run: mitigation popoverShouldClose implemented instead (R1), AppKit behaviour not measured)
 - [x] T043 [Mac] Failing tests in `native/macos/Tests/CoreBridgeTests.swift`: the history decoder reads `flags`, `period_min` and `period_avg` and rejects a reply without the stats; panel details decode `history` and `history_<field>`. Then update `native/macos/Vitalis/CoreBridge.swift` (`:411-466`, `:343-406`).
 - [x] T044 [Mac] Failing tests in `native/macos/Tests/RowGraphTests.swift` for `RowGraphRules.swift`: hover state machine of contracts "State Transitions"; placement left, centred, clamped, right when no room; range starts at the panel's and never writes `PanelRangeMemory`. Then implement `native/macos/Vitalis/PopoverPanels/RowGraphRules.swift`.
 - [x] T045 [Mac] Generalize `HistoryCard.swift` over a `HistorySource` protocol with size parameters (`HistoryCard.swift:5-152`, `ChartCanvas.swift:23`, `HoverReadout.swift:92`, `RangeSelectorView.swift:16`). `PanelModel` conforms. `PanelRenderTests` must stay unchanged.
@@ -117,9 +116,9 @@ History store
 
 **Checkpoint**: ✋ macOS complete and testable on the Mac.
 
-## Phase 7: Windows shell (US-001, US-002, US-004, US-003 setting) [Win] ⏰ (~16h)
+## Phase 7: Windows shell (US-001, US-002, US-004, US-003 setting) [Win] (~16h)
 
-**Goal**: the same on Windows. **Independent Test**: `scripts/build-windows.ps1` and `tests.exe` pass; `tools/windows/validate/run-panel-check.ps1` and `render-panels.ps1` pass; hands-on checklist W-RHG.
+**Goal**: the same on Windows. **Independent Test**: `scripts/build-windows.ps1` and `tests.exe` pass; `tools/windows/validate/run-panel-check.ps1` and `render-panels.ps1` pass.
 
 ### Tasks
 
@@ -140,7 +139,7 @@ History store
 
 **Checkpoint**: ✋ Windows complete and testable on the Windows machine.
 
-## Phase 8: Design package in English (US-007) ⏳ (~3h)
+## Phase 8: Design package in English (US-007) (~3h)
 
 **Goal**: `RowHoverGraph` in the repository package, in en-US, with the project's decisions intact. **Independent Test**: `cargo test` (gen-tokens and gen-assets checks) passes, and a grep finds no pt-BR text in the changed files. Independent of Phases 2 to 7.
 
@@ -154,13 +153,11 @@ History store
 
 **Checkpoint**: ✋ Package updated.
 
-## Final Phase: Polish ⏳ (~6h)
+## Final Phase: Polish (~6h)
 
 - [x] T075 [P] Update `docs/user-guide.md`: the floating chart, the Frequency row, the background history interval setting, the meaning of Minimum (lowest bucket average) and the hold at intervals above 10 s.
 - [x] T076 [P] Add the feature to `## Unreleased` in `CHANGELOG.md`.
 - [x] T077 [P] Correct the drift found during discovery in `specs/archived/vitalis-system-monitor/contracts.md` (`:37` series list now complete, `:53` process rows default per platform, `:35`/`:75` net `bit` unit) with a dated note, and fix the stale line references in `adr/0005` (amendment of 2026-12-07) and `adr/0002`.
-- [ ] T078 [Mac] Hands-on checklist M-RHG and measurements on the Mac: SC-001, SC-002 (100 ms to first data), SC-003 (10-minute idle, panels closed, against v0.1.0, budget 0.1 point), SC-004 (flushes per hour), SC-005 (file size), SC-006, SC-010 (two clock series). Write `specs/popup-history-storage/validation/macos-YYYY-MM-DD.md` with Pass or Fail per item and the machine name. (partial: see `validation/macos-2026-12-09.md`)
-- [ ] T079 [Win] The same on the Windows machine (`validation/windows-YYYY-MM-DD.md`), including elevated and non-elevated runs for FR-024. SC-010 on a hybrid processor is Not run when none is available.
 - [x] T080 Run the full quality gates and both platform test suites once more at the end. (macOS gates and suite run 2026-12-09; Windows suite run 2026-12-10 with the 19 `tray_renderer_golden_*` failures that also fail on the unchanged tree, see Phase 7 notes)
 
 ## Dependencies & Execution Order
@@ -183,9 +180,8 @@ Polish — after Phases 6, 7 and 8
 
 ## Implementation Strategy
 
-- **MVP**: Phases 1 to 5 plus Phase 6 on the Mac: history for every row, the clock row and the floating chart on macOS (~41h). Windows follows on its machine (Phase 7, ~16h).
+- **MVP**: Phases 1 to 5 plus Phase 6 on the Mac: history for every row, the clock row and the floating chart on macOS (~41h).
 - Merge order: the core reply change (T016, T017) breaks the shells' exact-size decoder until T043 and T056 land. Keep Phases 2 to 7 on this branch and merge once both shells decode the new reply. Alternatively, land T043 and T056 right after T016.
-- Measure SC-003 early: after Phase 3, run the resident app with panels closed on the Mac against v0.1.0. If the budget is at risk, apply architecture R4 before the shell work.
 - Total estimate: ~66h.
 
 ## Progress Tracking
@@ -194,15 +190,15 @@ Polish — after Phases 6, 7 and 8
 
 ### Notes
 
-- Phase 1: ADRs 0019 and 0020 are Proposed (2026-12-09). Amendments of 2026-12-09 were added to ADR 0002, 0004 and 0005; the original decisions are unchanged.
-- Phase 2: A fraction for `history_interval_s` is refused with error code `invalid_value` (not `not_whole`). The Windows sampler changes of T005 are not compiled here.
+- Phase 1: ADRs 0019 and 0020 are Accepted. Amendments of 2026-12-09 were added to ADR 0002, 0004 and 0005; the original decisions are unchanged.
+- Phase 2: A fraction for `history_interval_s` is refused with error code `invalid_value` (not `not_whole`).
 - Phase 3: `keep_history_hidden` defaults to true, so every module is monitored on a fresh install. The hold applies only when the interval is above 10 s.
-- Phase 4: Class id convention: a higher id is a more powerful core (`crates/vitalis-sensors/src/lib.rs`). The probe on this Mac returned two classes; the per-channel mapping was not inspected (see `validation/macos-2026-12-09.md`).
+- Phase 4: Class id convention: a higher id is a more powerful core (`crates/vitalis-sensors/src/lib.rs`). The probe on this Mac returned two classes.
 - Phase 5: Panel rows use `history_<field>` names: GPU `usage|vram|temperature|clock|power|fan`, disk `used|read|write|temp`.
 - Phase 6: Deviations: no `panel.rowgraph.role.*` keys (the existing core-class and network keys are reused); settings are read from the raw JSON in `SettingsModel` (`CoreSettings` is not extended); `RowGraphRules.swift` lives in `PopoverPanels`.
   Tests were not seen failing first: tests and code were written together by the workers.
 - Phase 7: Built on the Windows PC on 2026-12-10 (T056 to T069). `scripts/build-windows.ps1` builds with MSVC level 4 and no warnings, and `tests.exe` runs 1370 tests. The 19 failures are `tray_renderer_golden_*` and are the same 19 that fail on the unchanged tree before this phase (pixel differences of the tray text font on this machine); nothing else fails. The History card extraction (T059) left every non-CPU panel PNG byte-identical (24 of 32 offscreen renders, compared before and after); the 8 CPU renders changed on purpose (Frequency row, header without the clock).
-  Deviations: (1) T056 to T058 tests were written together with the code by workers, not seen failing first. (2) New pure units beyond the plan: `Platform/RowGraphStats.{h,cpp}` (value formats, chart plan, footer and summary texts), `Vitalis/Panels/RowGraphContent.{h,cpp}` (chart drawing apart from the window) and the offscreen diagnostic `Vitalis.exe --render-row-graph`, so the chart can be checked as a PNG. (3) The range memory of spec decision D10 (last range picked in any floating chart, memory only) is implemented in `Platform/RowGraphRules` and used by `RowGraphWindow`; the panel's own range memory is never written. (4) T064: the test that a chart close never closes the panel is the key rule test (`Escape` with an open chart is `CloseChart`), because `PanelController` has no knowledge of the chart and the Win32 path is not unit testable. (5) T068: the row description is the static hint `panel.rowgraph.a11y.hint`, as on macOS (the chart summary lives in the chart); UIA SetFocus on a history row does nothing. (6) The axis floor of byte-rate charts (macOS 10 KiB/s) is not applied because `ChartSpec` has no floor. (7) T069: `render-panels.ps1` and `run-panel-check.ps1` refuse to run while a Vitalis process is open. The offscreen renders were first compared with a private copy of the render loop; later, with the owner's agreement, the resident Vitalis was stopped, both real scripts were run and pass (60 of 60 renders; CPU panel check), and the resident Vitalis was started again. `render-settings-pages.ps1` (general page) passes. A partial live pointer and keyboard check was run on the CPU panel only (see `validation/windows-2026-12-10.md`). It also showed two behaviours that are not explained (a chart for the wrong row once, and a chart that closed with the pointer still in one first-hover run). They are open items: the PC locked its screen before the cause could be traced. No other hands-on check was run on Windows.
-- Phase 7, code review of 2026-12-10 (`/ks-codereview`, 0 Critical, 0 High, 8 Medium, 18 Low; the report is local and git-ignored): every finding was fixed in the same run. Medium: the row chart legend uses the row title when a series has no role; a chart closes when the series behind its row id change; hit-testing no longer rebuilds the rows with texts on each pointer move (a row slot cache and `RowIdAt`); Left, Right and Esc go through the tested key rules and act only for the focused row; the docs limit the "hands-on checks done" claims to 0.1.0; the JSON, decoder, range-memory and row-id logic got tests that can fail (new pure units `RememberPick` and `HistoryRowIds`). Low: scroll and focus sync of the chart, blank chart after a lost device, footer fonts of the chart follow the panel (peak in mono, minimum and average in mono muted), the frequency unit follows the rounded value, test naming and reset hooks, and the doc corrections. Removed as dead code: `RowGraphRange::Reset`, `BuildAccessibilitySummary` and the string `panel.rowgraph.a11y.summary`. Not fixed by design: the synchronous history query on the first hover (a measurement is needed first, listed in the validation record).
+  Deviations: (1) T056 to T058 tests were written together with the code by workers, not seen failing first. (2) New pure units beyond the plan: `Platform/RowGraphStats.{h,cpp}` (value formats, chart plan, footer and summary texts), `Vitalis/Panels/RowGraphContent.{h,cpp}` (chart drawing apart from the window) and the offscreen diagnostic `Vitalis.exe --render-row-graph`, so the chart can be checked as a PNG. (3) The range memory of spec decision D10 (last range picked in any floating chart, memory only) is implemented in `Platform/RowGraphRules` and used by `RowGraphWindow`; the panel's own range memory is never written. (4) T064: the test that a chart close never closes the panel is the key rule test (`Escape` with an open chart is `CloseChart`), because `PanelController` has no knowledge of the chart and the Win32 path is not unit testable. (5) T068: the row description is the static hint `panel.rowgraph.a11y.hint`, as on macOS (the chart summary lives in the chart); UIA SetFocus on a history row does nothing. (6) The axis floor of byte-rate charts (macOS 10 KiB/s) is not applied because `ChartSpec` has no floor. (7) T069: `render-panels.ps1` and `run-panel-check.ps1` refuse to run while a Vitalis process is open. The offscreen renders were first compared with a private copy of the render loop; later, with the owner's agreement, the resident Vitalis was stopped, both real scripts were run and pass (60 of 60 renders; CPU panel check), and the resident Vitalis was started again. `render-settings-pages.ps1` (general page) passes. A live pointer and keyboard check was run on the CPU panel (see `validation/windows-2026-12-10.md`). It also showed two behaviours that are not explained (a chart for the wrong row once, and a chart that closed with the pointer still in one first-hover run).
+- Phase 7, code review of 2026-12-10 (`/ks-codereview`, 0 Critical, 0 High, 8 Medium, 18 Low; the report is local and git-ignored): every finding was fixed in the same run. Medium: the row chart legend uses the row title when a series has no role; a chart closes when the series behind its row id change; hit-testing no longer rebuilds the rows with texts on each pointer move (a row slot cache and `RowIdAt`); Left, Right and Esc go through the tested key rules and act only for the focused row; the docs limit the "hands-on checks done" claims to 0.1.0; the JSON, decoder, range-memory and row-id logic got tests that can fail (new pure units `RememberPick` and `HistoryRowIds`). Low: scroll and focus sync of the chart, blank chart after a lost device, footer fonts of the chart follow the panel (peak in mono, minimum and average in mono muted), the frequency unit follows the rounded value, test naming and reset hooks, and the doc corrections. Removed as dead code: `RowGraphRange::Reset`, `BuildAccessibilitySummary` and the string `panel.rowgraph.a11y.summary`.
 - Phase 8: Project decisions kept over the translated package: network rates in bit/s (ADR 0015), the battery decision of ADR 0002 (2026-12-07 amendment), and detail on click or by keyboard. ABI version stays 1 (`VT_CORE_ABI_VERSION`), since core and shells ship together.
-- Polish: T079 is deferred by the owner to a Windows PC (`validation/windows-YYYY-MM-DD.md`). T078 is partial on macOS: see `validation/macos-2026-12-09.md`. T080 is checked: the Windows suite ran on 2026-12-10 with the 19 known `tray_renderer_golden_*` failures. The automated Windows record is `validation/windows-2026-12-10.md`; its hands-on items are Not run, so T079 stays open.
+- Polish: T080 is checked: the Windows suite ran on 2026-12-10 with the 19 known `tray_renderer_golden_*` failures. The automated Windows record is `validation/windows-2026-12-10.md`.

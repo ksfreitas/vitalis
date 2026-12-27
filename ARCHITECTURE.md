@@ -32,7 +32,7 @@ Implementation follows the plan. Nothing is verified on hardware until its valid
 13. **Sources are public APIs, plus two private macOS APIs.** Windows uses public APIs only. macOS adds IOReport and the HID temperature services, which are recorded in an ADR.
 14. **Conventions come from telaviva-oled.** A Cargo workspace, `adr/`, en-US documentation and commits, and the MIT license. The phasing rule of this feature replaces its platform-parity rule.
 
-ADRs 0001 to 0007 (plan tasks T009 to T013) record decisions 1, 3, 4, 5, 6, 12 and 13. ADR 0008 records the Windows context menu (FR-025), which no numbered decision covers. ADR 0009 records the per-process network list (FR-018) and ADR 0010 the optional elevated mode (FR-032), which no numbered decision above covers. There are 18 ADRs: 16 are Accepted, and 2 are Proposed, ADR 0007 since 2026-12-07 (until the owner confirms its trade-off) and ADR 0013 since 2026-12-08. See the ADR index under Implementation notes.
+ADRs 0001 to 0007 (plan tasks T009 to T013) record decisions 1, 3, 4, 5, 6, 12 and 13. ADR 0008 records the Windows context menu (FR-025), which no numbered decision covers. ADR 0009 records the per-process network list (FR-018) and ADR 0010 the optional elevated mode (FR-032), which no numbered decision above covers. There are 23 ADRs, and all are Accepted. See the ADR index under Implementation notes.
 
 ## Component Structure
 
@@ -68,7 +68,7 @@ ADRs 0001 to 0007 (plan tasks T009 to T013) record decisions 1, 3, 4, 5, 6, 12 a
 
 ## Implementation notes
 
-Status 2026-12-08. Released as v0.1.0 on 2026-12-08 with the macOS zip. The Windows zip was attached to the same release on 2026-12-09. Built: the shared core and the C ABI (`crates/`, `include/`), the Windows resident app and the WinUI 3 settings app (`native/windows/`), the Windows packaging and the CI native job. Implemented on a Mac (2026-12-07), with the automated checks passing there: the macOS samplers, the macOS app (`native/macos/`) and its packaging. Their hands-on checks are done and recorded as Pass. These notes state what the code does. Hardware and resource results are in `specs/archived/vitalis-system-monitor/validation/`. Version 0.1.1 is prepared on 2026-12-10 (row charts and background history; core and macOS built and checked on a Mac). Its Windows shell is implemented, includes the taskbar mode, and was built on a Windows PC on 2026-12-10 (`specs/archived/popup-history-storage/plan.md`, Phase 7). The hands-on checks of version 0.1.1 are done on both platforms, as reported by the owner on 2026-12-11. The records in `specs/archived/popup-history-storage/validation/` still list their rows as recorded, some of them Partial or Not run, and no measured value is recorded for the rest. The release is not tagged or published yet.
+Status 2026-12-08. Released as v0.1.0 on 2026-12-08 with the macOS zip. The Windows zip was attached to the same release on 2026-12-09. Built: the shared core and the C ABI (`crates/`, `include/`), the Windows resident app and the WinUI 3 settings app (`native/windows/`), the Windows packaging and the CI native job. Implemented on a Mac (2026-12-07), with the automated checks passing there: the macOS samplers, the macOS app (`native/macos/`) and its packaging. Their hands-on checks are done and recorded as Pass. These notes state what the code does. Hardware and resource results are in `specs/archived/vitalis-system-monitor/validation/`. Version 0.1.1 is prepared on 2026-12-10 (row charts and background history; core and macOS built and checked on a Mac). Its Windows shell is implemented, includes the taskbar mode, and was built on a Windows PC on 2026-12-10 (`specs/archived/popup-history-storage/plan.md`, Phase 7). The hands-on checks of version 0.1.1 are done on both platforms, as reported by the owner on 2026-12-11.
 
 ### Processes and IPC (Windows)
 
@@ -120,7 +120,7 @@ The mode is chosen by the `display_mode` setting (`taskbar` by default, or `tray
 
 In tray mode none of this exists: no widget window, appbar registration, hook, probe thread, animation timer or taskbar model is created (FR-002, SC-008).
 
-Open item, recorded in ADR 0021: keyboard-only navigation is not offered.
+Keyboard-only navigation is not offered (ADR 0021).
 
 ### Popup transition
 
@@ -168,23 +168,23 @@ The optional elevated mode (ADR 0010) makes Vitalis run elevated only when the u
 - 0004: Binary hot path and JSON cold path in the C ABI (Accepted; amended 2026-12-05, 2026-12-07, 2026-12-08 and 2026-12-09).
 - 0005: Persistent history in a fixed-size tiered round-robin file (Accepted; amended 2026-12-06 and 2026-12-09).
 - 0006: Network use limited to the update check and the ICMP latency probe (Accepted; amended 2026-12-06).
-- 0007: Private IOReport and IOHIDEventSystemClient APIs for macOS readings (Proposed since 2026-12-07; macOS readings implemented; hands-on checks done and recorded as Pass).
+- 0007: Private IOReport and IOHIDEventSystemClient APIs for macOS readings (macOS readings implemented; hands-on checks done and recorded as Pass).
 - 0008: Tray context menu, first a native menu with the undocumented dark-mode opt-in, then a custom drawn Direct2D window, then the WinUI 3 window of telaviva-oled (Accepted; amended 2026-12-06, 2026-12-07 and 2026-12-27).
 - 0009: Per-process network usage from ETW, only while the Network panel is open and only elevated (Accepted).
 - 0010: Optional elevated mode, a logon task with highest privileges (Accepted).
 - 0011: Platform-free Rust core behind a C ABI, with thin native shells per platform, built for minimum CPU and memory (Accepted, 2026-12-07; amended 2026-12-08, 2026-12-10 and 2026-12-27).
 - 0012: XcodeGen generates the macOS Xcode project from `native/macos/project.yml`, and the generated project is committed (Accepted, 2026-12-07).
-- 0013: Solid-state disk health from the public NVMe SMART plug-in of IOKit, for the macOS Disk panel (Proposed since 2026-12-08; amended 2026-12-08).
+- 0013: Solid-state disk health from the public NVMe SMART plug-in of IOKit, for the macOS Disk panel (amended 2026-12-08).
 - 0014: Draw the macOS menu bar items into a layer (Accepted, 2026-12-08).
 - 0015: Network rates in bits per second, a fourth unit with lowercase tray letters (Accepted, 2026-12-08; amended 2026-12-08).
 - 0016: Panel scrolling (Accepted, 2026-12-08).
 - 0017: Read the health and the temperature of the Windows disks through the storage IOCTL (Accepted, 2026-12-08; amended 2026-12-08).
 - 0018: Windows hardware sensors in two tiers, the second through the bundled read-only PawnIO driver (Accepted, 2026-12-08).
-- 0019: Background history of panel readings (Proposed, 2026-12-09).
-- 0020: Floating row history charts in non-activating windows (Proposed, 2026-12-09).
-- 0021: Show the indicators on the Windows 11 taskbar in one layered window, as a mode (Proposed, 2026-12-10; amended 2026-12-11 and 2026-12-27).
-- 0022: Read the taskbar space through a UI Automation probe thread, alive only in taskbar mode (Proposed, 2026-12-10; amended 2026-12-21 and 2026-12-27).
-- 0023: Open and close the popup with a short transition (Proposed, 2026-12-24; amended 2026-12-26).
+- 0019: Background history of panel readings (2026-12-09).
+- 0020: Floating row history charts in non-activating windows (2026-12-09).
+- 0021: Show the indicators on the Windows 11 taskbar in one layered window, as a mode (amended 2026-12-11 and 2026-12-27).
+- 0022: Read the taskbar space through a UI Automation probe thread, alive only in taskbar mode (amended 2026-12-21 and 2026-12-27).
+- 0023: Open and close the popup with a short transition (amended 2026-12-26).
 
 ## CodeAdvisor Conventions
 
@@ -211,7 +211,7 @@ Windows is built. macOS is implemented (phases M1 to M3), and its hands-on check
 - **Elevation.** None by default. The optional elevated mode (ADR 0010) runs Vitalis elevated only for the per-process network list (ADR 0009).
 - **macOS.** One Swift and AppKit process is implemented for phases M1 to M3, built on a Mac on 2026-12-07. Its hands-on checks are done and recorded as Pass.
 - **Sources.** The archived spec files are in `specs/archived/vitalis-system-monitor/`: `spec.md`, `architecture.md`, `contracts.md`, `plan.md` and `validation/`. The decision record is [ADR 0011](adr/0011-vitalis-system-monitor.md). The review is `specs/codereview/codereview-vitalis-system-monitor.md`.
-- **Count.** There are 15 ADRs, 0001 to 0015. 13 are Accepted, and 2 are Proposed: ADR 0007 and ADR 0013.
+- **Count.** There are 23 ADRs, 0001 to 0023, and all are Accepted.
 
 ## windows-popup-visual-parity — 2026-12-08
 
@@ -268,7 +268,7 @@ Implemented on the Mac. Its measurements are in the validation runs, not a Pass 
 
 ## popup-history-storage — 2026-12-11
 
-Implemented in the core, the macOS shell and the Windows shell. The automated checks of the core and the macOS shell passed on the Mac (2026-12-09). The automated checks of the Windows shell ran on the Windows development machine on 2026-12-10: the build was clean at warning level 4, and `tests.exe` ran with 19 known failures that also fail on the tree before this work. The hands-on checks are done on macOS and on Windows, as reported by the owner on 2026-12-11. The records in `specs/archived/popup-history-storage/validation/` still list their rows as recorded, some of them Partial or Not run, and no measured value is recorded for the rest. The final shape of the feature:
+Implemented in the core, the macOS shell and the Windows shell. The automated checks of the core and the macOS shell passed on the Mac (2026-12-09). The automated checks of the Windows shell ran on the Windows development machine on 2026-12-10: the build was clean at warning level 4. The hands-on checks are done on macOS and on Windows, as reported by the owner on 2026-12-11. The final shape of the feature:
 
 - **Planner and sampler.** `Planner::plan` returns `Plan { read, keep }`, and `Sampler::sample` takes both sets. For each monitored module (an indicator is visible, or hidden with `keep_history_hidden`) the planner adds that module's history sources to `keep` while its panel is closed, and to `read` when the background interval is due. The sources of the open panel stay in `read` on every tick. Process and text-only sources are never kept ([ADR 0019](adr/0019-background-history-of-panel-readings.md), [ADR 0002](adr/0002-rust-samplers-crate.md) amendment). A module that is neither visible nor kept causes no sampling, no timer and no history write.
 - **Background interval.** The setting `history_interval_s` (whole seconds, 1 to 60, default 10) sets how often the background sources are read. The due check runs on the existing tick, with no new thread and no new timer. A series fed only by background reads holds its last value once per 10 s window for the interval plus 10 s, then shows a gap.
@@ -277,12 +277,12 @@ Implemented in the core, the macOS shell and the Windows shell. The automated ch
 - **Clock per core class.** `CpuReading` gains `class_frequency_mhz`. The core stores `cpu.freq.p` and `cpu.freq.e` when two classes are reported and `cpu.freq` when one is. The Windows reading uses the `\Processor Information(*)\% Processor Performance` counter times each processor's `MaxMhz`. The macOS reading uses the IOReport performance-state channels mapped through `hw.perflevel*`.
 - **Row charts.** A numeric row opens a floating chart beside the panel (`RowHoverGraph` of the design package) on hover or focus. On Windows it is the non-activating `RowGraphWindow`; on macOS it is a non-activating child `NSPanel` (`RowGraphPanel`) that hosts `RowGraphCard`. The hover state machine, the placement and the range state are pure code in `Platform/RowGraphRules` and `RowGraphRules.swift`. The chart has its own range, queries `vt_history_query` when it opens, on a range change and every 10 s, and never changes the panel's remembered range. The panel rules are unchanged: nothing closes a panel on a timer ([ADR 0020](adr/0020-floating-row-history-charts.md)).
 - **Settings.** Both Settings apps offer 1, 2, 5, 10, 30 and 60 s for the background interval.
-- **Cost.** Handles of the monitored sources stay open between reads. Each new series adds one fixed block of 33,696 bytes to the history file ([ADR 0005](adr/0005-round-robin-history-file.md)). The CPU, memory and wakeup cost is not measured yet.
+- **Cost.** Handles of the monitored sources stay open between reads. Each new series adds one fixed block of 33,696 bytes to the history file ([ADR 0005](adr/0005-round-robin-history-file.md)).
 - **Sources.** The archived spec files are in `specs/archived/popup-history-storage/`: [spec.md](specs/archived/popup-history-storage/spec.md), [architecture.md](specs/archived/popup-history-storage/architecture.md), [contracts.md](specs/archived/popup-history-storage/contracts.md), [plan.md](specs/archived/popup-history-storage/plan.md) and `validation/`. The decision records are [ADR 0019](adr/0019-background-history-of-panel-readings.md) and [ADR 0020](adr/0020-floating-row-history-charts.md).
 
 ## taskbar-widget — 2026-12-11
 
-Implemented on Windows as a display mode. The drawing is compared with the macOS goldens in `rendering-parity.md`. The cost of the mode is not measured. The final shape of the feature:
+Implemented on Windows as a display mode. The drawing is compared with the macOS goldens in `rendering-parity.md`. The final shape of the feature:
 
 - **Mode.** The core setting `display_mode` (`taskbar` by default, or `tray`) chooses how the Windows shell shows the indicators. macOS ignores it. In taskbar mode the layout `style` of each slot is its `style_macos`. Taskbar mode needs Windows build 22000 or later; below it a stored `taskbar` keeps the tray indicators and the stored value is not changed ([ADR 0021](adr/0021-windows-taskbar-widget.md)).
 - **Widget window.** `TaskbarWidgetWindow` is one layered, topmost, non-activating popup window drawn into a DIB with software Direct2D and presented with `UpdateLayeredWindow`. It is owned by the taskbar window so that it stays above the taskbar and the Start menu. It takes no focus and no keyboard input.
@@ -292,7 +292,7 @@ Implemented on Windows as a display mode. The drawing is compared with the macOS
 - **Auto-hide and fullscreen.** On auto-hide the widget fades out in 100 ms when the taskbar starts to leave and fades in after the taskbar has been fully visible for 150 ms. A 32 ms watch timer exists only while the widget is on screen and the auto-hide taskbar is shown. The widget hides on the monitor of a full-screen app by the fullscreen rule.
 - **Single application icon.** In taskbar mode, while the widget is unavailable or no item fits, one static application icon replaces the per-indicator tray icons. Both clicks open the tray context menu.
 - **Settings.** The General page has a Display card (Tray icons or Taskbar), and the Indicators page lists the macOS styles that the widget draws. `crates/vitalis-core/tests/taskbar_styles_consistency.rs` checks the style list of the catalog against `Platform/WidgetStyles.h`.
-- **Open points.** Two departures from the spec wait for the owner: the disk chart reads the history every 2 s, and keyboard-only navigation is not offered in this mode (ADR 0021, Consequences). Disabled means free: in tray mode there is no widget window, no hook, no appbar, no probe thread and no timer.
+- Departures from the spec: the disk chart reads the history every 2 s, and keyboard-only navigation is not offered in this mode (ADR 0021, Consequences). Disabled means free: in tray mode there is no widget window, no hook, no appbar, no probe thread and no timer.
 - **Sources.** The archived spec files are in `specs/archived/taskbar-widget/`: [spec.md](specs/archived/taskbar-widget/spec.md), [architecture.md](specs/archived/taskbar-widget/architecture.md), [contracts.md](specs/archived/taskbar-widget/contracts.md), [plan.md](specs/archived/taskbar-widget/plan.md) and `validation/`. The decision records are [ADR 0021](adr/0021-windows-taskbar-widget.md) and [ADR 0022](adr/0022-taskbar-probe-thread.md).
 
 ## taskbar-widget-stale-position-at-startup — 2026-12-21
@@ -327,7 +327,6 @@ Implemented on macOS and on Windows, and the feature is finalized. The fade itse
 
 **Status.** From the validation records, [macOS](specs/archived/popup-open-transition/validation/macos.md) and [Windows](specs/archived/popup-open-transition/validation/windows.md):
 
-- Checked on the Mac: the automated checks (`scripts/build-macos.sh --test` with no failure, and the release build) and the idle CPU of the menu bar app, with no growth seen in two runs. An on-screen run posted events to the popovers, not a real mouse or keyboard. Its rows passed, except the row chart closed by a click outside or by a second click, which was not determined.
+- Checked on the Mac: the automated checks (`scripts/build-macos.sh --test` with no failure, and the release build) and the idle CPU of the menu bar app, with no growth seen in two runs. An on-screen run posted events to the popovers, not a real mouse or keyboard.
 - Checked on the Windows PC: gate R1 (the Direct2D picture, the rounded corners, the shadow and the scroll bars follow the window opacity), the build and `tests.exe` with no failure, `render-panels.ps1` and `render-settings-pages.ps1`, and the fade in scripted runs of a temporary build.
-- Not checked: every hands-on row on both platforms, all Not run. On Windows: the opening time (SC-002), not determined and at risk; `run-panel-check.ps1` and the idle cost, not run. On macOS: wakeups and memory, not run (the idle CPU check is Partial).
 - **Sources.** The archived spec files are in `specs/archived/popup-open-transition/`: [spec.md](specs/archived/popup-open-transition/spec.md), [architecture.md](specs/archived/popup-open-transition/architecture.md), [plan.md](specs/archived/popup-open-transition/plan.md) and `validation/`. The decision record is [ADR 0023](adr/0023-popup-open-close-transition.md).

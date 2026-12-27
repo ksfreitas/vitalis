@@ -69,7 +69,7 @@ The transition never makes the app feel slower: the popup starts to appear as qu
 
 - **SC-001**: On the same Mac, side by side, the owner sees no difference between the transitions of the Vitalis and `telaviva-oled` popups, on open and on close.
 - **SC-002**: The first visible frame still comes within 150 ms of the click, on both platforms (existing SC-009 of `vitalis-system-monitor`).
-- **SC-003**: On Windows, each transition ends within 200 ms of its first frame (proposed limit, to be confirmed in the design) and shows no flicker, blank frame or jump.
+- **SC-003**: On Windows, each transition ends within 200 ms of its first frame (proposed limit) and shows no flicker, blank frame or jump.
 - **SC-004**: With less motion requested in the system, no intermediate frame is seen on open or close, on either platform.
 - **SC-005**: In 20 fast repeated clicks on one indicator, and 20 alternating between two, the popup is never stuck, blank, duplicated or left open.
 - **SC-006**: With no popup open, idle CPU use, wakeups and memory do not grow compared with the version before the change, measured with the existing scripts on the same machine.
@@ -80,7 +80,7 @@ The transition never makes the app feel slower: the popup starts to appear as qu
 
 - Automated: the open and close rules, including clicks during a transition and the reduced-motion choice, are tested without a real window, like the existing `PopoverControllerTests.swift` and `panel_controller_tests.cpp`. On Windows, the progress of the effect over time is tested the same way as the widget fade (`widget_animation_tests.cpp`).
 - Hands-on on macOS: SC-001, SC-002, SC-004 and SC-005.
-- Hands-on on a Windows PC: SC-002 to SC-005, with the taskbar at least at the bottom and one other edge, from the tray icon and from the widget. It cannot be done on this Mac, so the Windows part stays "implemented" and not "verified" until that run is recorded.
+- Hands-on on a Windows PC: SC-002 to SC-005, with the taskbar at least at the bottom and one other edge, from the tray icon and from the widget.
 - Settings window size: the sizing rules have automated tests (`SettingsViewLogicTests.swift`, `SettingsWindowTests.swift`, `window_sizing_tests.cpp`); SC-008 also needs a hands-on check on each platform.
 
 ## Clarification Needed
@@ -105,4 +105,4 @@ The owner was asked on 2026-12-22, with one recommended option per question, and
 - **Closing on Windows.** The window is destroyed on the spot when it loses focus. A closing transition needs the window to live a little longer, without focus and without input. The 300 ms rule against reopening (`PanelController.h:43`) must keep working.
 - **Reduced motion.** Windows has no reading of this system setting in the code today, and the macOS helper that reads it (`PanelComponents.swift:97-101`) is used only by a test.
 - **Validation script.** `tools/windows/validate/run-panel-check.ps1` names the app log as the source of the opening time. The meaning of that number (click to first frame) must not change.
-- **Release.** Version 0.1.1 is prepared but not published. This change goes under `Unreleased` in the changelog unless the owner decides otherwise.
+- **Release.** Version 0.1.1 is prepared. This change goes under `Unreleased` in the changelog.

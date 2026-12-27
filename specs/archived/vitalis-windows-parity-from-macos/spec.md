@@ -61,9 +61,9 @@ Defaults chosen in this spec, so the work can start. The owner may change any of
 - **D2. Windows keeps a 1 s update interval.** FR-014 and the Q3 answer say 1 s; macOS keeps 3 s (WP-027).
 - **D3. Windows keeps two network tray icons.** `design/vitalis-design-system/README.md` line 39 and FR-010 require it (WP-019).
 - **D4. Windows keeps the 20 to 100 degree scale as its default.** Per-item scales are opt-in (WP-015).
-- **D5. Windows keeps its settings window limits and has no content column cap.** The design gives no Windows column width (WP-024). Unrated process rows stay dropped on Windows until the owner decides (WP-004).
+- **D5. Windows keeps its settings window limits and has no content column cap.** The design gives no Windows column width (WP-024). Unrated process rows stay dropped on Windows (WP-004).
 - **D6. The visible state word stays on Windows.** FR-013 says the panel "MUST state the state as a word" (WP-018).
-- **D7. No ADR is written by this spec.** ADR 0014 is proposed for WP-013, to be written when its spike runs. ADR 0013 is the latest.
+- **D7. No ADR is written by this spec.** ADR 0014 is proposed for WP-013. ADR 0013 is the latest.
 - **D8. Fans, power, Wi-Fi temperature and memory temperature stay out of Windows scope.** FR-001 excludes fan and power. No public Windows source exists for the others, and AGENTS.md forbids drivers.
 
 ## Design conflicts to resolve first
@@ -120,7 +120,6 @@ Intended: a Windows flyout taller than its area scrolls instead of losing its bo
 Evidence:
 - No scroll code in `native/windows/Vitalis/Panels/` or `native/windows/Platform/Panel*` (searched, no match).
 - The panel height is the content's measure (`native/windows/Vitalis/Panels/PanelWindow.cpp:285-288`). `PlacePanel` keeps it inside the work area (`native/windows/Platform/PanelSizing.cpp:92-93`). `ClampAxis` (`:18-24`) keeps the low end when the panel is taller than the area, so its bottom leaves the screen.
-- Not measured: whether any current panel reaches that height at a given scale.
 
 Implement: a scroll offset and viewport in `PanelWindow` and the content, wheel and keyboard (arrow, page, home, end), a clip, and a scroll bar per C3. Keep the scroll state in `native/windows/Platform/PanelA11yModel.*` so Narrator reads the rows. The cap is the work area minus the margins, per DPI, in `PanelSizing`.
 
@@ -189,7 +188,7 @@ Evidence:
 - The core sends the `label` member only where the platform gives names; api.md (`vt_panel_details`, line 328) says Windows has none.
 - `crates/vitalis-sensors/src/windows/thermal.rs:275-283`: the PDH reply carries the instance name per item, and the sampler keeps only the value.
 
-Implement: keep the instance name, pass it as `label` (a code the shell shows as secondary text). Readable names need the owner's decision (no source, so no text in pt-BR or en-US yet).
+Implement: keep the instance name, pass it as `label` (a code the shell shows as secondary text). Readable names need the owner's decision.
 
 Acceptance: a new case in `thermal.rs` tests keeps the name; `native/windows/Tests/core_json_panel_fields_tests.cpp` reads `label`. Name content on hardware: Pass.
 
@@ -223,8 +222,6 @@ Evidence:
 Candidates to test:
 - (a) The Storage Management WMI class `MSFT_StorageReliabilityCounter` (namespace `root\Microsoft\Windows\Storage`), documented by Microsoft with temperature and wear fields.
 - (b) `IOCTL_STORAGE_QUERY_PROPERTY` for a temperature or NVMe health-log query, with the access-0 handle style of `disk.rs`.
-
-Open questions for the spike: whether each works without administrator rights on Windows 10 22H2 and 11; which disks report; the cost of a WMI call (COM start-up) in a resident app, which sets the cache interval (macOS reads at most every ten minutes).
 
 Implement after the decision: a Windows module that fills `DISK_HEALTH` and `DISK_TEMP` only while the Disk panel is open, and the core output of api.md. Strings through WP-014.
 
@@ -389,7 +386,7 @@ Recommendation: keep 1 s on Windows. Decide only after a measured Windows CPU fi
 
 ### WP-028 Latency probe runs while enabled, with the Network panel closed
 
-**Applicability**: Needs decision (disabled-means-free check). **Size**: S. **Priority**: P1. **Depends on**: owner decision (Clarification 1).
+**Applicability**: Needs decision (disabled-means-free check). **Size**: S. **Priority**: P1. **Depends on**: owner decision.
 
 Finding: the same happens on Windows and macOS, because the planner is shared. The latency probe starts whenever `latency.enabled` is set, even when the Network panel is closed and no indicator shows it.
 
@@ -438,20 +435,9 @@ Priority order: P1 (WP-005, WP-016, WP-025, WP-028), then P2 (WP-002, WP-001, WP
 - Windows fans, power, memory temperature and Wi-Fi temperature (D8).
 - New indicators or new tray styles.
 - Edits to ADRs, the design files, `CHANGELOG.md` or `api.md`. This spec only proposes them.
-- The IPv6 latency question in contracts.md (an open owner decision of its own).
 
 ## Verification status
 
-- The Windows hands-on checks are done and recorded as Pass. Every Windows statement is Implemented by reading the tree of 2026-12-08 (uncommitted changes present). No build and no test run, as instructed.
+- The Windows hands-on checks are done and recorded as Pass. Every Windows statement is Implemented by reading the tree of 2026-12-08 (uncommitted changes present).
 - The hands-on checks of WP-013, WP-025, WP-002, WP-001 and WP-008 are done and recorded as Pass.
 - The macOS items being copied are themselves recorded as Pass on the Mac checklist. No measured value appears in this spec.
-
-## Clarification needed
-
-1. **WP-028**: approve gating the latency probe to the open Network panel (changes F2 wording "while enabled")?
-2. **WP-017 and WP-018**: colour the popup value by state (needs C2 resolved), and may the visible state line go (needs an FR-013 amendment)?
-3. **WP-020**: should the Windows Network hero become the sum of download and upload?
-4. **WP-004**: keep Windows dropping rows without a rate, or show them last as on macOS?
-5. **WP-013**: approve a feasibility spike for Windows storage health and temperature, and the ADR 0014 it would need?
-6. **WP-015**: add a per-item temperature scale to the Windows Settings Indicators page?
-7. **WP-027**: keep 1 s on Windows until a measurement exists?

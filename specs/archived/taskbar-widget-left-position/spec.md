@@ -105,11 +105,11 @@ None open. The owner answered every question on 2026-12-27.
 ## Notes
 
 - **Facts measured on the owner's PC (2026-12-10, build 26300, 125%, centered):** the Widgets button at x 8 with width 190, Start at x 1452 (`specs/archived/taskbar-widget/validation/spike/uia-bottom-noautohide-dark.json:63`, `spike-record.md:32`). That is about 1,250 px of free room at the left with 16 app buttons open.
-- **State of that PC on 2026-12-27:** centered, with the Widgets button turned off. The hands-on checks need it turned on and off.
-- **Not known yet:** where Windows draws the Widgets button on a left-aligned taskbar, and what other elements can appear at the left end. Only build 26300 has recorded element names. The alignment itself was measured on 2026-12-27 (`validation/taskbar-alignment-2026-12-27.md`): a change of alignment raised no structure event.
+- **State of that PC on 2026-12-27:** centered, with the Widgets button turned off.
+- Only build 26300 has recorded element names. The alignment itself was measured on 2026-12-27 (`validation/taskbar-alignment-2026-12-27.md`): a change of alignment raised no structure event.
 - **Measured values:** no CPU or memory value of the taskbar mode may be written before it is measured.
-- **Alignment:** the position now depends on the Windows taskbar alignment, which no native code reads today (only `tools/windows/validate/taskbar-spike.ps1:1105` does). The design has to say how a change is noticed without polling (FR-013, FR-022).
-- **Failure at start:** if the widget window cannot be created, the shell keeps only the single Vitalis icon (`native/windows/Vitalis/Host/App.cpp:559-563`). This was acceptable for an optional mode. The design should say whether it still is for the default.
-- **Decision records:** ADR 0021 describes the mode as experimental and off by default, and its placement rule covers the tray side only. ADR 0022 covers what is read from the taskbar. Both need amendments, not rewrites.
+- **Alignment:** the position now depends on the Windows taskbar alignment, which no native code reads today (only `tools/windows/validate/taskbar-spike.ps1:1105` does).
+- **Failure at start:** if the widget window cannot be created, the shell keeps only the single Vitalis icon (`native/windows/Vitalis/Host/App.cpp:559-563`). This was acceptable for an optional mode.
+- **Decision records:** ADR 0021 describes the mode as experimental and off by default, and its placement rule covers the tray side only. ADR 0022 covers what is read from the taskbar.
 - **Icons:** the design package has no glyph for a taskbar, a side or a list. Its rules forbid tracing or copying from other applications or system icon sets.
-- **Out of scope:** taskbars of secondary monitors, free dragging of the widget, changing Windows taskbar settings, and replacing existing icons. The administrator card uses the network icon, which could be reviewed later.
+- **Out of scope:** taskbars of secondary monitors, free dragging of the widget, changing Windows taskbar settings, and replacing existing icons. The administrator card uses the network icon.

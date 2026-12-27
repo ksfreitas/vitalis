@@ -32,11 +32,9 @@ Vitalis has no main window. On Windows 11, by default the enabled indicators are
 - **Elevated mode.** Off by default. It is needed for the per-process list of the Network panel, and for the processor, motherboard and memory temperatures and the motherboard fans, which need the PawnIO sensor driver. You turn it on in Settings, a UAC prompt confirms it, and Vitalis then starts elevated through a logon task with the highest privileges. Otherwise Vitalis runs without administrator rights.
 - **Disabled means free.** The design rule is that a disabled indicator or optional reading is not sampled, has no timer, writes no history and makes no network request. Hidden indicators are still sampled while **Keep history while hidden** is on.
 
-Screenshots: not added yet.
-
 ## Status
 
-The Windows requirements are Windows 10 version 22H2 or Windows 11, 64-bit. The validation records so far come from Windows 11, and from one Mac running macOS 27.2.1 for the macOS automated checks. macOS 14 or later on Apple Silicon is implemented. The hands-on macOS checks are done and recorded as Pass.
+The Windows requirements are Windows 10 version 22H2 or Windows 11, 64-bit. macOS 14 or later on Apple Silicon is implemented. The hands-on macOS checks are done and recorded as Pass.
 
 | Area | State |
 | --- | --- |
@@ -45,20 +43,20 @@ The Windows requirements are Windows 10 version 22H2 or Windows 11, 64-bit. The 
 | Hardware checks | Done. The hands-on checks on macOS and Windows are recorded as Pass in [`specs/archived/vitalis-system-monitor/validation/`](specs/archived/vitalis-system-monitor/validation/). |
 | macOS | Implemented, and its automated checks pass on one Mac. The hands-on checks are done and recorded as Pass, see [`specs/archived/vitalis-system-monitor/validation/macos-checklist.md`](specs/archived/vitalis-system-monitor/validation/macos-checklist.md). |
 | Update check | Configured for `ksfreitas/vitalis`. It tells you about a newer release and never downloads or installs anything. |
-| Release | [v0.1.1](https://github.com/ksfreitas/vitalis/releases/tag/v0.1.1), with the Windows zip (x64, not code-signed). The macOS zip of this version is attached after it is built on a Mac; [v0.1.0](https://github.com/ksfreitas/vitalis/releases/tag/v0.1.0) has the macOS zip and the Windows zip of the first release. |
+| Release | [v0.1.2](https://github.com/ksfreitas/vitalis/releases/tag/v0.1.2), with the Windows zip (x64, not code-signed) and the macOS zip (Apple Silicon, ad-hoc signed and not notarized). |
 
 Resource use is measured in the validation records, not in this README.
 
 ## Install
 
-The first release, [v0.1.0](https://github.com/ksfreitas/vitalis/releases/tag/v0.1.0), has the macOS zip and the Windows zip.
+The release [v0.1.2](https://github.com/ksfreitas/vitalis/releases/tag/v0.1.2) has the macOS zip and the Windows zip.
 
 ### macOS
 
 This needs an Apple Silicon Mac with macOS 14 or later. The zip is ad-hoc signed and not notarized, so macOS blocks its first launch.
 
-1. Download `Vitalis-0.1.0-macos-arm64.zip` and `Vitalis-0.1.0-macos-arm64.zip.sha256` from the [v0.1.0 release](https://github.com/ksfreitas/vitalis/releases/tag/v0.1.0).
-2. In Terminal, in the folder with both files, run `shasum -a 256 -c Vitalis-0.1.0-macos-arm64.zip.sha256`. It must print `OK`.
+1. Download `Vitalis-0.1.2-macos-arm64.zip` and `Vitalis-0.1.2-macos-arm64.zip.sha256` from the [v0.1.2 release](https://github.com/ksfreitas/vitalis/releases/tag/v0.1.2).
+2. In Terminal, in the folder with both files, run `shasum -a 256 -c Vitalis-0.1.2-macos-arm64.zip.sha256`. It must print `OK`.
 3. Extract the zip and move `Vitalis.app` to `/Applications`.
 4. Open `Vitalis.app`. macOS refuses it. Open System Settings, choose Privacy & Security, click **Open Anyway** next to the message about Vitalis, and confirm with your login password or Touch ID.
 
@@ -66,9 +64,9 @@ Vitalis runs in the menu bar and has no Dock icon unless you turn on **Show in D
 
 ### Windows
 
-Download `Vitalis-0.1.1-win-x64.zip` and `Vitalis-0.1.1-win-x64.zip.sha256` from the [v0.1.1 release](https://github.com/ksfreitas/vitalis/releases/tag/v0.1.1). A zip you build yourself is at `dist\Vitalis-<version>-win-x64.zip` (see [Build and test](#build-and-test)).
+Download `Vitalis-0.1.2-win-x64.zip` and `Vitalis-0.1.2-win-x64.zip.sha256` from the [v0.1.2 release](https://github.com/ksfreitas/vitalis/releases/tag/v0.1.2). A zip you build yourself is at `dist\Vitalis-<version>-win-x64.zip` (see [Build and test](#build-and-test)).
 
-1. Check the zip against its `.sha256` file. In PowerShell, run `Get-FileHash -Algorithm SHA256 .\Vitalis-0.1.1-win-x64.zip` and compare the hash with the first word in the `.sha256` file.
+1. Check the zip against its `.sha256` file. In PowerShell, run `Get-FileHash -Algorithm SHA256 .\Vitalis-0.1.2-win-x64.zip` and compare the hash with the first word in the `.sha256` file.
 2. Extract the zip, then run the installer from the extracted folder:
 
    ```powershell
@@ -77,7 +75,7 @@ Download `Vitalis-0.1.1-win-x64.zip` and `Vitalis-0.1.1-win-x64.zip.sha256` from
 
 The installer works for your user account only, and needs no administrator rights. Vitalis runs without administrator rights too, except in the optional elevated mode, which is off by default and which you turn on in Settings. It copies the app to `%LOCALAPPDATA%\Programs\Vitalis`, adds a Start menu shortcut, and adds a sign-in entry for your user. Vitalis installs no service. The elevated mode can install one sensor driver, PawnIO, which Vitalis uses only for its sensor readings. To uninstall, run `Uninstall-Vitalis.ps1` from the install folder. Your settings stay in `%LOCALAPPDATA%\Vitalis` unless you add `-RemoveUserData`.
 
-The zip is not code-signed yet, so Windows may show an unknown publisher warning. [`docs/user-guide.md`](docs/user-guide.md) has the steps and the options, and [`packaging/windows/README.md`](packaging/windows/README.md) describes the package.
+The zip is not code-signed, so Windows may show an unknown publisher warning. [`docs/user-guide.md`](docs/user-guide.md) has the steps and the options, and [`packaging/windows/README.md`](packaging/windows/README.md) describes the package.
 
 ## Build and test
 

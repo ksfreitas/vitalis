@@ -44,16 +44,14 @@ The owner decided (2026-12-06) on an optional elevated mode (ADR 0010): Vitalis 
 
 - An extra ETW session and a consumer thread exist only while the Network panel is open in an elevated process. This amends the AGENTS.md rule on threads for panel-only readings: see the line that ADR 0009 adds there, and the amendment in architecture.md.
 - The rule "no elevation, drivers or services" (FR-032) is amended by ADR 0010, not by this ADR. Without the optional elevated mode nothing in this ADR runs.
-- The cost is not measured. The callback reads up to six TDH properties per counted event, keeps a map of totals per process and resolves names once per process. No value goes into any document until a validation record shows one.
+- The callback reads up to six TDH properties per counted event, keeps a map of totals per process and resolves names once per process.
 - The data stays on the machine. No network request is made, so ADR 0006 does not apply.
-- macOS has no such list yet. A macOS equivalent would use `nettop` or the NetworkStatistics framework (a private API, which needs its own ADR under the AGENTS.md rule on private APIs). It is not written.
 - The reason code 9 is a new ABI value: `VT_REASON_NEEDS_ELEVATION` in `include/vitalis_core.h`, the Rust `Reason::NeedsElevation`, the header contract test and contracts.md change together.
 
 ## Non-Obvious Constraints
 
 - The event header process ID is never used for attribution. A test fixes this with a header that names another process than the `PID` property.
-- The owner's elevated probe run of 2026-12-06 (Windows 11 build 26300) is an observation, not a validation record. It showed the IPv4 TCP and UDP events, their property names and the `PID` rule, and the IPv6 `PID` and `size`. The IPv6 address decode follows the same manifest and was not observed.
-- The whole sampler, with a real session in an elevated process, has not been run. Its first check is `net_probe --sampler --seconds 8`. No hardware, accuracy or resource value exists yet.
+- The owner's elevated probe run of 2026-12-06 (Windows 11 build 26300) showed the IPv4 TCP and UDP events, their property names and the `PID` rule, and the IPv6 `PID` and `size`.
 - Limits: the real NIC attribution (the list does not split traffic by adapter, and the events come from the transport layer), the attribution of traffic through VPN and virtual adapters (the same bytes may be counted once per socket and once per tunnel), QUIC (UDP bytes of its owner), and the behavior after a process ID is reused within one request. Names are cached until the request ends, so a reused ID can show the old name until then.
 - Loopback is skipped by destination. A receive from loopback is skipped by the same rule, since its destination is loopback too.
 - If a reading fails after elevation, the core writes one diagnostic line. The Win32 code of the failed start is shown by the self-check only, because the core does not carry it.

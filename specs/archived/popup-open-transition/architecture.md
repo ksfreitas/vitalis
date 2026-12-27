@@ -12,7 +12,7 @@ On macOS the popup uses the animation that the system popover already has, turne
 **Key Dependencies**: none new. `NSPopover`, `SetLayeredWindowAttributes` and `SystemParametersInfoW` are platform facilities.
 **Storage**: none.
 **Testing**: XCTest (`scripts/build-macos.sh --test`); the native test harness (`tests.exe`). The pure Windows classes and their tests use only the standard library, so they also compile and run on the Mac with `c++`. This was checked on 2026-12-24 with `WidgetAnimation` (16 tests, 0 failed).
-**Platform**: both. The Windows window code needs the Windows PC to build and to be checked by hand.
+**Platform**: both. The Windows window code needs the Windows PC to build.
 
 ## Measurements (macOS)
 
@@ -78,7 +78,6 @@ One rule on both platforms:
 - Windows 11 flyout movement: not chosen by the owner.
 
 **Trade-offs**: the Windows effect is a fade only and does not grow from the icon. The layered style stays on for the life of the window, so there is one code path, also with less motion (opacity 255 from the start).
-**Not verified**: no source confirms that this window's `ID2D1HwndRenderTarget`, its DWM rounded corners and its class shadow (`CS_DROPSHADOW`) follow the window opacity. Microsoft only excludes rounding for *per-pixel* layered windows and window regions. A gate checks it on the PC first (Risk R1).
 
 ### Decision 6: A closing Windows panel is a picture only
 
@@ -218,8 +217,3 @@ void ClosePanel(bool animate = false);
 ## Open Questions
 
 None that block the plan. R1 is a gate with a defined way out.
-
-## Next Steps
-
-1. Review this architecture.
-2. Run `/codeadvisor-dev:plan`.

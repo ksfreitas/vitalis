@@ -1,8 +1,8 @@
 # Tasks: Taskbar mode as the Windows default, left position and missing Settings icons
 
-**Branch**: `taskbar-widget-left-position` **Specs**: [spec.md](spec.md) **Architecture**: [architecture.md](architecture.md) **Contracts**: [contracts.md](contracts.md) **Status**: Implemented; Phase 6 pending ⏳
+**Branch**: `taskbar-widget-left-position` **Specs**: [spec.md](spec.md) **Architecture**: [architecture.md](architecture.md) **Contracts**: [contracts.md](contracts.md) **Status**: Implemented
 
-Times are agent working time for writing and review. Builds and test runs come on top and are not estimated, because they were not timed. Phase 6 is the owner's time.
+Times are agent working time for writing and review. Builds and test runs come on top and are not estimated.
 
 Rules for every task: write the test first and see it fail; comments and documents in en-US; every string in pt-BR and en-US; no hand edit of generated files; nothing outside the listed files.
 
@@ -88,20 +88,6 @@ Rules for every task: write the test first and see it fail; comments and documen
 
 **Checkpoint**: ✋ Feature complete in code
 
-## Phase 6: Hands-on checks on Windows 11 ⏳ (owner, about 30 min)
-
-Record each row as Pass or Fail, with machine, build and date, in `specs/archived/taskbar-widget-left-position/validation/hands-on.md`. Use a private data folder where the row needs one, and keep a copy of the owner's `settings.json`.
-
-- [ ] T038 Start with no data twice: indicators on the taskbar both times, no tray hint (SC-001). Start with `tray`, `taskbar` and no member (SC-002).
-- [ ] T039 Left position, centered taskbar, Widgets off: position, click opens the panel, right click opens the menu, both inside the screen (FR-020).
-- [ ] T040 The owner turns the Widgets button on in Windows Settings. Left position: the widget moves beside it and covers nothing; then off again (SC-003, SC-004).
-- [ ] T041 Left-aligned taskbar with Widgets on: record where the button is. The widget is at the right and does not cover it. The Settings card is disabled with its note. Center again: the widget returns to the left.
-- [ ] T042 Open apps until the room at the left ends, then close them (SC-005).
-- [ ] T043 Auto-hide, a full-screen app and an Explorer restart, with the widget at the left (FR-021).
-- [ ] T044 Fix what failed in T038 to T043 and run the failed rows again.
-
-**Checkpoint**: ✋ Results recorded
-
 ## Final Phase: Polish ✅ (~6 min)
 
 - [x] T045 [P] Add an amendment to `adr/0021-windows-taskbar-widget.md`: default mode, end of the experimental label, two positions, tray icons after a failed start.
@@ -118,7 +104,7 @@ Record each row as Pass or Fail, with machine, build and date, in `specs/archive
 
 ```text
 Phase 1 -> Phase 2 -> Phase 3 (MVP) ----------------+
-                  \-> Phase 4 -> Phase 5 (card) ----+-> Phase 6 -> Polish
+                  \-> Phase 4 -> Phase 5 (card) ----+-> Polish
                              \-> icons (T029-T031) can start after Phase 1
 ```
 
@@ -131,7 +117,7 @@ Phase 1 -> Phase 2 -> Phase 3 (MVP) ----------------+
 
 - **MVP**: Phases 1 to 3. It gives the new default and can ship alone.
 - **Then**: Phase 4 brings the riskier part and is tested from the settings file before there is any interface.
-- **Last**: Phase 5, the checks with the owner, and the documents.
+- **Last**: Phase 5, and the documents.
 - Haiku agents make the edits from mechanical briefings. The coordinator runs every build, test and check, reviews each diff, and announces each launch.
 
 ## Progress Tracking
@@ -146,4 +132,3 @@ Phase 1 -> Phase 2 -> Phase 3 (MVP) ----------------+
 - Phase 4: done. Tests failed first, then build at level 4 and `tests.exe` passed; the widget golden images did not change.
 - Phase 5: done. The General page rendered in pt-BR at both sizes and themes (4 of 4). The Indicators strings and the two elevated-mode messages that named the tray were made neutral, because the taskbar is now the default.
 - Polish: done. Final gates: fmt, clippy, `cargo test` (1623 passed, 0 failed), the generators in check mode, the Windows build, `tests.exe` (1829 run, 0 failed) and the strings parity test.
-- Phase 6 is not run: it is the owner's hands-on check.

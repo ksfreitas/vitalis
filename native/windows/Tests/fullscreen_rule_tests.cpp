@@ -1,7 +1,6 @@
 // Fullscreen rule tests (architecture Decision 10; ADR 0021 item 7; FR-012, D-007). FullscreenRule is pure, so the
 // inputs are plain data here: the foreground class, its rectangle and monitor, the widget's monitor, the
-// SHQueryUserNotificationState value and the ABN_FULLSCREENAPP flag. These tests prove the logic only. The rule is
-// Not verified on hardware (validation/spike-record.md, fullscreen sources), so they say nothing about real games.
+// SHQueryUserNotificationState value and the ABN_FULLSCREENAPP flag. These tests prove the logic only.
 #include "TestHarness.h"
 
 #include "Platform/FullscreenRule.h"

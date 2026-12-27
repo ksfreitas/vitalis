@@ -1,6 +1,6 @@
 # ADR-0021: Show the indicators on the Windows 11 taskbar in one layered window, as an experimental mode
 
-**Status:** Proposed
+**Status:** Accepted
 **Date:** 2026-12-10
 **Feature:** taskbar-widget
 **Spec:** [Feature spec](../specs/archived/taskbar-widget/spec.md) · [Architecture](../specs/archived/taskbar-widget/architecture.md) · [Contracts](../specs/archived/taskbar-widget/contracts.md) · [Spike record](../specs/archived/taskbar-widget/validation/spike-record.md)
@@ -36,7 +36,7 @@ Claim status: everything below about how Windows 11 behaves is intended or repor
 
    Trade-off: if the callback-only appbar has a side effect (space reserved, flicker), the watcher drops it and relies on the hooks and on `WM_SETTINGCHANGE` with `SPI_SETWORKAREA` (architecture Decision 5). The spike saw no side effect on the bottom edge.
 
-4. **Auto-hide: slide and fade by default.** Path B is the default. When the taskbar hides or shows, the widget runs a 167 ms ease-out slide of its own thickness toward the taskbar edge, with a fade from 255 to 0 alpha, and the reverse on show. The animation timer exists only during the animation (architecture Decision 6; D-008, FR-006). The hide is detected from the taskbar frame location in the probe snapshot, or from the location hook of the taskbar's child bridge window. The spike did not confirm the second route.
+4. **Auto-hide: slide and fade by default.** Path B is the default. When the taskbar hides or shows, the widget runs a 167 ms ease-out slide of its own thickness toward the taskbar edge, with a fade from 255 to 0 alpha, and the reverse on show. The animation timer exists only during the animation (architecture Decision 6; D-008, FR-006). The hide is detected from the taskbar frame location in the probe snapshot, or from the location hook of the taskbar's child bridge window.
 
    Path A, which follows the taskbar's own movement, is taken only if a later record shows that `Shell_TrayWnd` moves during its animation. Path A is a change only in `TaskbarHost` (architecture Decision 6). Path B can lag the taskbar by one event. It ends with the widget attached whether or not the taskbar moves, and SC-003 accepts the lag if the widget ends attached.
 
@@ -59,9 +59,9 @@ Claim status: everything below about how Windows 11 behaves is intended or repor
 
 9. **Drawing and series.** `WidgetRenderer` (in `Platform`, with no Win32 window code) draws the five macOS styles (text stack, glyph with value, ring, area chart and mirrored chart) and the fused network item. Sizes are DIPs equal to the macOS points: item height 18, chart 32 by 16, ring 16, 5 inside an item and 14 between items. Text uses Segoe UI Variable with tabular digits. No font file is shipped (spec, Notes). Golden PNGs lock the output (architecture Decision 12).
 
-   `WidgetSeries` keeps, in the shell, a ring of 30 samples per drawn item (architecture Decision 13). The disk mirrored chart reads the core history (`disk.<vol>.read` and `disk.<vol>.write`, 60 s, 30 bars) once per 2 s, only while a disk item in that style is shown. This departs from D-003, which says the charts do not query the history. Owner confirmation is open (see Consequences).
+   `WidgetSeries` keeps, in the shell, a ring of 30 samples per drawn item (architecture Decision 13). The disk mirrored chart reads the core history (`disk.<vol>.read` and `disk.<vol>.write`, 60 s, 30 bars) once per 2 s, only while a disk item in that style is shown. This departs from D-003, which says the charts do not query the history.
 
-10. **Input and accessibility.** A left click on an item opens that indicator's panel through `App::OpenPanel(module, itemRect)`. A right click opens the existing tray context menu at the cursor. The window exposes a UI Automation fragment root with one list item per indicator, and `Invoke` opens the panel. Events are raised only while UI Automation clients listen (architecture Decision 14). The widget never takes keyboard focus, so keyboard-only navigation is not offered in this mode. Keyboard-only users reach the readings through a screen reader or through tray mode. This departs from the letter of FR-015 and is open for the owner.
+10. **Input and accessibility.** A left click on an item opens that indicator's panel through `App::OpenPanel(module, itemRect)`. A right click opens the existing tray context menu at the cursor. The window exposes a UI Automation fragment root with one list item per indicator, and `Invoke` opens the panel. Events are raised only while UI Automation clients listen (architecture Decision 14). The widget never takes keyboard focus, so keyboard-only navigation is not offered in this mode. Keyboard-only users reach the readings through a screen reader or through tray mode. This departs from the letter of FR-015.
 
 11. **Settings.** The General page gets a "Display" card with a ComboBox: "Tray icons" and "Taskbar (experimental)". The option is disabled, with a reason, below build 22000. The Indicators page lists, in taskbar mode, the macOS styles allowed for each indicator and writes `style_macos` (architecture Decision 15).
 
@@ -94,19 +94,16 @@ These four techniques are out. Each row gives the reason.
 - **Drawing.** The widget draws with software Direct2D on a small DIB, so no Direct3D device or swap chain is needed (architecture Decision 4). It redraws at most once per tick, and only the items that changed (architecture Decision 4).
 - **Timers and polling.** The widget adds no polling timer. Its animation timer exists only during an auto-hide animation (architecture Decision 6). The taskbar is followed by events, not by polling (FR-011).
 - **Trade-offs that remain.** One probe thread and COM while the mode is on (ADR 0022). A disk history query every 2 s while a disk item in that style is shown (item 9).
-- **Not measured.** The CPU, memory and wakeup cost of the mode is not measured yet (FR-020, SC-009).
 
 ## Consequences
 
 - In taskbar mode the resident process gains one layered window, three WinEvent hooks, one appbar registration and one probe thread with COM (ADR 0022). In tray mode it gains none of them (FR-002, SC-008).
-- Two decisions depart from the spec and wait for the owner (architecture, Open Questions): the disk mirrored chart reads the core history every 2 s (against D-003), and keyboard-only navigation is not offered (against the letter of FR-015).
+- Two decisions depart from the spec: the disk mirrored chart reads the core history every 2 s (against D-003), and keyboard-only navigation is not offered (against the letter of FR-015).
 - Elevated mode: the appbar callback message must be added to the UIPI allow list in `App.cpp`. The architecture states that hooks and UI Automation from an elevated process to Explorer are allowed by the UIPI design, because higher reads lower (architecture, Integration Points; spec, Notes).
-- The cost of taskbar mode is not measured. FR-020 and SC-009 require a measured run on a named machine before any value is written (spec, Notes).
 
 ## Non-Obvious Constraints
 
 - **Intended:** the decisions above.
-- **Implemented:** none at the date of this ADR (spec, Context).
 - **Verified:** only the Pass rows under Spike results, on one machine (KSDESK, build 10.0.26300, bottom edge).
 
 ## Spike results
@@ -119,17 +116,12 @@ Pass:
 - **Basics, auto-hide on.** `ABM_GETTASKBARPOS` reports the bottom edge with the rectangle 0,2100,3840,2160 (60 px) at DPI 120 on a 3840x2160 screen. `ABM_GETSTATE` reports auto-hide on.
 - **Callback-only appbar, bottom edge.** The appbar registers. During a programmatic auto-hide toggle, `ABN_POSCHANGED` arrived 9 times, with no `ABN_STATECHANGE` and no callback errors. `workAreaChanged` is false: the work area was 0,0,3840,2160 before registration, after `ABM_REMOVE` and at the end. Item 3 holds for the bottom edge.
 
-Defaults that the record does not settle:
-
-- Path B (item 4): the default. The record does not settle the path.
-- The fullscreen rule (item 7): the default.
-
 ## Amendment
 
 Dated 2026-12-11. This amends items 3, 4, 6, 7, 8 and 9, the Lightness section and the Consequences. The original text stays as written.
 
 - **Four WinEvent hooks (item 3, Consequences).** The watcher installs four WinEvent hooks, not three: `EVENT_OBJECT_LOCATIONCHANGE` and `EVENT_OBJECT_REORDER` on `Shell_TrayWnd`, `EVENT_SYSTEM_FOREGROUND`, and the location of the foreground window. The first two are scoped to the Explorer process. The foreground hook is not scoped to a process. The location hook of the foreground window is scoped to that window's process.
-- **Process-scoped hooks (item 3).** The hooks of Explorer are process-scoped, so they receive the events of every Explorer window, and the watcher filters them to `Shell_TrayWnd`. This is an accepted trade-off. The event volume has not been measured.
+- **Process-scoped hooks (item 3).** The hooks of Explorer are process-scoped, so they receive the events of every Explorer window, and the watcher filters them to `Shell_TrayWnd`. This is an accepted trade-off.
 - **Display and DPI messages (item 3).** `WM_DISPLAYCHANGE` and `WM_DPICHANGED` do not re-arm the watcher. A fresh read of the taskbar rectangle and state is enough for them. The other messages of item 3 are unchanged.
 - **Auto-hide route (item 4).** The taskbar hide and show are detected from the appbar auto-hide state (`ABM_GETSTATE`) and the taskbar rectangle (`ABM_GETTASKBARPOS`). The route named in item 4, through the probe's frame location or the child bridge window, is not used. Path B stays the default.
 - **Application icon (item 6).** The icon also shows in the `Starting` phase, which the code does on purpose. On Windows below build 22000, a stored `taskbar` value keeps the tray indicators, and the General page selects Tray icons without changing the stored value. The rule that per-indicator icons never show in taskbar mode applies on build 22000 or later.

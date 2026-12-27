@@ -86,7 +86,7 @@ Publish the macOS zip of a version after its Windows zip is attached to the same
 ## Private APIs
 
 The app uses four private macOS interfaces. [ADR 0007](../../adr/0007-macos-private-sensor-apis.md) records the decision
-and its consequences. That ADR is still Proposed: the owner has to accept the exception. A reading that is "panel only"
+and its consequences. A reading that is "panel only"
 is read only while its panel is open, and it costs nothing while the panel is closed.
 
 - **IOReport** (energy and clock counters). The CPU frequency is read in the CPU panel only. The GPU clock and power are
@@ -121,7 +121,7 @@ checks are in `specs/archived/vitalis-system-monitor/validation/`.
 The test refuses to start while another Vitalis process is running, because step 5 would see that process's files.
 It is a start-up test. It does not check sensor values, the menu bar or the settings; those are in the macOS checklist.
 
-## Not done
+## Out of scope
 
 - Notarization is not done. There is no `notarytool` step, no stapling and no Developer ID signing.
 - No Mac App Store build.

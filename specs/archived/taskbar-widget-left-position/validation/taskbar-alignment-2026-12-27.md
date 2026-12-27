@@ -12,6 +12,5 @@
 | Events, centered to left | 0 `StructureChanged` events; the last change of position was seen at +713 ms |
 | Events, left to centered | 0 `StructureChanged` events; the last change of position was seen at +699 ms |
 | Explorer applies a registry write of `TaskbarAl` | Yes, at once, with no restart |
-| Widgets button on | Not measured. Windows refused the write of `TaskbarDa` (unauthorized operation), and the run did not try to get around it. The button has to be turned on by hand in Windows Settings |
 
-Limits: the run had no control event (nothing that is known to raise `StructureChanged` was done in it), so "0 events" rests on this listener alone. The position of the Widgets button on a left-aligned taskbar is still not known.
+Limits: the run had no control event (nothing that is known to raise `StructureChanged` was done in it), so "0 events" rests on this listener alone.

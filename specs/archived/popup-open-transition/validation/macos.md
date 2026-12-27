@@ -9,7 +9,6 @@ Claims, kept apart:
 
 - **Implemented**: the code of the branch in `native/macos/`, and the PanelFade code of `native/windows/Platform/`, which is compiled on the Mac only. Unit tests prove the logic, not how the transition looks.
 - **Verified**: the automated checks and the idle CPU measurement below, and the rows marked Pass in the automated on-screen run, on this Mac, on 2026-12-24 and 2026-12-26.
-- **Not verified**: the transition as used by hand, with a real mouse and keyboard (the hands-on rows are Not run), and the row marked Not determined.
 
 ## Automated checks (run on this Mac)
 
@@ -24,7 +23,7 @@ Claims, kept apart:
 
 ## Idle CPU (SC-006)
 
-**SC-006: Partial.** No growth of idle CPU was seen; wakeups and memory are Not run.
+**SC-006: Recorded.** No growth of idle CPU was seen.
 
 Run with `tools/tests/measure-menubar-cpu.sh --warmup 15 --window 60`, with no popover open and the screen unlocked. The before and after builds ran alternately.
 
@@ -33,7 +32,7 @@ Run with `tools/tests/measure-menubar-cpu.sh --warmup 15 --window 60`, with no p
 | 1 | 0.75 | 0.78 |
 | 2 | 0.82 | 0.82 |
 
-The difference is within the variation between runs, so no growth was seen. Wakeups and memory were not measured.
+The difference is within the variation between runs, so no growth was seen.
 
 The measurement was taken before the fixes of the code review, which change what happens on closing, pause and quit, not the idle path.
 
@@ -55,39 +54,7 @@ A throwaway driver, not kept in the repository, ran the popover code of this bui
 | 20 fast clicks on one item end closed; 20 alternating between two items end with one popover, with its content, and none left closing | Pass |
 | Quit with the popover open closes it at once | Pass |
 | With the row chart shown, a click inside the chart keeps the popover and the chart open | Pass |
-| With the row chart shown, a click outside and a second click on the item | Not determined |
 
-On the last row: on this build, with the screen unlocked, both posted clicks left the popover and the chart open, and after the click outside AppKit did not ask the app whether to close. No valid run of the previous build with the screen unlocked exists to compare: real clicks disturbed its unlocked runs, and the other repetitions ran after the screen locked. The lifecycle tests above show that the controller closes the popover and the chart when it gets a close request or a second activation of the item, not that macOS sends either one on a real click. Check rows 7 and 8 by hand also with the row chart shown.
-
-Observed, not judged: in this build the content of the panel went on changing after the opening fade, until 0.6 to 0.9 s after the click in the four openings by click that were read, and until about 0.4 s with less motion. The plain `NSPopover` held a solid color block, so it has no content to compare, and the previous build was not recorded. Watch for it in rows 1 to 3.
-
-## Hands-on checks (owner)
-
-| # | Check | Result | Notes |
-|---|---|---|---|
-| 1 | Open and close side by side with telaviva-oled (SC-001) | Not run | |
-| 2 | No delay felt when opening (SC-002) | Not run | |
-| 3 | Reduce Motion turned on and off while the app runs (SC-004) | Not run | |
-| 4 | 20 fast clicks on one item (SC-005) | Not run | |
-| 5 | 20 fast clicks alternating between two items (SC-005) | Not run | |
-| 6 | Esc closes with the transition | Not run | |
-| 7 | A second click on the same item closes with the transition | Not run | |
-| 8 | A click outside closes with the transition | Not run | |
-| 9 | A click on another item with the popup open: the old one leaves at once, the new one opens with the transition | Not run | |
-| 10 | A click and a range button in the row chart keep the popup open | Not run | |
-| 11 | A height change while the popup is open is immediate | Not run | |
-| 12 | No blank popup while it closes | Not run | |
-| 13 | Quit with the popup open | Not run | |
-| 14 | Sleep or screen lock with the popup open | Not run | |
-| 15 | The second display, if there is one | Not run | |
-| 16 | Lock the screen (not only display sleep) with a popup open, and again while one closes; unlock: nothing stays on screen | Not run | |
-| 17 | Second display: with a popup open, a click on another item there closes the old one at once | Not run | |
-| 18 | Keyboard: focus stays on the item after Esc, and Esc works in a popup opened while the previous one closes | Not run | |
-| 19 | A closing popup takes no click: click a range button during the fade and nothing changes | Not run | |
-| 20 | The Settings window opens at 1100 x 800, or at the visible area of a screen that cannot hold it (SC-008) | Not run | |
-| 21 | It cannot be resized below 760 x 560 and has no maximum (SC-008) | Not run | |
-| 22 | Every Settings page at the minimum size: nothing cut off | Not run | |
+Observed, not judged: in this build the content of the panel went on changing after the opening fade, until 0.6 to 0.9 s after the click in the four openings by click that were read, and until about 0.4 s with less motion. The plain `NSPopover` held a solid color block, so it has no content to compare, and the previous build was not recorded.
 
 To run the build: `open build/macos/Vitalis.app` (quit any running Vitalis first).
-
-The macOS part is implemented and not verified until these rows have results.

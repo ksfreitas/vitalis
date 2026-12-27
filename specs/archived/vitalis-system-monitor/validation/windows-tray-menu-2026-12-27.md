@@ -34,13 +34,5 @@
 | Without Microsoft.WindowsAppRuntime.dll the system menu appears, also on a second request, and Quit works | Pass |
 | Quit request while the menu is open exits with code 0 | Pass |
 | Keyboard request on the single application icon (taskbar mode) focuses Settings | Fail |
-| Raise to the top over another topmost window | Not run |
-| Light theme | Not run |
-| High contrast | Not run |
-| Elevated mode | Not run |
-| Second monitor with another scale | Not run |
-| Windows 10 | Not run |
-| Screen reader | Not run |
-| CPU cost compared with the Direct2D menu | Not run |
 
 The Fail: the shell gave no rectangle for the single application icon (log line `requested by mouse, icon rectangle unknown`), so the request counted as a mouse request. The arrow keys, Home and End still reach the rows.

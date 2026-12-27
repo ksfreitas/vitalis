@@ -7,28 +7,23 @@ Checked against `cargo metadata --format-version 1 --locked` on 2026-12-07. The 
 ## Scope
 
 - Covered: the ten crates marked `Ships in app: Yes` in `README.md`, at the versions in `Cargo.lock`. libc and mach2 are linked only in the macOS build, windows-link and windows-sys only in the Windows build, and the other six in both.
-- Not covered here: `vitalis-core` and `vitalis-sensors` (the project's own crates, MIT, see `../LICENSE`); the build-time tools and the procedural macros, which are not shipped; the Windows App SDK (see `WINDOWSAPPSDK-LICENSE.txt` and `README.md`); Microsoft.Windows.CppWinRT, which is used at build time only.
+- Not covered here: `vitalis-core` and `vitalis-sensors` (the project's own crates, MIT, see `../LICENSE`); the build-time tools and the procedural macros, which are not shipped; the Windows App SDK (see `WINDOWSAPPSDK-LICENSE.txt`, `WINDOWSAPPSDK-NOTICE.txt` and `WINUI-NOTICE.txt` in this folder, and `README.md`).
 - A crate licensed `A OR B` may be used under either license it names. Each license text appears once, below.
-
-## Open items
-
-- Copyright notices missing from the license files: itoa, serde, serde_core, serde_json and zmij. Their LICENSE-MIT files carry no copyright line, and the MIT license asks for the copyright notice with each copy. The table gives the author names from each `Cargo.toml`, and this file does not add a notice that the crate does not carry. The owner decides whether those names are enough or whether a notice is added.
-- serde_json: `src/lexical/mod.rs` (lines 1 to 9) says the float parser there is derived from the `lexical` crate and is copyright Alexander Huszagh, dual licensed MIT and Apache-2.0. That notice is not in the crate's license files and is not in the table. The owner confirms whether it is recorded here.
 
 ## Crates and copyright notices
 
 | Crate | Version | License (Cargo.toml) | Copyright notice (from the crate's license files) | Source |
 |---|---|---|---|---|
-| itoa | 1.0.19 | MIT OR Apache-2.0 | None in the license files (see Open items). Author in Cargo.toml: David Tolnay | https://github.com/dtolnay/itoa |
+| itoa | 1.0.19 | MIT OR Apache-2.0 | None in the license files. Author in Cargo.toml: David Tolnay | https://github.com/dtolnay/itoa |
 | libc | 0.2.191 | MIT OR Apache-2.0 | Copyright (c) The Rust Project Developers (LICENSE-MIT) | https://github.com/rust-lang/libc |
 | mach2 | 0.4.3 | BSD-2-Clause OR MIT OR Apache-2.0 | Copyright (c) 2019 Nick Fitzgerald, 2021 Yuki Okushi (LICENSE-BSD and LICENSE-MIT) | https://github.com/JohnTitor/mach2 |
 | memchr | 2.8.3 | Unlicense OR MIT | Copyright (c) 2015 Andrew Gallant (LICENSE-MIT). The Unlicense needs no notice | https://github.com/BurntSushi/memchr |
-| serde | 1.0.229 | MIT OR Apache-2.0 | None in the license files (see Open items). Authors in Cargo.toml: Erick Tryzelaar, David Tolnay | https://github.com/serde-rs/serde |
-| serde_core | 1.0.229 | MIT OR Apache-2.0 | None in the license files (see Open items). Authors in Cargo.toml: Erick Tryzelaar, David Tolnay | https://github.com/serde-rs/serde |
-| serde_json | 1.0.154 | MIT OR Apache-2.0 | None in the license files (see Open items). No author in Cargo.toml | https://github.com/serde-rs/json |
+| serde | 1.0.229 | MIT OR Apache-2.0 | None in the license files. Authors in Cargo.toml: Erick Tryzelaar, David Tolnay | https://github.com/serde-rs/serde |
+| serde_core | 1.0.229 | MIT OR Apache-2.0 | None in the license files. Authors in Cargo.toml: Erick Tryzelaar, David Tolnay | https://github.com/serde-rs/serde |
+| serde_json | 1.0.154 | MIT OR Apache-2.0 | None in the license files. No author in Cargo.toml. Copyright Alexander Huszagh for the float parser in `src/lexical/mod.rs`, which is derived from the `lexical` crate by @Alexhuszagh. That file is dual licensed MIT and Apache 2.0, like the rest of serde_json | https://github.com/serde-rs/json |
 | windows-link | 0.2.1 | MIT OR Apache-2.0 | Copyright (c) Microsoft Corporation. (LICENSE-MIT file) | https://github.com/microsoft/windows-rs |
 | windows-sys | 0.61.2 | MIT OR Apache-2.0 | Copyright (c) Microsoft Corporation. (LICENSE-MIT file) | https://github.com/microsoft/windows-rs |
-| zmij | 1.0.23 | MIT | None in the license file (see Open items). Author in Cargo.toml: David Tolnay | https://github.com/dtolnay/zmij |
+| zmij | 1.0.23 | MIT | None in the license file. Author in Cargo.toml: David Tolnay | https://github.com/dtolnay/zmij |
 
 ## Which crate uses which license
 
@@ -36,6 +31,13 @@ Checked against `cargo metadata --format-version 1 --locked` on 2026-12-07. The 
 - Apache License 2.0: itoa, libc, mach2, serde, serde_core, serde_json, windows-link, windows-sys.
 - BSD 2-Clause License: mach2.
 - The Unlicense: memchr.
+
+## C++/WinRT
+
+- **Use**: the headers that the C++/WinRT tool generates under `Generated Files\winrt\` are compiled into the Windows apps, `Vitalis.exe` and `VitalisSettings.exe`.
+- **License**: MIT (text below, under "MIT License").
+- **Copyright notice**: Copyright (c) Microsoft Corporation.
+- **Source**: https://github.com/Microsoft/cppwinrt.
 
 ## PawnIO binaries
 
@@ -50,7 +52,12 @@ The PawnIO driver installer and the PawnIO modules are third-party binaries that
 
 ### PawnIO modules
 
-- **Copyright notice**: open item. The copyright line of the module binaries is not read yet. It is to be taken from the release 0.2.12 of https://github.com/namazso/PawnIO.Modules, and stays open until then.
+- **Copyright notice**: the copyright line in the header of each module's source file at release 0.2.12 of https://github.com/namazso/PawnIO.Modules:
+  - `AMDFamily17` (`AMDFamily17.p`): Copyright (C) 2025  namazso <admin@namazso.eu>
+  - `IntelMSR` (`IntelMSR.p`): Copyright (C) 2025  namazso <admin@namazso.eu>
+  - `LpcIO` (`LpcIO.p`): Copyright (C) 2023  namazso <admin@namazso.eu>
+  - `SmbusPIIX4` (`SmbusPIIX4.p`): Copyright (C) 2025  Steve-Tech <me@stevetech.au>
+  - `SmbusI801` (`SmbusI801.p`): Copyright (C) 2025  Steve-Tech <me@stevetech.au>
 - **License**: LGPL-2.1-or-later. The license file, `native/windows/third_party/pawnio/licenses/PawnIO.Modules-COPYING.txt`, holds the LGPL-2.1 text.
 - **Source**: https://github.com/namazso/PawnIO.Modules, release 0.2.12 (asset `release_0_2_12.zip`). The five module files and their SHA-256 values are in `README.md` of this folder.
 - **Redistribution**: the route is to ship the license text with the binaries and to point to the source release above. The binaries are unchanged. `packaging/windows/build-app.ps1` copies the license texts to `pawnio\licenses\` in the app folder (checked 2026-12-08).

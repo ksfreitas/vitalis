@@ -20,7 +20,7 @@ What the owner asked for (2026-12-08):
 - **Tray letters.** The tray text is the number with one letter glued to it. Bytes use `K`, `M`, `G`. To keep bit/s and bytes apart in an icon that has no room for a unit word, bit/s uses the lowercase letters `k`, `m`, `g`, `t` (`12m` is 12 Mbit/s, `12M` is 12 MiB/s). The core writes the letter in `VtReading.unit_letter`; the shells already append it to the number, so the ABI does not change (no struct, size or offset change).
 - **Long text.** In bit/s the long text is `kbit/s`, `Mbit/s`, `Gbit/s` or `Tbit/s`, with the number format of the locale and the existing precision rules (for example `850 kbit/s`, `12,4 Mbit/s`, `1,2 Gbit/s`). Maximum 19 bytes, as always. For `auto`, `kib` and `mib` the long text does not change.
 - **Overflow.** As in the byte units, a number above 999 moves up to the next letter and never loses a digit. In bit/s it stays in bit/s (1000 kbit/s reads `1m`), not in bytes.
-- **Panels.** The Network panel (hero, rows, per-process list, totals) is out of scope: it keeps its binary byte texts. The unit option has always been about the indicator. The Notes list this as a follow-up the owner may want.
+- **Panels.** The Network panel (hero, rows, per-process list, totals) is out of scope: it keeps its binary byte texts. The unit option has always been about the indicator.
 
 ## Relevant Files
 
@@ -145,7 +145,7 @@ Hands-on checks, done and recorded as Pass in the validation records: the bit/s 
 - **Lowercase letters are the plan's own decision** (the request only says the unit must show in the indicator text). Capital `K`, `M`, `G` are already bytes, and an icon has no room for `bit`. If the owner prefers another mark (for example `b` after the letter, or capital `M`/`G` with a lowercase `k` as in SI), only the letters in `format.rs`, the font glyphs and the ADR change.
 - **Decimal against binary.** Link speeds and ISP plans are in decimal bit/s, so 1 Mbit/s here is 1 000 000 bit/s, the same convention as the `Mbps` of the link speed in the Network panel. Bytes keep the binary rule.
 - **Cost.** Lightness first: the change adds one multiplication and a different divisor to a path that already runs once per tick per network indicator, with no new allocation beyond the text and no new timer, thread or request. The only runtime cost beyond that is three more glyphs in a constant table.
-- **Panels follow-up.** The Network panel still shows KiB/s, MiB/s. With bit/s as the default tray unit, a user will see `12m` in the icon and bytes in the panel. Aligning the panel texts is a separate change that touches many texts and tests; say so if it is wanted.
+- The Network panel still shows KiB/s, MiB/s. With bit/s as the default tray unit, a user will see `12m` in the icon and bytes in the panel.
 - The Windows font change and the WinUI settings code cannot be built or run on this Mac. They are written from the existing patterns and verified only by the Windows build on the Windows machine.
 - Commits follow the repository rules: one commit per concern is fine (`feat(core): Add the bit/s network unit`, `feat(windows): …`, `feat(macos): …`); commits are made only when the owner asks.
 

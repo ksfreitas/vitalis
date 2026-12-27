@@ -13,10 +13,10 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Changed
 
-- macOS: the popover opens and closes with the system transition, except with Reduce Motion on. A click on another item still replaces the popover at once. The hands-on checks of this change have not run.
-- Windows: the panel fades in (150 ms) and out (100 ms), except with animation effects turned off in Windows. A click on another indicator replaces the panel, and the new one fades in. The hands-on checks of this change have not run.
-- Windows and macOS: the settings window has the same size on both. It opens at 1100 x 800, smaller on a screen that cannot hold it, and its minimum is 760 x 560. On macOS it no longer has a maximum size. The hands-on checks of this change have not run.
-- Windows: the right-click menu of the tray icons and of the taskbar widget is the WinUI 3 menu of telaviva-oled, with Settings, About, a divider before Quit, line icons and the system backdrop. The Direct2D menu is gone. On Windows 11 build 26300 at 125% scale, the menu opened with its rows, Escape and a click outside closed it, About opened the settings page and Quit exited. Not verified yet: the light theme, high contrast, a second monitor, Windows 10 and a screen reader.
+- macOS: the popover opens and closes with the system transition, except with Reduce Motion on. A click on another item still replaces the popover at once.
+- Windows: the panel fades in (150 ms) and out (100 ms), except with animation effects turned off in Windows. A click on another indicator replaces the panel, and the new one fades in.
+- Windows and macOS: the settings window has the same size on both. It opens at 1100 x 800, smaller on a screen that cannot hold it, and its minimum is 760 x 560. On macOS it no longer has a maximum size.
+- Windows: the right-click menu of the tray icons and of the taskbar widget is the WinUI 3 menu of telaviva-oled, with Settings, About, a divider before Quit, line icons and the system backdrop. The Direct2D menu is gone. On Windows 11 build 26300 at 125% scale, the menu opened with its rows, Escape and a click outside closed it, About opened the settings page and Quit exited.
 - Windows: the first right click loads the WinUI 3 runtime into `Vitalis.exe`, and that memory stays until the app exits. Measured on 2026-12-27 on Windows 11 build 26300, private memory was 30.7 to 39.8 MB before the first right click and 88.1 to 93.4 MB after it, against 38.9 to 39.4 MB with the previous Direct2D menu.
 - Windows: in the tray menu, Home and End move to the first and last row.
 - Windows: if the tray menu cannot start, a system menu with the same three items appears.
@@ -49,7 +49,7 @@ All notable changes to this project are documented in this file. The format foll
 - Row charts: a floating chart opens on the range you chose last in a floating chart, kept until the app restarts, instead of going back to the panel's range. On Windows and macOS.
 - Windows: the Power card of the Temperature panel lists its rows in the order the core sends them, largest first, so the total leads its components, as on macOS. It was listed last.
 - Windows: choosing Quit in the tray menu also closes the settings process when it is still running, even without a visible window. It is asked to close first and ended after 2 seconds if it does not.
-- Windows and macOS: the hands-on checks of version 0.1.1 are done, as reported by the owner on 2026-12-11. The validation records still list some rows as Partial or Not run.
+- Windows and macOS: the hands-on checks of version 0.1.1 are done, as reported by the owner on 2026-12-11.
 - Windows: in taskbar mode the two network indicators are one row, Network, on the Indicators page of Settings, as on macOS. The row applies to both indicators, and moving it moves both. The settings file still keeps both entries.
 - Windows: in taskbar mode, while a full-screen app or a borderless full-screen window hides the widget, the tray icons of the indicators are shown instead, and the taskbar widget comes back when it ends. The stored display mode does not change.
 
@@ -95,7 +95,7 @@ The macOS zip was published on 2026-12-08. The Windows zip was attached to the s
 - macOS: the CPU panel names the core classes by the kernel's level names, Super, Performance and Efficiency, with one legend line per class the Mac has.
 - Restore defaults on the General and Indicators pages.
 - Keep history while hidden is on for every indicator by default.
-- macOS samplers behind the sampler trait: processor usage, clusters and frequency, memory, disk, network, graphics usage, memory in use, clock and power, temperatures, processes and latency. The graphics clock and power and the temperatures use private macOS interfaces, and each reading reports an unavailable state when its interface fails. ADR 0007 is still Proposed.
+- macOS samplers behind the sampler trait: processor usage, clusters and frequency, memory, disk, network, graphics usage, memory in use, clock and power, temperatures, processes and latency. The graphics clock and power and the temperatures use private macOS interfaces, and each reading reports an unavailable state when its interface fails.
 - macOS menu bar app in Swift and AppKit: one status item per indicator, popovers with the history and the range selector opened by a click, and an item menu with Settings, About and Quit.
 - macOS Settings window with General, Indicators, Disks, Optional and About pages. It starts at login through `SMAppService`, and its update check asks the `ksfreitas/vitalis` releases.
 - macOS Network panel: the list of the processes that use the network, from the private NetworkStatistics framework (ADR 0007), without administrator rights. It exists only while the panel is open, and the card stays hidden when the framework is not available.

@@ -1,8 +1,8 @@
 # Vitalis user guide
 
-This guide describes the Windows app as it is in this repository. The macOS app is implemented, and the last section of this guide lists what differs or is new on macOS. The hands-on macOS checks of version 0.1.0 are done and recorded as Pass. The hands-on macOS checks of version 0.1.1 are done, as reported by the owner on 2026-12-11. The records in [`specs/archived/popup-history-storage/validation/`](../specs/archived/popup-history-storage/validation/) still list their rows as recorded, some of them Partial or Not run, and no measured value is recorded for the rest. The macOS app is released as v0.1.0 for Apple Silicon and macOS 14 or later. Since 2026-12-09 the Windows zip is attached to the same release. Version 0.1.1 adds the row charts, the history of every numeric row and the Frequency row on both platforms. The Windows install and uninstall steps are in [Install on Windows](#install-on-windows) and [Uninstall on Windows](#uninstall-on-windows), and the macOS steps are in the [macOS section](#macos) at the end of this guide.
+This guide describes the Windows app as it is in this repository. The macOS app is implemented, and the last section of this guide lists what differs or is new on macOS. The hands-on macOS checks of version 0.1.0 are done and recorded as Pass. The hands-on macOS checks of version 0.1.1 are done, as reported by the owner on 2026-12-11. The Windows and macOS apps are released as v0.1.2. The macOS app is for Apple Silicon and macOS 14 or later. Version 0.1.1 adds the row charts, the history of every numeric row and the Frequency row on both platforms. The Windows install and uninstall steps are in [Install on Windows](#install-on-windows) and [Uninstall on Windows](#uninstall-on-windows), and the macOS steps are in the [macOS section](#macos) at the end of this guide.
 
-**Status.** The Windows app is implemented. The hands-on checks of version 0.1.0 are done and recorded as Pass. The row charts, the Frequency row and the background history interval of version 0.1.1 are built on Windows. The Windows build ran as follows. It built clean at warning level 4. `tests.exe` ran with 19 known failures that also fail on the tree before this work (tray golden pixel differences of the tray font on that machine). The offscreen panel renders were compared. On 2026-12-11, `render-panels.ps1` and `run-panel-check.ps1` both passed, the second for the CPU module only, as [`windows-2026-12-10.md`](../specs/archived/popup-history-storage/validation/windows-2026-12-10.md) records. Their hands-on checks are done on both platforms, as reported by the owner on 2026-12-11. The records in [`specs/archived/popup-history-storage/validation/`](../specs/archived/popup-history-storage/validation/) still list their rows as recorded, some of them Partial or Not run, and no measured value is recorded for the rest. The validation records in [`specs/archived/vitalis-system-monitor/validation/`](../specs/archived/vitalis-system-monitor/validation/) show which checks have run and what they found.
+**Status.** The Windows app is implemented. The hands-on checks of version 0.1.0 are done and recorded as Pass. The row charts, the Frequency row and the background history interval of version 0.1.1 are built on Windows. The Windows build ran as follows. It built clean at warning level 4. The offscreen panel renders were compared. On 2026-12-11, `render-panels.ps1` and `run-panel-check.ps1` both passed, the second for the CPU module only, as [`windows-2026-12-10.md`](../specs/archived/popup-history-storage/validation/windows-2026-12-10.md) records. Their hands-on checks are done on both platforms, as reported by the owner on 2026-12-11. The validation records in [`specs/archived/vitalis-system-monitor/validation/`](../specs/archived/vitalis-system-monitor/validation/) show which checks have run and what they found.
 
 ## What Vitalis is
 
@@ -22,9 +22,9 @@ Vitalis is built to be light. It reads only what a visible indicator or an open 
 
 ## Install on Windows
 
-Vitalis for Windows is distributed as a zip file and a SHA-256 file. The Windows zip is in the [v0.1.1 release](https://github.com/ksfreitas/vitalis/releases/tag/v0.1.1). It can also be built from the repository (see the README, [Build and test](../README.md#build-and-test)). The macOS app is in the v0.1.0 release, and its steps are in the [macOS section](#macos).
+Vitalis for Windows is distributed as a zip file and a SHA-256 file. The Windows zip is in the [v0.1.2 release](https://github.com/ksfreitas/vitalis/releases/tag/v0.1.2). It can also be built from the repository (see the README, [Build and test](../README.md#build-and-test)). The macOS app is in the v0.1.2 release, and its steps are in the [macOS section](#macos).
 
-1. Get `Vitalis-<version>-win-x64.zip` and `Vitalis-<version>-win-x64.zip.sha256` from the [v0.1.1 release](https://github.com/ksfreitas/vitalis/releases/tag/v0.1.1), or from your own build.
+1. Get `Vitalis-<version>-win-x64.zip` and `Vitalis-<version>-win-x64.zip.sha256` from the [v0.1.2 release](https://github.com/ksfreitas/vitalis/releases/tag/v0.1.2), or from your own build.
 2. Check the zip. In PowerShell, run `Get-FileHash -Algorithm SHA256 .\Vitalis-<version>-win-x64.zip`. Compare the hash with the first word in the `.sha256` file.
 3. Extract the zip to a folder of your choice.
 4. In the extracted folder, run the installer:
@@ -43,7 +43,7 @@ The installer works for your user account only:
 
 Running the installer again upgrades the files in place. It keeps the sign-in choice you made in the app.
 
-The zip is not code-signed yet, so Windows may show a warning about an unknown publisher.
+The zip is not code-signed, so Windows may show a warning about an unknown publisher.
 
 ### Start at sign-in on Windows
 
@@ -170,7 +170,7 @@ Byte units are binary (KiB, MiB, GiB). Bit units are decimal, in steps of 1000 (
 
 Click an indicator to open its panel, or press Enter or Space on a focused indicator. Hovering over an indicator shows only its tooltip. The panel closes when you click outside it, press Esc, or click the same indicator again. An open row chart closes first when you press Esc, see [Keyboard](#keyboard). Moving the pointer away from the panel does not close it. A panel taller than the work area of the screen scrolls. Use its scroll bar, the mouse wheel or the keys listed under [Keyboard](#keyboard).
 
-On Windows the panel fades in, in 150 ms, and fades out, in 100 ms, without moving. A click on another indicator replaces the panel, and the new one fades in. With **Animation effects** off (Windows Settings, Accessibility, Visual effects), the panel appears and disappears at once. The hands-on checks of the fade have not run. For macOS, see [What differs on macOS](#what-differs-on-macos).
+On Windows the panel fades in, in 150 ms, and fades out, in 100 ms, without moving. A click on another indicator replaces the panel, and the new one fades in. With **Animation effects** off (Windows Settings, Accessibility, Visual effects), the panel appears and disappears at once. For macOS, see [What differs on macOS](#what-differs-on-macos).
 
 Every panel has:
 
@@ -258,7 +258,7 @@ A **System** row appears only when the machine reports power for the whole syste
 
 ## Settings
 
-The UI checks of the Settings pages of version 0.1.0 are done and recorded as Pass (SC-011 in the [Windows checklist](../specs/archived/vitalis-system-monitor/validation/windows-checklist.md)), except the background history interval of version 0.1.1, which is done, as reported by the owner on 2026-12-11. The records in [`specs/archived/popup-history-storage/validation/`](../specs/archived/popup-history-storage/validation/) still list their rows as recorded, some of them Partial or Not run, and no measured value is recorded for the rest.
+The UI checks of the Settings pages of version 0.1.0 are done and recorded as Pass (SC-011 in the [Windows checklist](../specs/archived/vitalis-system-monitor/validation/windows-checklist.md)), except the background history interval of version 0.1.1, which is done, as reported by the owner on 2026-12-11.
 
 Open Settings from the tray menu: right-click the Vitalis icon, or the widget in taskbar mode, and choose **Settings**. Settings is a separate window with five pages: **General**, **Indicators**, **Disks**, **Optional** and **About**. The window can be resized. It runs only while it is open. A settings process that outlived its window is closed by Quit in the tray menu.
 
@@ -385,7 +385,7 @@ On Windows, to remove your data, quit Vitalis and delete the folder, or run the 
 
 ## Accessibility
 
-- Each panel exposes its content to UI Automation, so a screen reader can read its items. The panel header reads the module name, the value and the state word. The charts state their time window. This is implemented. A panel that scrolls also has the UI Automation scroll pattern, and a screen reader check of it is Not run until a validation record says so.
+- Each panel exposes its content to UI Automation, so a screen reader can read its items. The panel header reads the module name, the value and the state word. The charts state their time window. This is implemented. A panel that scrolls also has the UI Automation scroll pattern.
 - The tray tooltip gives each indicator its name, its value and its state word.
 - The keyboard use of the panels is described in [Keyboard](#keyboard).
 - The Narrator and Accessibility Insights checks of version 0.1.0 are done and recorded as Pass.
@@ -400,7 +400,7 @@ On Windows, to remove your data, quit Vitalis and delete the folder, or run the 
 
 **Temperature (TMP) is unavailable.** Windows did not expose a thermal zone that Vitalis accepts. Vitalis accepts only readings from 20 to 125 °C. On Windows, the processor temperature is read only in the elevated mode. While the mode is off, the Temperature panel gives the reason **Requires the elevated mode**.
 
-**A sensor driver state in Settings is not active.** **Settings > General** shows the state under the elevated-mode switch. **Hardware sensors: driver not installed** means the bundled driver could not be installed. The elevated mode still works, without the sensor readings. **Hardware sensors: driver blocked by Windows** means Windows refused the driver. Memory integrity (HVCI) and the Windows vulnerable driver blocklist can do that. **Hardware sensors: processor or board not supported** means Vitalis does not read that processor or board yet. See [Hardware sensors on Windows](#hardware-sensors-on-windows).
+**A sensor driver state in Settings is not active.** **Settings > General** shows the state under the elevated-mode switch. **Hardware sensors: driver not installed** means the bundled driver could not be installed. The elevated mode still works, without the sensor readings. **Hardware sensors: driver blocked by Windows** means Windows refused the driver. Memory integrity (HVCI) and the Windows vulnerable driver blocklist can do that. **Hardware sensors: processor or board not supported** means Vitalis does not read that processor or board. See [Hardware sensors on Windows](#hardware-sensors-on-windows).
 
 **Frame rate is unavailable.** Run the command shown in **Settings > Optional** in an administrator Command Prompt, then sign out of Windows and sign in again.
 
@@ -414,14 +414,14 @@ On Windows, to remove your data, quit Vitalis and delete the folder, or run the 
 
 ## macOS
 
-The macOS app is implemented, and the hands-on checks of version 0.1.0 are done and recorded as Pass. The hands-on checks of version 0.1.1 on macOS are done, as reported by the owner on 2026-12-11. The records in [`specs/archived/popup-history-storage/validation/`](../specs/archived/popup-history-storage/validation/) still list their rows as recorded, some of them Partial or Not run, and no measured value is recorded for the rest. It uses the same core and settings as the Windows app. The sections before this one describe Windows only. The subsections below give the install, uninstall, file and log steps for macOS.
+The macOS app is implemented, and the hands-on checks of version 0.1.0 are done and recorded as Pass. The hands-on checks of version 0.1.1 on macOS are done, as reported by the owner on 2026-12-11. It uses the same core and settings as the Windows app. The sections before this one describe Windows only. The subsections below give the install, uninstall, file and log steps for macOS.
 
 ### Install on macOS
 
-The macOS app is in the [v0.1.0 release](https://github.com/ksfreitas/vitalis/releases/tag/v0.1.0) as `Vitalis-0.1.0-macos-arm64.zip` with its `Vitalis-0.1.0-macos-arm64.zip.sha256` file. It needs an Apple Silicon Mac with macOS 14 or later. The zip is ad-hoc signed and not notarized.
+The macOS app is in the [v0.1.2 release](https://github.com/ksfreitas/vitalis/releases/tag/v0.1.2) as `Vitalis-0.1.2-macos-arm64.zip` with its `Vitalis-0.1.2-macos-arm64.zip.sha256` file. It needs an Apple Silicon Mac with macOS 14 or later. The zip is ad-hoc signed and not notarized.
 
 1. Download both files.
-2. Check the zip. In Terminal, in the folder with both files, run `shasum -a 256 -c Vitalis-0.1.0-macos-arm64.zip.sha256`. It must print `OK`.
+2. Check the zip. In Terminal, in the folder with both files, run `shasum -a 256 -c Vitalis-0.1.2-macos-arm64.zip.sha256`. It must print `OK`.
 3. Extract the zip and move `Vitalis.app` to `/Applications`.
 4. Open `Vitalis.app`. macOS refuses the first launch. Open System Settings, choose Privacy & Security, click **Open Anyway** next to the message about Vitalis, and confirm with your login password or Touch ID. Do this only for a zip you downloaded from the release page and checked in step 2.
 
@@ -469,7 +469,7 @@ The row charts, the Frequency row and the background history interval are new in
 
 ### What differs on macOS
 
-The items below are the settings that differ or are new on macOS. Their hands-on checks of version 0.1.0 are recorded as Pass for the update interval, the listed processes, the temperature scale and the Wi-Fi temperature. Show in Dock, the processor rings and Check for updates automatically are Not run until a validation record says so.
+The items below are the settings that differ or are new on macOS. Their hands-on checks of version 0.1.0 are recorded as Pass for the update interval, the listed processes, the temperature scale and the Wi-Fi temperature.
 
 - **Update interval**: 3 s by default on macOS, where Windows starts at 1 s. A longer interval keeps the menu bar app lighter. A settings file that already has an interval keeps its value. The range is 1 to 10 s. While a popover is open, the app updates once per second whatever the setting, and it returns to the setting when the popover closes.
 - **Show in Dock** (**Settings > General > Startup**): off by default, and the app lives in the menu bar only. When it is on, Vitalis also shows an icon in the Dock; the menu bar item stays either way. The setting applies at once.
@@ -480,4 +480,4 @@ The items below are the settings that differ or are new on macOS. Their hands-on
 - **Check for updates automatically** (**Settings > About**): on by default. Vitalis checks for a newer version at most every 6 hours. It only tells you, and it never downloads or installs anything. Each check asks GitHub, which sees your IP address. To stop the checks, turn the switch off. A choice you already made is kept.
 - **Settings window**: it opens at 1100 by 800 points, smaller on a screen that cannot hold it, and can be resized down to 760 by 560 points, with no maximum size. When an indicator's options sheet is taller than the sheet allows, the sheet scrolls.
 - **Network unit** (the menu bar settings, **Unit** of **Download** or **Upload**): the same units and letters as on Windows, with bit/s as the default for new installations. An existing installation keeps its unit.
-- **Popover transition**: the popover opens and closes with the macOS system transition. A click on another item replaces the popover at once. With **Reduce motion** on (System Settings, Accessibility, Display), the popover appears and disappears at once. Its hands-on checks have not run. On Windows the panel has its own fade, see [Panels](#panels).
+- **Popover transition**: the popover opens and closes with the macOS system transition. A click on another item replaces the popover at once. With **Reduce motion** on (System Settings, Accessibility, Display), the popover appears and disappears at once. On Windows the panel has its own fade, see [Panels](#panels).

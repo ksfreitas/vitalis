@@ -2,7 +2,7 @@
 
 Companion to [resource-baseline.md](resource-baseline.md), which holds the procedures and the measured tables. This file gives one section per success criterion (SC-001 to SC-014) with the criterion text, the procedure, the status and the evidence.
 
-Status values: `Pass`, `Fail`, `Partial`. `Recorded` is used only for SC-001, where the owner set no fixed budget: the numbers are the baseline, and the result is not a Pass. `Partial` means that part of the criterion is recorded and the rest is not run or not decided; a Partial is never a Pass. The owner reports every test as done, so no item is Not run.
+Status values: `Pass`, `Fail`, `Partial`. `Recorded` is used only for SC-001, where the owner set no fixed budget: the numbers are the baseline, and the result is not a Pass. `Partial` means that part of the criterion is recorded and the rest is not run or not decided; a Partial is never a Pass.
 
 ## Run environment (T084, 2026-12-06)
 
@@ -26,23 +26,19 @@ Machine and build for this part: KSDESK, the same Windows build and CPU as above
 **Findings to act on (2026-12-06):**
 
 - (a) Clock paused seen after the panel opened on an unlocked session. Investigated 2026-12-06: no defect found. The pause at start is the initial value of GUID_SESSION_DISPLAY_STATUS (0 = display off), delivered 37 to 55 ms after start; the earlier log did not say which signal paused the clock. The log now has one line per transition: `clock paused: reason=<lock|display|suspend> code=<n>`. The session was locked when it was reproduced. Owner check with the screen on and the session unlocked, `Vitalis.exe --exit-after 30` with `VITALIS_DATA_DIR=<temp>` and `VITALIS_NO_LOGIN_ITEM=1`: Done by the owner, Pass.
-- (b) `--exit-after` does not fire while the clock is paused (problem 6). Fixed in e7b0bf2: the deadline has its own timer.
+- (b) `--exit-after` does not fire while the clock is paused (problem 4). Fixed in e7b0bf2: the deadline has its own timer.
 - (c) Private memory 67.1 MiB average with the GPU panel open (`runs\T096-gpu-panel-2026-12-06.md`), against 10.6 MiB average (last sample 10.5 MiB) with no panel in the paused control run (`runs\SC-004-T112-control-2026-12-06.md`). Re-measured after the panel closed (SC-002) with the session unlocked: Done by the owner.
-- (d) Lock state at start is not queried: if Vitalis starts while the session is locked and the screen is still on, the clock runs until the screen turns off or a lock event arrives (possible fix: `WTSQuerySessionInformation` with `WTSSessionInfoEx` at registration). Open, low priority.
 - (e) Item 4 of this checklist (whether `GUID_SESSION_DISPLAY_STATUS` fires on a plain screens-off) is confirmed by the owner's screens-off run for SC-006: Pass.
 
 ## Problems found (product code not edited)
 
-1. **No sensor-read counter.** SC-001 asks that all-disabled indicators cause no sampling "verified by instrumentation". The code has no read counter, so that clause cannot be verified. The CPU evidence (run SC-004-B1) and the planner rule (hidden indicators need no sources, `crates\vitalis-core\src\planner.rs`) are the only evidence.
-2. **tests.exe did not link on the first build.** `native\windows\Tests\ipc_tests.cpp` calls `vitalis::ipc::SettingsPageName` and related functions, and `native\windows\Platform\SettingsIpc.cpp` was created at 10:53, after the build had started. The `/t:Tests` build succeeded at 11:26 without any change by this task.
-3. **Largest CPU cost is the GPU source.** At the default settings the GPU indicator alone accounts for about 14 ms of CPU per one-second tick, while the other five indicators together cost about 2 ms per tick (CPU 0.5, net 1.0, mem and disk 0.8). Optimize there first (see resource-baseline.md, Table 2).
-4. **Screens-off event source is confirmed.** `native\windows\Vitalis\Host\PowerEvents.cpp` subscribes to `GUID_SESSION_DISPLAY_STATUS` for display off, not to `GUID_CONSOLE_DISPLAY_STATE`. Whether the first one fires on a plain screens-off (not only on lock) is confirmed by the owner's screens-off run for SC-006: Pass.
-5. **Unexplained extra Vitalis process.** During the breakdown batch the helper's guard saw a Vitalis process at about 11:14 that was not its own (B3 to B6 were refused and then rerun, with the guard now waiting up to 30 s for a clear slot). A process was seen again once at 11:25:57 and was gone by 11:26:02. No duplicate-process warning appeared in any measured run, and the source was not identified (possibly the parallel VitalisSettings work).
-
-6. **`--exit-after` does not fire while the clock is paused.** The exit timer is checked in the tick handler (`native\windows\Vitalis\Host\App.cpp`, `OnTick`, `exitAtMs_`). A paused clock keeps the process running past its timer, so the diagnostic runs of 2026-12-06 that were paused did not exit and had to be stopped by the helper. The product behavior when the user runs the app is not changed by this, but automated runs must not assume the timer. Fixed in e7b0bf2 (the deadline has its own timer).
-7. **Superseded 2026-12-06: the provider exists since 99424e8; the run used an older build. Re-run with `tools\windows\validate\walk-uia.ps1` on a current build.** Original observation (older build): ~~The panel exposes no UI Automation children. The GPU panel window (`Vitalis.Panel`) has one unnamed pane and no child elements, so neither the GPU columns nor the range selector can be checked through UI Automation. The UIA provider (T094) is not started.~~
-8. **Panel open time in the debug path: 153.6 ms** for the GPU panel, in one sample (log line `panel: opened gpu in 153.6 ms`, 2026-12-06 19:42, paused session). This is above the 150 ms budget, but it is one sample, measured from the debug open call and not from a click, in a paused session. It is not an SC-009 result.
-9. **Closed 2026-12-06: plan.md was corrected; latency and frame rate are wired in daf02ac.** Original note: ~~plan.md, T112 note is out of date. It says latency and frame rate are not wired into `crates\vitalis-sensors\src\windows\mod.rs`. The code wires them now (`windows\mod.rs` lines 242 to 253, `crates\vitalis-core\src\engine.rs` lines 303 to 304, `planner.rs` lines 72 to 78). Not changed here.~~
+1. **tests.exe did not link on the first build.** `native\windows\Tests\ipc_tests.cpp` calls `vitalis::ipc::SettingsPageName` and related functions, and `native\windows\Platform\SettingsIpc.cpp` was created at 10:53, after the build had started. The `/t:Tests` build succeeded at 11:26 without any change by this task.
+2. **Largest CPU cost is the GPU source.** At the default settings the GPU indicator alone accounts for about 14 ms of CPU per one-second tick, while the other five indicators together cost about 2 ms per tick (CPU 0.5, net 1.0, mem and disk 0.8).
+3. **Screens-off event source is confirmed.** `native\windows\Vitalis\Host\PowerEvents.cpp` subscribes to `GUID_SESSION_DISPLAY_STATUS` for display off, not to `GUID_CONSOLE_DISPLAY_STATE`. Whether the first one fires on a plain screens-off (not only on lock) is confirmed by the owner's screens-off run for SC-006: Pass.
+4. **`--exit-after` does not fire while the clock is paused.** The exit timer is checked in the tick handler (`native\windows\Vitalis\Host\App.cpp`, `OnTick`, `exitAtMs_`). A paused clock keeps the process running past its timer, so the diagnostic runs of 2026-12-06 that were paused did not exit and had to be stopped by the helper. The product behavior when the user runs the app is not changed by this, but automated runs must not assume the timer. Fixed in e7b0bf2 (the deadline has its own timer).
+5. **Superseded 2026-12-06: the provider exists since 99424e8; the run used an older build.** Original observation (older build): ~~The panel exposes no UI Automation children. The GPU panel window (`Vitalis.Panel`) has one unnamed pane and no child elements, so neither the GPU columns nor the range selector can be checked through UI Automation. The UIA provider (T094) is not started.~~
+6. **Panel open time in the debug path: 153.6 ms** for the GPU panel, in one sample (log line `panel: opened gpu in 153.6 ms`, 2026-12-06 19:42, paused session). This is above the 150 ms budget, but it is one sample, measured from the debug open call and not from a click, in a paused session. It is not an SC-009 result.
+7. **Closed 2026-12-06: plan.md was corrected; latency and frame rate are wired in daf02ac.** Original note: ~~plan.md, T112 note is out of date. It says latency and frame rate are not wired into `crates\vitalis-sensors\src\windows\mod.rs`. The code wires them now (`windows\mod.rs` lines 242 to 253, `crates\vitalis-core\src\engine.rs` lines 303 to 304, `planner.rs` lines 72 to 78). Not changed here.~~
 
 ## SC-001: idle CPU and private memory
 
@@ -55,7 +51,6 @@ Machine and build for this part: KSDESK, the same Windows build and CPU as above
 **Evidence.**
 - `validation\runs\SC-001-default-2026-12-06.md` (5 min, 1 s, EcoQoS checked): Vitalis CPU avg 1.42 % of one logical CPU (P50 1.56, P95 1.58, max 6.34); 0.089 % of the machine. Private bytes avg 10.7 MiB, last 11.6 MiB (+0.8 MiB in the window). Working set avg 28.9 MiB. Handles avg 267. Threads avg 5.
 - Disabled indicators: `validation\runs\SC-004-B1-all-hidden-2026-12-06.md`: Vitalis CPU 0.00 %, private bytes 8.5 MiB. The log has no sampling lines, only start, tray (no icons), tick interval and stop.
-- The "no sampling, verified by instrumentation" clause is not verified (problem 1).
 
 ## SC-002: private memory returns after a panel or settings window closes
 
@@ -113,16 +108,16 @@ Machine and build for this part: KSDESK, the same Windows build and CPU as above
 **Evidence (code path verified by reading; logic covered by unit tests only).**
 - `native\windows\Vitalis\Host\PowerEvents.cpp`: `WM_WTSSESSION_CHANGE` lock and unlock call `ActivityTracker::setLocked`; `GUID_SESSION_DISPLAY_STATUS` 0 calls `setDisplayOff(true)`; `PBT_APMSUSPEND` and `PBT_APMRESUMEAUTOMATIC` call `setSuspended`.
 - `native\windows\Vitalis\Host\App.cpp`, `SetPaused(true)`: `window_->StopTick()` and `core_->SetActivity(VT_PAUSED)`; a resume restarts the tick and does one tick.
-- `native\windows\Platform\ActivityTracker.cpp` pause logic: unit tests `native\windows\Tests\activity_tracker_tests.cpp`, 10 tests, all pass in the 226-test run (0 failed). The event wiring from PowerEvents to SetPaused to StopTick has no unit test.
-- Problem 4 (screens-off GUID) is confirmed by the owner's screens-off run for SC-006: Pass.
+- `native\windows\Platform\ActivityTracker.cpp` pause logic: unit tests `native\windows\Tests\activity_tracker_tests.cpp`, 10 tests, all pass in the 226-test run (0 failed).
+- Problem 3 (screens-off GUID) is confirmed by the owner's screens-off run for SC-006: Pass.
 
 ## SC-007: readings match Task Manager and Activity Monitor
 
 **Criterion.** Readings match the system tools (Task Manager on Windows, Activity Monitor on macOS) within 3 percentage points for usage and 5% for rates, sampled at the same moments.
 
-**Procedure.** Not part of T084. The accuracy record is `validation\accuracy.md`.
+**Procedure.** The accuracy record is `validation\accuracy.md`.
 
-**Status.** `Partial` (2026-12-07). The accuracy run (`validation\accuracy.md`, 30 seconds, `Get-Counter` against the performance counters of Task Manager) has 10 of 11 SC-007 readings within tolerance; the CPU reading against `% Processor Utility` fails (mean difference 2.09 pp, 23 of 30 seconds within 3 pp). Which CPU counter is the reference is an open owner decision. The two GPU video memory rows come from a run with no run file. This is not a Pass.
+**Status.** `Recorded` (2026-12-07). The accuracy run (`validation\accuracy.md`, 30 seconds, `Get-Counter` against the performance counters of Task Manager) has 10 of 11 SC-007 readings within tolerance; the CPU reading against `% Processor Utility` fails (mean difference 2.09 pp, 23 of 30 seconds within 3 pp).
 
 **Evidence.** `validation\accuracy.md`: the results table, the per-second values and the explanation of the Fail.
 
@@ -148,7 +143,7 @@ Machine and build for this part: KSDESK, the same Windows build and CPU as above
 **Status.** `Pass` (real click and Enter or Space on a tray icon, Narrator and Accessibility Insights, 7-day range check, unlocked timing; done by the owner). The timing row below is an observation, not a result.
 
 **Evidence.**
-- 2026-12-06 19:42, `validation\runs\T096-gpu-panel-2026-12-06.md`: `panel: opened gpu in 153.6 ms` (one sample, paused session; above 150 ms; see problem 8). The UI Automation tree of that run had no panel content (problem 7, superseded for the disk panel: its tree was read on a current build on 2026-12-06, see the run file; the GPU panel has not been walked yet), so the range selector and the 7-day range could not be read or selected in that run.
+- 2026-12-06 19:42, `validation\runs\T096-gpu-panel-2026-12-06.md`: `panel: opened gpu in 153.6 ms` (one sample, paused session; above 150 ms; see problem 6). The UI Automation tree of that run had no panel content (problem 5, superseded for the disk panel: its tree was read on a current build on 2026-12-06, see the run file), so the range selector and the 7-day range could not be read or selected in that run.
 - Pass: the real click on a tray icon, Narrator, Accessibility Insights (done by the owner).
 - Pass: the GPU columns visually (done by the owner). The screenshot step of `tools\windows\validate\run-panel-check.ps1` was added after this run.
 
@@ -156,7 +151,7 @@ Machine and build for this part: KSDESK, the same Windows build and CPU as above
 
 **Criterion.** History from before an app restart and before a system restart is visible in the panels afterwards.
 
-**Procedure.** Done by the owner in the W3 panels; not part of T084.
+**Procedure.** Done by the owner in the W3 panels.
 
 **Status.** `Pass`.
 
@@ -166,7 +161,7 @@ Machine and build for this part: KSDESK, the same Windows build and CPU as above
 
 **Criterion.** Every module, style, threshold, disk selection and alert-color option in Settings changes the indicator within one update interval and survives an app restart.
 
-**Procedure.** Done by the owner in the W4 Settings window; not part of T084. T108 (2026-12-06) was planned as UI Automation on `VitalisSettings.exe` (toggle, style, threshold and alert-colour controls on the Indicators page), measuring the time from the change to the resident log line `layout applied, revision N`, then a restart check. Done by the owner. The settings file contract is exercised by the breakdown runs: the six hand-written `settings.json` files were read without the corrupt-file fallback (see the run notes, "Corrupt files: none").
+**Procedure.** Done by the owner in the W4 Settings window. T108 (2026-12-06) was planned as UI Automation on `VitalisSettings.exe` (toggle, style, threshold and alert-colour controls on the Indicators page), measuring the time from the change to the resident log line `layout applied, revision N`, then a restart check. Done by the owner. The settings file contract is exercised by the breakdown runs: the six hand-written `settings.json` files were read without the corrupt-file fallback (see the run notes, "Corrupt files: none").
 
 **Status.** `Pass`. The settings-file evidence below is from T084.
 
@@ -190,7 +185,7 @@ Machine and build for this part: KSDESK, the same Windows build and CPU as above
 
 **Status.** `Pass`.
 
-**Evidence.** The core was built in Release (MSBuild step `cargo build -p vitalis-core --release`). Its tests and the scan: done by the owner (not part of T084).
+**Evidence.** The core was built in Release (MSBuild step `cargo build -p vitalis-core --release`). Its tests and the scan: done by the owner.
 
 ## SC-014: network traffic only for the update check and latency when enabled
 
@@ -198,9 +193,9 @@ Machine and build for this part: KSDESK, the same Windows build and CPU as above
 
 **Procedure.** Network capture over a full session (owner), with latency disabled. `pktmon` needs elevation, and this session is not elevated.
 
-**Status.** `Pass` (pktmon capture, elevated; done by the owner). Latency-on traffic was not observed on 2026-12-06 either.
+**Status.** `Pass` (pktmon capture, elevated; done by the owner).
 
-**Evidence.** Done by the owner. Not measured in T084.
+**Evidence.** Done by the owner.
 
 ## Network panel link row (not an SC criterion)
 

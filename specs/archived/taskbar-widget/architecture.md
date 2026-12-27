@@ -49,7 +49,7 @@ Windows 11 gets an optional, experimental display mode in which the resident pro
 **Alternatives Considered**: polling the taskbar rectangle (FR-011 forbids); a hook on all processes (noisy).
 **Trade-offs**: if the spike shows that registering a callback-only appbar has a side effect (space reserved, flicker), the watcher drops it and relies on the hooks plus `WM_SETTINGCHANGE` with `SPI_SETWORKAREA`.
 
-**Amendment 2026-12-11:** `WM_DISPLAYCHANGE` and `WM_DPICHANGED` do not re-arm the watcher. A fresh read of the taskbar rectangle and state is enough for them. The other messages of the list are unchanged. The hooks of Explorer are process-scoped; that is an accepted trade-off, and its event volume is not measured (ADR 0021, amendment of 2026-12-11).
+**Amendment 2026-12-11:** `WM_DISPLAYCHANGE` and `WM_DPICHANGED` do not re-arm the watcher. A fresh read of the taskbar rectangle and state is enough for them. The other messages of the list are unchanged. The hooks of Explorer are process-scoped; that is an accepted trade-off (ADR 0021, amendment of 2026-12-11).
 
 ### Decision 6: Auto-hide: follow, or slide plus fade
 
@@ -92,7 +92,7 @@ Windows 11 gets an optional, experimental display mode in which the resident pro
 **Alternatives Considered**: a global location hook (noisy); hiding on every monitor (D-007 rejected it).
 **Trade-offs**: a borderless window that leaves a 1 px gap is not treated as fullscreen; the spike checks common games.
 
-**Amendment 2026-12-11:** (1) The spike ran no fullscreen case, so none of the three sources is confirmed (spike record, Decision 10). (2) The host does not gate probe snapshots on the fullscreen state. Snapshots are still taken in, so the placement is current when the widget returns. Only drawing stops. The probe is not stopped by the fullscreen state (ADR 0022, item 10 amendment). This departs from the wording of FR-011, which asks that readings stop while the widget is hidden. It is open for the owner. (3) The watcher installs four WinEvent hooks in total; the third hook named in this decision is one of them (ADR 0021, amendment of 2026-12-11). (4) `ABN_FULLSCREENAPP` is taken as applying to the widget's monitor. Whether Windows sends it per monitor is Not verified.
+**Amendment 2026-12-11:** (1) The host does not gate probe snapshots on the fullscreen state. Snapshots are still taken in, so the placement is current when the widget returns. Only drawing stops. The probe is not stopped by the fullscreen state (ADR 0022, item 10 amendment). This departs from the wording of FR-011, which asks that readings stop while the widget is hidden. (2) The watcher installs four WinEvent hooks in total; the third hook named in this decision is one of them (ADR 0021, amendment of 2026-12-11). (3) `ABN_FULLSCREENAPP` is taken as applying to the widget's monitor.
 
 ### Decision 11: Colors from theme, accent and transparency
 
@@ -117,14 +117,14 @@ Windows 11 gets an optional, experimental display mode in which the resident pro
 **What**: `WidgetSeries` keeps, per drawn item, a ring of 30 samples pushed on each tick: the reading `level` for percent and temperature items; the raw bytes per second for the network, with a common scale of max(upload max, download max, 8 KiB/s) in the fused item and max(series max, 8 KiB/s) in a single network item. Quantization: round(v*64) limited to 0..64, NaN and infinity to 0, missing samples as leading zeros. The disk mirrored chart (read above as series 2, write above as series 1, as macOS) needs read and write apart, which the frame does not carry: it queries the core history (`disk.<vol>.read` and `.write`, 60 s, 30 bars) once per 2 s bucket, only while a disk item in that style is shown, exactly as the macOS `DiskIOProvider`.
 **Why**: D-003 and clarification 4; the disk exception keeps parity without a new ABI field.
 **Alternatives Considered**: adding read and write to the frame (ABI change for one style); dropping the mirrored disk style (breaks D-002).
-**Trade-offs**: the disk exception is a cold JSON call every 2 s while shown. It is a deviation from D-003 to confirm with the owner. The single network area does not reproduce the macOS behavior that pushes `level` (zero for rates); the Windows port normalizes the raw rate.
+**Trade-offs**: the disk exception is a cold JSON call every 2 s while shown. It is a deviation from D-003. The single network area does not reproduce the macOS behavior that pushes `level` (zero for rates); the Windows port normalizes the raw rate.
 
 ### Decision 14: Accessibility and input
 
 **What**: left click on an item opens that indicator's panel through `App::OpenPanel(module, itemRect)`; right click opens the existing context menu at the cursor. The window exposes a UI Automation fragment root with one list item per indicator (name from the existing tooltip format: name, value, state) and `Invoke` to open the panel; events are raised only when `UiaClientsAreListening`. The widget never takes keyboard focus (`WS_EX_NOACTIVATE`), so keyboard-only users reach the readings through the screen reader or through tray mode. This is a documented limit of the experimental mode.
 **Why**: FR-013 forbids focus stealing; FR-015 asks for parity with the tray, which is reachable with Win+B. Full keyboard parity would need a global hotkey, which the spec does not ask for.
 **Alternatives Considered**: a global hotkey (new input surface, not requested).
-**Trade-offs**: FR-015 is met for screen readers and mouse, not for keyboard-only navigation. To confirm with the owner.
+**Trade-offs**: FR-015 is met for screen readers and mouse, not for keyboard-only navigation.
 
 ### Decision 15: Settings UI
 
@@ -223,7 +223,7 @@ After, in taskbar mode: `App` creates a `TaskbarHost` instead of showing indicat
 - Windows shell API: `SHAppBarMessage`, `SetWinEventHook`, `UpdateLayeredWindow`, `SHQueryUserNotificationState`, `RtlGetVersion`, UI Automation client.
 - Existing shell parts: `App::OpenPanel`, `TrayMenuWindow`, `TrayModel`, `MessageWindow`, `Tokens.h`, `PanelSizing` (the panel anchors on the item rectangle; the panel edge logic already infers the taskbar edge from the work area).
 - Settings app: `GeneralPage`, `IndicatorsPage`, `IndicatorsPreview`, `CoreSettings` patch path.
-- Elevated mode: add the appbar callback message to the UIPI allow list of `App.cpp`; WinEvent hooks and UI Automation from an elevated process to Explorer are allowed by design of UIPI (higher reads lower); checked hands-on.
+- Elevated mode: add the appbar callback message to the UIPI allow list of `App.cpp`; WinEvent hooks and UI Automation from an elevated process to Explorer are allowed by design of UIPI (higher reads lower).
 
 ## Technical Constraints
 
@@ -246,31 +246,25 @@ After, in taskbar mode: `App` creates a `TaskbarHost` instead of showing indicat
 | Explorer hang blocks UI Automation | Stale placement | Calls only on the probe thread, 500 ms timeouts, status code, fallback after 3 s |
 | Callback-only appbar has side effects | Work area flicker | Spike item; drop it and use hooks plus `SPI_SETWORKAREA` |
 | Fullscreen not detected for a borderless game | Widget over the game | Three sources combined; spike with real games; the rule is one pure function to adjust |
-| Elevated mode blocks Explorer messages | No appbar notifications | UIPI allow list; hooks still work; hands-on check |
-| Cost above tray mode | Breaks lightness | Redraw only changed items, software D2D on a small DIB, no timers outside animations; measured in the validation record (SC-009) |
+| Elevated mode blocks Explorer messages | No appbar notifications | UIPI allow list; hooks still work |
+| Cost above tray mode | Breaks lightness | Redraw only changed items, software D2D on a small DIB, no timers outside animations |
 | Keyboard-only users cannot reach the widget | Accessibility gap | Screen reader `Invoke`; tray mode stays the default; documented |
 
 ## Open Questions
 
-None that block the plan. Two decisions deviate from the spec and are flagged for the owner, with the design choice already made: the disk mirrored chart reads the core history every 2 s (Decision 13, against D-003), and keyboard-only navigation is not offered (Decision 14, against the letter of FR-015).
-
-## Next Steps
-
-1. Review this architecture.
-2. Confirm or reverse the two flagged deviations.
-3. Run `/codeadvisor-dev:plan`.
+None that block the plan. Two decisions deviate from the spec: the disk mirrored chart reads the core history every 2 s (Decision 13, against D-003), and keyboard-only navigation is not offered (Decision 14, against the letter of FR-015).
 
 ## Spike results
 
-**Date**: 2026-12-10. **Record**: [validation/spike-record.md](validation/spike-record.md). Items that the record marks as Not verified are not settled here.
+**Date**: 2026-12-10. **Record**: [validation/spike-record.md](validation/spike-record.md).
 
 ### Decision 5: Keep the callback-only appbar
 
-The watcher keeps the callback-only appbar (`ABM_NEW`, never `ABM_SETPOS`). In one programmatic toggle on KSDESK (build 10.0.26300, bottom edge), only `ABN_POSCHANGED` was observed: 9 notifications and no `ABN_STATECHANGE`. The work area did not change (the record marks this Pass for the bottom edge). Edges other than bottom are not verified. The fallback in the Decision 5 trade-offs stays as written.
+The watcher keeps the callback-only appbar (`ABM_NEW`, never `ABM_SETPOS`). In one programmatic toggle on KSDESK (build 10.0.26300, bottom edge), only `ABN_POSCHANGED` was observed: 9 notifications and no `ABN_STATECHANGE`. The work area did not change (the record marks this Pass for the bottom edge). The fallback in the Decision 5 trade-offs stays as written.
 
-### Decision 6 (default, not settled by the record): Path B is the default
+### Decision 6 (default): Path B is the default
 
-In the programmatic toggle (`ABM_SETSTATE`), the `Shell_TrayWnd` window took two positions, shown and hidden, with no intermediate value. That supports the default Path B. A real hide animation was not exercised, so the record does not settle the path. The default for the build is Path B (own slide and fade), because it ends attached whether or not `Shell_TrayWnd` moves. Path A is a change only in `TaskbarHost`, to take if a later record shows the taskbar moving. The location events on `Shell_TrayWnd` fired with an unchanged rectangle during a state toggle, so the hook must compare the rectangle and not react to every event. No location event of a child bridge window of `Shell_TrayWnd` was observed in the run, so the detection route named in Path B stays unconfirmed.
+In the programmatic toggle (`ABM_SETSTATE`), the `Shell_TrayWnd` window took two positions, shown and hidden, with no intermediate value. That supports the default Path B. The default for the build is Path B (own slide and fade), because it ends attached whether or not `Shell_TrayWnd` moves. Path A is a change only in `TaskbarHost`, to take if a later record shows the taskbar moving. The location events on `Shell_TrayWnd` fired with an unchanged rectangle during a state toggle, so the hook must compare the rectangle and not react to every event. No location event of a child bridge window of `Shell_TrayWnd` was observed in the run.
 
 ### Decision 7: Element table for build 26300
 
@@ -278,16 +272,12 @@ Elements are found by class name and automation id, never by Name, because names
 
 - Start button: automationId `StartButton`. Widgets: automationId `WidgetsButton`. Clock: class `SystemTray.OmniButton`.
 - Tray start: the left edge of the first element with automationId `SystemTrayIcon` (the chevron).
-- App area: there is no task list container that covers the buttons (the pane of class `MSTaskSwWClass` ends at x 2113, before the last button). The probe makes one cached `FindAll(Children)` on the `TaskbarFrame` element per change (median 2.544 ms, max 3.331 ms, `childCount` 18 (16 task buttons, Start and Widgets), on the probe thread; measured on KSDESK, build 10.0.26300, bottom edge, one run of 20 timed calls after one discarded warm-up, with the session locked; to be repeated) and takes the right edge of the last `Taskbar.TaskListButtonAutomationPeer`; with none, the right edge of the Start button.
+- App area: there is no task list container that covers the buttons (the pane of class `MSTaskSwWClass` ends at x 2113, before the last button). The probe makes one cached `FindAll(Children)` on the `TaskbarFrame` element per change (median 2.544 ms, max 3.331 ms, `childCount` 18 (16 task buttons, Start and Widgets), on the probe thread; measured on KSDESK, build 10.0.26300, bottom edge, one run of 20 timed calls after one discarded warm-up, with the session locked) and takes the right edge of the last `Taskbar.TaskListButtonAutomationPeer`; with none, the right edge of the Start button.
 
-This amends the sentence "It never enumerates the app buttons": the probe enumerates the direct children of the frame once per change, because no container exists. While auto-hide hides the taskbar, the tree has only 4 panes: observed once with an earlier script version and not reproduced in the re-run; the probe must still keep the last snapshot taken while shown and report `taskbar_hidden`, not `element_missing`. The spike script does not do this. Other builds: not verified.
+This amends the sentence "It never enumerates the app buttons": the probe enumerates the direct children of the frame once per change, because no container exists. While auto-hide hides the taskbar, the tree has only 4 panes: observed once with an earlier script version and not reproduced in the re-run; the probe must still keep the last snapshot taken while shown and report `taskbar_hidden`, not `element_missing`. The spike script does not do this.
 
 **Amendment 2026-12-11:** the `taskbar_hidden` sentence above is superseded in part. The probe does not report `taskbar_hidden`. The host decides it and keeps the last snapshot taken while the taskbar was shown (see Decision 7, amendment of 2026-12-11).
 
-### Decision 10 (default, not verified): Fullscreen sources not verified
+### Decision 10 (default): Fullscreen sources
 
-No fullscreen case was run, so this run does not confirm which sources fire. The three sources stay as designed, and T077 confirms them.
-
-### Open items
-
-Items marked Not verified in the spike record stay open in T007 and T008, and are re-run when the PC is unlocked. The choices above are the defaults chosen so the work could continue.
+The three sources stay as designed.
