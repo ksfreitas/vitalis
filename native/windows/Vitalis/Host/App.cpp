@@ -10,6 +10,7 @@
 #include "Platform/SettingsIpc.h"
 #include "Platform/SettingsLauncher.h"
 #include "Platform/Strings.h"
+#include "Platform/SystemMotion.h"
 #include "Platform/TaskbarRules.h"
 #include "Platform/TaskbarSupport.h"
 #include "Platform/TickPace.h"
@@ -403,7 +404,8 @@ int App::Start()
 
 void App::Shutdown()
 {
-    // The panel goes first: it reads the core's panel state and its window belongs to the message window.
+    // The panel goes first: it reads the core's panel state and its window belongs to the message window. It closes at once,
+    // and the reset also destroys a window that is still fading out.
     ClosePanel();
     panelWindow_.reset();
     // The tick stops after the panel closes, because closing the panel re-arms the timer (ApplyTickPace).
@@ -835,6 +837,13 @@ void App::OnPanelFirstPaint()
     log_.log(LogLevel::Info, "panel: opened " + panelModule_ + " in " + FormatMs(ElapsedMs(openStartTicks_)) + " ms");
 }
 
+void App::OnPanelFadeFinished(bool opening, std::int64_t elapsedMs, int steps)
+{
+    // Diagnostics of the transition (ADR 0023): its duration and the timer steps it got.
+    log_.log(LogLevel::Info, std::string("panel: fade ") + (opening ? "in " : "out ") + std::to_string(elapsedMs) + " ms, " +
+                                 std::to_string(steps) + " steps");
+}
+
 void App::OnPanelInteraction()
 {
     RefreshHistory();
@@ -876,7 +885,9 @@ void App::ApplyPanelCommands(const std::vector<PanelCommand>& commands, const RE
             }
             break;
         case PanelCommandKind::Close:
-            ClosePanel();
+            // The user dismissed the panel (Esc, the same indicator or a click outside): it fades out, unless the system
+            // asks for less motion.
+            ClosePanel(vitalis::ClientAreaAnimationEnabled());
             break;
         }
     }
@@ -884,8 +895,9 @@ void App::ApplyPanelCommands(const std::vector<PanelCommand>& commands, const RE
 
 bool App::OpenPanel(const std::string& module, const RECT& anchor)
 {
-    ReleaseDestroyedPanel();
     ClosePanel();
+    // A window that is still fading out is destroyed at once, before the new one exists (ADR 0023).
+    panelWindow_.reset();
     if (!core_) {
         return false;
     }
@@ -897,7 +909,7 @@ bool App::OpenPanel(const std::string& module, const RECT& anchor)
     panelModule_ = module;
 
     auto content = PanelContentWithRows(module, ProcessRowsOf(*core_), processElevated_);
-    panelWindow_ = std::make_unique<PanelWindow>(*this, std::move(content), anchor);
+    panelWindow_ = std::make_unique<PanelWindow>(*this, std::move(content), anchor, vitalis::ClientAreaAnimationEnabled());
     if (!panelWindow_->IsAlive()) {
         log_.log(LogLevel::Error, "panel: window could not be created");
         panelWindow_.reset();
@@ -909,6 +921,7 @@ bool App::OpenPanel(const std::string& module, const RECT& anchor)
     panelOpen_ = true;
     ApplyTickPace();
     RefreshPanel();
+    panelWindow_->StartFadeIn();
     return true;
 }
 
@@ -922,23 +935,31 @@ void App::SwitchPanel(const std::string& module, const RECT& anchor)
     const bool otherModule = module != panelModule_;
     core_->SetPanel(module);
     panelModule_ = module;
+    // The window turns invisible while it takes the new content and place (ADR 0023).
+    panelWindow_->ArmFadeIn(vitalis::ClientAreaAnimationEnabled());
     panelWindow_->SetContent(PanelContentWithRows(module, ProcessRowsOf(*core_), processElevated_));
     if (otherModule) {
         panelWindow_->ResetScroll();
     }
     panelWindow_->MoveTo(anchor);
     RefreshPanel();
+    panelWindow_->StartFadeIn();
 }
 
-void App::ClosePanel()
+void App::ClosePanel(bool animate)
 {
     if (!panelOpen_) {
         return;
     }
     panelOpen_ = false;
-    // Destroy is safe inside the panel's own procedure. The object goes on the next tick (ReleaseDestroyedPanel).
+    // The panel's state closes at once; only its picture may stay for the fade. Both calls are safe inside the panel's own
+    // procedure. The object goes on a later tick (ReleaseDestroyedPanel).
     if (panelWindow_) {
-        panelWindow_->Destroy();
+        if (animate) {
+            panelWindow_->FadeOut();
+        } else {
+            panelWindow_->Destroy();
+        }
     }
     log_.log(LogLevel::Info, "panel: closed " + panelModule_);
     panelModule_.clear();

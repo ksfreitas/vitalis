@@ -24,8 +24,8 @@ The macOS transition was measured on 2026-12-24 with a throwaway program, on one
 **Claim status**
 
 - Intended: the decisions below.
-- Implemented: the macOS decisions (1 to 4 and 7). On Windows only the pure fade model `PanelFade`, which no window uses yet.
-- Verified: the automated checks, the idle CPU measurement and the rows marked Pass in the automated on-screen run of [the macOS record](../specs/popup-open-transition/validation/macos.md). The transition as used by hand is not verified on macOS, and nothing is verified on Windows. The timings above are measurements, not a validation record.
+- Implemented: the macOS decisions (1 to 4 and 7) and, since the amendment of 2026-12-26, the Windows decisions (4 to 7).
+- Verified: the automated checks, the idle CPU measurement and the rows marked Pass in the automated on-screen run of [the macOS record](../specs/popup-open-transition/validation/macos.md), and on Windows what [the Windows record](../specs/popup-open-transition/validation/windows.md) marks Pass. The transition as used by hand is not verified on either platform. The timings above are measurements, not a validation record.
 
 ## Decision
 
@@ -82,3 +82,12 @@ The macOS transition was measured on 2026-12-24 with a throwaway program, on one
 - A closing popover takes no pointer or keyboard input, and no row opens a chart on it (spec FR-006).
 - With the screen locked, macOS does not finish an animated close and `popoverDidClose` does not come. `closeIfOpen`, which runs on pause and at quit, releases the popovers that are still closing.
 - The transition as used by hand is not verified. The macOS part needs a hands-on check next to `telaviva-oled` (spec SC-001, SC-002, SC-004 and SC-005). The Windows part needs gate R1, then a hands-on check on a Windows PC. Until a validation record says so, both stay unverified.
+
+## Amendment (2026-12-26): the Windows part
+
+Gate R1 passed on a Windows 11 PC: the Direct2D picture, the rounded corners, the shadow, both scroll bars and the hit test follow the layered window, so Decision 5 stands as written and `CS_DROPSHADOW` stays. The record is [validation/windows.md](../specs/popup-open-transition/validation/windows.md). Decisions 4 to 7 are implemented. Two details were settled in the code:
+
+- A window whose fade in was armed but not started is destroyed without a fade out, because nothing of it was seen.
+- `ArmFadeIn` forgets a fade that is running, so a timer message already queued changes nothing.
+
+The fade as used by hand is not verified. The first visible step comes after the first paint, so the 150 ms opening limit (spec SC-002) is at risk on Windows and is still to be checked.

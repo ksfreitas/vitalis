@@ -121,9 +121,11 @@ In tray mode none of this exists: no widget window, appbar registration, hook, p
 
 Open items, recorded in ADR 0021: taskbar mode in the elevated mode (ADR 0010) is not tested yet, and keyboard-only navigation is not offered.
 
-### Popover transition (macOS)
+### Popup transition
 
-`PopoverController` creates one `NSPopover` per opening and keeps a closing one, with its content, until `popoverDidClose`. The session counts the popover as closed at `popoverWillClose`, so the extra readings stop when the transition starts. The pure rule `PopoverMotion` and the state machine decide which closes are animated, and Reduce Motion turns all of them off. The Windows panel has no transition yet ([ADR 0023](adr/0023-popup-open-close-transition.md)).
+On macOS, `PopoverController` creates one `NSPopover` per opening and keeps a closing one, with its content, until `popoverDidClose`. The session counts the popover as closed at `popoverWillClose`, so the extra readings stop when the transition starts. The pure rule `PopoverMotion` and the state machine decide which closes are animated, and Reduce Motion turns all of them off.
+
+On Windows the panel window is layered, and a 16 ms timer that exists only during a fade sets its opacity from the pure model `Platform/PanelFade`: 150 ms in, 100 ms out. `App::ClosePanel` closes the panel's state at once; a window that is fading out is a picture only and destroys itself at the end. `ClientAreaAnimationEnabled()` (`Platform/SystemMotion`), the system's animation effects setting, turns both fades off ([ADR 0023](adr/0023-popup-open-close-transition.md)).
 
 ### Elevated mode (Windows, optional)
 

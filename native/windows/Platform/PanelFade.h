@@ -2,7 +2,7 @@
 // Fade of a panel as it opens and closes (ADR 0023). The panel changes opacity only and never moves. Pure: time is
 // passed in as milliseconds and no timer runs here. The window runs its timer only while Active() is true and reads
 // Alpha() on each tick, so a late tick skips steps and does not make the fade longer.
-// No window uses this class yet: it is the model for the planned Windows fade.
+// Panels/PanelWindow drives it with a window timer and the window opacity.
 
 #include <cstdint>
 

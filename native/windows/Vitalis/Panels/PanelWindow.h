@@ -15,6 +15,10 @@
 // Lifetime: the window is destroyed with Destroy(), which is safe inside its own window procedure. The
 // Direct2D and DirectWrite objects are released when the window is destroyed (FR-031). The C++ object is
 // deleted later by its owner, outside the window procedure, so the delegate never deletes it.
+//
+// Transition (ADR 0023): the window is layered and its opacity fades in and out (Platform/PanelFade), driven by
+// a timer that runs only during a fade. A window that fades out is a picture only: it takes no input, serves no
+// accessibility request and destroys itself at the end, so it lives a little longer than the panel's state.
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -22,6 +26,7 @@
 #include <windows.h>
 
 #include "IPanelContent.h"
+#include "Platform/PanelFade.h"
 #include "Platform/ScrollModel.h"
 #include "RowGraphWindow.h"
 
@@ -58,6 +63,9 @@ public:
     // The window asked for the keyboard and Windows refused it. fallbackGranted tells whether the attach fallback got it.
     // Raised at most once per window.
     virtual void OnPanelFocusDenied(bool /*fallbackGranted*/) {}
+    // A fade of the panel ended (ADR 0023): opening is true for a fade in, elapsedMs is the time since it started and steps
+    // the number of timer ticks that set the opacity. For diagnostics only.
+    virtual void OnPanelFadeFinished(bool /*opening*/, std::int64_t /*elapsedMs*/, int /*steps*/) {}
 };
 
 class PanelAccessibility;
@@ -67,8 +75,9 @@ class PanelWindow : public panel::IRowGraphHost {
 public:
     // Creates the window, sizes it from the content, shows it next to anchorRect (the indicator's icon, in screen
     // pixels; an empty rectangle anchors to the cursor) and activates it, so Esc reaches it. The first frame is
-    // painted before the constructor returns. Check IsAlive: it is false when the window could not be created.
-    PanelWindow(IPanelWindowDelegate& delegate, std::unique_ptr<IPanelContent> content, const RECT& anchorRect);
+    // painted before the constructor returns. With animate the window starts invisible, as ArmFadeIn(true) leaves it:
+    // the owner fills it and calls StartFadeIn. Check IsAlive: it is false when the window could not be created.
+    PanelWindow(IPanelWindowDelegate& delegate, std::unique_ptr<IPanelContent> content, const RECT& anchorRect, bool animate);
     ~PanelWindow();
 
     PanelWindow(const PanelWindow&) = delete;
@@ -96,12 +105,26 @@ public:
     // Gives the window the keyboard: it becomes the foreground window. It asks for the foreground; when Windows refuses,
     // it retries with an attached input queue and reports the refusal to the delegate once.
     void Activate();
+    // Makes the window invisible (animate) or fully opaque (not animate) before a change the user must not see half done.
+    // A fade that is running stops. Nothing on a window that is fading out.
+    void ArmFadeIn(bool animate);
+    // Paints the content and fades the window in. Nothing when no fade was armed.
+    void StartFadeIn();
+    // Fades the window out and destroys it at the end. From this call on it is a picture only (ADR 0023). When the timer
+    // cannot start, the window is destroyed at once.
+    void FadeOut();
     // Destroys the window. The Direct2D and DirectWrite objects are released with it.
     void Destroy();
 
 private:
     static LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam);
     LRESULT Dispatch(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam);
+
+    // The fade (ADR 0023). SetOpacity sets the alpha of the layered window. BeginFade starts the timer of a run of fade_ and
+    // OnFadeTick applies one step of it; the last step stops the timer and, for a fade out, destroys the window.
+    void SetOpacity(std::uint8_t alpha);
+    void BeginFade(bool opening, std::int64_t nowMs);
+    void OnFadeTick();
 
     // Sizes and places the window from anchor_, the DPI of the icon's monitor and the content height.
     void Relayout();
@@ -216,6 +239,13 @@ private:
     std::optional<std::size_t> lastFocusedRow_;
     // The client position of the pointer at the last WM_MOUSEMOVE; nullopt once the pointer has left the panel.
     std::optional<POINT> lastPointer_;
+    // The transition (ADR 0023).
+    PanelFade fade_;
+    bool fadeArmed_ = false;        // the window is invisible and waits for StartFadeIn
+    bool fadingIn_ = false;         // the running fade is a fade in
+    bool closing_ = false;          // the window is fading out: a picture only
+    std::int64_t fadeStartMs_ = 0;  // when the running fade started
+    int fadeSteps_ = 0;             // timer ticks of the running fade
 };
 
 // Paints a panel's content into rt the way the window paints it: the surface color over the whole panel, the content in

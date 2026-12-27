@@ -26,7 +26,7 @@ On Windows 11, Vitalis also draws a third surface, the taskbar widget, next to t
 - **Typography.** System font (`sans`: Segoe UI Variable Text on Windows, SF Pro on the Mac). Every number uses `font-variant-numeric: tabular-nums`. Values in columns use `readout` (mono). No font file is distributed.
 - **Space and shape.** Steps from `space-1` (4 px) to `space-6`. Cards use `radius-md`; bars and fields drawn by the app, `radius-sm`; rings and dots, `radius-round`. The panel frame and its corners belong to the system.
 - **Focus.** The app's own elements use a solid 2 px ring in `focus`. Native controls keep the system focus.
-- **Motion.** Values change without animation on the tray icons (each update is a new bitmap). Inside the panel, charts may scroll at the sampling rate; respect the system's "reduce motion" setting. The panel as a whole appears and leaves with a short transition: on macOS, the system popover transition. Its content does not animate, and with "reduce motion" there is no transition. On Windows the panel still appears and leaves at once.
+- **Motion.** Values change without animation on the tray icons (each update is a new bitmap). Inside the panel, charts may scroll at the sampling rate; respect the system's "reduce motion" setting. The panel as a whole appears and leaves with a short transition: on macOS, the system popover transition. Its content does not animate, and with "reduce motion" there is no transition. On Windows it is a fade without movement, 150 ms in and 100 ms out, and "reduce motion" there means the system's animation effects are off.
 
 ## Iconography
 

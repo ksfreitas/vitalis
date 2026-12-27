@@ -159,6 +159,8 @@ Byte units are binary (KiB, MiB, GiB). Bit units are decimal, in steps of 1000 (
 
 Click an indicator to open its panel, or press Enter or Space on a focused indicator. Hovering over an indicator shows only its tooltip. The panel closes when you click outside it, press Esc, or click the same indicator again. An open row chart closes first when you press Esc, see [Keyboard](#keyboard). Moving the pointer away from the panel does not close it. A panel taller than the work area of the screen scrolls. Use its scroll bar, the mouse wheel or the keys listed under [Keyboard](#keyboard).
 
+On Windows the panel fades in, in 150 ms, and fades out, in 100 ms, without moving. A click on another indicator replaces the panel, and the new one fades in. With **Animation effects** off (Windows Settings, Accessibility, Visual effects), the panel appears and disappears at once. The hands-on checks of the fade have not run. For macOS, see [What differs on macOS](#what-differs-on-macos).
+
 Every panel has:
 
 - the current value, in the color of its state: the warning or critical color, or the normal text color when it is normal; an unavailable value is dimmed. The panel draws no state line under the value. Screen readers read the state word, and the tray tooltip shows it;
@@ -466,4 +468,4 @@ The items below are the settings that differ or are new on macOS. Their hands-on
 - **Check for updates automatically** (**Settings > About**): on by default. Vitalis checks for a newer version at most every 6 hours. It only tells you, and it never downloads or installs anything. Each check asks GitHub, which sees your IP address. To stop the checks, turn the switch off. A choice you already made is kept.
 - **Settings window**: it opens at 1100 by 800 points, smaller on a screen that cannot hold it, and can be resized down to 760 by 560 points, with no maximum size. When an indicator's options sheet is taller than the sheet allows, the sheet scrolls.
 - **Network unit** (the menu bar settings, **Unit** of **Download** or **Upload**): the same units and letters as on Windows, with bit/s as the default for new installations. An existing installation keeps its unit.
-- **Popover transition**: the popover opens and closes with the macOS system transition. A click on another item replaces the popover at once. With **Reduce motion** on (System Settings, Accessibility, Display), the popover appears and disappears at once. On Windows the panel appears and disappears at once. Its hands-on checks have not run.
+- **Popover transition**: the popover opens and closes with the macOS system transition. A click on another item replaces the popover at once. With **Reduce motion** on (System Settings, Accessibility, Display), the popover appears and disappears at once. Its hands-on checks have not run. On Windows the panel has its own fade, see [Panels](#panels).
