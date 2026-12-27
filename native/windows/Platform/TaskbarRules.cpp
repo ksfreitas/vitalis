@@ -41,6 +41,16 @@ DisplayModeValue EffectiveDisplayMode(DisplayModeValue requested, unsigned long 
     return DisplayModeValue::Tray;
 }
 
+WidgetSide WidgetSideOf(std::wstring_view text)
+{
+    return text == L"left" ? WidgetSide::Left : WidgetSide::Right;
+}
+
+WidgetSide SideInEffect(WidgetSide stored, bool centered)
+{
+    return stored == WidgetSide::Left && centered ? WidgetSide::Left : WidgetSide::Right;
+}
+
 bool ApplicationIconWanted(WidgetPhase phase, bool showsApplicationIcon)
 {
     return phase == WidgetPhase::Starting || showsApplicationIcon;
@@ -52,6 +62,21 @@ TrayMode TrayModeInTaskbarMode(bool fullscreenHidden, bool applicationIconWanted
         return TrayMode::Indicators;
     }
     return applicationIconWanted ? TrayMode::AppIconOnly : TrayMode::None;
+}
+
+bool TaskbarStartFailed(bool started, std::uint32_t retries, std::uint32_t maxRetries)
+{
+    return !started && retries >= maxRetries;
+}
+
+bool FirstRunHintDue(bool widgetActive, bool hasTrayIcons)
+{
+    return !widgetActive && hasTrayIcons;
+}
+
+bool AboutTrayHintShown(bool taskbarModeStored, bool taskbarSupported)
+{
+    return !(taskbarModeStored && taskbarSupported);
 }
 
 long VisibleThickness(const PixelRect& window, const PixelRect& monitor, TaskbarEdge edge)

@@ -370,6 +370,74 @@ fn tick_returns_one_reading_per_layout_slot() {
     unsafe { ffi::vt_destroy(core) };
 }
 
+/// The style of the CPU slot in the layout of `core`.
+#[cfg(any(windows, target_os = "macos"))]
+fn cpu_style_of(core: *mut VtCore) -> String {
+    let layout = layout_of(core);
+    let slot = layout["slots"]
+        .as_array()
+        .expect("the layout has slots")
+        .iter()
+        .find(|slot| slot["indicator"] == "cpu")
+        .expect("the CPU is in the layout");
+    slot["style"]
+        .as_str()
+        .expect("the style is text")
+        .to_owned()
+}
+
+/// The taskbar on a Windows without taskbar support (Windows 10). `vt_create` takes
+/// `taskbar_supported` false on a fresh data folder, which shows the taskbar. The tray runs there,
+/// so the layout takes the Windows styles. Without the member, support is assumed (true) and the
+/// taskbar takes the macOS styles.
+#[test]
+#[cfg(any(windows, target_os = "macos"))]
+fn a_taskbar_without_taskbar_support_lays_out_with_the_windows_styles() {
+    let _serial = serial();
+
+    let unsupported = DataDir::new("taskbar-unsupported");
+    let text = json!({
+        "data_dir": unsupported.path.to_string_lossy(),
+        "role": "resident",
+        "decimal_sep": ",",
+        "group_sep": ".",
+        "os": "windows",
+        "taskbar_supported": false,
+    })
+    .to_string();
+    let (status, core) = create_from_c(&text);
+    assert_eq!(status, VT_OK, "the taskbar_supported member is accepted");
+    assert_eq!(
+        json_of(&settings_get(core))["display_mode"],
+        "taskbar",
+        "a fresh data folder shows the taskbar"
+    );
+    assert_eq!(
+        cpu_style_of(core),
+        "number",
+        "the tray runs without taskbar support"
+    );
+    unsafe { ffi::vt_destroy(core) };
+
+    let supported = DataDir::new("taskbar-supported");
+    let text = json!({
+        "data_dir": supported.path.to_string_lossy(),
+        "role": "resident",
+        "decimal_sep": ",",
+        "group_sep": ".",
+        "os": "windows",
+    })
+    .to_string();
+    let (status, core) = create_from_c(&text);
+    assert_eq!(status, VT_OK, "the member is optional");
+    assert_eq!(
+        cpu_style_of(core),
+        "chart",
+        "the taskbar takes the macOS styles"
+    );
+    unsafe { ffi::vt_destroy(core) };
+}
+
 #[test]
 fn null_stale_and_unknown_handles_are_reported_without_touching_memory() {
     let _serial = serial();
@@ -1078,6 +1146,7 @@ fn a_disconnected_volume_rewrites_the_capabilities_document_on_macos_only() {
             decimal_sep: ",".to_owned(),
             group_sep: ".".to_owned(),
             os,
+            taskbar_supported: true,
         };
         let sampler = VolumeSampler {
             volume: Rc::clone(&volume),

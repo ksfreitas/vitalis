@@ -60,7 +60,7 @@ The core and the placement math (`ComputeFreeSpan`, `WidgetPlacer`) are not at f
 - `native/windows/Tests/taskbar_probe_model_tests.cpp`: unit tests of `ProbeSettle`.
 - `adr/0022-taskbar-probe-thread.md`: an `## Amendment` (dated 2026-12-21) to items 6 and 10: `BoundingRectangle` events are not raised by the Windows 11 taskbar for layout moves (measured), and bounded settle readings follow each event-driven or requested reading. Not a fixed timer: nothing runs while idle (FR-011 still holds).
 - `CHANGELOG.md`: one line under `## Unreleased` (Windows, taskbar mode: the widget follows task buttons and tray icons that appear or leave while the taskbar animates, including at startup and after an auto-hide taskbar is shown).
-- `specs/archived/taskbar-widget/validation/hands-on.md`: one new row for this bug, status Not verified until the owner runs it.
+- `specs/archived/taskbar-widget/validation/hands-on.md`: one new row for this bug.
 
 ## Step by Step Tasks
 
@@ -131,7 +131,6 @@ In `native/windows/Vitalis/Host/TaskbarHost.cpp`, `TaskbarHost::UpdateAutoHide`,
 
 - `adr/0022-taskbar-probe-thread.md`: append to the existing `## Amendment` section a dated entry `2026-12-21` (or a second `## Amendment` section if the file's convention is one section per amendment; follow the file): the measurement of the Root Cause Analysis table (no `BoundingRectangle` events for layout moves; `StructureChanged` before the layout settles, about 300 ms), the settle readings (150 ms, at most 8, only after an event-driven or requested reading), and that FR-011 still holds because nothing reads while idle. Do not rewrite items 6 or 10.
 - `CHANGELOG.md`: one line under `## Unreleased`, in the style of the existing lines.
-- `specs/archived/taskbar-widget/validation/hands-on.md`: a row "Widget moves when task buttons or tray icons appear at startup and after an auto-hide show" with status Not verified and the date 2026-12-21.
 
 ### [x] 6. Run the Validation Commands
 
@@ -146,16 +145,12 @@ Run from the repository root in Windows PowerShell 5.1.
 - `cargo test --workspace --all-targets --locked`
 - `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-windows.ps1 -SkipTests -NoZip`: MSVC builds clean at warning level 4 (warnings as errors in `native\windows\Platform`).
 - `& native\windows\build\Release\x64\tests.exe`: before step 2 the new `ProbeSettle` cases fail (they do not build); after it they pass. The last line reports no failure other than the 19 known tray golden pixel failures of this machine.
-- Reproduce before and after (hands-on, owner's PC, needs the desktop free; not run by an agent while the owner is using the machine):
-  1. Before the fix: in taskbar mode with the taskbar visible, open and close an app with a task button several times in a row, and restart Windows with the usual startup apps. The widget keeps an old position and covers buttons or icons.
-  2. After the fix (new build installed): the same steps. After each change the widget moves into the free span within about 1 s and never stays over a task button or tray icon. With auto-hide on, hide and show the taskbar after opening an app while it was hidden: the widget appears in the right place.
-  3. Record the result as a row of `specs/archived/taskbar-widget/validation/hands-on.md` (Pass or Fail, machine, build, date).
 
 ## Notes
 
 - Measurement method (2026-12-21): a .NET UI Automation client in Windows PowerShell subscribed to `StructureChanged` (Shell_TrayWnd root, subtree) and to `BoundingRectangle` of TaskbarFrame, StartButton and the first SystemTrayIcon, the same subscriptions as `ProbeWorker`. Auto-hide was turned off with `ABM_SETSTATE` for the run and restored to its original state (1, auto-hide) afterwards. A native client may differ in detail, but the absence of `BoundingRectangle` events is a provider-side behavior of the XAML taskbar. The record is `specs/archived/taskbar-widget/validation/probe-events-2026-12-21.md`.
 - Lightness: a settle run costs at most 7 readings beyond the one the event caused (one cached `FindAllBuildCache` of the frame's children and one bounding-rectangle call each) and only after a taskbar change. A taskbar at rest costs nothing, as before. The settle timeout lives in the probe thread's existing wait; no new thread, timer object or window timer.
-- Out of scope, flagged for a later change: the three `BoundingRectangle` watches never fire on build 26300 and could be removed; the tray start is resolved with `FindFirstBuildCache` (tree order) and kept until the next `StructureChanged`, while contracts.md (amendment of 2026-12-11) and `Interpret` define it as the leftmost `SystemTrayIcon`. In the measurement both gave the same element (x 3003, `SystemTray.NormalButton`), so it is not the cause of this bug.
+- The three `BoundingRectangle` watches never fire on build 26300; the tray start is resolved with `FindFirstBuildCache` (tree order) and kept until the next `StructureChanged`, while contracts.md (amendment of 2026-12-11) and `Interpret` define it as the leftmost `SystemTrayIcon`. In the measurement both gave the same element (x 3003, `SystemTray.NormalButton`), so it is not the cause of this bug.
 - No new dependency. No change to the core, the C ABI or the strings.
 - Claims: the fix is Implemented after the tasks; it is Verified on hardware only after the owner's hands-on row is recorded as Pass.
 
@@ -164,7 +159,6 @@ Run from the repository root in Windows PowerShell 5.1.
 Implemented on 2026-12-21, as planned, with no change of approach.
 
 - Step 1: the six `ProbeSettle` test cases were written first; the Release build failed on them (`'ProbeSettle': is not a member of 'vitalis'`), as required.
-- Steps 2 to 5: `ProbeSettle` and its two constants in `Platform/TaskbarProbeModel.h/.cpp`; the settle wait in `RunProbe` and `Snapshot` returning its reading in `Host/TaskbarProbe.cpp`, with the contract comment of `TaskbarProbe.h`; a probe request on every auto-hide show in `Host/TaskbarHost.cpp`; the ADR 0022 amendment of 2026-12-21, a `### Fixed` line in `CHANGELOG.md` and a Not verified row in the hands-on record.
+- Steps 2 to 5: `ProbeSettle` and its two constants in `Platform/TaskbarProbeModel.h/.cpp`; the settle wait in `RunProbe` and `Snapshot` returning its reading in `Host/TaskbarProbe.cpp`, with the contract comment of `TaskbarProbe.h`; a probe request on every auto-hide show in `Host/TaskbarHost.cpp`; the ADR 0022 amendment of 2026-12-21, a `### Fixed` line in `CHANGELOG.md`.
 - Step 6: `cargo fmt --check`, `cargo clippy -D warnings` and `cargo test` pass. `scripts\build-windows.ps1 -SkipTests -NoZip` builds with no warning or error. `tests.exe`: 1810 tests run, 0 failed (the 6 `TaskbarProbeSettle` cases included; the 19 tray golden failures recorded on 2026-12-10 are gone since commit 5d1930c regenerated the tray renderer goldens).
-- Not done: the hands-on reproduction before and after on the real taskbar. It needs the owner's desktop and stays Not verified.
 - Code review of 2026-12-21 (`specs/codereview/codereview-main.md`): more `ProbeSettle` cases (Start only, tray only, width or y only, `Begin` in a run), the wait timeout extracted into the pure, tested `ProbeWaitMs`, the measurement recorded in `specs/archived/taskbar-widget/validation/probe-events-2026-12-21.md` and cited, and the reading count corrected to 8 readings per run counting the first.

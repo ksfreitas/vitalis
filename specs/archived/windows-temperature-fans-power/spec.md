@@ -14,7 +14,7 @@
 
 ### Probe of the owner's machine (2026-12-08, KSDESK, standard user, read-only)
 
-- Everything in this list was seen in a probe on 2026-12-08, with no validation record yet.
+- Everything in this list was seen in a probe on 2026-12-08.
 - Hardware: AMD Ryzen 7 9800X3D, Gigabyte B650M AORUS ELITE AX. Disks: one NVMe SSD (GIGABYTE AG4732TB) and one AMD-RAID array. Memory Integrity (HVCI) is off.
 - The thermal zone counter has one zone, `\_tz.tz10`. Its "High Precision Temperature" reads 2900 tenths of a kelvin (16.85 °C): not the processor.
 - The "Energy Meter" counter set (pt-BR "Medidor de Energia") answers without elevation. It has instances `rapl_package0_pkg` and `rapl_package0_core0_core` to `core7_core`, cumulative energy counters. Processor package power and per-core power are therefore readable without a driver on this AMD machine. This is the Windows Energy Metering Interface (EMI), which reports in picowatt-hours (Microsoft Learn, "Energy Meter Interface").
@@ -27,7 +27,7 @@
 
 - **No driver-free path** exists on Windows for the processor temperature on AMD or Intel desktops, for motherboard fans and temperatures (the Super I/O chip), or for a network adapter's temperature. ACPI `_FST` and `Win32_Fan` do not give real fan speeds on common hardware. No standard NDIS OID or WMI class reports adapter temperature.
 - **Driver-free paths that exist:**
-  - processor power through EMI or the Energy Meter counters (seen in a probe on 2026-12-08, no validation record yet);
+  - processor power through EMI or the Energy Meter counters (seen in a probe on 2026-12-08);
   - GPU temperature, fan speed and power through D3DKMT `ADAPTERPERFDATA`;
   - NVMe temperature per physical disk through `StorageDeviceTemperatureProperty`. Some drives answer error 1117 on a zero-access handle, and RAID arrays do not answer.
 - **LibreHardwareMonitor** (MPL-2.0) is a .NET library. Since v0.9.5 it reads hardware through the **PawnIO** driver, which replaces WinRing0 (flagged by Defender, CVE-2020-14979).

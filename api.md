@@ -244,14 +244,14 @@ Returns the crate version as a static NUL-terminated UTF-8 string. Do not free i
 VtStatus vt_create(const char* options_json, VtCore** out);
 ```
 
-Creates a handle and writes it to `*out`. `*out` is NULL until the call succeeds. The options are a JSON object with five keys, all required. Unknown keys are refused:
+Creates a handle and writes it to `*out`. `*out` is NULL until the call succeeds. The options are a JSON object with five required keys and one optional key. Unknown keys are refused:
 
 ```json
 {"data_dir": "C:\\Users\\me\\AppData\\Local\\Vitalis", "role": "resident",
  "decimal_sep": ",", "group_sep": ".", "os": "windows"}
 ```
 
-The Windows shell sends `"os": "windows"`. The macOS shell sends the same five keys with `"os": "macos"` and a `data_dir` under `~/Library/Application Support/Vitalis`.
+The Windows shell sends `"os": "windows"` and also `taskbar_supported`, `false` below build 22000. The macOS shell sends the five required keys with `"os": "macos"` and a `data_dir` under `~/Library/Application Support/Vitalis`.
 
 | Key | Values | Meaning |
 |---|---|---|
@@ -260,8 +260,9 @@ The Windows shell sends `"os": "windows"`. The macOS shell sends the same five k
 | `decimal_sep` | non-empty text | Decimal separator of the formatted numbers. |
 | `group_sep` | non-empty text | Group separator of the formatted numbers. |
 | `os` | `windows`, `macos` | Platform the shell runs on. |
+| `taskbar_supported` | `true`, `false` (optional, default `true`) | Whether the system has the Windows taskbar mode. With `false` on `windows`, the layout keeps the tray chart styles. |
 
-Returns `VT_ERR_INVALID_ARGUMENT` for a NULL pointer, an options object that does not parse, a missing or unknown key, or an empty `data_dir` or separator. Returns `VT_ERR_UNSUPPORTED` for the resident role in a build without a sampler for its platform. The sampler is chosen by the build, not by `os`.
+Returns `VT_ERR_INVALID_ARGUMENT` for a NULL pointer, an options object that does not parse, a missing required or unknown key, or an empty `data_dir` or separator. Returns `VT_ERR_UNSUPPORTED` for the resident role in a build without a sampler for its platform. The sampler is chosen by the build, not by `os`.
 
 ### `vt_destroy`
 
@@ -455,7 +456,9 @@ The network unit, the `unit` member of `net.down` and `net.up`, is `"bit"` (bit/
 
 The temperature scale of the `tmp` (temperature) and `gtp` (GPU temperature) indicators is two optional whole numbers in degrees Celsius, `scale_min_c` (-20 to 100) and `scale_max_c` (20 to 150), with at least 20 degrees between them. The macOS tray chart and ring show the reading as `(value - scale_min_c) / (scale_max_c - scale_min_c)`, clamped to 0 to 1; an absent bound is its default, 0 and 95. An explicit `scale_max_c` of 100 is kept. On load, a bound out of its range or not a whole number takes its default, and a pair narrower than 20 degrees takes the defaults for both, so the file still loads. A patch with such a value is refused: `out_of_range`, `invalid_value` for a fraction or a span below 20 degrees. On Windows the scale is always 20 to 100 degrees and the two members do not change the frame.
 
-The display mode, the `display_mode` member, is `"tray"` or `"taskbar"`. `"tray"`, the default, shows the indicators in the notification area. `"taskbar"` draws them as a widget on the taskbar, an experimental mode for Windows 11. macOS reads the member and ignores it. On load, a missing member, a `null` or any value other than the two names reads as `"tray"`, and the rest of the file loads normally. On update, any value other than the two names is refused with `invalid_value` for `display_mode`. A `null` restores `"tray"`. A General reset sends `"display_mode": null`, so it restores `"tray"` too. Changing the mode changes the layout (see `vt_layout`). The ABI does not change.
+The display mode, the `display_mode` member, is `"taskbar"` or `"tray"`. `"taskbar"`, the default, draws the indicators as a widget on the taskbar (Windows 11). `"tray"` shows them in the notification area. macOS reads the member and ignores it. With no settings file, the default applies. In an existing file, a missing member, a `null` or any value other than the two names reads as `"tray"`, and the rest of the file loads normally; a corrupt file is moved aside and replaced by settings with `"tray"`, and an unreadable file gives `"tray"` while it cannot be read. On update, any value other than the two names is refused with `invalid_value` for `display_mode`. A `null` restores `"taskbar"`. A General reset sends `"display_mode": null`, so it restores `"taskbar"` too. Changing the mode changes the layout (see `vt_layout`). The ABI does not change.
+
+The `taskbar_position` member is `"right"`, the default, or `"left"`: the side of the taskbar for the widget. macOS reads the member and ignores it. On load, a missing member or any other value reads as `"right"`. On update, any other value is refused with `invalid_value` for `taskbar_position`. A `null` restores `"right"`, and so does a General reset.
 
 ### `vt_settings_reload`
 
@@ -463,7 +466,7 @@ The display mode, the `display_mode` member, is `"tray"` or `"taskbar"`. `"tray"
 VtStatus vt_settings_reload(VtCore* core);
 ```
 
-Reloads `settings.json` from disk, for example after the settings process wrote it. Stored values are clamped to their ranges, as on the first load. A file that is not valid JSON is moved to `settings.json.corrupt`, and the defaults are used. The layout is rebuilt, and its revision goes up, only when the content changed.
+Reloads `settings.json` from disk, for example after the settings process wrote it. Stored values are clamped to their ranges, as on the first load. A file that is not valid JSON is moved to `settings.json.corrupt`, and the defaults are used, except `display_mode`, which is `tray`; settings with `tray` are written to `settings.json` in its place, so later loads also give `tray`. The layout is rebuilt, and its revision goes up, only when the content changed.
 
 A file that exists but cannot be read (for example a sharing violation, access denied, or a directory in its place) is left alone. The handle keeps the settings it has, records the diagnostic `settings_unreadable`, and blocks writes until a reload reads the file. A missing file gives the defaults and creates nothing. At `vt_create`, an unreadable file gives the defaults in memory, with the same block.
 
@@ -599,8 +602,15 @@ All changes are additive to the C ABI at version 1, except the reply of `vt_hist
 
 ## taskbar-widget
 
-The public interface of this feature is the settings member `display_mode` and the layout `style` rule. The C ABI structs do not change.
+The public interface of this feature is the settings members `display_mode` and `taskbar_position`, and the layout `style` rule. The C ABI structs do not change.
 
-- `display_mode`: `tray` (default) or `taskbar`. A missing member or an unknown value on load reads as `tray`. An unknown value in an update fails with `invalid_value`, and `null` restores `tray`. The general reset sets it to `null`. macOS ignores it.
-- Layout `style`: on macOS, and on Windows with `display_mode` `taskbar`, `style` is the slot's `style_macos`; otherwise it is `style_windows`. The layout revision changes when `display_mode` changes. The styles allowed per module are in the archived contract.
+- `display_mode`: `taskbar` (default) or `tray`. With no settings file, the default applies. A settings file without the member, a corrupt file (moved aside and replaced by settings with `tray`, so later loads also read `tray`), an unreadable file (while it cannot be read) and an unknown value on load read as `tray`. An unknown value in an update fails with `invalid_value`, and `null` restores `taskbar`. The general reset sets it to `null`. macOS ignores it.
+- `taskbar_position`: `right` (default) or `left`. A missing member or an unknown value on load reads as `right`. An unknown value in an update fails with `invalid_value`, and `null` restores `right`. The general reset sets it to `null`. On macOS the member is accepted, kept and ignored, with either value.
+- Layout `style`: on macOS, and on Windows with `display_mode` `taskbar` and `taskbar_supported` not `false`, `style` is the slot's `style_macos`; otherwise it is `style_windows`. The layout revision changes when `display_mode` changes. The styles allowed per module are in the archived contract.
 - The full contract is [`specs/archived/taskbar-widget/contracts.md`](specs/archived/taskbar-widget/contracts.md).
+
+## taskbar-widget-left-position
+
+- New: the settings member `taskbar_position` and the optional `vt_create` option `taskbar_supported`.
+- Changed: the default of `display_mode` is `taskbar`, and a corrupt `settings.json` is replaced by settings with `tray`.
+- The rules are under [`vt_create`](#vt_create) and [`taskbar-widget`](#taskbar-widget). The full contract is [`specs/archived/taskbar-widget-left-position/contracts.md`](specs/archived/taskbar-widget-left-position/contracts.md).

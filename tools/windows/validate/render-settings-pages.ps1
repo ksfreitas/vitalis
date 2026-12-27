@@ -3,7 +3,7 @@
 Renders the settings pages with the offscreen page renderer of VitalisSettings.exe and checks the PNG files.
 
 .DESCRIPTION
-Runs VitalisSettings.exe --render-page for each page (general, indicators, disks, optional, about and gallery) at 1040 x 760
+Runs VitalisSettings.exe --render-page for each page (general, indicators, disks, optional, about and gallery) at 1100 x 800
 and 640 x 640 DIP, in the dark and the light theme. The texts and the number style are fixed to the language of -Language
 (pt-BR by default), so the pictures do not depend on this machine. Each render writes <page>-<width>x<height>-<theme>.png into
 the output folder.
@@ -57,7 +57,7 @@ $ErrorActionPreference = 'Stop'
 # picture has 3 or 4 colours); a settings page has far more, so 30 separates a real page from a flat one.
 $knownPages = @('general', 'indicators', 'disks', 'optional', 'about', 'gallery')
 $sizes = @(
-    @{ Width = 1040; Height = 760 },
+    @{ Width = 1100; Height = 800 },
     @{ Width = 640; Height = 640 }
 )
 $themes = @('dark', 'light')

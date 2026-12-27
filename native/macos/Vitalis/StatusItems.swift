@@ -293,6 +293,16 @@ final class StatusItemController: NSObject {
         entries.first(where: { $0.id == indicator })?.item.button
     }
 
+    /// The id of the item whose button contains `point`, in screen coordinates; nil when there is none.
+    func indicator(atScreenPoint point: NSPoint) -> String? {
+        entries.first { entry in
+            guard let button = entry.item.button, let window = button.window else { return false }
+            let frame = window.convertToScreen(button.convert(button.bounds, to: nil))
+            // NSMouseInRect counts the top edge, where the pointer sits when it is pushed against the menu bar.
+            return NSMouseInRect(point, frame, false)
+        }?.id
+    }
+
     /// The length of the status item with id `indicator` (for tests).
     func length(forIndicator indicator: String) -> CGFloat? {
         entries.first(where: { $0.id == indicator })?.item.length

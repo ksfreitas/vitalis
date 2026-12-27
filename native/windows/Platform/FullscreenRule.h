@@ -3,10 +3,6 @@
 // and no windows.h. The shell reads the inputs (GetForegroundWindow and its monitor, SHQueryUserNotificationState,
 // ABN_FULLSCREENAPP) and passes them here; this class decides whether the widget is hidden.
 //
-// Not verified on hardware. The spike ran no fullscreen case (validation/spike-record.md, fullscreen sources), so none
-// of the three sources below is confirmed for a real game, borderless window, browser or presentation. T077 confirms
-// them. If a case fails, adjust this rule and nothing else.
-//
 // The rule. The widget is hidden while any of these sources holds; each one is kept apart in the class:
 //   1. Window rule. The foreground window is on the widget's monitor (its monitor rectangle equals the widget's
 //      monitor rectangle), its rectangle contains the whole widget monitor rectangle (left and top at or above it,

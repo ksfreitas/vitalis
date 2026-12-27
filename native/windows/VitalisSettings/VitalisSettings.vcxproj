@@ -187,6 +187,14 @@
   <!-- Builds vitalis_core.lib before compiling; cargo skips the work when the Rust sources did not change.
        IgnoreStandardErrorWarningFormat keeps rustc warnings out of the MSBuild warning count, so native warnings stay visible.
        A non-zero exit code still fails the build. Same target as Vitalis.vcxproj. -->
+  <!-- Both apps build into one output folder, and CppWinRTAddXamlReferences adds every .winmd of that folder to the XAML compile.
+       The XAML metadata providers of the apps must not be compiled into each other, so the two app WinMDs are dropped here. -->
+  <Target Name="ExcludeAppWinMDFromXamlReferences" AfterTargets="CppWinRTAddXamlReferences">
+    <ItemGroup>
+      <_AppWinMDNotForXaml Include="Vitalis.winmd;VitalisSettings.winmd" />
+      <XamlReferencesToCompile Remove="@(_AppWinMDNotForXaml)" MatchOnMetadata="FileName;Extension" />
+    </ItemGroup>
+  </Target>
   <Target Name="BuildRustCore" BeforeTargets="ClCompile">
     <Exec Command="powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)..\..\..\tools\windows\build-rust.ps1&quot; -Configuration $(Configuration)" IgnoreStandardErrorWarningFormat="true" />
   </Target>

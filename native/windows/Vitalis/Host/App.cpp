@@ -10,6 +10,7 @@
 #include "Platform/SettingsIpc.h"
 #include "Platform/SettingsLauncher.h"
 #include "Platform/Strings.h"
+#include "Platform/SystemMotion.h"
 #include "Platform/TaskbarRules.h"
 #include "Platform/TaskbarSupport.h"
 #include "Platform/TickPace.h"
@@ -349,6 +350,9 @@ int App::Start()
         return kExitFailed;
     }
 
+    // The widget side is set before the host is made: the setting read above, or the right side when the settings cannot be read.
+    taskbarPosition_ = settings ? settings->taskbarPosition : vitalis::WidgetSide::Right;
+
     // The display mode (taskbar widget, T025) comes before the layout, so that in taskbar mode the indicator icons are
     // never added to the notification area and removed again: the setting read above, or the tray when it cannot be read.
     ApplyDisplayMode(settings ? settings->displayMode : DisplayMode::Tray);
@@ -393,9 +397,9 @@ int App::Start()
         tray_->ShowDebugMenu();
     }
 
-    // The first-run hint is a balloon on the tray icons, so it waits until the shell has accepted one.
-    // TakeFirstRunHint persists the flag, so it is called only when the hint can be shown.
-    if (tray_->HasIcons() && core_->TakeFirstRunHint()) {
+    // The first-run hint is a balloon about the tray icons, so it is shown only when they are in use, and waits until the
+    // shell has accepted one. TakeFirstRunHint persists the flag, so it is called only when the hint can be shown.
+    if (vitalis::FirstRunHintDue(taskbar_.has_value(), tray_->HasIcons()) && core_->TakeFirstRunHint()) {
         ShowFirstRunHint();
     }
     return kExitOk;
@@ -403,7 +407,8 @@ int App::Start()
 
 void App::Shutdown()
 {
-    // The panel goes first: it reads the core's panel state and its window belongs to the message window.
+    // The panel goes first: it reads the core's panel state and its window belongs to the message window. It closes at once,
+    // and the reset also destroys a window that is still fading out.
     ClosePanel();
     panelWindow_.reset();
     // The tick stops after the panel closes, because closing the panel re-arms the timer (ApplyTickPace).
@@ -558,6 +563,7 @@ void App::ApplyDisplayMode(DisplayMode mode)
             // in the Starting state, which wants it. Later changes come from the host through OnWidgetApplicationIconWanted.
             tray_->SetMode(vitalis::TrayMode::AppIconOnly);
         }
+        taskbar_->SetPosition(taskbarPosition_);
         taskbar_->Start(*core_);
         return;
     }
@@ -565,10 +571,21 @@ void App::ApplyDisplayMode(DisplayMode mode)
     if (mode == DisplayMode::Taskbar) {
         log_.log(LogLevel::Notice, "taskbar mode is not supported on this Windows build; keeping the tray");
     }
+    const bool hadWidget = taskbar_.has_value();
+    ShowIndicatorIcons();
+    if (hadWidget) {
+        log_.log(LogLevel::Info, "display mode: tray");
+    }
+}
+
+void App::ShowIndicatorIcons()
+{
+    if (!tray_) {
+        return;
+    }
     if (taskbar_) {
         taskbar_->Stop();
         taskbar_.reset();
-        log_.log(LogLevel::Info, "display mode: tray");
     }
     // No widget is left, so no full-screen hide is in effect and no application icon is wanted (runtime state only).
     fullscreenTray_ = false;
@@ -601,6 +618,16 @@ void App::OnTick()
         tray_->ApplyFrame(*core_, *frame);
         if (taskbar_) {
             taskbar_->ApplyFrame(*core_, *frame);
+            // Without a widget the user would keep one icon and no reading, so the indicator icons come back. The
+            // stored mode stays, and the next start of Vitalis tries the widget again.
+            if (taskbar_->StartFailed()) {
+                log_.log(LogLevel::Error, "taskbar: the widget could not be created; the tray icons are shown");
+                ShowIndicatorIcons();
+                // The same gate as at start: the balloon about the tray icons is due once the widget is gone.
+                if (vitalis::FirstRunHintDue(taskbar_.has_value(), tray_->HasIcons()) && core_->TakeFirstRunHint()) {
+                    ShowFirstRunHint();
+                }
+            }
         }
         // The core rewrote capabilities.json. The settings window refreshes through this broadcast (T105).
         if (frame->capabilitiesChanged()) {
@@ -706,6 +733,11 @@ void App::OnSettingsChanged()
     crispIcon_ = settings->crispIcon;
     if (tray_) {
         tray_->SetCrispIcon(crispIcon_);
+    }
+    // The widget side follows the setting at once; a host made by the display mode change below starts with it.
+    taskbarPosition_ = settings->taskbarPosition;
+    if (taskbar_) {
+        taskbar_->SetPosition(taskbarPosition_);
     }
     // The display mode changes at once, with no restart. Only a change of the setting reaches ApplyDisplayMode.
     if (settings->displayMode != displayMode_) {
@@ -835,6 +867,13 @@ void App::OnPanelFirstPaint()
     log_.log(LogLevel::Info, "panel: opened " + panelModule_ + " in " + FormatMs(ElapsedMs(openStartTicks_)) + " ms");
 }
 
+void App::OnPanelFadeFinished(bool opening, std::int64_t elapsedMs, int steps)
+{
+    // Diagnostics of the transition (ADR 0023): its duration and the timer steps it got.
+    log_.log(LogLevel::Info, std::string("panel: fade ") + (opening ? "in " : "out ") + std::to_string(elapsedMs) + " ms, " +
+                                 std::to_string(steps) + " steps");
+}
+
 void App::OnPanelInteraction()
 {
     RefreshHistory();
@@ -876,7 +915,9 @@ void App::ApplyPanelCommands(const std::vector<PanelCommand>& commands, const RE
             }
             break;
         case PanelCommandKind::Close:
-            ClosePanel();
+            // The user dismissed the panel (Esc, the same indicator or a click outside): it fades out, unless the system
+            // asks for less motion.
+            ClosePanel(vitalis::ClientAreaAnimationEnabled());
             break;
         }
     }
@@ -884,8 +925,9 @@ void App::ApplyPanelCommands(const std::vector<PanelCommand>& commands, const RE
 
 bool App::OpenPanel(const std::string& module, const RECT& anchor)
 {
-    ReleaseDestroyedPanel();
     ClosePanel();
+    // A window that is still fading out is destroyed at once, before the new one exists (ADR 0023).
+    panelWindow_.reset();
     if (!core_) {
         return false;
     }
@@ -897,7 +939,7 @@ bool App::OpenPanel(const std::string& module, const RECT& anchor)
     panelModule_ = module;
 
     auto content = PanelContentWithRows(module, ProcessRowsOf(*core_), processElevated_);
-    panelWindow_ = std::make_unique<PanelWindow>(*this, std::move(content), anchor);
+    panelWindow_ = std::make_unique<PanelWindow>(*this, std::move(content), anchor, vitalis::ClientAreaAnimationEnabled());
     if (!panelWindow_->IsAlive()) {
         log_.log(LogLevel::Error, "panel: window could not be created");
         panelWindow_.reset();
@@ -909,6 +951,7 @@ bool App::OpenPanel(const std::string& module, const RECT& anchor)
     panelOpen_ = true;
     ApplyTickPace();
     RefreshPanel();
+    panelWindow_->StartFadeIn();
     return true;
 }
 
@@ -922,23 +965,31 @@ void App::SwitchPanel(const std::string& module, const RECT& anchor)
     const bool otherModule = module != panelModule_;
     core_->SetPanel(module);
     panelModule_ = module;
+    // The window turns invisible while it takes the new content and place (ADR 0023).
+    panelWindow_->ArmFadeIn(vitalis::ClientAreaAnimationEnabled());
     panelWindow_->SetContent(PanelContentWithRows(module, ProcessRowsOf(*core_), processElevated_));
     if (otherModule) {
         panelWindow_->ResetScroll();
     }
     panelWindow_->MoveTo(anchor);
     RefreshPanel();
+    panelWindow_->StartFadeIn();
 }
 
-void App::ClosePanel()
+void App::ClosePanel(bool animate)
 {
     if (!panelOpen_) {
         return;
     }
     panelOpen_ = false;
-    // Destroy is safe inside the panel's own procedure. The object goes on the next tick (ReleaseDestroyedPanel).
+    // The panel's state closes at once; only its picture may stay for the fade. Both calls are safe inside the panel's own
+    // procedure. The object goes on a later tick (ReleaseDestroyedPanel).
     if (panelWindow_) {
-        panelWindow_->Destroy();
+        if (animate) {
+            panelWindow_->FadeOut();
+        } else {
+            panelWindow_->Destroy();
+        }
     }
     log_.log(LogLevel::Info, "panel: closed " + panelModule_);
     panelModule_.clear();

@@ -85,13 +85,12 @@ ProbeRect Union(const ProbeRect& a, const ProbeRect& b)
     return ProbeRect{left, top, right - left, bottom - top};
 }
 
-// True when two probe rectangles are equal.
-bool SameRect(const ProbeRect& a, const ProbeRect& b)
+}  // namespace
+
+bool SameProbeRect(const ProbeRect& a, const ProbeRect& b)
 {
     return a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height;
 }
-
-}  // namespace
 
 std::string_view ProbeStatusName(ProbeStatus status)
 {
@@ -149,12 +148,10 @@ ProbeResultModel Interpret(std::span<const ProbedElement> elements, std::uint32_
         return result;
     }
 
-    // The app area: the union of the task buttons. With none, the union of Start and Widgets (Widgets when present).
+    // The app area: the union of the task buttons. With none, the Start button alone.
     ProbeRect appAreaRect = start->bounds;
     if (taskArea) {
         appAreaRect = *taskArea;
-    } else if (widgets != nullptr) {
-        appAreaRect = Union(start->bounds, widgets->bounds);
     }
 
     result.status = ProbeStatus::Ok;
@@ -163,6 +160,10 @@ ProbeResultModel Interpret(std::span<const ProbedElement> elements, std::uint32_
     result.trayStartRect = trayStart->bounds;
     result.appAreaEnd = RightEdge(appAreaRect);
     result.trayStart = trayStart->bounds.x;
+    // The Widgets button is reported only when it is drawn; otherwise widgetsRect stays all zero.
+    if (widgets != nullptr && widgets->bounds.width > 0 && widgets->bounds.height > 0) {
+        result.widgetsRect = widgets->bounds;
+    }
     return result;
 }
 
@@ -195,8 +196,7 @@ bool ProbeSettle::After(const ProbeResultModel& model)
     }
     ++reads_;
     // Two equal readings in a row: the taskbar has settled.
-    if (hasPrevious_ && SameRect(model.startRect, previous_.startRect) && SameRect(model.appAreaRect, previous_.appAreaRect) &&
-        SameRect(model.trayStartRect, previous_.trayStartRect)) {
+    if (hasPrevious_ && SameProbeLayout(model, previous_)) {
         active_ = false;
         return false;
     }

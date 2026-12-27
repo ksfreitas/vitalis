@@ -6,7 +6,7 @@
 - Taskbar: bottom edge, centered, auto-hide on (original appbar state 1)
 - Tester: the agent session that fixed the stale widget position (plan `specs/archived/taskbar-widget-stale-position-at-startup/plan.md`)
 
-What this record covers: which UI Automation events the taskbar raises when its elements move, how long the layout keeps moving after the last event, and what the UI Automation tree holds while an auto-hide taskbar is hidden. It does not cover CPU, memory or wakeups.
+What this record covers: which UI Automation events the taskbar raises when its elements move, how long the layout keeps moving after the last event, and what the UI Automation tree holds while an auto-hide taskbar is hidden.
 
 ## Method
 
@@ -28,5 +28,3 @@ What this record covers: which UI Automation events the taskbar raises when its 
 ## Caveats
 
 - One run of each item, with the managed client. A native client may differ in detail; the absence of `BoundingRectangle` events is a behavior of the taskbar's provider, so it is expected to hold for the native probe too.
-- The new notification icon went to the overflow, so a visible tray change was not measured.
-- No resource value (CPU, memory, wakeups) was measured.

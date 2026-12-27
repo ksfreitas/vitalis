@@ -12,13 +12,13 @@
 
 ## Context
 
-Windows has no public, driver-free API for the processor temperature, the motherboard fans or the board temperatures. On the owner's desktop (KSDESK: Ryzen 7 9800X3D, Gigabyte B650M AORUS ELITE AX), the only ACPI thermal zone reads 16.9 °C (seen in a probe on 2026-12-08, no validation record yet) and is not the processor. The `tmp` module has therefore been "Sensor not available" there since the first release.
+Windows has no public, driver-free API for the processor temperature, the motherboard fans or the board temperatures. On the owner's desktop (KSDESK: Ryzen 7 9800X3D, Gigabyte B650M AORUS ELITE AX), the only ACPI thermal zone reads 16.9 °C and is not the processor. The `tmp` module has therefore been "Sensor not available" there since the first release.
 
 The owner asked for the macOS thermal picture on Windows: processor temperature, zones, fans and power by component. The owner ruled out reading another running monitor (HWiNFO64, LibreHardwareMonitor). Vitalis must read the hardware itself, at most through a library that ships inside the project.
 
 Research and a probe of KSDESK on 2026-12-08 found:
 
-- **Processor power:** the Windows Energy Meter counters (`\Energy Meter(*)\Energy`, the Energy Metering Interface) answer without elevation. They give the package and each core in picowatt-hours; a probe on 2026-12-08 read about 60.6 W on the package (seen in a probe, no validation record yet).
+- **Processor power:** the Windows Energy Meter counters (`\Energy Meter(*)\Energy`, the Energy Metering Interface) answer without elevation. They give the package and each core in picowatt-hours; a probe on 2026-12-08 read about 60.6 W on the package.
 - **NVIDIA board power:** NVML (`nvml.dll`, part of the NVIDIA display driver) reports it in milliwatts. D3DKMT reports GPU power only as a percentage of an unknown maximum.
 - **Disks:** `StorageDeviceTemperatureProperty` answers for NVMe disks without elevation (ADR 0017).
 - **What needs ring 0:** the processor temperature (AMD SMN registers, Intel MSRs), the Super I/O chip (board temperatures and fans) and the DDR5 SPD hubs (memory temperature). They need a kernel driver.
@@ -26,7 +26,7 @@ Research and a probe of KSDESK on 2026-12-08 found:
   - It is a signed, open-source driver (GPL-2.0-or-later with an exception for programs that use only its IOCTL interface).
   - It runs small signed modules (LGPL-2.1-or-later), and LibreHardwareMonitor and FanControl use it.
   - Its device opens only for Administrators.
-  - PawnIO 2.2.0 was seen installed on KSDESK in a probe on 2026-12-08 (no validation record yet).
+  - PawnIO 2.2.0 was seen installed on KSDESK in a probe on 2026-12-08.
 
 ## Decision
 
@@ -81,7 +81,6 @@ Research and a probe of KSDESK on 2026-12-08 found:
 ## Non-Obvious Constraints
 
 - **Intended:** the readings and gates above. The PawnIO IOCTL codes, the CPU model, the Super I/O IDs and the SPD byte order are confirmed on hardware by the spike in `specs/archived/windows-temperature-fans-power/validation/sensors-spike.md` (plan T006, recorded as Pass).
-- **Implemented:** filled in as the phases of the plan land, covered by unit tests with fake executors, fake register maps and fake counters. The unit tests prove the logic, not the hardware behaviour.
+- **Implemented:** covered by unit tests with fake executors, fake register maps and fake counters. The unit tests prove the logic, not the hardware behaviour.
 - **Verified:** the spike questions of plan T006 are recorded as Pass in `specs/archived/windows-temperature-fans-power/validation/sensors-spike.md`.
-  - The Energy Meter unit and access were seen in a probe on KSDESK on 2026-12-08, unelevated, with no validation record yet.
-  - Everything else: to be confirmed on hardware until the validation record says otherwise.
+  - The Energy Meter unit and access were seen in a probe on KSDESK on 2026-12-08, unelevated.

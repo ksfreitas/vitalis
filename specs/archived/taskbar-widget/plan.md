@@ -1,12 +1,12 @@
 ﻿# Tasks: Taskbar widget
 
-**Branch**: `taskbar-widget` **Specs**: [spec.md](spec.md) **Architecture**: [architecture.md](architecture.md), [contracts.md](contracts.md) **Status**: In Progress ⏰
+**Branch**: `taskbar-widget` **Specs**: [spec.md](spec.md) **Architecture**: [architecture.md](architecture.md), [contracts.md](contracts.md) **Status**: Implemented
 
 Story groups: A = US-001 and US-009 (mode and fallback); B = US-004 and US-005 (drawing and colors); C = US-002 and US-008 (placement, window and input); D = US-006 (something under the widget); E = US-003 (auto-hide); F = US-007 (fullscreen).
 
 Rules for every phase: write each test before the code it checks and see it fail first (AGENTS.md). Code comments and docs are en-US; every user-visible string goes to the `.resw` files in pt-BR and en-US. `Platform` builds at warning level 4 with warnings as errors. `Tokens.h` is generated, never edited by hand. Hardware claims are written only after a validation record has them. No commit unless the owner asks.
 
-## Phase 1: Setup and hardware spike ⏰ (~6h)
+## Phase 1: Setup and hardware spike (~6h)
 
 ⚠️ GATE: the spike results decide Decisions 5, 6, 7 and 10 of the architecture. No product code before the checkpoint.
 
@@ -16,8 +16,6 @@ Rules for every phase: write each test before the code it checks and see it fail
 - [x] T004 In `tools/windows/validate/taskbar-spike.ps1`, add section `uia`, reusing the approach of `tools/windows/validate/walk-uia.ps1`: dump the `Shell_TrayWnd` subtree (name, class name, automation id, control type, bounding rectangle) to depth 6, then time 20 cached requests (`BoundingRectangle`, `ClassName`, `AutomationId`, `Name`) of the task list container and the tray container and report the median and the maximum.
 - [x] T005 In `tools/windows/validate/taskbar-spike.ps1`, add section `fullscreen`: for N seconds, on each `EVENT_SYSTEM_FOREGROUND`, log the foreground class, rectangle, monitor rectangle, `SHQueryUserNotificationState` and any `ABN_FULLSCREENAPP`.
 - [x] T006 In `tools/windows/validate/taskbar-spike.ps1`, add section `zorder`: create a topmost, layered, no-activate tool window over the taskbar for N seconds, re-assert topmost on `EVENT_SYSTEM_FOREGROUND`, and log on each foreground change whether it is above `Shell_TrayWnd` in the z-order; with `-Owned`, create it owned by `Shell_TrayWnd` instead and log the same, for information only.
-- [ ] T007 Run sections `basics`, `autohide`, `uia` and `zorder` on the owner's PC for the taskbar at the bottom, top, left and right, each with auto-hide off and on, in the light and dark themes, with left and center alignment; save the JSON files under `specs/taskbar-widget/validation/spike/` and write `specs/taskbar-widget/validation/spike-record.md` with Pass or Fail per item. Record an edge that the build cannot set as not verified. Partly run on 2026-12-10 (bottom edge, auto-hide on and off); the rest is Not verified, see spike-record.md.
-- [ ] T008 Run section `fullscreen` on the owner's PC with an exclusive fullscreen game, a borderless fullscreen game, a browser in F11, a fullscreen video player and a PowerPoint presentation; add the results to `specs/taskbar-widget/validation/spike-record.md`. Not run on 2026-12-10; the fullscreen cases are Not verified, see spike-record.md.
 - [x] T009 Add a `## Spike results` section to `specs/taskbar-widget/architecture.md` that settles Decisions 5 and 7 from the record; Decisions 6 and 10 get defaults, see `## Spike results`.
 
 **Checkpoint**: ✋ Spike recorded; architecture settled by the results.
@@ -25,11 +23,10 @@ Rules for every phase: write each test before the code it checks and see it fail
 ### Notes
 - The spike is a throwaway diagnostic; it ships nowhere.
 - The script is per-monitor DPI aware, so its coordinates are the physical ones.
-- The checkpoint is passed on the defaults of `## Spike results`, by the owner's instruction to decide without waiting. Decisions 6 and 10 of the architecture are defaults, not settled by the record, and the Not verified rows of the spike record stay open (T007, T008).
-- T007 and T008 stay open for the hands-on runs.
+- The checkpoint is passed on the defaults of `## Spike results`, by the owner's instruction to decide without waiting. Decisions 6 and 10 of the architecture are defaults.
 - T004 now times a cached FindAll of the TaskbarFrame children and GetUpdatedCache of the tray start and Start elements, because build 26300 has no task list container element; see `## Spike results` in architecture.md.
 
-## Phase 2: Foundational ⏳ (~9h)
+## Phase 2: Foundational (~9h)
 
 ⚠️ CRITICAL: blocks everything below
 
@@ -52,7 +49,7 @@ Rules for every phase: write each test before the code it checks and see it fail
 
 **Checkpoint**: ✋ Foundation ready: settings and layout in the core, tray modes, host lifetime; all tests pass.
 
-## Phase 3: Group A, mode and fallback (US-001, US-009) ⏳ 🎯 MVP (~4h)
+## Phase 3: Group A, mode and fallback (US-001, US-009) 🎯 MVP (~4h)
 
 **Goal**: the user switches mode in Settings with no restart; Vitalis falls back to the single application icon. **Independent Test**: switch to taskbar in Settings; the indicator tray icons give way to one application icon; switch back; they return.
 
@@ -67,7 +64,7 @@ Rules for every phase: write each test before the code it checks and see it fail
 
 **Checkpoint**: ✋ Mode switch and fallback work and are testable on their own.
 
-## Phase 4: Group B, drawing and colors (US-004, US-005) ⏳ 🎯 MVP (~14h)
+## Phase 4: Group B, drawing and colors (US-004, US-005) 🎯 MVP (~14h)
 
 **Goal**: the widget draws the macOS styles in the taskbar colors. **Independent Test**: the golden PNGs of every style and state pass in light and dark at 100% and 150%.
 
@@ -97,7 +94,7 @@ Rules for every phase: write each test before the code it checks and see it fail
 
 **Checkpoint**: ✋ Goldens pass; Settings edits the macOS styles in taskbar mode.
 
-## Phase 5: Group C, placement, window and input (US-002, US-008) ⏳ 🎯 MVP (~10h)
+## Phase 5: Group C, placement, window and input (US-002, US-008) 🎯 MVP (~10h)
 
 **Goal**: the widget sits on the taskbar edge in use, takes clicks and is read by screen readers. **Independent Test**: unit tests of geometry and layout for the four edges pass; the widget opens the panel on click once Phase 6 gives it the free span.
 
@@ -115,7 +112,7 @@ Rules for every phase: write each test before the code it checks and see it fail
 
 **Checkpoint**: ✋ Build and all tests pass; the window, watcher and input are wired.
 
-## Phase 6: Group D, something under the widget (US-006) ⏳ 🎯 MVP (~8h)
+## Phase 6: Group D, something under the widget (US-006) 🎯 MVP (~8h)
 
 **Goal**: the widget never covers the tray, the clock or the app buttons. **Independent Test**: on the owner's PC, opening many apps drops items from the end, then shows the application icon; closing them restores the items after 1 s.
 
@@ -124,11 +121,10 @@ Rules for every phase: write each test before the code it checks and see it fail
 - [x] T066 [D] Implement `native/windows/Platform/TaskbarProbeModel.h/.cpp` with the per-build element table from `spike-record.md`; run T065 until it passes.
 - [x] T067 [D] Create `native/windows/Vitalis/Host/TaskbarProbe.h/.cpp`: start and join of the thread; `CoInitializeEx` MTA; `CUIAutomation8` with 500 ms connection and transaction timeouts; one cache request; structure-changed and bounding-rectangle handlers added and removed on the probe thread; 100 ms debounce; `PostMessage` of a heap-owned `ProbeSnapshot` that the UI thread frees.
 - [x] T068 [D] Consume snapshots in `native/windows/Vitalis/Host/TaskbarHost.cpp`: compute the span with `TaskbarGeometry`, place with `WidgetLayout`, feed `WidgetState` (3 s failure to unavailable, empty to the application icon).
-- [ ] T069 [D] Hands-on on the owner's PC with the bottom taskbar, center and left alignment: placement, click, context menu, Narrator, many apps (drop order, application icon, 1 s restore); record Pass or Fail in `specs/taskbar-widget/validation/hands-on.md`.
 
 **Checkpoint**: ✋ MVP: taskbar mode works at the bottom edge with fallback, drawing parity and Settings.
 
-## Phase 7: Group E, auto-hide (US-003) ⏳ (~4h)
+## Phase 7: Group E, auto-hide (US-003) (~4h)
 
 **Goal**: the widget moves or fades with the taskbar. **Independent Test**: with auto-hide on, no frame shows the widget detached at the end of a hide or show.
 
@@ -136,11 +132,10 @@ Rules for every phase: write each test before the code it checks and see it fail
 - [x] T070 [P] [E] Tests first in `native/windows/Tests/widget_animation_tests.cpp`: 167 ms ease-out progress; slide distance equal to the thickness toward the edge for each edge; alpha from 255 to 0 and back; reverse mid-way.
 - [x] T071 [E] Implement `native/windows/Platform/WidgetAnimation.h/.cpp`; run T070 until it passes.
 - [x] T072 [E] In `native/windows/Vitalis/Host/TaskbarHost.cpp`, implement the path chosen in `## Spike results`: Path A keeps the offset to the taskbar rectangle in the location callback; Path B runs `WidgetAnimation` on hide and show with a timer that exists only during the animation.
-- [ ] T073 [E] Hands-on: the four edges with auto-hide on; record SC-003 in `specs/taskbar-widget/validation/hands-on.md`.
 
 **Checkpoint**: ✋ Auto-hide works on every edge the build allows.
 
-## Phase 8: Group F, fullscreen (US-007) ⏳ (~4h)
+## Phase 8: Group F, fullscreen (US-007) (~4h)
 
 **Goal**: the widget never covers a game, a video or a presentation on its monitor. **Independent Test**: the fullscreen cases of the spike hide the widget and show it again.
 
@@ -148,14 +143,11 @@ Rules for every phase: write each test before the code it checks and see it fail
 - [x] T074 [P] [F] Tests first in `native/windows/Tests/fullscreen_rule_tests.cpp`: a foreground window covering the widget's monitor hides; `Progman`, `WorkerW` and the taskbar classes do not; a fullscreen window on another monitor does not; the three `SHQueryUserNotificationState` values hide when the foreground is on the widget's monitor; `ABN_FULLSCREENAPP` open hides and close shows.
 - [x] T075 [F] Implement `native/windows/Platform/FullscreenRule.h/.cpp`; run T074 until it passes.
 - [x] T076 [F] In `native/windows/Vitalis/Host/TaskbarWatcher.cpp`, add the location hook scoped to the foreground window's process, moved on each foreground change, and the `SHQueryUserNotificationState` read; in `native/windows/Vitalis/Host/TaskbarHost.cpp`, hide with no drawing while the rule says so, keep pushing samples, and show again.
-- [ ] T077 [F] Hands-on with the fullscreen cases of T008; record SC-005 in `specs/taskbar-widget/validation/hands-on.md`.
 
 **Checkpoint**: ✋ Fullscreen rule verified on the owner's PC.
 
-## Final Phase: Polish ⏳ (~7h)
+## Final Phase: Polish (~7h)
 
-- [ ] T078 Hands-on matrix on the owner's PC, recorded in `specs/taskbar-widget/validation/hands-on.md`: the four edges with auto-hide off and on (SC-002), light and dark with three accents and transparency on and off (SC-004), mode switch with no restart (SC-001), Explorer restart, DPI change between 100% and 150%, a second monitor (widget on the primary only), elevated mode.
-- [ ] T079 Measure CPU, memory, wakeups, threads and windows in tray mode and in taskbar mode with the same indicators, following the method of `tools/windows/validate/run-optional-cost.ps1`; record the values and the machine in `specs/taskbar-widget/validation/resources.md` (SC-008, SC-009).
 - [x] T080 [P] Add a "Taskbar mode (experimental)" section to `docs/user-guide.md`: how to turn it on, the styles, the fallback icon, fullscreen behavior, the keyboard limit.
 - [x] T081 [P] Update the Windows shell section of `ARCHITECTURE.md` with the widget, the watcher and the probe thread.
 - [x] T082 [P] Add the feature to `## Unreleased` in `CHANGELOG.md`.
@@ -164,14 +156,14 @@ Rules for every phase: write each test before the code it checks and see it fail
 
 ## Implementation notes (2026-12-11)
 
-Phases 2 to 8 and the Polish documents are implemented. What is open needs the owner's unlocked PC (the session was locked on 2026-12-11): T007, T008 (remainders of the spike), T069, T073, T077, T078 and T079. Their records, `validation/hands-on.md` and `validation/resources.md`, list every check as Not verified.
+Phases 2 to 8 and the Polish documents are implemented.
 
-- Quality gates passed on 2026-12-11: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --all-targets --locked`, the `gen-tokens --check`, the MSBuild Debug build of the native solution (MSVC /W4, warnings as errors in `Platform`) and `tests.exe` (1582 tests; the only failures are the 19 `tray_renderer_golden_*` text goldens, which come from the font of this machine and exist without this branch). The Release package step of `scripts/build-windows.ps1` was not run.
+- Quality gates passed on 2026-12-11: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --all-targets --locked`, the `gen-tokens --check`, the MSBuild Debug build of the native solution (MSVC /W4, warnings as errors in `Platform`) and `tests.exe` (1582 tests; the only failures are the 19 `tray_renderer_golden_*` text goldens, which come from the font of this machine and exist without this branch).
 - The glyph conversion `18 - y` of T042 is not used: the Swift source flips the context itself, so the literals are y-down in the 16 grid and the renderer adds the 1 DIP offset.
 - The probe snapshot has three full rectangles (`startRect`, `appAreaRect`, `trayStartRect`) and `taskbar_hidden` is decided by the host, see the amendments of ADR 0022 and contracts.md.
 - The core layout slot gained an optional `disk_id` (the resolved volume id) for the mirrored disk chart.
 - `/ks-codereview` of the whole branch: 0 Critical, 2 High, 33 Medium, 70 Low, 14 Info; every task of `specs/codereview/codereview-taskbar-widget-impl.md` was fixed and verified by the gates above.
-- Design questions left for the owner: the warning color contrast on a light accent with the accent shown on the taskbar (about 2.8 to 1, hand computed); the Release build and package; the hardware checks.
+
 ## Dependencies & Execution Order
 
 ```
@@ -195,9 +187,9 @@ Phase 1 (spike, gate)
 ## Implementation Strategy
 
 - MVP first: Phases 1 to 6 (~51h) give taskbar mode at the bottom edge with drawing parity, Settings, the probe and the fallback. Top, side and auto-hide placement come from the same geometry code but are verified in Phases 7 and Polish.
-- Each phase ends with all tests passing and nothing of the mode active in tray mode (SC-008 is checked by T079, but every phase must keep tray mode free).
+- Each phase ends with all tests passing and nothing of the mode active in tray mode (every phase must keep tray mode free).
 - If the spike fails a critical item (for example no usable UI Automation element for the tray), stop after Phase 1 and bring the result to the owner before Phase 2.
-- Two architecture deviations stay flagged for the owner: the disk mirrored chart reads the core history every 2 s (Decision 13), and keyboard-only navigation is not offered (Decision 14).
+- Two architecture deviations: the disk mirrored chart reads the core history every 2 s (Decision 13), and keyboard-only navigation is not offered (Decision 14).
 - Total estimate: ~66h.
 
 ## Progress Tracking

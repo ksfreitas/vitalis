@@ -1,7 +1,7 @@
 // Tests of the taskbar geometry (Platform/TaskbarGeometry.h): the edge and thickness from the appbar data, the free span
 // between the end of the task list and the start of the tray for each edge, and the DIP and pixel conversion at 100%,
 // 125% and 150%. The rectangles of the bottom-edge cases are the spike's measurements (specs/archived/taskbar-widget/validation/
-// spike-record.md, build 26300, DPI 120). The top, left and right rectangles are not verified on hardware; they follow
+// spike-record.md, build 26300, DPI 120). The top, left and right rectangles follow
 // the same rule.
 #include "TestHarness.h"
 
@@ -293,4 +293,103 @@ TEST(geometry_free_span_is_invalid_when_a_right_task_list_ends_after_the_tray)
     CHECK(!span.valid);
     CHECK_EQ(span.begin, 0L);
     CHECK_EQ(span.end, 0L);
+}
+
+// ---- The two sides (contracts.md of taskbar-widget-left-position, "Free span") ----
+// The bottom taskbar, the Start button and the tray of the spike at 120 DPI (the 8 DIP margin is 10 px). The Widgets button
+// is at x 8, 190 px wide.
+namespace {
+
+using vitalis::WidgetSide;
+
+const PixelRect kWidgetsAtBegin{8, 2100, 198, 2160};
+const PixelRect kWidgetsNearTray{2800, 2100, 2990, 2160};
+
+FreeSpan BottomSpan(PixelRect start, PixelRect widgets, WidgetSide side, unsigned int dpi = 120)
+{
+    ProbeRects probes{kSpikeLastAppButton, kSpikeTray};
+    probes.start = start;
+    probes.widgets = widgets;
+    return vitalis::ComputeFreeSpan(TaskbarEdge::Bottom, kSpikeTaskbar, probes, dpi, side);
+}
+
+}  // namespace
+
+TEST(geometry_free_span_left_side_runs_from_the_taskbar_begin_to_the_start_button)
+{
+    const FreeSpan span = BottomSpan(kSpikeStartButton, PixelRect{}, WidgetSide::Left);
+    CHECK(span.valid);
+    CHECK_EQ(span.begin, 10L);
+    CHECK_EQ(span.end, 1442L);
+    CHECK_EQ(span.crossBegin, 2100L);
+    CHECK_EQ(span.crossEnd, 2160L);
+}
+
+TEST(geometry_free_span_left_side_starts_after_the_widgets_button)
+{
+    const FreeSpan span = BottomSpan(kSpikeStartButton, kWidgetsAtBegin, WidgetSide::Left);
+    CHECK_EQ(span.begin, 208L);
+    CHECK_EQ(span.end, 1442L);
+}
+
+TEST(geometry_free_span_left_side_ignores_a_widgets_button_after_the_start_button)
+{
+    const FreeSpan span = BottomSpan(kSpikeStartButton, kWidgetsNearTray, WidgetSide::Left);
+    CHECK_EQ(span.begin, 10L);
+    CHECK_EQ(span.end, 1442L);
+}
+
+TEST(geometry_free_span_left_side_without_room_is_empty)
+{
+    const FreeSpan span = BottomSpan(PixelRect{12, 2100, 68, 2160}, PixelRect{}, WidgetSide::Left);
+    CHECK(span.valid);
+    CHECK_EQ(span.begin, 10L);
+    CHECK_EQ(span.end, 10L);
+}
+
+TEST(geometry_free_span_left_side_is_invalid_when_start_begins_before_the_taskbar)
+{
+    const FreeSpan span = BottomSpan(PixelRect{-20, 2100, 36, 2160}, PixelRect{}, WidgetSide::Left);
+    CHECK(!span.valid);
+}
+
+TEST(geometry_free_span_right_side_ends_before_a_widgets_button_near_the_tray)
+{
+    const FreeSpan span = BottomSpan(kSpikeStartButton, kWidgetsNearTray, WidgetSide::Right);
+    CHECK_EQ(span.begin, 2398L);
+    CHECK_EQ(span.end, 2790L);
+}
+
+TEST(geometry_free_span_right_side_ignores_a_widgets_button_before_the_start_button)
+{
+    const FreeSpan span = BottomSpan(kSpikeStartButton, kWidgetsAtBegin, WidgetSide::Right);
+    CHECK_EQ(span.begin, 2398L);
+    CHECK_EQ(span.end, 3003L);
+}
+
+TEST(geometry_free_span_left_side_at_150_percent_uses_a_12_px_margin)
+{
+    const FreeSpan span = BottomSpan(kSpikeStartButton, PixelRect{}, WidgetSide::Left, 144);
+    CHECK_EQ(span.begin, 12L);
+    CHECK_EQ(span.end, 1440L);
+}
+
+TEST(geometry_free_span_vertical_taskbar_has_both_sides_along_y)
+{
+    // Made-up numbers for a taskbar on the left edge, 64 px wide.
+    const PixelRect taskbar{0, 0, 64, 2160};
+    ProbeRects probes{PixelRect{0, 1150, 64, 1200}, PixelRect{0, 1900, 64, 2160}};
+    probes.start = PixelRect{0, 800, 64, 856};
+
+    probes.widgets = PixelRect{0, 8, 64, 198};
+    const FreeSpan left = vitalis::ComputeFreeSpan(TaskbarEdge::Left, taskbar, probes, 120, WidgetSide::Left);
+    CHECK_EQ(left.begin, 208L);
+    CHECK_EQ(left.end, 790L);
+    CHECK_EQ(left.crossBegin, 0L);
+    CHECK_EQ(left.crossEnd, 64L);
+
+    probes.widgets = PixelRect{0, 1600, 64, 1790};
+    const FreeSpan right = vitalis::ComputeFreeSpan(TaskbarEdge::Left, taskbar, probes, 120, WidgetSide::Right);
+    CHECK_EQ(right.begin, 1210L);
+    CHECK_EQ(right.end, 1590L);
 }

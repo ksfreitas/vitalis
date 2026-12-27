@@ -48,7 +48,7 @@ Draw each item into a `CALayer` that is a sublayer of the status button, and set
 - `native/macos/Tests/golden/` and `tools/tests/test-menubar-renderer.sh`: the golden images of the renderer. The images that were templates (black) are now drawn with `tray-ink` for light and dark, so their goldens are regenerated with `UPDATE_GOLDEN=1` and reviewed by eye.
 - `design/vitalis-design-system/README.md`: line 80, the macOS icon color rule (pt-BR text, the design package's language).
 - `design/vitalis-design-system/` component files for `MenuBarItems`: search them for "template" and align any line that repeats the old rule.
-- `specs/archived/vitalis-system-monitor/validation/resource-baseline.md`: the `### macOS` section (line 23, "Not measured yet") gets the before and after runs of this chore.
+- `specs/archived/vitalis-system-monitor/validation/resource-baseline.md`: the `### macOS` section gets the before and after runs of this chore.
 - `specs/archived/vitalis-system-monitor/validation/macos-checklist.md`: new hands-on items for the layer presentation, recorded as Pass.
 - `CHANGELOG.md`: an entry under `## Unreleased`.
 - `ARCHITECTURE.md`: only if it describes the menu bar image path. Search for `button.image`, "template" and "NSStatusItem", and align what it says.
@@ -61,7 +61,7 @@ Draw each item into a `CALayer` that is a sublayer of the status button, and set
 
 ## Step by Step Tasks
 
-The owner's standing rules apply. Coding agents edit; the coordinator reviews every diff. While the owner is still sending requests, suites are not run, and the gates run once at the end (step 10). Each new test is written before the code it checks and is seen failing first (AGENTS.md); while suites are deferred, confirm the failure with a single filtered test run (`VITALIS_TEST_ONLY=...` or `cargo test <name>`), not the whole suite. Do not touch `native/macos/Vitalis/Settings/MenuBarPage.swift`: another session has uncommitted work there. Code comments and docs are en-US, except the design package, which is pt-BR. Export the toolchain first: `export PATH=/opt/homebrew/opt/rustup/bin:$PATH` and `export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`.
+The owner's standing rules apply. Coding agents edit; the coordinator reviews every diff. Each new test is written before the code it checks and is seen failing first (AGENTS.md); confirm the failure with a single filtered test run (`VITALIS_TEST_ONLY=...` or `cargo test <name>`), not the whole suite. Do not touch `native/macos/Vitalis/Settings/MenuBarPage.swift`: another session has uncommitted work there. Code comments and docs are en-US, except the design package, which is pt-BR. Export the toolchain first: `export PATH=/opt/homebrew/opt/rustup/bin:$PATH` and `export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`.
 
 ### 1. Add the measurement script and record the "before" run
 
@@ -227,14 +227,11 @@ Run from the repository root with the toolchain exported: `export PATH=/opt/home
 - **Target and claims.** The target is 1% of one core or less at 1 s with seven indicators. The prototype record gives the layer variant as the AppKit part of the cost (prototype table in `validation/runs/menubar-cpu-macos-2026-12-08-prototype.md`). The rest of each tick is in the profile section of that record. Per AGENTS.md "Claims", no measured value goes into docs, comments or commit messages before the run file exists. The prototype numbers may be quoted in the ADR, with that record as the citation.
 - **The owner's checks.** The owner confirmed by eye on 2026-12-08 that layer-drawn items update on both displays, using the prototype in `/tmp/vitalis-spike`, not the app. The owner checked the real app, and the checklist items of step 8 are recorded as Pass. Screen capture is not available on this Mac, so these checks are by eye only.
 - **Default interval.** The macOS default is 3 s (`crates/vitalis-core/src/settings.rs:45`), and the owner's settings also use 3 s. Updates are three times as frequent at 1 s as at 3 s, and the popover forces 1 s while it is open (`Activity.swift:27`, commit `1e6602d`). The fix lowers the cost of every update, so it helps every cadence.
-- **Later chore, not in scope.** The popover costs more per tick: `panelDetails()` every tick with a double JSON decode (`CoreBridge.swift:392-396`), `chartSeries` recomputed per body evaluation (`PanelModel.swift:123-132`), and process sampling on every tick of the CPU, GPU, Memory and Disk panels (`processes.rs`). Worth a separate chore if the open-popover cost matters.
-- **Smaller per-tick items left out on purpose** (none measured on its own):
+- **Later chore, not in scope.** The popover costs more per tick: `panelDetails()` every tick with a double JSON decode (`CoreBridge.swift:392-396`), `chartSeries` recomputed per body evaluation (`PanelModel.swift:123-132`), and process sampling on every tick of the CPU, GPU, Memory and Disk panels (`processes.rs`).
+- **Smaller per-tick items left out on purpose**:
   - the `[Reading]` copy per tick (`CoreBridge.swift:674-678`);
   - the `NET_RT_IFLIST2` and `NET_RT_FLAGS` sysctl dumps per tick (`network.rs:175-232`);
   - the `IOBlockStorageDriver` walk per tick (`disk.rs:189-191`);
   - the localized tooltip strings built per dirty render (`StatusItems.swift:394`, `Localization.swift:66-67`).
-
-  Each one can be its own chore if a later profile shows it.
 - **Hidden temperature indicators.** `keep_history_hidden` defaults to true, so hidden `tmp` and `gtp` are sampled every tick (`settings.rs:776-780`). That is an owner decision recorded in the code. This chore does not change it, and step 5 reduces its cost.
 - **Parallel session.** Another session is editing `native/macos/Vitalis/Settings/MenuBarPage.swift` (settings drag and drop). This chore never touches that file. Merge conflicts are not expected.
-- **The prototype folder.** `/tmp/vitalis-spike` (the prototype, its samples and `out.txt`) can be deleted after the ADR is written. Nothing in the repository depends on it.

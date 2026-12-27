@@ -1,5 +1,5 @@
 {
-  "provenance": "Copied from the owner's design package: design/vitalis-design-system/components/WindowsSettings/preview.html, the SVG symbol sprite on line 75 (symbols i-gear, i-bars, i-disk, i-sliders, i-info, i-drag, i-chev, i-plus, i-pin, i-refresh, i-license, i-ping, i-frames, i-pixel). Values are copied as written. The one construction the generator adds is the knockout of the sliders knobs, which the sprite draws with a background fill; tools/gen-assets/src/ui_icons.rs turns it into a cut of the strokes. The stroke parameters default to the SVG defaults (width 1, butt caps, miter joins, miter limit 4) only where the sprite leaves them out; here every stroke width is written out.",
+  "provenance": "Copied from the owner's design package: design/vitalis-design-system/components/WindowsSettings/preview.html, the SVG symbol sprite on line 75 (symbols i-gear, i-bars, i-disk, i-sliders, i-info, i-drag, i-chev, i-plus, i-pin, i-refresh, i-license, i-ping, i-frames, i-pixel, i-display, i-position, i-list). Values are copied as written. The one construction the generator adds is the knockout of the sliders knobs, which the sprite draws with a background fill; tools/gen-assets/src/ui_icons.rs turns it into a cut of the strokes. The stroke parameters default to the SVG defaults (width 1, butt caps, miter joins, miter limit 4) only where the sprite leaves them out; here every stroke width is written out.",
   "icons": [
     {
       "name": "nav.general",
@@ -129,6 +129,37 @@
         { "kind": "rect", "x": 9, "y": 9, "width": 5, "height": 5, "fill": "ink", "fill_rule": "nonzero", "stroke": "none" },
         { "kind": "rect", "x": 9.5, "y": 2.5, "width": 4, "height": 4, "fill": "none", "stroke": "ink", "stroke_width": 1 },
         { "kind": "rect", "x": 2.5, "y": 9.5, "width": 4, "height": 4, "fill": "none", "stroke": "ink", "stroke_width": 1 }
+      ]
+    },
+    {
+      "name": "ui.display",
+      "source": "design package components/WindowsSettings/preview.html line 75, symbol i-display (owner's design)",
+      "view_box": 16,
+      "shapes": [
+        { "kind": "rect", "x": 1.5, "y": 2.5, "width": 13, "height": 11, "fill": "none", "stroke": "ink", "stroke_width": 1 },
+        { "kind": "path", "d": "M1.5 10.5h13", "fill": "none", "stroke": "ink", "stroke_width": 1 },
+        { "kind": "rect", "x": 9, "y": 11, "width": 4, "height": 2, "fill": "ink", "fill_rule": "nonzero", "stroke": "none" }
+      ]
+    },
+    {
+      "name": "ui.position",
+      "source": "design package components/WindowsSettings/preview.html line 75, symbol i-position (owner's design)",
+      "view_box": 16,
+      "shapes": [
+        { "kind": "rect", "x": 1.5, "y": 2.5, "width": 13, "height": 5, "fill": "none", "stroke": "ink", "stroke_width": 1 },
+        { "kind": "rect", "x": 3, "y": 4, "width": 4, "height": 2, "fill": "ink", "fill_rule": "nonzero", "stroke": "none" },
+        { "kind": "path", "d": "M3.5 11.5h9M5.5 9.5l-2 2 2 2M10.5 9.5l2 2-2 2", "fill": "none", "stroke": "ink", "stroke_width": 1 }
+      ]
+    },
+    {
+      "name": "ui.list",
+      "source": "design package components/WindowsSettings/preview.html line 75, symbol i-list (owner's design)",
+      "view_box": 16,
+      "shapes": [
+        { "kind": "rect", "x": 2, "y": 1, "width": 3, "height": 3, "fill": "ink", "fill_rule": "nonzero", "stroke": "none" },
+        { "kind": "rect", "x": 2, "y": 6, "width": 3, "height": 3, "fill": "ink", "fill_rule": "nonzero", "stroke": "none" },
+        { "kind": "rect", "x": 2, "y": 11, "width": 3, "height": 3, "fill": "ink", "fill_rule": "nonzero", "stroke": "none" },
+        { "kind": "path", "d": "M7 2.5h7M7 7.5h5M7 12.5h3", "fill": "none", "stroke": "ink", "stroke_width": 1 }
       ]
     }
   ]

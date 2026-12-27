@@ -1,10 +1,10 @@
 Vitalis is a system monitor for Windows and macOS. The same app appears on two small surfaces — the tray next to the clock and the menu bar — and in panels that open from them. One visual language covers both.
 
-On Windows 11, Vitalis also draws a third surface, the taskbar widget, next to the tray icons and the panels. It is an optional, experimental mode (Settings, General page, Display card, "Taskbar (experimental)") that shows the readings in one small window on the taskbar, next to the notification area. It is off by default and exists on Windows only. Its rules are in [components/TaskbarWidget/README.md](components/TaskbarWidget/README.md).
+On Windows 11, Vitalis also draws a third surface, the taskbar widget, next to the tray icons and the panels. It is the default mode on new installations on Windows 11 (Settings, General page, Display card, "Taskbar"), and the tray icons are the other choice. It shows the readings in one small window on the taskbar, at the left (before the Start button) or at the right (next to the notification area). It exists on Windows only. Its rules are in [components/TaskbarWidget/README.md](components/TaskbarWidget/README.md).
 
 ## Principles
 
-- **Native interface.** The system draws windows, frames, menus, check boxes, lists and scroll bars. A panel taller than the desktop, and a list with more rows than fit, use the system scroll bar. Vitalis draws only three things: the tray and menu bar icons, the graphic content inside the panels (rings, charts, process bars) and, on Windows only, the taskbar widget.
+- **Native interface.** The system draws windows, frames, check boxes, lists and scroll bars. On Windows, the tray menu is a WinUI 3 window with the controls and the backdrop of Windows, so Windows draws its rows and Vitalis draws none of the menu. A panel taller than the desktop, and a list with more rows than fit, use the system scroll bar. Vitalis draws only three things: the tray and menu bar icons, the graphic content inside the panels (rings, charts, process bars) and, on Windows only, the taskbar widget.
 - **Everything is configurable.** Each module has visibility, display style (label + number, bar or columns on Windows; chart, columns, bars, ring, glyph or text on the Mac), order, alert thresholds and the option to turn off the alert color. No icon exists without a switch in Settings.
 - **Original vector art.** Every drawing is an SVG created for Vitalis, single-ink, on a 16 px grid. See "Originality" below before you add any art.
 - **Small first.** If a drawing does not read at 16 px on the taskbar, it does not go into the system, however good it looks when large.
@@ -26,11 +26,13 @@ On Windows 11, Vitalis also draws a third surface, the taskbar widget, next to t
 - **Typography.** System font (`sans`: Segoe UI Variable Text on Windows, SF Pro on the Mac). Every number uses `font-variant-numeric: tabular-nums`. Values in columns use `readout` (mono). No font file is distributed.
 - **Space and shape.** Steps from `space-1` (4 px) to `space-6`. Cards use `radius-md`; bars and fields drawn by the app, `radius-sm`; rings and dots, `radius-round`. The panel frame and its corners belong to the system.
 - **Focus.** The app's own elements use a solid 2 px ring in `focus`. Native controls keep the system focus.
-- **Motion.** Values change without animation on the tray icons (each update is a new bitmap). Inside the panel, charts may scroll at the sampling rate; respect the system's "reduce motion" setting.
+- **Motion.** Values change without animation on the tray icons (each update is a new bitmap). Inside the panel, charts may scroll at the sampling rate; respect the system's "reduce motion" setting. The panel as a whole appears and leaves with a short transition: on macOS, the system popover transition. Its content does not animate, and with "reduce motion" there is no transition. On Windows it is a fade without movement, 150 ms in and 100 ms out, and "reduce motion" there means the system's animation effects are off.
 
 ## Iconography
 
 **Panel and Mac glyphs.** The glyphs in `assets/Icons` live on a 16 × 16 px grid, with 1 px strokes on half-pixel coordinates (`x.5`) and fills on whole-pixel coordinates. Single ink, black `#000000` (mask): the app applies `ink`, `tray-ink` or the system ink. No gradient, shadow or embedded color.
+
+**Windows tray menu.** The menu is the component of the sibling app telaviva-oled (ADR 0008, amendment of 2026-12-27), and it keeps that component's own line icons (gear, info and power), drawn in code at 16 px with a 1.5 px stroke by `native/windows/Vitalis/Host/LineIcon.cpp`, from paths on a 24 × 24 grid. They are an exception to the glyph rules above.
 
 **Windows tray icon: label on top, number below.** The tray is small and must be read at a glance, so each icon says *what* and *how much* always in the same place:
 

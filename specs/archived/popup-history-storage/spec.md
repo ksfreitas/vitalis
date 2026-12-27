@@ -77,7 +77,7 @@ CPU clock
 
 ### Measurable Outcomes
 
-- **SC-001**: Every row of FR-010 opens its floating chart on hover and on keyboard focus on both platforms, and no process row does. Checked on each platform's hands-on checklist.
+- **SC-001**: Every row of FR-010 opens its floating chart on hover and on keyboard focus on both platforms, and no process row does.
 - **SC-002**: The floating chart shows its first data no later than 100 ms after the pointer rests on a row, on the reference machines of the validation records.
 - **SC-003**: With every panel closed and the default indicators, the resident process's average CPU use over a 10-minute idle run rises by no more than 0.1 percentage point (Decision D6), compared with the same run on the current version, on the same machine.
 - **SC-004**: With every panel closed, the number of disk writes to the history file per hour is unchanged from the current version (one batched flush every 5 minutes).
@@ -102,11 +102,11 @@ Answered by the owner on 2026-12-09. Nothing is left open for `/codeadvisor-dev:
 - **D8. Hero values (recorded 2026-12-09).** FR-010 covers the `numbers` rows and the numeric card fields of each panel. The hero value of a card (CPU usage, memory in use and the like) carries no `history` member and has no floating chart.
 - **D9. Wi-Fi signal (recorded 2026-12-09).** FR-010 does not list Wi-Fi signal, because no signal reading or series exists (`crates/vitalis-sensors/src/lib.rs:417-421`). Wi-Fi temperature stays listed. The RowHoverGraph preview no longer shows a Wi-Fi signal sample.
 
-- **D10. Range of the floating chart (recorded 2026-12-10).** The floating charts share one in-memory "last picked range", not one per row. Until the user picks a range (buttons or Left and Right) in a floating chart, a new chart starts on the panel's range. After a pick, every chart that opens, on any row, starts on that range. It is kept until the app restarts and is never written to disk. It is separate from the panels' own memory: a pick in a floating chart never changes a panel's range or `PanelRangeMemory`. This refines FR-013, which asked only for the panel's range. macOS implements it with `RowGraphRangeMemory`; the Windows shell is intended to do the same when it is built.
+- **D10. Range of the floating chart (recorded 2026-12-10).** The floating charts share one in-memory "last picked range", not one per row. Until the user picks a range (buttons or Left and Right) in a floating chart, a new chart starts on the panel's range. After a pick, every chart that opens, on any row, starts on that range. It is kept until the app restarts and is never written to disk. It is separate from the panels' own memory: a pick in a floating chart never changes a panel's range or `PanelRangeMemory`. This refines FR-013, which asked only for the panel's range. macOS implements it with `RowGraphRangeMemory`.
 
 ## Notes
 
-- The planner has no input for "panel closed but keep history". Background sampling of panel-only readings changes the sampling policy and needs an ADR (amendment of ADR 0005 or a new one), since a reading would then run outside the open panel. That belongs to `/codeadvisor-dev:design`.
+- The planner has no input for "panel closed but keep history". Background sampling of panel-only readings changes the sampling policy and needs an ADR (amendment of ADR 0005 or a new one), since a reading would then run outside the open panel.
 - The history query takes at most 64 series per call, and each floating chart asks for one row. The query cadence of the panel card is every 10 s (`PanelModel.swift:31`, `ModulePanelContent.cpp:345-356`); the floating chart needs its first answer at once (SC-002).
 - The `history.vtr` index grows with the number of series. Moving from about 20 to perhaps 100 series multiplies the file size accordingly (about 34 KB each), which is still a fixed size.
 - No measured value is written here. CPU, memory and disk results go into the validation records after a run.

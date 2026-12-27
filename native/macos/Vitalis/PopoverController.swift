@@ -6,10 +6,13 @@ import AppKit
 // that indicator. A click outside, Esc or a second click on the same item closes it. A click on another
 // item switches the module. Hover opens nothing: the item's tooltip is the only hover feedback.
 //
+// A popover opens and closes with the system transition (ADR 0023), except when the system asks for less motion,
+// when the app closes it for its own reasons (pause, layout change, quit) and when the click is on another item.
+//
 // The pieces, from the pure ones to the AppKit ones:
 // - `PopoverStateMachine`: the transitions, as a pure value type with explicit effects.
 // - `PopoverSession`: runs the effects in order against the core's panel API and a presenter.
-// - `PopoverController`: owns the single `NSPopover` and plugs the session into the status items.
+// - `PopoverController`: owns the popovers, one per opening, and plugs the session into the status items.
 // - `PanelContentFactory`: what builds the content of a module (the panels come from another file).
 
 // MARK: - Target
@@ -49,8 +52,9 @@ enum PopoverEffect: Equatable {
     case setPanel(String?)
     /// Show the popover of a target.
     case show(PopoverTarget)
-    /// Close the popover. `returnFocus` moves the keyboard focus back to the item's button.
-    case hide(returnFocus: Bool)
+    /// Close the popover. `returnFocus` moves the keyboard focus back to the item's button. `animated` asks for the
+    /// system transition; less motion requested in the system still turns it off.
+    case hide(returnFocus: Bool, animated: Bool)
     /// A popover is open (true) or the last one closed (false); drives App Nap.
     case visibility(Bool)
 }
@@ -86,25 +90,25 @@ struct PopoverStateMachine {
 
         case (.open(let current), .click(let target)):
             dismissed = nil
-            if target.indicator == current.indicator { return closeEffects(returnFocus: true) }
+            if target.indicator == current.indicator { return closeEffects(returnFocus: true, animated: true) }
             state = .open(target)
-            return [.hide(returnFocus: false), .setPanel(target.module), .show(target)]
+            return [.hide(returnFocus: false, animated: false), .setPanel(target.module), .show(target)]
 
         case (.open, .clickSame), (.open, .esc):
             dismissed = nil
-            return closeEffects(returnFocus: true)
+            return closeEffects(returnFocus: true, animated: true)
 
         case (.open(let current), .clickOutside):
-            // AppKit already closed the popover.
+            // AppKit is already closing the popover.
             dismissed = (current.indicator, now)
             state = .closed
             return [.setPanel(nil), .visibility(false)]
 
         case (.open, .pause), (.open, .terminate):
-            return closeEffects(returnFocus: false)
+            return closeEffects(returnFocus: false, animated: false)
 
         case (.open(let current), .layoutRemoved(let remaining)):
-            return remaining.contains(current.indicator) ? [] : closeEffects(returnFocus: false)
+            return remaining.contains(current.indicator) ? [] : closeEffects(returnFocus: false, animated: false)
 
         default:
             return []
@@ -117,9 +121,9 @@ struct PopoverStateMachine {
         dismissed = nil
     }
 
-    private mutating func closeEffects(returnFocus: Bool) -> [PopoverEffect] {
+    private mutating func closeEffects(returnFocus: Bool, animated: Bool) -> [PopoverEffect] {
         state = .closed
-        return [.hide(returnFocus: returnFocus), .setPanel(nil), .visibility(false)]
+        return [.hide(returnFocus: returnFocus, animated: animated), .setPanel(nil), .visibility(false)]
     }
 }
 
@@ -136,7 +140,7 @@ extension CoreBridge: PanelCoreAPI {}
 /// What the session asks the user interface to do.
 protocol PopoverPresenting: AnyObject {
     func show(_ target: PopoverTarget)
-    func hide(returnFocus: Bool)
+    func hide(returnFocus: Bool, animated: Bool)
     func visibilityChanged(_ open: Bool)
 }
 
@@ -180,8 +184,8 @@ final class PopoverSession {
                 }
             case .show(let target):
                 presenter?.show(target)
-            case .hide(let returnFocus):
-                presenter?.hide(returnFocus: returnFocus)
+            case .hide(let returnFocus, let animated):
+                presenter?.hide(returnFocus: returnFocus, animated: animated)
             case .visibility(let open):
                 presenter?.visibilityChanged(open)
             }
@@ -309,25 +313,34 @@ final class PanelHostViewController: NSViewController {
 
 // MARK: - Controller
 
-/// Owns the single `NSPopover` of the app. Main thread only.
+/// Owns the popovers of the app: a new `NSPopover` for each opening, so that one that is still closing is never used
+/// again (ADR 0023). Main thread only.
 final class PopoverController: NSObject, NSPopoverDelegate, PopoverPresenting {
+    /// A popover and what it shows.
     private struct Shown {
         let target: PopoverTarget
         let content: PanelContent
+        let popover: NSPopover
     }
 
     /// Builds the content of a module. Replace it to plug in the real panels.
     var factory: PanelContentFactory
 
+    /// Whether the system asks for less motion, read at each opening and closing. Tests replace it.
+    var reduceMotion: () -> Bool = { PanelMotion.reduceMotionRequested }
+
+    /// Where the pointer is, in screen coordinates, when the system asks to close. Tests replace it.
+    var pointerLocation: () -> NSPoint = { NSEvent.mouseLocation }
+
     private let statusItems: StatusItemController
     private let localization: Localization
     private let coreProvider: () -> CoreBridge?
     private let onVisibilityChanged: (Bool) -> Void
-    private let popover = NSPopover()
     private var session: PopoverSession!
     private var shown: Shown?
-    /// Closes that this controller started and whose `popoverDidClose` has not arrived yet.
-    private var pendingOwnCloses = 0
+    /// Popovers that are closing. Each keeps its content until it has closed, so it stays drawn to the end of the
+    /// transition.
+    private var closing: [Shown] = []
 
     /// - Parameters:
     ///   - coreProvider: the current handle. Nil while the core is not open (no popover then).
@@ -343,15 +356,16 @@ final class PopoverController: NSObject, NSPopoverDelegate, PopoverPresenting {
         self.coreProvider = coreProvider
         self.onVisibilityChanged = onVisibilityChanged
         super.init()
-        popover.behavior = .transient
-        popover.animates = false
-        popover.delegate = self
         session = PopoverSession(panel: LazyCorePanel(provider: coreProvider), presenter: self)
         session.onError = { DiagnosticLog.error($0) }
     }
 
     /// True while the popover is open.
     var isOpen: Bool { session.isOpen }
+    /// The popover that is open (for tests).
+    var shownPopover: NSPopover? { shown?.popover }
+    /// The number of popovers that are still closing (for tests).
+    var closingCount: Int { closing.count }
 
     // MARK: Entry points
 
@@ -370,6 +384,9 @@ final class PopoverController: NSObject, NSPopoverDelegate, PopoverPresenting {
     /// Closes the popover on pause and sleep, and at quit (`forQuit`).
     func closeIfOpen(forQuit: Bool = false) {
         session.handle(forQuit ? .terminate : .pause)
+        // A popover that is still closing may never report its end while the screen is locked or asleep, and nothing of
+        // it can be seen then: its views go now.
+        closing.forEach { release($0.popover) }
     }
 
     /// Tells the controller that the layout is about to change. Pass the indicators that keep their
@@ -393,15 +410,21 @@ final class PopoverController: NSObject, NSPopoverDelegate, PopoverPresenting {
             roleDescription: NSLocalizedString("popover.role", tableName: "Popover", bundle: .main, comment: ""),
             onEscape: { [weak self] in self?.escapePressed() }
         )
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.delegate = self
+        // The system transition of any popover, unless the system asks for less motion (ADR 0023).
+        popover.animates = !reduceMotion()
         popover.contentViewController = host
-        popover.contentSize = NSSize(width: PopoverLayout.width, height: host.wantedHeight)
-        host.onWantedHeightChange = { [weak self, weak host] height in
-            guard let self, let host, self.popover.contentViewController === host else { return }
-            self.popover.contentSize = NSSize(width: PopoverLayout.width, height: height)
+        resize(popover, toHeight: host.wantedHeight)
+        host.onWantedHeightChange = { [weak self, weak popover] height in
+            // A popover that is closing keeps its size.
+            guard let self, let popover, self.shown?.popover === popover else { return }
+            self.resize(popover, toHeight: height)
         }
-        shown = Shown(target: target, content: content)
+        shown = Shown(target: target, content: content, popover: popover)
         // The chart is a child window of the popover's window (RowGraphPanel).
-        content.rowGraph?.parentWindow = { [weak self] in self?.popover.contentViewController?.view.window }
+        content.rowGraph?.parentWindow = { [weak popover] in popover?.contentViewController?.view.window }
 
         // The app is an agent app: it must be active for the popover to take keys (Esc).
         NSApp.activate()
@@ -414,15 +437,26 @@ final class PopoverController: NSObject, NSPopoverDelegate, PopoverPresenting {
         content.refresh()
     }
 
-    func hide(returnFocus: Bool) {
-        let target = shown?.target
-        if popover.isShown {
-            pendingOwnCloses += 1
-            popover.close()
+    /// A change of size is immediate, also on a popover whose opening and closing are animated.
+    private func resize(_ popover: NSPopover, toHeight height: CGFloat) {
+        let animates = popover.animates
+        popover.animates = false
+        popover.contentSize = NSSize(width: PopoverLayout.width, height: height)
+        popover.animates = animates
+    }
+
+    func hide(returnFocus: Bool, animated: Bool) {
+        guard let current = shown else { return }
+        // Out of `shown` before `close()`, so its `popoverWillClose` is not taken for a click outside.
+        retire(current)
+        if current.popover.isShown {
+            current.popover.animates = animated && !reduceMotion()
+            current.popover.close()
+        } else {
+            release(current.popover)
         }
-        releaseContent()
-        if returnFocus, let target {
-            statusItems.focusButton(forIndicator: target.indicator)
+        if returnFocus {
+            statusItems.focusButton(forIndicator: current.target.indicator)
         }
     }
 
@@ -444,29 +478,62 @@ final class PopoverController: NSObject, NSPopoverDelegate, PopoverPresenting {
     /// whose event window is the chart window, or whose pointer is inside the chart's frame, keeps the popover
     /// open. Every other click closes it as before. The popover stays `.transient`.
     func popoverShouldClose(_ popover: NSPopover) -> Bool {
-        guard let graph = shown?.content.rowGraph else { return true }
-        return graph.shouldClosePopover(eventWindow: NSApp.currentEvent?.window, mouseOnScreen: NSEvent.mouseLocation)
+        // A popover that is already closing has nothing left to decide.
+        guard let shown, shown.popover === popover else { return true }
+        let pointer = pointerLocation()
+        if let graph = shown.content.rowGraph,
+           !graph.shouldClosePopover(eventWindow: NSApp.currentEvent?.window, mouseOnScreen: pointer) {
+            return false
+        }
+        // A click on another item switches at once; any other dismissal keeps the system transition.
+        popover.animates = PopoverMotion.animatesDismissal(
+            clicked: statusItems.indicator(atScreenPoint: pointer),
+            open: shown.target.indicator,
+            reduceMotion: reduceMotion()
+        )
+        return true
+    }
+
+    func popoverWillClose(_ notification: Notification) {
+        guard let popover = notification.object as? NSPopover else { return }
+        dismissedBySystem(popover)
     }
 
     func popoverDidClose(_ notification: Notification) {
-        if pendingOwnCloses > 0 {
-            pendingOwnCloses -= 1
-            return
-        }
-        // The system closed it: a click outside.
-        releaseContent()
+        guard let popover = notification.object as? NSPopover else { return }
+        // In case `popoverWillClose` did not come first.
+        dismissedBySystem(popover)
+        release(popover)
+    }
+
+    /// A close that the system started: a click outside. It counts from the start of the transition, not from its
+    /// end. Does nothing for a popover that the app closed, which is no longer in `shown`.
+    private func dismissedBySystem(_ popover: NSPopover) {
+        guard let current = shown, current.popover === popover else { return }
+        retire(current)
         session.handle(.clickOutside)
     }
 
-    private func releaseContent() {
-        // The chart goes with the popover: its window, its timer and its model are released.
-        shown?.content.rowGraph?.popoverClosed()
+    /// Moves the popover from `shown` to `closing`. The floating chart goes at once and the popover takes no more
+    /// input; the content stays until the popover has closed.
+    private func retire(_ retired: Shown) {
+        retired.content.rowGraph?.popoverClosing()
+        if let window = retired.popover.contentViewController?.view.window {
+            window.ignoresMouseEvents = true
+            window.makeFirstResponder(nil)
+        }
+        closing.append(retired)
         shown = nil
-        // Free the panel views now; the popover builds new ones on the next open.
+    }
+
+    /// The popover has closed: frees its panel views on the next turn, and returns their pages to the system when no
+    /// popover is left.
+    private func release(_ popover: NSPopover) {
         DispatchQueue.main.async { [weak self] in
-            guard let self, !self.popover.isShown else { return }
-            self.popover.contentViewController = nil
-            // The views are gone: return their pages to the system. Skipped above if the popover opened again.
+            guard let self, let index = self.closing.firstIndex(where: { $0.popover === popover }) else { return }
+            self.closing.remove(at: index)
+            popover.contentViewController = nil
+            guard self.shown == nil, self.closing.isEmpty else { return }
             MemoryRelief.trim()
         }
     }

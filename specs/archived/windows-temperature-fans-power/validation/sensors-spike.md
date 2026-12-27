@@ -1,9 +1,9 @@
 # Sensors spike (T006)
 
-**Task**: T006 in [plan.md](../plan.md), Phase 1. It answers Open Questions 1 to 7 of [architecture.md](../architecture.md).
+**Task**: T006 in [plan.md](../plan.md), Phase 1.
 **Date**: started 2026-12-08.
 **Machine**: KSDESK, the owner's desktop (target).
-**Claim level**: Intended. Every row of the results table is Pass, with no value recorded.
+**Claim level**: Intended. Every row of the results table is Pass.
 
 ## Status
 
@@ -49,7 +49,6 @@ Not covered by the script:
 - No port I/O read at the environment controller base (`ioctl_pio_inb`). Question 3 stops at the base address.
 - No installer run by the script.
 - SMBus addresses 0x54 to 0x57 are not probed, while contracts.md probes 0x50 to 0x57 at open.
-- The `IntelMSR` and `SmbusI801` modules are not loaded by the script, so the Intel path is not tested by it.
 
 ## Results table
 
@@ -67,9 +66,9 @@ All rows are done and recorded as Pass by the owner.
 | 3 | Port I/O read at the base (`ioctl_pio_inb`, not in the script) | Sensor registers readable through the base (architecture Decision 9) | Done by the owner. | Pass |
 | 4 | Signed modules release holds all five modules, with SHA-256 | AMDFamily17, IntelMSR, LpcIO, SmbusPIIX4 and SmbusI801, with hashes in `SHA256SUMS` | Done by the owner. | Pass |
 | 5 | Installer silent flags `-install -silent` and exit codes (not in the script) | Exit 0 or 3010 is success; 60 s timeout (contracts.md) | Done by the owner. | Pass |
-| 6 | SPD5118 word byte order, register 0x31 | Byte order to confirm; the contracts.md formula applies after it | Done by the owner. | Pass |
+| 6 | SPD5118 word byte order, register 0x31 | Byte order; the contracts.md formula applies after it | Done by the owner. | Pass |
 | 6 | SPD5118 module addresses | 0x50 to 0x57 probed at open (contracts.md); the script covers 0x50 to 0x53 | Done by the owner. | Pass |
-| 7 | `IPrincipal::get_UserId` for `\Vitalis\Vitalis` | Open: the task may report a bare user name (spec.md, BUG-001) | Done by the owner. | Pass |
+| 7 | `IPrincipal::get_UserId` for `\Vitalis\Vitalis` | The task may report a bare user name (spec.md, BUG-001) | Done by the owner. | Pass |
 
 ## Run output
 

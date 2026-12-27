@@ -22,6 +22,8 @@ fn customized() -> Settings {
     value["start_at_login"] = json!(false);
     value["crisp_icon"] = json!(true);
     value["gpu_tray_mode"] = json!("per_gpu");
+    value["display_mode"] = json!("tray");
+    value["taskbar_position"] = json!("left");
     value["latency"] = json!({"enabled": true, "target": "1.1.1.1"});
     value["fps"] = json!({"enabled": true});
     value["vendor_note"] = json!("keep me");
@@ -212,19 +214,39 @@ fn general_reset_with_null_members_restores_only_the_general_keys() {
 }
 
 #[test]
-fn general_reset_of_the_display_mode_restores_the_tray_after_the_taskbar() {
+fn general_reset_of_the_display_mode_restores_the_taskbar_after_the_tray() {
     let custom = customized();
-    let taskbar = apply(&custom, &json!({"display_mode": "taskbar"}));
-    assert_eq!(taskbar.display_mode, DisplayMode::Taskbar);
+    let tray = apply(&custom, &json!({"display_mode": "tray"}));
+    assert_eq!(tray.display_mode, DisplayMode::Tray);
 
-    let after = apply(&taskbar, &json!({"display_mode": null}));
-    assert_eq!(after.display_mode, DisplayMode::Tray);
+    let after = apply(&tray, &json!({"display_mode": null}));
+    assert_eq!(after.display_mode, DisplayMode::Taskbar);
     assert_eq!(after.update_interval_s, custom.update_interval_s);
     assert_eq!(after.indicators, custom.indicators);
     assert_eq!(after.disks, custom.disks);
     assert_eq!(after.latency, custom.latency);
     assert_eq!(after.fps, custom.fps);
     assert_eq!(after.extra, custom.extra);
+}
+
+#[test]
+fn a_reset_after_loading_a_file_without_the_display_mode_gives_the_taskbar() {
+    let scratch = TempDir::new("settings-restore-mode");
+    let mut value = serde_json::to_value(Settings::default()).expect("the defaults serialize");
+    value
+        .as_object_mut()
+        .expect("the settings are an object")
+        .remove("display_mode");
+    std::fs::write(
+        scratch.path().join(settings::SETTINGS_FILE),
+        value.to_string(),
+    )
+    .expect("write the file");
+    let loaded = settings::load(scratch.path()).settings;
+    assert_eq!(loaded.display_mode, DisplayMode::Tray);
+
+    let after = apply(&loaded, &json!({"display_mode": null}));
+    assert_eq!(after.display_mode, DisplayMode::Taskbar);
 }
 
 #[test]
@@ -264,6 +286,8 @@ fn a_null_on_each_top_level_member_restores_that_member_alone() {
         "start_at_login",
         "crisp_icon",
         "gpu_tray_mode",
+        "display_mode",
+        "taskbar_position",
         "indicators",
         "disks",
         "latency",

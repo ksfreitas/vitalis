@@ -8,8 +8,7 @@ This folder holds the hardware validation records of the taskbar widget feature.
 |------|-----------------|-----------|
 | `spike-record.md` | Hardware spike of Phase 1, with the JSON files in `spike/` | Phase 1 (hardware spike) |
 | `rendering-parity.md` | Side-by-side comparison with the macOS goldens | T047 |
-| `hands-on.md` | Placement, auto-hide, fullscreen and the display matrix | T069, T073, T077, T078 |
-| `resources.md` | CPU, memory, wakeups, threads and windows in tray mode versus taskbar mode | T079 |
+| `hands-on.md` | Placement, auto-hide, fullscreen and the display matrix | Phases 6 to 8 |
 
 ## Format
 

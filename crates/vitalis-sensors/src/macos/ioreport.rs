@@ -985,7 +985,7 @@ fn cpu_frequency_from<'a>(
         };
     }
     let max_mhz = max_mhz?;
-    (residency > 0.0).then(|| ((weighted / residency) as f32, max_mhz))
+    (residency > 0.0).then_some(((weighted / residency) as f32, max_mhz))
 }
 
 /// The cluster letter of a CPU core channel from its name prefix: `E` for the efficiency cluster, `M` for the
@@ -1067,7 +1067,7 @@ fn gpu_frequency_from(channels: &[StateChannel], table: &FreqTable) -> Option<f3
         .find(|channel| channel.name == "GPUPH")
         .or_else(|| channels.first())?;
     let (weighted, residency) = weighted_mhz(&channel.states, table, parse_gpu_state);
-    (residency > 0.0).then(|| (weighted / residency) as f32)
+    (residency > 0.0).then_some((weighted / residency) as f32)
 }
 
 /// Joules in one unit of an IOReport energy channel, from its unit label.

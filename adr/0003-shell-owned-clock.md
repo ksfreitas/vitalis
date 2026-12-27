@@ -43,3 +43,10 @@ The efficiency-mode parts of Decision 10 (EcoQoS, the priority class and the mac
 ## Amendment 2026-12-07: third extra thread, the Network panel ETW consumer
 
 The Decision (line 19) names two extra threads. There is a third. While the Network panel is open in an elevated process, the consumer of the ETW session `Vitalis-NET` runs on its own thread (`crates/vitalis-sensors/src/windows/net_processes.rs:644-646`). It starts with the first request and stops when the request ends (ADR 0009, decision 3). Without elevation, that reading starts no thread and opens no session (ADR 0009, decision 2). The rule that the optional readings own the extra threads, and only while they are enabled, still holds. The original text above is kept unchanged.
+
+## Amendment 2026-12-27: the tray menu thread
+
+- The Decision (line 19) says that the only extra threads belong to optional readings while they are enabled. That no longer holds. The tray context menu runs on a thread of its own, which starts at the first right click and lasts until the process exits. The thread runs the WinUI 3 application of the menu and never calls the core (ADR 0008, amendment of 2026-12-27).
+- The core still starts no thread, and the shell still calls it from one thread.
+- The taskbar probe thread of ADR 0022 is not an optional reading either, as the amendment of 2026-12-10 in ADR 0011 records.
+- The original text above is kept unchanged.

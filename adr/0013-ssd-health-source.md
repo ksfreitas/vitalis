@@ -1,6 +1,6 @@
 # ADR-0013: Read the health of a solid-state disk through the public NVMe SMART plug-in of IOKit
 
-**Status:** Proposed
+**Status:** Accepted
 **Date:** 2026-12-08
 **Feature:** vitalis-system-monitor
 **Spec:** [spec](../specs/archived/vitalis-system-monitor/spec.md)
@@ -22,7 +22,7 @@ The owner asked that the Disk panel show the health of the SSD when it is availa
 
 ## Alternatives Considered
 
-- **`diskutil info -plist` once per panel open, run by the shell on a background queue with a timeout.** It works on this Mac and needs no ADR for a private interface, but it starts a system process for each call and parses a text format that Apple does not document. The measured figures for that call and for the in-process read are in the Measured cost section of `specs/archived/vitalis-system-monitor/validation/macos-sources-spike.md`. It would also need a timeout, a cache, a queue in the shell and a way to resolve the whole disk of a volume in Swift, all of which the sampler already has. It is the fallback if the plug-in stops working in a later macOS version, and it is not built.
+- **`diskutil info -plist` once per panel open, run by the shell on a background queue with a timeout.** It works on this Mac and needs no ADR for a private interface, but it starts a system process for each call and parses a text format that Apple does not document. The measured figures for that call and for the in-process read are in the Measured cost section of `specs/archived/vitalis-system-monitor/validation/macos-sources-spike.md`. It would also need a timeout, a cache, a queue in the shell and a way to resolve the whole disk of a volume in Swift, all of which the sampler already has. It is the fallback if the plug-in stops working in a later macOS version.
 - **A property of the IORegistry or DiskArbitration.** Searched: `IOBlockStorageDevice`, `IOEmbeddedNVMeBlockDevice`, the controller entries and the whole IOMedia ancestry carry `Device Characteristics` and the plug-in list (`IOCFPlugInTypes` with `NVMeSMARTLib.plugin`), but no property with the SMART status or the wear.
 - **`smartctl` or another SMART tool.** A third-party dependency, and not allowed without asking (AGENTS.md).
 
@@ -37,7 +37,7 @@ The owner asked that the Disk panel show the health of the SSD when it is availa
 
 - **Intended:** the Disk panel shows the SSD health when the disk reports it, and shows nothing when it does not.
 - **Implemented:** the sampler, the core members, the planner flag and the shell row, covered by unit tests (the verdict on byte buffers, the cache with an injected reader, the core members with a fake sampler, the row texts and renders) and by one live test that reads the real disk and skips when no disk reports it. On the development Mac the live read returned `Verified` with 0% used for the internal disk. Its timing is in the Measured cost section of `specs/archived/vitalis-system-monitor/validation/macos-sources-spike.md`.
-- **Verified:** on the development Mac, the live read of the NVMe SMART log returned a verified status (`cargo test`). The `Failing` path and the VoiceOver reading of the row are done by the owner, 2026-12-09. See `specs/archived/vitalis-system-monitor/validation/macos-checklist.md`, note 7. Other Macs, external disks and other macOS versions are not recorded there.
+- **Verified:** on the development Mac, the live read of the NVMe SMART log returned a verified status (`cargo test`). The `Failing` path and the VoiceOver reading of the row are done by the owner, 2026-12-09. See `specs/archived/vitalis-system-monitor/validation/macos-checklist.md`, note 7.
 
 ## Amendment 2026-12-08: the row shows only the remaining health
 

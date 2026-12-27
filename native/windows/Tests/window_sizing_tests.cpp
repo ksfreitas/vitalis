@@ -37,35 +37,35 @@ TEST(scale_dip_treats_an_unknown_dpi_as_96)
 TEST(settings_default_size_scales_by_dpi)
 {
     const PixelSize at96 = vitalis::SettingsDefaultSize(96, kLargeWorkArea);
-    CHECK_EQ(at96.width, 1040);
-    CHECK_EQ(at96.height, 760);
+    CHECK_EQ(at96.width, 1100);
+    CHECK_EQ(at96.height, 800);
 
     const PixelSize at144 = vitalis::SettingsDefaultSize(144, kLargeWorkArea);
-    CHECK_EQ(at144.width, 1560);
-    CHECK_EQ(at144.height, 1140);
+    CHECK_EQ(at144.width, 1650);
+    CHECK_EQ(at144.height, 1200);
 
     const PixelSize at120 = vitalis::SettingsDefaultSize(120, kLargeWorkArea);
-    CHECK_EQ(at120.width, 1300);
-    CHECK_EQ(at120.height, 950);
+    CHECK_EQ(at120.width, 1375);
+    CHECK_EQ(at120.height, 1000);
 }
 
 TEST(settings_default_size_treats_an_unknown_dpi_as_96)
 {
     const PixelSize size = vitalis::SettingsDefaultSize(0, kLargeWorkArea);
-    CHECK_EQ(size.width, 1040);
-    CHECK_EQ(size.height, 760);
+    CHECK_EQ(size.width, 1100);
+    CHECK_EQ(size.height, 800);
 }
 
 TEST(settings_default_size_is_clamped_to_the_work_area)
 {
-    // 760 pixels at 96 DPI is taller than this work area, so only the height is clamped.
+    // 800 pixels at 96 DPI is taller than this work area, so only the height is clamped.
     const PixelSize short96 = vitalis::SettingsDefaultSize(96, PixelSize{1280, 720});
-    CHECK_EQ(short96.width, 1040);
+    CHECK_EQ(short96.width, 1100);
     CHECK_EQ(short96.height, 720);
 
-    // 1560 x 1140 at 144 DPI, clamped to 1600 x 900: only the height is clamped.
-    const PixelSize small144 = vitalis::SettingsDefaultSize(144, PixelSize{1600, 900});
-    CHECK_EQ(small144.width, 1560);
+    // 1650 x 1200 at 144 DPI, clamped to 1700 x 900: only the height is clamped.
+    const PixelSize small144 = vitalis::SettingsDefaultSize(144, PixelSize{1700, 900});
+    CHECK_EQ(small144.width, 1650);
     CHECK_EQ(small144.height, 900);
 }
 
@@ -76,32 +76,32 @@ TEST(settings_default_size_fits_a_work_area_smaller_than_itself)
     CHECK_EQ(size.height, 400);
 }
 
-TEST(settings_minimum_size_is_640_by_560_dip)
+TEST(settings_minimum_size_is_760_by_560_dip)
 {
-    CHECK_EQ(vitalis::kSettingsMinimumDip.width, 640);
+    CHECK_EQ(vitalis::kSettingsMinimumDip.width, 760);
     CHECK_EQ(vitalis::kSettingsMinimumDip.height, 560);
 }
 
 TEST(settings_minimum_size_scales_by_dpi)
 {
     const PixelSize at96 = vitalis::SettingsMinimumSize(96, kLargeWorkArea);
-    CHECK_EQ(at96.width, 640);
+    CHECK_EQ(at96.width, 760);
     CHECK_EQ(at96.height, 560);
 
     const PixelSize at144 = vitalis::SettingsMinimumSize(144, kLargeWorkArea);
-    CHECK_EQ(at144.width, 960);
+    CHECK_EQ(at144.width, 1140);
     CHECK_EQ(at144.height, 840);
 
-    // 640 x 560 at 110 DPI: 733.33 and 641.67, rounded to 733 and 642.
+    // 760 x 560 at 110 DPI is 870.83 and 641.67, rounded to 871 and 642.
     const PixelSize at110 = vitalis::SettingsMinimumSize(110, kLargeWorkArea);
-    CHECK_EQ(at110.width, 733);
+    CHECK_EQ(at110.width, 871);
     CHECK_EQ(at110.height, 642);
 }
 
 TEST(settings_minimum_size_treats_an_unknown_dpi_as_96)
 {
     const PixelSize size = vitalis::SettingsMinimumSize(0, kLargeWorkArea);
-    CHECK_EQ(size.width, 640);
+    CHECK_EQ(size.width, 760);
     CHECK_EQ(size.height, 560);
 }
 
@@ -114,12 +114,12 @@ TEST(settings_minimum_size_is_clamped_to_the_work_area)
 
     // Only the height is short.
     const PixelSize flat = vitalis::SettingsMinimumSize(96, PixelSize{1000, 500});
-    CHECK_EQ(flat.width, 640);
+    CHECK_EQ(flat.width, 760);
     CHECK_EQ(flat.height, 500);
 
-    // 960 x 840 at 144 DPI, clamped to 1024 x 768: only the height is clamped.
-    const PixelSize scaled = vitalis::SettingsMinimumSize(144, PixelSize{1024, 768});
-    CHECK_EQ(scaled.width, 960);
+    // 1140 x 840 at 144 DPI, clamped to 1280 x 768: only the height is clamped.
+    const PixelSize scaled = vitalis::SettingsMinimumSize(144, PixelSize{1280, 768});
+    CHECK_EQ(scaled.width, 1140);
     CHECK_EQ(scaled.height, 768);
 }
 

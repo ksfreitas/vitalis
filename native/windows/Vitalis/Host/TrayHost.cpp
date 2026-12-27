@@ -6,10 +6,10 @@
 #include "Platform/Log.h"
 #include "Platform/Strings.h"
 #include "Platform/TrayModel.h"
-#include "Platform/TrayMenuLayout.h"
+#include "Platform/TrayMenuPlacement.h"
 #include "Platform/TrayRenderer.h"
 #include "StringIds.h"
-#include "TrayMenuWindow.h"
+#include "TrayMenuHost.h"
 
 #include <windows.h>
 #include <shellapi.h>
@@ -23,15 +23,9 @@
 #include <string>
 #include <string_view>
 #include <utility>
-#include <vector>
 
 namespace vitalis::host {
 namespace {
-
-// Menu command ids of the context menu.
-constexpr UINT kCommandSettings = 1;
-constexpr UINT kCommandAbout = 2;
-constexpr UINT kCommandQuit = 3;
 
 // Tray text from the executable's string table, in the language chosen for this process.
 class ResourceTrayText final : public ITrayText {
@@ -239,48 +233,41 @@ void CopyField(wchar_t (&field)[N], const std::wstring& text)
     field[count] = L'\0';
 }
 
-// Sets the open flag of the context menu for the length of a ShowContextMenu call, also when it leaves early.
-class MenuOpenGuard final {
-public:
-    explicit MenuOpenGuard(bool& open)
-        : open_(open)
-    {
-        open_ = true;
-    }
-    ~MenuOpenGuard()
-    {
-        open_ = false;
-    }
-    MenuOpenGuard(const MenuOpenGuard&) = delete;
-    MenuOpenGuard& operator=(const MenuOpenGuard&) = delete;
-
-private:
-    bool& open_;
-};
+// The rectangle of a tray icon, in the form the placement rules take it.
+vitalis::TrayMenuRect ToMenuRect(const RECT& rect)
+{
+    return vitalis::TrayMenuRect{rect.left, rect.top, rect.right, rect.bottom};
+}
 
 }  // namespace
 
 // The objects the TrayModel refers to. Declared in dependency order: the model comes last.
 struct TrayHost::Impl {
-    Impl(HWND window, Log* log)
-        : api(log),
+    Impl(HWND window, Log* logSink)
+        : log(logSink),
+          api(logSink),
           metrics(window),
           model(TrayModel::Seams{api, icons, text, theme, metrics}, window, kTrayCallbackMessage)
     {
     }
 
+    // The log of the process, kept for the menu request line. Null when the host runs without a log.
+    Log* log;
     LoggingTrayApi api;
     ResourceTrayText text;
     RegistryThemeSource theme;
     WindowIconMetrics metrics;
     RendererTrayIcons icons;
-    bool menuOpen = false;  // the context menu is on screen (TrayHost::ShowContextMenu)
     TrayModel model;
+    // The context menu. Its window runs on a thread of its own, started by the first request (TrayMenuHost).
+    std::unique_ptr<TrayMenuHost> menu;
 };
 
 TrayHost::TrayHost(HWND window, ITrayHostDelegate& delegate, Log* log)
     : impl_(std::make_unique<Impl>(window, log)), window_(window), delegate_(delegate)
 {
+    // The menu's commands come back to the main thread through its message window, so they arrive here from the message loop.
+    impl_->menu = std::make_unique<TrayMenuHost>([this](UINT command) { runMenuCommand(command); }, log);
 }
 
 bool TrayHost::HasIcons() const
@@ -331,7 +318,8 @@ void TrayHost::OnTrayCallback(WPARAM wParam, LPARAM lParam)
     // With NOTIFYICON_VERSION_4 the anchor point is in wParam, and the event is in LOWORD(lParam).
     // The shell sends no icon id for a GUID icon, so the anchor selects the icon (TrayModel::FindSlot).
     const POINT anchor{GET_X_LPARAM(wParam), GET_Y_LPARAM(wParam)};
-    switch (LOWORD(lParam)) {
+    const UINT event = LOWORD(lParam);
+    switch (event) {
     case NIN_POPUPOPEN:
         // Hover opens no panel (owner decision, 2026-12-06). The icons show the system tooltip (NIF_SHOWTIP), so the shell
         // normally sends no NIN_POPUPOPEN; when it does, the delegate only logs it.
@@ -348,49 +336,55 @@ void TrayHost::OnTrayCallback(WPARAM wParam, LPARAM lParam)
     case NIN_SELECT:
         if (impl_->model.Mode() == TrayMode::AppIconOnly) {
             // The application icon is the only icon shown: a click or tap on it opens the context menu, as the right click does.
-            ShowContextMenu(anchor);
+            // A keyboard selection (NIN_KEYSELECT) opens it with the focus in the menu.
+            ShowContextMenu(anchor, event == NIN_KEYSELECT);
         } else if (const std::optional<TrayHit> hit = impl_->model.FindSlot(anchor)) {
             // A click or tap, or Enter or Space on a focused icon: the delegate opens the panel or toggles it.
             delegate_.OnSelect(hit->slot, hit->rect, anchor);
         }
         break;
-    case WM_CONTEXTMENU:
-        ShowContextMenu(anchor);
+    case WM_CONTEXTMENU: {
+        // A right click has the cursor on the icon. A request from the keyboard (Shift+F10, the menu key) does not.
+        bool fromKeyboard = false;
+        const std::optional<RECT> icon = impl_->model.IconRectAt(anchor);
+        if (icon) {
+            POINT cursor{};
+            if (GetCursorPos(&cursor)) {
+                fromKeyboard = vitalis::TrayMenuFromKeyboard(cursor.x, cursor.y, ToMenuRect(*icon));
+            }
+        }
+        if (impl_->log != nullptr) {
+            std::string line = fromKeyboard ? "tray menu: requested by keyboard" : "tray menu: requested by mouse";
+            line += icon.has_value() ? ", icon rectangle known" : ", icon rectangle unknown";
+            impl_->log->log(LogLevel::Info, line);
+        }
+        ShowContextMenu(anchor, fromKeyboard);
         break;
+    }
     default:
         break;
     }
 }
 
-void TrayHost::ShowContextMenu(POINT anchor)
+void TrayHost::ShowContextMenu(POINT anchor, bool fromKeyboard)
 {
-    // One menu at a time: a second request while the menu is on screen is dropped.
-    if (impl_->menuOpen) {
-        return;
-    }
-    const MenuOpenGuard open(impl_->menuOpen);
+    // The menu is shown on its own thread (TrayMenuHost). Its command comes back through runMenuCommand, on the main thread.
+    impl_->menu->Show(anchor, fromKeyboard, TrayMenuTexts{
+        impl_->text.Text("menu.settings"),
+        impl_->text.Text("menu.about"),
+        impl_->text.Text("menu.quit"),
+        impl_->text.Text("app.name"),
+    });
+}
 
-    const std::vector<TrayMenuEntry> entries = {
-        {kCommandSettings, vitalis::MenuIcon::Settings, impl_->text.Text("menu.settings")},
-        {kCommandAbout, vitalis::MenuIcon::About, impl_->text.Text("menu.about")},
-        {kCommandQuit, vitalis::MenuIcon::Quit, impl_->text.Text("menu.quit")},
-    };
-
-    UINT command = 0;
-    {
-        // The window and its Direct2D and DirectWrite objects exist only while the menu is open: they are released at the
-        // end of this block, before the command runs. The window runs its own modal loop, as TrackPopupMenu did.
-        // The taskbar window owns the menu, so the menu is drawn above the Start menu and the widget.
-        TrayMenuWindow menu(entries, impl_->text.Text("app.name"), anchor, FindWindowW(L"Shell_TrayWnd", nullptr));
-        command = menu.Run();
-    }
-
-    // The Settings and About items start the settings process after the menu has closed; nothing here waits for it.
-    if (command == kCommandSettings) {
+void TrayHost::runMenuCommand(UINT command)
+{
+    // The Settings and About items start the settings process; nothing here waits for it.
+    if (command == kTrayMenuCommandSettings) {
         delegate_.OnSettingsMenu(vitalis::ipc::SettingsPage::General);
-    } else if (command == kCommandAbout) {
+    } else if (command == kTrayMenuCommandAbout) {
         delegate_.OnSettingsMenu(vitalis::ipc::SettingsPage::About);
-    } else if (command == kCommandQuit) {
+    } else if (command == kTrayMenuCommandQuit) {
         // Posted first, so a failed settings stop cannot keep the resident running (handled after this returns).
         PostQuitMessage(0);
         delegate_.OnQuitMenu();
@@ -405,12 +399,13 @@ void TrayHost::ShowDebugMenu()
     if (!SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0)) {
         return;
     }
-    ShowContextMenu(POINT{(work.left + work.right) / 2, work.bottom});
+    ShowContextMenu(POINT{(work.left + work.right) / 2, work.bottom}, false);
 }
 
 void TrayHost::OpenContextMenu(POINT anchor)
 {
-    ShowContextMenu(anchor);
+    // The taskbar widget's right click is a mouse request.
+    ShowContextMenu(anchor, false);
 }
 
 void TrayHost::OnTaskbarCreated()

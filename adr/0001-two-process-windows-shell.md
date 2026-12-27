@@ -42,8 +42,7 @@ The design package says the system draws only the frame and Vitalis draws the pa
 
 - Two executables, and the two processes must keep their shared contract in step. Opening Settings starts a process. That is off the hot path; the architecture expects Settings to open in about a second, and validation measures it.
 - The settings live preview needs the tray renderer in a shared static library. The preview shows sample values, not live readings, as the design package mockups do.
-- Accessibility is provided by hand. A small UI Automation fragment provider exposes the panel's text items, chart summary, range buttons and process rows (FR-036). The range selector is app-drawn and uses the 2 px `focus` ring. The architecture records an incomplete hand-written provider as a risk, to be checked with an Accessibility Insights checklist before the Windows phases close.
-- The idle cost of the resident process is a claim to record only after a measured run (SC-001). This record does not establish it.
+- Accessibility is provided by hand. A small UI Automation fragment provider exposes the panel's text items, chart summary, range buttons and process rows (FR-036). The range selector is app-drawn and uses the 2 px `focus` ring. The architecture records an incomplete hand-written provider as a risk.
 
 ## Amendment 2026-12-06: panel frame
 
@@ -78,4 +77,13 @@ The panel does not use the system transient backdrop (`DWMWA_SYSTEMBACKDROP_TYPE
 - **Scope.** In taskbar mode (`display_mode` set to `taskbar`, ADR 0021), `Vitalis.exe` also owns one layered widget window (`TaskbarWidgetWindow`) and one UI Automation probe thread (`TaskbarProbe`, ADR 0022). Both exist only while taskbar mode is on. In tray mode there is neither.
 - **What does not change.** `Vitalis.exe` still never loads XAML or the Windows App SDK. The widget draws with Win32, Direct2D and DirectWrite, as the panels do. The probe adds the UI Automation client (`UIAutomationCore`) and COM on its own thread.
 - **COM in the resident process.** The Decision section says that the resident process loads only Win32, Direct2D and the core. That was not exact for COM. `native/windows/Vitalis/Host/CoreBridge.cpp` already starts a multithreaded apartment (MTA) on the calling thread, in `EnsureApartment`, before it parses JSON with `Windows.Data.Json`. The core calls run on the UI thread (architecture, Overview), so the UI thread takes an MTA at its first JSON parse. The probe thread initializes its own MTA.
+- The original text above is kept unchanged.
+
+## Amendment (2026-12-27): the tray menu loads XAML in Vitalis.exe
+
+- The Context, the Decision and the amendments of 2026-12-07 and 2026-12-10 say that `Vitalis.exe` never loads XAML or the Windows App SDK. That no longer holds. The tray context menu is a WinUI 3 window of `Vitalis.exe`, the same component as telaviva-oled (ADR 0008, amendment of 2026-12-27). Its first right click loads the XAML framework and the self-contained Windows App SDK 2.5.1 runtime into the resident process, which keeps them until it exits. Before the first right click, nothing XAML exists, except in the diagnostic start with `--debug-open-menu`.
+- The settings process is unchanged. It is still the only process that hosts the settings window, and it still exits when that window closes.
+- Panels, the tray icons, the taskbar widget (ADR 0021) and its probe (ADR 0022) are unchanged. They stay Win32, Direct2D and UI Automation.
+- The exception of the amendment of 2026-12-07 covers the runtime files for both processes. Its sentence that `Vitalis.exe` never loads them no longer holds.
+- The cost of the XAML runtime in the resident process is measured in ADR 0008.
 - The original text above is kept unchanged.

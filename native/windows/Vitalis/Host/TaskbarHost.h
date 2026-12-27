@@ -151,6 +151,11 @@ public:
     void ApplyFrame(CoreBridge& core, const FrameView& frame);
     // True between Start and Stop.
     bool IsStarted() const;
+    // True when Start failed and its retries from the tick are used up: no widget appears until a new host is made.
+    bool StartFailed() const;
+    // The stored position of the widget, Left or Right (taskbar_position). Before Start it is only kept; on a started host a
+    // change computes the placement again.
+    void SetPosition(vitalis::WidgetSide side);
 
     // Inputs of the widget state. Each one feeds WidgetState and then calls the delegate when the wanted application icon
     // changes. ApplyFrame feeds the time on every tick.
@@ -282,6 +287,9 @@ private:
 
     vitalis::WidgetPlacer placer_;
     vitalis::PlacementResult placement_;
+    // The stored position (SetPosition) and the side of the last placement. A change of side starts the placer again.
+    vitalis::WidgetSide position_ = vitalis::WidgetSide::Right;
+    vitalis::WidgetSide side_ = vitalis::WidgetSide::Right;
     vitalis::SnapshotGate gate_;
     // The last accepted snapshot with status ok, and whether there is one.
     ProbeSnapshot lastSnapshot_;

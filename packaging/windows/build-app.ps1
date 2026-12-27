@@ -12,9 +12,12 @@ Output, under OutputRoot (default dist at the repository root):
   Vitalis-<version>-win-x64.zip.sha256     "<sha256>  <zip file name>", lower case, skipped with -NoZip
 
 App folder layout:
-  Vitalis.exe            resident app: plain Win32, the Rust core is linked in, no runtime files
+  Vitalis.exe            resident app: Win32 with the Rust core linked in, and the WinUI 3 tray menu, which loads the
+                         self-contained Windows App SDK runtime on the first open of the menu
+  Vitalis.pri            resource index of Vitalis.exe (the tray menu XAML); it stays next to the exe
   VitalisSettings.exe    settings app: WinUI 3 on the self-contained Windows App SDK runtime
-  Windows App SDK files  the runtime VitalisSettings loads, minus the pruned list below
+  VitalisSettings.pri    resource index of VitalisSettings.exe
+  Windows App SDK files  the runtime both apps load, minus the pruned list below
   licenses\              copy of the repository licenses folder
   pawnio\                PawnIO files of the optional elevated mode (ADR 0018), see below
   LICENSE                copy of the repository LICENSE
@@ -189,7 +192,7 @@ if (-not [string]::IsNullOrWhiteSpace($VitalisBuildRoot)) {
     $buildRoot = [System.IO.Path]::GetFullPath($buildRoot).TrimEnd('\')
 }
 $buildDir = Join-Path $buildRoot "${Configuration}\x64"
-foreach ($name in @('Vitalis.exe', 'VitalisSettings.exe')) {
+foreach ($name in @('Vitalis.exe', 'VitalisSettings.exe', 'Vitalis.pri')) {
     if (-not (Test-Path -LiteralPath (Join-Path $buildDir $name) -PathType Leaf)) {
         Fail "${name} was not found in ${buildDir}. Run scripts\build-windows.ps1 -Configuration ${Configuration} first, with the same -VitalisBuildRoot."
     }

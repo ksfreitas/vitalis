@@ -4,6 +4,7 @@
 
 #include "Platform/AppPaths.h"
 #include "Platform/SettingsIpc.h"
+#include "Platform/TaskbarSupport.h"
 
 #include <windows.h>
 
@@ -112,7 +113,8 @@ std::string LocaleSeparator(LCTYPE type, std::string_view fallback)
     return ToUtf8(std::wstring_view(buffer, static_cast<std::size_t>(count - 1))).value_or(std::string(fallback));
 }
 
-// The options document of vt_create (contracts.md, "C ABI") for role settings: data_dir, role, separators and os.
+// The options document of vt_create (contracts.md, "C ABI") for role settings: data_dir, role, separators, os and
+// taskbar_supported.
 std::optional<std::string> BuildOptionsJson(const std::filesystem::path& dataDir)
 {
     const std::optional<std::string> dataDirUtf8 = ToUtf8(dataDir.native());
@@ -121,8 +123,9 @@ std::optional<std::string> BuildOptionsJson(const std::filesystem::path& dataDir
     }
     const std::string decimal = LocaleSeparator(LOCALE_SDECIMAL, ".");
     const std::string group = LocaleSeparator(LOCALE_STHOUSAND, ",");
+    const std::string taskbarSupported = vitalis::IsTaskbarModeSupported(vitalis::CurrentBuild()) ? "true" : "false";
     return "{\"data_dir\":" + JsonQuote(*dataDirUtf8) + ",\"role\":\"settings\",\"decimal_sep\":" + JsonQuote(decimal) +
-           ",\"group_sep\":" + JsonQuote(group) + ",\"os\":\"windows\"}";
+           ",\"group_sep\":" + JsonQuote(group) + ",\"os\":\"windows\",\"taskbar_supported\":" + taskbarSupported + "}";
 }
 
 }  // namespace

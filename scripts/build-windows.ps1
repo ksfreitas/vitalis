@@ -225,7 +225,7 @@ if ($LASTEXITCODE -ne 0) { Fail "msbuild failed with exit code ${LASTEXITCODE}."
 
 # Check the outputs. The Rust library is produced by the BuildRustCore target inside the MSBuild run.
 $outDir = Join-Path $buildRoot "${Configuration}\x64"
-foreach ($name in @('Vitalis.exe', 'VitalisSettings.exe', 'tests.exe')) {
+foreach ($name in @('Vitalis.exe', 'VitalisSettings.exe', 'Vitalis.pri', 'tests.exe')) {
     if (-not (Test-Path -LiteralPath (Join-Path $outDir $name) -PathType Leaf)) { Fail "${name} was not produced in ${outDir}." }
 }
 $profileDir = 'debug'

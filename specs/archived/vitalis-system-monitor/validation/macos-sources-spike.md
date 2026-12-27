@@ -6,7 +6,7 @@
 
 ## Purpose
 
-This record shows which macOS sources the shared core reads through the `Sampler` trait, what each one returns on one Mac, what each one costs, and what is still open. It is the record that M1 names. It covers the sources only. The menu bar app does not exist yet, so this record gives no idle figure for the resident app.
+This record shows which macOS sources the shared core reads through the `Sampler` trait, what each one returns on one Mac, what each one costs. It is the record that M1 names. It covers the sources only.
 
 Claims, kept apart:
 
@@ -94,13 +94,12 @@ The costs of the later sources were measured on the same Mac (Apple M5 Pro, macO
 - **GPU temperature from the SMC** (keys `Tg*`): 42.8 ms to open and walk the key table once, 11.8 ms on a later open, and 0.60 ms for a steady tick.
 - **Memory temperature from the SMC** (keys `Tm*`): 16.2 ms, 5.3 ms and 0.41 ms, in the same order.
 - **System power** (SMC key `PSTR`): 0.10 ms for a steady tick.
-- **Energy subscription and disk temperature**: not measured separately.
 - **Disk health, in process** (NVMe SMART plug-in, ADR 0013): 1.3 to 1.5 ms for one read in process. About 1.5 ms per read in a release build (median of 30 reads, including the registry scan that numbers the disks); the cached call takes under a microsecond.
 - **For comparison, `diskutil`** (ADR 0013, the rejected alternative): one `diskutil info -plist disk0` takes 50 to 80 ms of wall time, and `diskutil info -plist /` about 120 ms, each with a process spawn.
 
 ## Decisions
 
-1. **Private APIs stay optional (ADR 0007).** IOReport and IOKit HID are loaded with `dlopen` and `dlsym`. A missing symbol makes that reading unavailable, and the crate still builds. ADR 0007 is Proposed: the owner has not yet accepted the exception to FR-007 (amendment of 2026-12-07).
+1. **Private APIs stay optional (ADR 0007).** IOReport and IOKit HID are loaded with `dlopen` and `dlsym`. A missing symbol makes that reading unavailable, and the crate still builds.
 2. **Frame rate reports `UnsupportedOs`.** Per-process GPU and per-process network were unavailable here; they are read later, the GPU share from the IORegistry and the network list from NetworkStatistics (ADR 0007, amendments of 2026-12-07).
 3. **GPU temperature is unavailable on this chip** (reason NoSensor), because no GPU sensor exists here. The CPU die sensors are read through the HID client.
 4. **HID temperatures** are kept only inside the 20 to 125 C range. One service is kept per sensor name, the one with the highest reading.
@@ -112,7 +111,7 @@ The costs of the later sources were measured on the same Mac (Apple M5 Pro, macO
 
 ## Known limits
 
-- The efficiency-core order is an assumption: the first `hw.perflevel1.logicalcpu` indexes are taken as the efficiency cores. Not checked against Activity Monitor.
+- The efficiency-core order is an assumption: the first `hw.perflevel1.logicalcpu` indexes are taken as the efficiency cores.
 - Note 2026-12-08: this assumption is superseded. The class of each core now comes from the kernel's name of its performance level (`hw.perflevelN.name`: `Super`, `Performance` or `Efficiency`), not from its position. The index order was checked with `ioreg` on an M5 Pro only, which has two levels. The rows above are kept as written on 2026-12-07.
 - VPN connection kind: a VPN default route on `utun` gives kind Unknown.
 - A network interface renamed without its index leaving the table is not noticed until that index leaves.

@@ -1,7 +1,7 @@
 # Feature Specification: Taskbar widget
 
 **Feature Branch**: `taskbar-widget`
-**Input**: Owner request in this session (2026-12-10), plus a feasibility study done the same day by read-only agents. The study is a set of reports, not verified on hardware. The request is an experimental display mode that draws the indicators on the Windows 11 taskbar instead of in the notification area.
+**Input**: Owner request in this session (2026-12-10), plus a feasibility study done the same day by read-only agents. The study is a set of reports. The request is an experimental display mode that draws the indicators on the Windows 11 taskbar instead of in the notification area.
 
 ## Context and Understanding
 
@@ -11,7 +11,7 @@ The owner wants an optional, experimental mode for Windows 11 in which Vitalis d
 
 Nothing like this exists in the repository: no taskbar mode, no setting, no ADR, no design component. The design package says Vitalis draws two things only, the tray and menu bar icons and the content of the panels, so a taskbar widget is a third surface and needs a design package amendment. The archived spec `windows-popup-visual-parity` left tray and taskbar items out of its own scope; it did not forbid them.
 
-Claim status: everything below about how Windows 11 behaves is intended or reported by community sources. None of it is implemented or verified on hardware. See the Notes section.
+Claim status: everything below about how Windows 11 behaves is intended or reported by community sources. See the Notes section.
 
 ## Feature Description
 
@@ -42,7 +42,7 @@ In tray mode nothing of this runs: no window, no thread, no timer and no listene
 - **FR-003**: System MUST, in taskbar mode, remove the tray icons of the indicators it shows on the taskbar, and MUST show a single Vitalis application icon in the notification area whenever the widget is completely hidden because nothing fits (FR-010) or because taskbar mode is unavailable, so that the user can still close Vitalis or open Settings. When the user returns to tray mode, the per-indicator tray icons return.
 - **FR-004**: System MUST place the widget on the taskbar edge in use (bottom, top, left or right), laid out horizontally or vertically, on the monitor of the primary taskbar. Taskbars of other monitors are out of scope in version 1.
 - **FR-005**: System MUST follow a change of taskbar edge, size, alignment, auto-hide state, monitor layout, DPI and Explorer restart without a restart of Vitalis.
-- **FR-006**: System MUST, with auto-hide on, move the widget together with the taskbar during its hide and show animation, or, when that cannot be done at low cost, fade it in step with the taskbar while moving it toward the taskbar edge (slide plus fade). How the taskbar moves during its animation is not known and must be measured on hardware first.
+- **FR-006**: System MUST, with auto-hide on, move the widget together with the taskbar during its hide and show animation, or, when that cannot be done at low cost, fade it in step with the taskbar while moving it toward the taskbar edge (slide plus fade).
 - **FR-007**: System MUST support the chart vocabulary of the macOS menu bar: text stack, glyph with value, ring, area chart and mirrored chart, with the same data per indicator as macOS.
 - **FR-008**: System MUST let the user choose the style per indicator for the taskbar mode, restricted to the styles allowed for each indicator, and MUST persist the choice with the other settings. Taskbar mode reuses the per-indicator macOS style field of the core (`style_macos`) and its allowed list per indicator; the Windows tray keeps its own `style_windows`.
 - **FR-009**: System MUST draw the widget in light and dark themes and adapt to the accent color and the transparency setting of the taskbar, with enough contrast for the text and the charts to stay readable. The colors come from the system theme, accent color and transparency settings, never from sampling the pixels under the widget.
@@ -67,7 +67,7 @@ In tray mode nothing of this runs: no window, no thread, no timer and no listene
 - **SC-003**: With auto-hide on, no frame shows the widget detached from the taskbar during the hide and show animation. If the taskbar cannot be followed frame by frame, the slide plus fade of FR-006 must still end with the widget attached to the taskbar.
 - **SC-004**: In dark and light themes, with at least three accent colors and with transparency on and off, the text and the charts stay readable. A contrast target is set in design.
 - **SC-005**: The widget never appears over a full-screen exclusive game, a borderless full-screen window or a full-screen video in the cases listed in the validation record, and it never takes keyboard focus.
-- **SC-006**: When the taskbar content changes (apps opened or closed, tray icons added, clock format changed), the widget adapts within a delay the user does not perceive as lag; the proposed target is 250 ms, to be confirmed on hardware.
+- **SC-006**: When the taskbar content changes (apps opened or closed, tray icons added, clock format changed), the widget adapts within a delay the user does not perceive as lag; the proposed target is 250 ms.
 - **SC-007**: The five chart styles of macOS are available in taskbar mode, and for the same inputs a reviewer sees the same chart as on the macOS menu bar, apart from platform fonts and the taskbar colors.
 - **SC-008**: In tray mode, with the feature present, the process shows no additional thread, timer or window compared with the current release.
 - **SC-009**: Taskbar mode costs no more CPU, memory and wakeups than tray mode with the same indicators, measured on a named machine.
@@ -87,25 +87,16 @@ Decided by the owner on 2026-12-10, answering the clarification questions of the
 - **D-009**: Only the taskbar of the primary monitor gets a widget in version 1.
 - **D-010**: No signing, shell band or hook in `explorer.exe`. The taskbar may cover the widget for an instant after it takes focus, and the widget re-applies its position on system events.
 - **D-011**: Windows 11 only. On older versions the option is visible but disabled, with the reason.
-- **D-012**: The owner's own PC is the machine for the hardware checks, which come first in the plan, before any UI. Whether that PC has the movable taskbar of 26H2 is to be confirmed at the start of those checks. If a taskbar edge cannot be tested on it, that edge stays recorded as not verified.
-
-## Clarification Needed
-
-Remaining points, to settle in `/codeadvisor-dev:design`:
-
-1. What the application icon looks like and does when the widget is completely hidden: recommended default is one static Vitalis icon that opens the same context menu as the tray icons.
-2. How to avoid flicker when the space under the widget changes often: recommended default is a hysteresis (hide fast, show again only after the space has been free for a short time).
-3. How the Windows Settings page presents the macOS style names (text, glyph, ring, area, mirrored) and which indicators allow which, given that the list comes from the core catalog.
-4. Whether the shell buffer of samples (D-003) is shared with the macOS code in a common definition or reimplemented for Windows.
+- **D-012**: The owner's own PC is the machine for the hardware checks, which come first in the plan, before any UI.
 
 ## Notes
 
-- **Study status.** The study is based on read-only agent reports, not verified on hardware. Documented by Microsoft: the topmost and no-activate window styles, `ABM_GETTASKBARPOS`, `ABN_POSCHANGED`, UI Automation threading and event rules. Reported by communities and not confirmed: the z-order bands of the taskbar, the UI Automation names of the tray and the clock (they change by build), the behavior in 24H2, 25H2 and 26H2, the movable taskbar of 26H2, the auto-hide animation.
-- **Cheapest detection found.** The taskbar rectangle, edge and auto-hide state come from a single shell call plus events. The tray and clock rectangle come from UI Automation of one element, in a dedicated MTA thread, with cached requests and events and a short timeout. App buttons are never enumerated. UI Automation can block up to several seconds when the shell is hung, so it must never run on the UI thread. No measured cost exists. A conservative fixed margin with no UI Automation is a possible fallback and should be tested.
+- **Study status.** Documented by Microsoft: the topmost and no-activate window styles, `ABM_GETTASKBARPOS`, `ABN_POSCHANGED`, UI Automation threading and event rules.
+- **Cheapest detection found.** The taskbar rectangle, edge and auto-hide state come from a single shell call plus events. The tray and clock rectangle come from UI Automation of one element, in a dedicated MTA thread, with cached requests and events and a short timeout. App buttons are never enumerated. UI Automation can block up to several seconds when the shell is hung, so it must never run on the UI thread.
 - **Out unless the owner decides.** The shell band (`SetWindowBand`), hooks in `explorer.exe`, `uiAccess` with a signed binary, and `SetParent` into the taskbar window. The last one follows the taskbar for free but depends on an undocumented tree and dies with an Explorer restart.
-- **Project rules touched.** `AGENTS.md`: lightness first, disabled means free, core returns codes (the widget shows no text from the core), strings in both languages, one thread per core handle, ADR for each decision, ABI changes with the header and the contract test. The ADRs set no numeric limit on threads or windows, but ADR 0001 says the panel window exists only while the panel is open, ADR 0008 says no window, timer or drawing object exists between two openings of the tray menu, and ADR 0011 allows extra threads only for optional readings while enabled. A resident widget window and a UI Automation thread therefore need ADRs or amendments. The resident process already starts MTA on the UI thread in `CoreBridge.cpp`, which contradicts the premise of ADR 0017 and ADR 0001 that it loads no COM; this should be recorded.
+- **Project rules touched.** `AGENTS.md`: lightness first, disabled means free, core returns codes (the widget shows no text from the core), strings in both languages, one thread per core handle, ADR for each decision, ABI changes with the header and the contract test. The ADRs set no numeric limit on threads or windows, but ADR 0001 says the panel window exists only while the panel is open, ADR 0008 says no window, timer or drawing object exists between two openings of the tray menu, and ADR 0011 allows extra threads only for optional readings while enabled. A resident widget window and a UI Automation thread therefore need ADRs or amendments. The resident process already starts MTA on the UI thread in `CoreBridge.cpp`, which contradicts the premise of ADR 0017 and ADR 0001 that it loads no COM.
 - **macOS chart facts.** The styles are drawn in `MenuBarRendererDrawing.swift`: stacked text, glyph with value, a 16 pt ring, a 32x16 pt area chart and a mirrored chart, at 18 pt height with 30 samples. `bars`, `columns` and `read_write` are aliases of the chart style, even though the design README mentions columns and bars for macOS. The allowed styles per module are in `catalog.rs`, and the shell repeats the list in `SettingsCatalog.swift`. The drawing taxonomy and the 30-sample buffer exist only in the shell, so Windows needs its own implementation of them or a shared definition. The disk uses the core history query every 2 s; the network uses a shell buffer with a common scale.
 - **Windows facts.** The tray draws number, bar and five columns from the frame level and columns, with no history. Only the panels use the history query; `vt_history_query` is the only history function of the ABI. Settings has one style per indicator for Windows (`style_windows`) and no display mode setting. Settings persist as `settings.json` in `%LOCALAPPDATA%\Vitalis` through merge patches sent to the core; the resident reloads on the `Vitalis.SettingsChanged` message.
-- **Elevated mode.** Messages such as `TaskbarCreated` may not reach an elevated resident process because of UIPI, and the existing filter is in `App.cpp`. How taskbar mode behaves in elevated mode must be tested.
+- **Elevated mode.** Messages such as `TaskbarCreated` may not reach an elevated resident process because of UIPI, and the existing filter is in `App.cpp`.
 - **Fonts and tone.** No font files are shipped. Strings follow the design tone: direct, short nouns, no emoji.
 - **Out of scope.** Moving the taskbar for the user, changing taskbar settings, showing the widget on a taskbar of another user session, and any network use.

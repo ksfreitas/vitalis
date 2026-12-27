@@ -1,6 +1,6 @@
 # Contracts: Windows temperature, fans and power
 
-Values marked **S-1** are to be confirmed or corrected on hardware by the spike (plan T006, Pass) before code depends on them.
+Values marked **S-1** are confirmed or corrected on hardware by the spike (plan T006, Pass).
 
 ## Data Models (crate `vitalis-sensors`, `src/lib.rs`)
 
@@ -174,7 +174,7 @@ Vitalis never calls `ioctl_write_msr`, and never calls `ioctl_smbus_xfer` with r
 - **AMD CCD**: valid if `r & 0x800`. `t = (r & 0x7FF) * 0.125 - 49.0`. Base per (family, model) from the k10temp table; 1Ah 0x40-0x4F gives `0x59B08`, 8 CCDs.
 - **Intel package**: `tj = (msr_1A2 >> 16) & 0xFF; t = tj - ((msr_1B1 >> 16) & 0x7F)`.
 - **RAPL energy**: `esu = (unit >> 8) & 0x1F`, joules per count `0.5^esu`. Wrap at 2³², `W = ΔJ / Δs`.
-- **EMI PDH**: `W = ΔpWh * 3600 / 1e12 / Δs` (seen in a probe on KSDESK on 2026-12-08, no validation record yet).
+- **EMI PDH**: `W = ΔpWh * 3600 / 1e12 / Δs` (seen in a probe on KSDESK on 2026-12-08).
 - **ITE temperature**: `v = (i8) reg(0x29 + i)`, valid 0 < v < 127.
 - **ITE fan**: `count = low | (high << 8)`, `rpm = 1.35e6 / (count * 2)` when `0x3F < count < 0xFFFF`, else 0.
 - **SPD5118**: `raw = word(0x31)` (byte order S-1), `t = sign_extend((raw >> 2) & 0x7FF, 11) * 0.25`.

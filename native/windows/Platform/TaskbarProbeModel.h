@@ -36,14 +36,16 @@ struct ProbedElement {
 struct ProbeResultModel {
     ProbeStatus status = ProbeStatus::ElementMissing;
     ProbeRect startRect;            // Start button, in screen pixels
-    ProbeRect appAreaRect;          // union of the task buttons; with none, union of Start and Widgets
+    ProbeRect appAreaRect;          // union of the task buttons; with none, the Start button alone
     ProbeRect trayStartRect;        // bounding rectangle of the tray start element (SystemTrayIcon)
     std::int32_t appAreaEnd = 0;    // right edge (x) of the app area, in screen pixels
     std::int32_t trayStart = 0;     // left edge (x) of the tray, in screen pixels
+    ProbeRect widgetsRect;          // the Widgets button when it is drawn (it has a width and a height); else all zero
+    bool centered = true;           // the taskbar alignment read with the reading; Interpret leaves it true
 };
 
 // Finds the Start button, the app area and the tray start in one probe's elements. The app area is the union of the
-// task buttons that have a width and a height; with none, the union of Start and Widgets (Widgets only when present).
+// task buttons that have a width and a height; with none, the Start button alone.
 // appAreaEnd is the right edge of that union. The tray start is the SystemTrayIcon element with the smallest x, then
 // the smallest y, whatever the list order. Status ok needs the Start button and the tray start. A missing one, or an
 // empty list, gives element_missing. buildNumber selects the element table of the build (see the .cpp file).
@@ -62,15 +64,29 @@ private:
     std::uint32_t last_ = 0;
 };
 
+// True when two probe rectangles are equal.
+bool SameProbeRect(const ProbeRect& a, const ProbeRect& b);
+
+// True when two readings have the same Start, app area, tray start and Widgets rectangles and the same centered flag. A and
+// B are ProbeResultModel or any type with those members (the host compares its ProbeSnapshot this way).
+template <class A, class B>
+bool SameProbeLayout(const A& a, const B& b)
+{
+    return SameProbeRect(a.startRect, b.startRect) && SameProbeRect(a.appAreaRect, b.appAreaRect) &&
+           SameProbeRect(a.trayStartRect, b.trayStartRect) && SameProbeRect(a.widgetsRect, b.widgetsRect) &&
+           a.centered == b.centered;
+}
+
 // The pause between two settle readings, in ms, and the most readings one settle run may take, the first one included.
 // The Windows 11 taskbar keeps moving its elements for about 300 ms after its last StructureChanged event and raises no
 // BoundingRectangle event for that motion (measured on build 26300, 2026-12-21; ADR 0022, amendment of 2026-12-21).
 inline constexpr std::uint32_t kProbeSettleIntervalMs = 150;
 inline constexpr std::uint32_t kProbeSettleMaxReads = 8;
 
-// Decides whether the probe takes one more reading after a reading that an event or a request caused: readings follow while
-// two in a row differ in their Start, app area or tray start rectangle, at most kProbeSettleMaxReads in one run. A reading
-// whose status is not ok ends the run. Pure: the probe thread owns the clock and the wait.
+// Decides whether the probe takes one more reading after a reading that an event or a request caused: readings follow
+// while two in a row differ in one of the five things they compare: the Start, app area, tray start and Widgets
+// rectangles, or the taskbar alignment. At most kProbeSettleMaxReads readings make one run. A reading whose status is
+// not ok ends the run. Pure: the probe thread owns the clock and the wait.
 class ProbeSettle {
 public:
     // Starts a run: the next reading is the first of the run.

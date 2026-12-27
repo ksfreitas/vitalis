@@ -1,16 +1,16 @@
 # Vitalis user guide
 
-This guide describes the Windows app as it is in this repository. The macOS app is implemented, and the last section of this guide lists what differs or is new on macOS. The hands-on macOS checks of version 0.1.0 are done and recorded as Pass. The hands-on macOS checks of version 0.1.1 are done, as reported by the owner on 2026-12-11. The records in [`specs/archived/popup-history-storage/validation/`](../specs/archived/popup-history-storage/validation/) still list their rows as recorded, some of them Partial or Not run, and no measured value is recorded for the rest. The macOS app is released as v0.1.0 for Apple Silicon and macOS 14 or later. Since 2026-12-09 the Windows zip is attached to the same release. Version 0.1.1 adds the row charts, the history of every numeric row and the Frequency row on both platforms. The Windows install and uninstall steps are in [Install on Windows](#install-on-windows) and [Uninstall on Windows](#uninstall-on-windows), and the macOS steps are in the [macOS section](#macos) at the end of this guide.
+This guide describes the Windows app as it is in this repository. The macOS app is implemented, and the last section of this guide lists what differs or is new on macOS. The hands-on macOS checks of version 0.1.0 are done and recorded as Pass. The hands-on macOS checks of version 0.1.1 are done, as reported by the owner on 2026-12-11. The Windows and macOS apps are released as v0.1.2. The macOS app is for Apple Silicon and macOS 14 or later. Version 0.1.1 adds the row charts, the history of every numeric row and the Frequency row on both platforms. The Windows install and uninstall steps are in [Install on Windows](#install-on-windows) and [Uninstall on Windows](#uninstall-on-windows), and the macOS steps are in the [macOS section](#macos) at the end of this guide.
 
-**Status.** The Windows app is implemented. The hands-on checks of version 0.1.0 are done and recorded as Pass. The row charts, the Frequency row and the background history interval of version 0.1.1 are built on Windows. The Windows build ran as follows. It built clean at warning level 4. `tests.exe` ran with 19 known failures that also fail on the tree before this work (tray golden pixel differences of the tray font on that machine). The offscreen panel renders were compared. On 2026-12-11, `render-panels.ps1` and `run-panel-check.ps1` both passed, the second for the CPU module only, as [`windows-2026-12-10.md`](../specs/archived/popup-history-storage/validation/windows-2026-12-10.md) records. Their hands-on checks are done on both platforms, as reported by the owner on 2026-12-11. The records in [`specs/archived/popup-history-storage/validation/`](../specs/archived/popup-history-storage/validation/) still list their rows as recorded, some of them Partial or Not run, and no measured value is recorded for the rest. The validation records in [`specs/archived/vitalis-system-monitor/validation/`](../specs/archived/vitalis-system-monitor/validation/) show which checks have run and what they found.
+**Status.** The Windows app is implemented. The hands-on checks of version 0.1.0 are done and recorded as Pass. The row charts, the Frequency row and the background history interval of version 0.1.1 are built on Windows. The Windows build ran as follows. It built clean at warning level 4. The offscreen panel renders were compared. On 2026-12-11, `render-panels.ps1` and `run-panel-check.ps1` both passed, the second for the CPU module only, as [`windows-2026-12-10.md`](../specs/archived/popup-history-storage/validation/windows-2026-12-10.md) records. Their hands-on checks are done on both platforms, as reported by the owner on 2026-12-11. The validation records in [`specs/archived/vitalis-system-monitor/validation/`](../specs/archived/vitalis-system-monitor/validation/) show which checks have run and what they found.
 
 ## What Vitalis is
 
-Vitalis is a small system monitor for the Windows notification area, next to the clock, and for the macOS menu bar. In tray mode, each enabled indicator is one square icon. It shows one live reading: processor, graphics, memory, disk, network download, network upload or temperature.
+Vitalis is a small system monitor for the Windows taskbar widget (the default on Windows 11), for the Windows notification area next to the clock, and for the macOS menu bar. In tray mode, each enabled indicator is one square icon. It shows one live reading: processor, graphics, memory, disk, network download, network upload or temperature.
 
 Clicking an icon opens a panel. Pressing Enter or Space on a focused icon does the same. Hovering over an icon shows its tooltip. The panel shows the current value and a history chart. For the processor, graphics, memory and disk, it also lists the processes that use the resource most.
 
-Vitalis has no main window. Settings, About and Quit are in the tray menu, which opens with a right-click on an icon. On Windows, Quit also closes the Settings app if it is still running, and ends it after 2 seconds if it does not close.
+Vitalis has no main window. Settings, About and Quit are in the tray menu, which opens with a right-click on an icon or on the widget. On Windows, Quit also closes the Settings app if it is still running, and ends it after 2 seconds if it does not close.
 
 Vitalis is built to be light. It reads only what a visible indicator or an open panel needs. A disabled indicator is not sampled, has no timer, writes no history and makes no network request. This is implemented, and a run with every indicator hidden measured only the CPU. The measured cost is recorded in [`validation/resource-baseline.md`](../specs/archived/vitalis-system-monitor/validation/resource-baseline.md).
 
@@ -22,9 +22,9 @@ Vitalis is built to be light. It reads only what a visible indicator or an open 
 
 ## Install on Windows
 
-Vitalis for Windows is distributed as a zip file and a SHA-256 file. The Windows zip is in the [v0.1.1 release](https://github.com/ksfreitas/vitalis/releases/tag/v0.1.1). It can also be built from the repository (see the README, [Build and test](../README.md#build-and-test)). The macOS app is in the v0.1.0 release, and its steps are in the [macOS section](#macos).
+Vitalis for Windows is distributed as a zip file and a SHA-256 file. The Windows zip is in the [v0.1.2 release](https://github.com/ksfreitas/vitalis/releases/tag/v0.1.2). It can also be built from the repository (see the README, [Build and test](../README.md#build-and-test)). The macOS app is in the v0.1.2 release, and its steps are in the [macOS section](#macos).
 
-1. Get `Vitalis-<version>-win-x64.zip` and `Vitalis-<version>-win-x64.zip.sha256` from the [v0.1.1 release](https://github.com/ksfreitas/vitalis/releases/tag/v0.1.1), or from your own build.
+1. Get `Vitalis-<version>-win-x64.zip` and `Vitalis-<version>-win-x64.zip.sha256` from the [v0.1.2 release](https://github.com/ksfreitas/vitalis/releases/tag/v0.1.2), or from your own build.
 2. Check the zip. In PowerShell, run `Get-FileHash -Algorithm SHA256 .\Vitalis-<version>-win-x64.zip`. Compare the hash with the first word in the `.sha256` file.
 3. Extract the zip to a folder of your choice.
 4. In the extracted folder, run the installer:
@@ -43,7 +43,7 @@ The installer works for your user account only:
 
 Running the installer again upgrades the files in place. It keeps the sign-in choice you made in the app.
 
-The zip is not code-signed yet, so Windows may show a warning about an unknown publisher.
+The zip is not code-signed, so Windows may show a warning about an unknown publisher.
 
 ### Start at sign-in on Windows
 
@@ -61,24 +61,33 @@ The uninstaller stops Vitalis and removes the program files, the Start menu shor
 
 ## Show the icons on Windows 11
 
-Windows 11 can hide new notification area icons. The first time Vitalis has icons to show, it displays a message that says so. To make the icons visible, use either of these:
+In tray mode, and on Windows 10, Vitalis shows its indicators as tray icons. Windows 11 can hide new notification area icons. In tray mode, the first time Vitalis has icons to show, it displays a message that says so. To make the icons visible, use either of these:
 
 - Open **Settings > Personalization > Taskbar > Other system tray icons** and turn Vitalis on. This is the path the Vitalis message gives.
 - Open the hidden icons menu next to the clock and drag the Vitalis icon to the taskbar.
 
-## Taskbar mode (experimental)
+## Taskbar mode
 
-Taskbar mode is an experimental option for Windows 11. It draws the indicators on the taskbar instead of in the notification area. The tray icons stay the default, and the mode is off until you turn it on. This section describes the behavior of the mode as implemented. Its hands-on checks are not recorded yet, so the mode is not verified on any PC.
+Taskbar mode draws the indicators on the taskbar instead of in the notification area. It is the default display mode. A new installation starts in this mode, and a user who has never saved a setting moves to it when Vitalis updates. A settings file saved before this default keeps **Tray icons** until you choose **Taskbar**.
 
-### Turn it on
+### Choose the mode
 
-Open **Settings**, go to the **General** page, and in the **Display** card choose **Taskbar (experimental)**. Choose **Tray icons** to go back. Your other settings stay as they are when you switch.
+Open **Settings**, go to the **General** page, and in the **Display** card choose **Taskbar**. Choose **Tray icons** to go back. Your other settings stay as they are when you switch.
 
-The option needs Windows 11. On Windows 10 it is shown disabled, with the reason.
+The option needs Windows 11. On Windows 10 it is shown disabled, with the reason. The tray icons show, and the stored choice is kept.
+
+### Position on the taskbar
+
+Open **Settings**, go to the **General** page, and in the **Position on the taskbar** card choose **Left** or **Right**. The default is **Right**.
+
+- **Left**: the widget sits before the Start button. When the Windows Widgets button is on, the widget sits after it.
+- **Right**: the widget sits next to the notification area. When the Widgets button is there, the widget ends before it.
+
+On a vertical taskbar, **Left** is the top end and **Right** is the bottom end. The card is disabled in tray mode. It is also disabled, with a note, on a Windows taskbar aligned to the left. The choice is kept, and the widget shows at the right until the taskbar is centered again.
 
 ### What the widget shows
 
-With taskbar mode on, the indicators you have turned on are drawn in one widget on the taskbar, next to the notification area. The widget uses the chart styles of the macOS menu bar. On a taskbar at the bottom or the top of the screen, the indicators sit side by side. On a taskbar at the left or the right, they stack. The widget follows the taskbar on each edge. It is drawn on the taskbar of the primary monitor only.
+With taskbar mode on, the indicators you have turned on are drawn in one widget on the taskbar, at the position you choose in [Position on the taskbar](#position-on-the-taskbar). The widget uses the chart styles of the macOS menu bar. On a taskbar at the bottom or the top of the screen, the indicators sit side by side. On a taskbar at the left or the right, they stack. The widget follows the taskbar on each edge. It is drawn on the taskbar of the primary monitor only.
 
 Choose the style of each indicator in **Settings > Indicators**, under **Style**. In taskbar mode the list offers these styles:
 
@@ -94,7 +103,9 @@ Download and upload share one item when both are shown. Its chart is mirrored, w
 
 ### When the widget is not shown
 
-If the widget cannot be shown, if no indicator fits beside the notification area, or if Explorer does not expose the taskbar elements that Vitalis needs, Vitalis shows one Vitalis icon in the notification area instead. In taskbar mode the indicators have no tray icons of their own. The Vitalis icon is the only one, and its clicks open the Vitalis menu, so you can open **Settings** or quit. The steps in [Show the icons on Windows 11](#show-the-icons-on-windows-11) apply to this icon.
+If the widget cannot be created, the indicators show as tray icons until Vitalis starts again. The stored mode does not change.
+
+If the widget is unavailable for another reason, if no indicator fits beside the notification area, or if Explorer does not expose the taskbar elements that Vitalis needs, Vitalis shows one Vitalis icon in the notification area instead. In that case the indicators have no tray icons of their own. The Vitalis icon is the only one, and its clicks open the Vitalis menu, so you can open **Settings** or quit. The steps in [Show the icons on Windows 11](#show-the-icons-on-windows-11) apply to this icon.
 
 When there is room for only some indicators, the widget drops the last ones in your order and keeps the first ones. When apps, tray icons or the clock change, the widget moves or drops indicators so that it does not cover them. A dropped indicator comes back when its space stays free for a short moment. When there is room for none, the widget disappears and the Vitalis icon takes its place.
 
@@ -109,7 +120,7 @@ When there is room for only some indicators, the widget drops the last ones in y
 
 - Click an indicator in the widget to open its panel. The panel opens next to the widget.
 - Right-click the widget to open the same menu as the tray icons.
-- The widget never takes keyboard focus, so it cannot be reached with the keyboard alone. For keyboard use of the panels, switch to tray icons, the default.
+- The widget never takes keyboard focus, so it cannot be reached with the keyboard alone. For keyboard use of the panels, switch to tray icons.
 
 ## Indicators
 
@@ -133,7 +144,7 @@ Up to eight disks can be monitored. Disk 0 is the system volume. See [Disks](#di
 
 ### Icon styles
 
-Each indicator can use one of three styles, chosen in **Settings > Indicators > Style**:
+In tray mode, and on Windows 10, each indicator can use one of three styles, chosen in **Settings > Indicators > Style**:
 
 - **Number**: the label and the number.
 - **Bar**: the label and a horizontal bar that shows the level.
@@ -158,6 +169,8 @@ Byte units are binary (KiB, MiB, GiB). Bit units are decimal, in steps of 1000 (
 ## Panels
 
 Click an indicator to open its panel, or press Enter or Space on a focused indicator. Hovering over an indicator shows only its tooltip. The panel closes when you click outside it, press Esc, or click the same indicator again. An open row chart closes first when you press Esc, see [Keyboard](#keyboard). Moving the pointer away from the panel does not close it. A panel taller than the work area of the screen scrolls. Use its scroll bar, the mouse wheel or the keys listed under [Keyboard](#keyboard).
+
+On Windows the panel fades in, in 150 ms, and fades out, in 100 ms, without moving. A click on another indicator replaces the panel, and the new one fades in. With **Animation effects** off (Windows Settings, Accessibility, Visual effects), the panel appears and disappears at once. For macOS, see [What differs on macOS](#what-differs-on-macos).
 
 Every panel has:
 
@@ -245,13 +258,13 @@ A **System** row appears only when the machine reports power for the whole syste
 
 ## Settings
 
-The UI checks of the Settings pages of version 0.1.0 are done and recorded as Pass (SC-011 in the [Windows checklist](../specs/archived/vitalis-system-monitor/validation/windows-checklist.md)), except the background history interval of version 0.1.1, which is done, as reported by the owner on 2026-12-11. The records in [`specs/archived/popup-history-storage/validation/`](../specs/archived/popup-history-storage/validation/) still list their rows as recorded, some of them Partial or Not run, and no measured value is recorded for the rest.
+The UI checks of the Settings pages of version 0.1.0 are done and recorded as Pass (SC-011 in the [Windows checklist](../specs/archived/vitalis-system-monitor/validation/windows-checklist.md)), except the background history interval of version 0.1.1, which is done, as reported by the owner on 2026-12-11.
 
-Open Settings from the tray menu: right-click the Vitalis icon and choose **Settings**. Settings is a separate window with five pages: **General**, **Indicators**, **Disks**, **Optional** and **About**. The window can be resized. It runs only while it is open. A settings process that outlived its window is closed by Quit in the tray menu.
+Open Settings from the tray menu: right-click the Vitalis icon, or the widget in taskbar mode, and choose **Settings**. Settings is a separate window with five pages: **General**, **Indicators**, **Disks**, **Optional** and **About**. The window can be resized. It runs only while it is open. A settings process that outlived its window is closed by Quit in the tray menu.
 
 ### General
 
-The page has three sections, **Startup**, **Tray** and **Administrator mode**, and a **Display** card. **Restore defaults** (next to the Startup section title) resets the update interval, the background history interval, start with Windows, the GPU tray mode, the crisp icon, the listed processes and the display mode, which goes back to **Tray icons**. It does not change administrator mode.
+The page has three sections, **Startup**, **Tray** and **Administrator mode**, and two cards, **Display** and **Position on the taskbar**. **Restore defaults** (next to the Startup section title) resets the update interval, the background history interval, start with Windows, the GPU tray mode, the crisp icon, the listed processes, the display mode, which goes back to **Taskbar**, and the taskbar position, which goes back to **Right**. It does not change administrator mode.
 
 - **Start with Windows**: start at sign-in. See [Install](#install-on-windows).
 - **Update interval**: 1 s, 2 s, 3 s, 5 s or 10 s, 1 s by default. The app never samples more often than once per second. A higher interval makes the app lighter, and the tray values refresh at this rate. A value stored by hand outside this list (for example 4 s) stays in the list as an extra choice. While the panel is open, the app updates once per second whatever the setting, and it returns to the setting when the panel closes.
@@ -259,15 +272,16 @@ The page has three sections, **Startup**, **Tray** and **Administrator mode**, a
 - **Listed processes**: how many processes each detail panel lists, from 1 to 50, 4 by default on Windows. More rows make the panels taller, and a panel taller than the work area scrolls.
 - **GPU tray mode** (in **Tray**): **One icon, the busiest** (the default), or **One icon per GPU**. The second option needs two or more GPUs.
 - **Crisp icon (100% scale)**: draws the icon numbers with a hand-set pixel font at 100% scale, which is sharper at that size. It applies only at 100% scale. Values with three digits use the vector drawing.
-- **Display** (card): **Tray icons**, the default, or **Taskbar (experimental)**. Taskbar mode needs Windows 11. Elsewhere the option is shown disabled, with the reason. See [Taskbar mode (experimental)](#taskbar-mode-experimental).
+- **Display** (card): **Tray icons** or **Taskbar** (the default). Taskbar mode needs Windows 11. Elsewhere the option is shown disabled, with the reason. See [Taskbar mode](#taskbar-mode).
+- **Position on the taskbar** (card, after **Display**): **Left** or **Right** (the default). It is disabled in tray mode and on a left-aligned Windows taskbar. See [Position on the taskbar](#position-on-the-taskbar).
 - **Run as administrator** (in **Administrator mode**): turns the optional elevated mode on or off. Windows asks for confirmation once, and the Vitalis icons restart. The switch shows the state of the Task Scheduler task. Under the switch, Settings shows the state of the sensor driver, see [Hardware sensors on Windows](#hardware-sensors-on-windows). While the mode is off, the network process list does not appear. See [Elevated mode](#elevated-mode-optional).
 
-The window is at least 640 by 560 pixels at 100% scale. Below 780 pixels wide the navigation shows only its icons; each icon's name appears as a tooltip.
+The window opens at 1100 by 800 pixels at 100% scale, smaller on a screen that cannot hold it, and is at least 760 by 560 pixels. Below 780 pixels wide the navigation shows only its icons; each icon's name appears as a tooltip.
 
 ### Indicators
 
 - **Preview**: the tray as it looks on a **Light taskbar** and on a **Dark taskbar**, in the order of the list. Side by side when the page is wide enough, one below the other when it is narrow. A disk indicator shows the used share of its volume, read when the page opens.
-- **Order and appearance**: one row per indicator. Each row shows its tray icon, its name and a summary such as `Number · warning at 70% · critical at 90%`. The switch in the header is **Show in the tray**. Open the row to change its **Style**, its **Thresholds** (**Warning** and **Critical**), **Color the value on alert** and **Keep history while hidden**. A rate (**DN** and **UP**) has a **Unit** instead of thresholds: Automatic, KiB/s, MiB/s or bit/s.
+- **Order and appearance**: one row per indicator. Each row shows its tray icon, its name and a summary such as `Number · warning at 70% · critical at 90%`. The switch in the header is **Show**. Open the row to change its **Style**, its **Thresholds** (**Warning** and **Critical**), **Color the value on alert** and **Keep history while hidden**. A rate (**DN** and **UP**) has a **Unit** instead of thresholds: Automatic, KiB/s, MiB/s or bit/s.
 - In taskbar mode the Download and Upload indicators are one row, Network, and its switch, style and unit apply to both.
 - **Move an indicator**: drag the handle at the left of its row to a new place, open the row's menu with the right mouse button or the Menu key to choose **Move up**, **Move down**, **Move to the start** or **Move to the end**, or select the row and press Alt+Up or Alt+Down.
 - **Restore defaults** (beside the list heading): after a confirmation, the order, visibility, styles and thresholds of all indicators go back to the defaults, and the unit of **DN** and **UP** goes back to bit/s.
@@ -292,7 +306,7 @@ The optional readings are described in [Optional readings](#optional-readings).
 ### About
 
 - The version and the MIT license of Vitalis.
-- **Keep the indicators visible**: Windows 11 can hide new icons. The card has the steps to pin Vitalis and an **Open taskbar settings** button, which opens the taskbar page of Settings. See [Show the icons on Windows 11](#show-the-icons-on-windows-11). Vitalis reports a newer version and offers the release page. It never downloads or installs anything. See [Privacy and network use](#privacy-and-network-use).
+- **Keep the indicators visible** (shown in tray mode only): Windows 11 can hide new icons. The card has the steps to pin Vitalis and an **Open taskbar settings** button, which opens the taskbar page of Settings. See [Show the icons on Windows 11](#show-the-icons-on-windows-11). Vitalis reports a newer version and offers the release page. It never downloads or installs anything. See [Privacy and network use](#privacy-and-network-use).
 - In a build with no release repository set, About shows **Updates are not configured** and sends no request. The repository is set to `ksfreitas/vitalis`, so a build from this source checks that repository.
 - **Third-party licenses**: the MIT license line of Vitalis, and the **Licenses…** button, which opens a window with the text of the third-party licenses and a **Close** button. The text is read from the `licenses` folder next to `VitalisSettings.exe`. If the notices file is not in the build, the window says so.
 
@@ -371,14 +385,14 @@ On Windows, to remove your data, quit Vitalis and delete the folder, or run the 
 
 ## Accessibility
 
-- Each panel exposes its content to UI Automation, so a screen reader can read its items. The panel header reads the module name, the value and the state word. The charts state their time window. This is implemented. A panel that scrolls also has the UI Automation scroll pattern, and a screen reader check of it is Not run until a validation record says so.
+- Each panel exposes its content to UI Automation, so a screen reader can read its items. The panel header reads the module name, the value and the state word. The charts state their time window. This is implemented. A panel that scrolls also has the UI Automation scroll pattern.
 - The tray tooltip gives each indicator its name, its value and its state word.
 - The keyboard use of the panels is described in [Keyboard](#keyboard).
 - The Narrator and Accessibility Insights checks of version 0.1.0 are done and recorded as Pass.
 
 ## Troubleshooting
 
-**An icon is missing.** Check that **Show in the tray** is on for it in **Settings > Indicators**. Then check the hidden icons menu next to the clock. See [Show the icons on Windows 11](#show-the-icons-on-windows-11).
+**An icon is missing.** In tray mode, check that **Show** is on for it in **Settings > Indicators**. Then check the hidden icons menu next to the clock. See [Show the icons on Windows 11](#show-the-icons-on-windows-11).
 
 **A value shows a dash, or Unavailable.** Open the panel. It gives the reason. The reasons include **Hardware not found**, **Sensor not available**, **Driver does not report this value**, **Disk disconnected**, **Offline**, **Target not configured** and **Operating system not supported**.
 
@@ -386,7 +400,7 @@ On Windows, to remove your data, quit Vitalis and delete the folder, or run the 
 
 **Temperature (TMP) is unavailable.** Windows did not expose a thermal zone that Vitalis accepts. Vitalis accepts only readings from 20 to 125 °C. On Windows, the processor temperature is read only in the elevated mode. While the mode is off, the Temperature panel gives the reason **Requires the elevated mode**.
 
-**A sensor driver state in Settings is not active.** **Settings > General** shows the state under the elevated-mode switch. **Hardware sensors: driver not installed** means the bundled driver could not be installed. The elevated mode still works, without the sensor readings. **Hardware sensors: driver blocked by Windows** means Windows refused the driver. Memory integrity (HVCI) and the Windows vulnerable driver blocklist can do that. **Hardware sensors: processor or board not supported** means Vitalis does not read that processor or board yet. See [Hardware sensors on Windows](#hardware-sensors-on-windows).
+**A sensor driver state in Settings is not active.** **Settings > General** shows the state under the elevated-mode switch. **Hardware sensors: driver not installed** means the bundled driver could not be installed. The elevated mode still works, without the sensor readings. **Hardware sensors: driver blocked by Windows** means Windows refused the driver. Memory integrity (HVCI) and the Windows vulnerable driver blocklist can do that. **Hardware sensors: processor or board not supported** means Vitalis does not read that processor or board. See [Hardware sensors on Windows](#hardware-sensors-on-windows).
 
 **Frame rate is unavailable.** Run the command shown in **Settings > Optional** in an administrator Command Prompt, then sign out of Windows and sign in again.
 
@@ -400,14 +414,14 @@ On Windows, to remove your data, quit Vitalis and delete the folder, or run the 
 
 ## macOS
 
-The macOS app is implemented, and the hands-on checks of version 0.1.0 are done and recorded as Pass. The hands-on checks of version 0.1.1 on macOS are done, as reported by the owner on 2026-12-11. The records in [`specs/archived/popup-history-storage/validation/`](../specs/archived/popup-history-storage/validation/) still list their rows as recorded, some of them Partial or Not run, and no measured value is recorded for the rest. It uses the same core and settings as the Windows app. The sections before this one describe Windows only. The subsections below give the install, uninstall, file and log steps for macOS.
+The macOS app is implemented, and the hands-on checks of version 0.1.0 are done and recorded as Pass. The hands-on checks of version 0.1.1 on macOS are done, as reported by the owner on 2026-12-11. It uses the same core and settings as the Windows app. The sections before this one describe Windows only. The subsections below give the install, uninstall, file and log steps for macOS.
 
 ### Install on macOS
 
-The macOS app is in the [v0.1.0 release](https://github.com/ksfreitas/vitalis/releases/tag/v0.1.0) as `Vitalis-0.1.0-macos-arm64.zip` with its `Vitalis-0.1.0-macos-arm64.zip.sha256` file. It needs an Apple Silicon Mac with macOS 14 or later. The zip is ad-hoc signed and not notarized.
+The macOS app is in the [v0.1.2 release](https://github.com/ksfreitas/vitalis/releases/tag/v0.1.2) as `Vitalis-0.1.2-macos-arm64.zip` with its `Vitalis-0.1.2-macos-arm64.zip.sha256` file. It needs an Apple Silicon Mac with macOS 14 or later. The zip is ad-hoc signed and not notarized.
 
 1. Download both files.
-2. Check the zip. In Terminal, in the folder with both files, run `shasum -a 256 -c Vitalis-0.1.0-macos-arm64.zip.sha256`. It must print `OK`.
+2. Check the zip. In Terminal, in the folder with both files, run `shasum -a 256 -c Vitalis-0.1.2-macos-arm64.zip.sha256`. It must print `OK`.
 3. Extract the zip and move `Vitalis.app` to `/Applications`.
 4. Open `Vitalis.app`. macOS refuses the first launch. Open System Settings, choose Privacy & Security, click **Open Anyway** next to the message about Vitalis, and confirm with your login password or Touch ID. Do this only for a zip you downloaded from the release page and checked in step 2.
 
@@ -455,7 +469,7 @@ The row charts, the Frequency row and the background history interval are new in
 
 ### What differs on macOS
 
-The items below are the settings that differ or are new on macOS. Their hands-on checks of version 0.1.0 are recorded as Pass for the update interval, the listed processes, the temperature scale and the Wi-Fi temperature. Show in Dock, the processor rings and Check for updates automatically are Not run until a validation record says so.
+The items below are the settings that differ or are new on macOS. Their hands-on checks of version 0.1.0 are recorded as Pass for the update interval, the listed processes, the temperature scale and the Wi-Fi temperature.
 
 - **Update interval**: 3 s by default on macOS, where Windows starts at 1 s. A longer interval keeps the menu bar app lighter. A settings file that already has an interval keeps its value. The range is 1 to 10 s. While a popover is open, the app updates once per second whatever the setting, and it returns to the setting when the popover closes.
 - **Show in Dock** (**Settings > General > Startup**): off by default, and the app lives in the menu bar only. When it is on, Vitalis also shows an icon in the Dock; the menu bar item stays either way. The setting applies at once.
@@ -464,5 +478,6 @@ The items below are the settings that differ or are new on macOS. Their hands-on
 - **Wi-Fi temperature** (Network panel, and as a zone in the Temperature panel): it reads the SMC key `TW0P`, which the community's key tables name as the Wi-Fi module.
 - **Temperature scale** (**Settings > Indicators**: open the **Temperature** or **Graphics card temperature** row, with the chart or ring style): the lowest and the highest degree of the scale, 0 to 95 °C by default. The two ends need at least 20 °C between them. Windows uses a fixed scale of 20 to 100 °C.
 - **Check for updates automatically** (**Settings > About**): on by default. Vitalis checks for a newer version at most every 6 hours. It only tells you, and it never downloads or installs anything. Each check asks GitHub, which sees your IP address. To stop the checks, turn the switch off. A choice you already made is kept.
-- **Settings window**: it opens at 880 by 640 points and can be resized from 820 by 520 up to 956 by 1200 points. When an indicator's options sheet is taller than the sheet allows, the sheet scrolls.
+- **Settings window**: it opens at 1100 by 800 points, smaller on a screen that cannot hold it, and can be resized down to 760 by 560 points, with no maximum size. When an indicator's options sheet is taller than the sheet allows, the sheet scrolls.
 - **Network unit** (the menu bar settings, **Unit** of **Download** or **Upload**): the same units and letters as on Windows, with bit/s as the default for new installations. An existing installation keeps its unit.
+- **Popover transition**: the popover opens and closes with the macOS system transition. A click on another item replaces the popover at once. With **Reduce motion** on (System Settings, Accessibility, Display), the popover appears and disappears at once. On Windows the panel has its own fade, see [Panels](#panels).

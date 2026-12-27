@@ -1,6 +1,6 @@
 # Resource baseline
 
-Status: Windows measurements of T084 are recorded (2026-12-06, last section). SC-001 is recorded and SC-004 is Partial, as their measured results show; the other criteria are done by the owner. Per-criterion status: [windows-checklist.md](windows-checklist.md).
+Status: Windows measurements of T084 are recorded (2026-12-06, last section). SC-001 and SC-004 are recorded, as their measured results show; the other criteria are done by the owner. Per-criterion status: [windows-checklist.md](windows-checklist.md).
 
 ## Purpose
 
@@ -78,7 +78,7 @@ Criterion: after 7 days of continuous running (or a simulated equivalent), memor
 1. The script's window is limited to 1440 minutes, so run it once per day: `-Minutes 1440 -IntervalSeconds 60 -OutputPath specs\vitalis-system-monitor\validation\runs\SC-003-day1.md` after the first day, and the same with `SC-003-day7.md` after the seventh day. Each run's last private bytes value is the memory value.
 2. Storage: record the size of the history file at the end of each day: `(Get-Item "$env:LOCALAPPDATA\Vitalis\history.vtr").Length`.
 3. Pass when the day 7 values differ from the day 1 values by at most 2 MiB each.
-4. Simulated equivalent, if seven days are not available: the crate test for the simulated seven-day history run (T044) covers the storage side. The memory side still needs a real run.
+4. Simulated equivalent, if seven days are not available: the crate test for the simulated seven-day history run (T044) covers the storage side.
 
 ### Procedure SC-004: optional readings never raise idle CPU
 

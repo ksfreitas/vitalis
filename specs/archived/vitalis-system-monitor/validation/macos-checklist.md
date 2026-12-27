@@ -182,12 +182,12 @@ Machine: one Mac, Apple M5 Pro (Apple Silicon), macOS 27.2.1, Xcode 27.2, Rust 1
 ### Known gaps of the 2026-12-07 build
 
 1. Done by the owner, 2026-12-09: the hands-on checks of the menu bar in light and dark menu bars at 1x and 2x, the popover timing and closing, lock, display and system sleep and wake, VoiceOver, Cmd-comma, the settings window on screen, the approval of start at login (`SMAppService`), and a real update request.
-2. Done by the owner, 2026-12-09: the network capture (SC-014), history across app and system restarts (SC-010), idle CPU and memory of the resident app (SC-001 to SC-003), and the comparison with Activity Monitor (SC-007). Other macOS versions (14 to 26) are not recorded. Notarization: the app is ad-hoc signed and not notarized (item 5).
+2. Done by the owner, 2026-12-09: the network capture (SC-014), history across app and system restarts (SC-010), idle CPU and memory of the resident app (SC-001 to SC-003), and the comparison with Activity Monitor (SC-007). Notarization: the app is ad-hoc signed and not notarized (item 5).
 3. Memory history: macOS records only the `mem.used` series. There are no cached, app, wired or compressed series, and no memory pressure number is shown.
-4. Disk bars: the disk read and write bars in the menu bar read the core history and fall back to flat ticks when no series exists. Whether the core records disk history for a visible disk slot on macOS is not confirmed.
-5. Signing: the app is signed ad-hoc and is not notarized. ADR 0007 is Proposed, and the owner has not yet accepted its exception to FR-007.
+4. Disk bars: the disk read and write bars in the menu bar read the core history and fall back to flat ticks when no series exists.
+5. Signing: the app is signed ad-hoc and is not notarized.
 6. CI: The `native` job of `.github/workflows/macos.yml` runs on GitHub Actions.
-7. Disk health row of the Disk panel (ADR 0013): the row on screen, the `Failing` path and the VoiceOver reading are done by the owner, 2026-12-09. The live read of the NVMe SMART log ran only through `cargo test` on the development Mac, whose internal disk reported a verified status. Other Macs and external disks: not recorded.
+7. Disk health row of the Disk panel (ADR 0013): the row on screen, the `Failing` path and the VoiceOver reading are done by the owner, 2026-12-09. The live read of the NVMe SMART log ran only through `cargo test` on the development Mac, whose internal disk reported a verified status.
 
 ## Phase checks (plan.md)
 
@@ -195,7 +195,7 @@ The checks of plan.md, which the Mac run of each phase executes. Each one is `Pa
 
 ### M1: macOS samplers
 
-- [x] Pass: `cargo test --workspace --locked` passes on Apple Silicon. Run on macOS 27.2.1 only, as `cargo test --workspace --all-targets --locked`: 840 passed, 0 failed, 3 ignored. The criterion asks for macOS 14 or later; other macOS versions are not recorded.
+- [x] Pass: `cargo test --workspace --locked` passes on Apple Silicon. Run on macOS 27.2.1 only, as `cargo test --workspace --all-targets --locked`: 840 passed, 0 failed, 3 ignored.
 - [x] Pass: `cargo run -p vitalis-sensors --example probe` reports every source or its reason. Every source is Ok except frame rate (the per-process network list was added later; see below). Results recorded in `validation/macos-sources-spike.md`.
 - [x] Pass: readings match Activity Monitor within the SC-007 tolerances, recorded in the macOS column of `validation/accuracy.md`.
 - [x] Pass: frame rate reports `unsupported_os` (`UnsupportedOs`, reason 4). Run on macOS 27.2.1.

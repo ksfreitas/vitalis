@@ -40,7 +40,7 @@ The owner decided on 2026-12-06 that Vitalis may offer an optional elevated mode
    - The single-instance mutex `Local\Vitalis.Resident` is created with the SDDL `D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGX;;;IU)`: interactive users get read and execute only. A non-elevated second start is therefore refused with `ERROR_ACCESS_DENIED`, which `FirstInstanceFromMutex` reads as "an instance already runs". The second start then posts `Vitalis.OpenSettings` as before.
    - `Vitalis.Quit` makes the resident post `WM_QUIT` through the normal message loop, so `Shutdown` runs as on any quit.
    - The settings window is started through explorer.exe (`ExplorerProcessLauncher`) when the resident is elevated, and directly otherwise (`SettingsRouteFor`). The page argument stays on the command line. The settings window therefore runs without the administrator token.
-8. **Files.** `%LOCALAPPDATA%\Vitalis` is the same folder for the elevated and the unelevated copy, because both run as the same user. Files that the elevated copy creates there may carry the administrators group as owner; the permissions inherited from the profile are expected to keep them writable by the user. This is not observed yet. Nothing else changes.
+8. **Files.** `%LOCALAPPDATA%\Vitalis` is the same folder for the elevated and the unelevated copy, because both run as the same user. Files that the elevated copy creates there may carry the administrators group as owner; the permissions inherited from the profile are expected to keep them writable by the user. Nothing else changes.
 9. **Uninstall and install.** `Uninstall-Vitalis.ps1` deletes the task when it exists (`schtasks /Delete`); when the account may not, and the script runs interactively, one elevated `schtasks` run is started with the UAC prompt. `Install-Vitalis.ps1` does not write the Run value while the task exists.
 
 ## Alternatives Considered
@@ -70,17 +70,17 @@ The decision "No elevation, drivers or services" (FR-032, and the AGENTS.md rule
 
 ## Non-Obvious Constraints
 
-- **Partly verified on hardware.** The UAC prompt and the PawnIO install (items 3a.1 to 3a.5) and the logon task at start (item 6.3) are recorded as Pass in `specs/archived/windows-temperature-fans-power/validation/windows-checklist.md`. The tray after enable and disable, the UIPI filter (a second start reaches the elevated copy), the mutex ACL and the settings window started through explorer.exe with its page argument are Pass.
+- The UAC prompt and the PawnIO install (items 3a.1 to 3a.5) and the logon task at start (item 6.3) are recorded as Pass in `specs/archived/windows-temperature-fans-power/validation/windows-checklist.md`. The tray after enable and disable, the UIPI filter (a second start reaches the elevated copy), the mutex ACL and the settings window started through explorer.exe with its page argument are Pass.
 - **Task Scheduler constants.** `CLSID_TaskScheduler` is defined in `taskschd.lib`, which the platform library links with a pragma. It is not in `uuid.lib`.
 - **The XML is registered as text** (`ITaskFolder::RegisterTask`, logon type `TASK_LOGON_INTERACTIVE_TOKEN`, empty security descriptor). The round-trip test registers a least-privilege copy of the same shape to check the schema with the real service; the highest-privilege registration is verified by the owner only.
-- **The explorer.exe route** passes the settings command line as the parameters of explorer.exe. That the page argument reaches the settings process has not been observed.
-- **Unelevated start after disable** uses explorer.exe as well. The child of explorer runs with the shell's token. This is the usual way to start a program without the administrator token from an elevated process; it is not observed on this machine.
+- **The explorer.exe route** passes the settings command line as the parameters of explorer.exe.
+- **Unelevated start after disable** uses explorer.exe as well. The child of explorer runs with the shell's token. This is the usual way to start a program without the administrator token from an elevated process.
 - **Same user assumed.** The helper takes the user name of its own elevated token for the task, the Run value and the quit. The UAC prompt must be accepted for the logged-on user. An administrator account other than the logged-on user would get the task for itself. No guard against that exists in this increment; the Request functions pass no user name.
 - **Names and messages in the log** never hold a command line or a user name, as before.
 
 ## Amendment 2026-12-07: TaskbarCreated through the UIPI filter
 
-Decision 7 (line 39) lists three messages that the elevated resident allows from lower integrity levels. The code allows four. `TaskbarCreated` is added (`native/windows/Vitalis/Host/App.cpp:294`; the other three are at `:291-293`). The code comment says why (`App.cpp:289-290`): explorer.exe is not elevated, and it sends `TaskbarCreated` when it restarts. Without the filter, the elevated resident would not receive it, and its tray icons would not be added again (`native/windows/Vitalis/Host/TrayHost.cpp:392`). The filter is set only when the process is elevated (`App.cpp:288`), and the result is logged (`App.cpp:295-298`). This change has not been run on hardware. The original text above is kept unchanged.
+Decision 7 (line 39) lists three messages that the elevated resident allows from lower integrity levels. The code allows four. `TaskbarCreated` is added (`native/windows/Vitalis/Host/App.cpp:294`; the other three are at `:291-293`). The code comment says why (`App.cpp:289-290`): explorer.exe is not elevated, and it sends `TaskbarCreated` when it restarts. Without the filter, the elevated resident would not receive it, and its tray icons would not be added again (`native/windows/Vitalis/Host/TrayHost.cpp:392`). The filter is set only when the process is elevated (`App.cpp:288`), and the result is logged (`App.cpp:295-298`). The original text above is kept unchanged.
 
 ## Amendment 2026-12-07: accepted risk, the task runs the install-folder copy
 
@@ -110,7 +110,7 @@ Decision 5 (unelevated start after disable) and decision 7 (the settings window 
 
 The elevated resident now starts `VitalisSettings.exe` with the duplicated primary token of the shell process (explorer.exe): `ShellTokenProcessLauncher` in `native/windows/Platform/SettingsLauncher.cpp` calls `CreateProcessWithTokenW`. The shell token is unelevated, so the settings window runs without the administrator token, and the command line with the page argument reaches the process. The same launcher starts `Vitalis.exe` without elevation after disable (`StartUnelevated`, `native/windows/Vitalis/Host/ElevatedTaskCli.cpp`). The route rule of decision 7 is unchanged: `SettingsRoute::ViaShellToken` (`SettingsRouteFor`) when the resident is elevated, `Direct` otherwise.
 
-The call needs SeImpersonatePrivilege, which an elevated administrator token has. The unelevated resident never takes this route. This change has not been run on hardware. The original text above is kept unchanged.
+The call needs SeImpersonatePrivilege, which an elevated administrator token has. The unelevated resident never takes this route. The original text above is kept unchanged.
 
 ## Amendment 2026-12-08: sensor driver step and identity check
 

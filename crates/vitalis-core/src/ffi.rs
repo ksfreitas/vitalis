@@ -224,7 +224,8 @@ unsafe fn read_body<'a>(body: *const u8, len: usize) -> Result<&'a [u8], VtStatu
     Ok(slice::from_raw_parts(body, len))
 }
 
-/// The options of `vt_create`. Every key is required and unknown keys are refused.
+/// The options of `vt_create`. Every key but `taskbar_supported` is required, and unknown keys
+/// are refused. `taskbar_supported` is `true` when absent.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct OptionsWire {
@@ -233,6 +234,12 @@ struct OptionsWire {
     decimal_sep: String,
     group_sep: String,
     os: OsWire,
+    #[serde(default = "default_taskbar_supported")]
+    taskbar_supported: bool,
+}
+
+fn default_taskbar_supported() -> bool {
+    true
 }
 
 #[derive(Deserialize)]
@@ -272,6 +279,7 @@ fn parse_options(text: &str) -> Result<CoreOptions, VtStatus> {
         decimal_sep: wire.decimal_sep,
         group_sep: wire.group_sep,
         os,
+        taskbar_supported: wire.taskbar_supported,
     })
 }
 

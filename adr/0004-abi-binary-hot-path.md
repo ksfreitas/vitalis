@@ -39,7 +39,7 @@ Source: [architecture.md](../specs/archived/vitalis-system-monitor/architecture.
 - The shell runs `RefreshPanel` after each tick (`native/windows/Vitalis/Host/App.cpp:485-486`), and that calls `CoreBridge::PanelDetails` (`native/windows/Vitalis/Host/App.cpp:751-758`, `native/windows/Vitalis/Host/CoreBridge.cpp:327-336`).
 - The core builds the answer as JSON (`crates/vitalis-core/src/panel.rs:129-139`), and the shell parses it (`native/windows/Platform/CoreJson.cpp:601`).
 
-So a JSON document is built and parsed on every tick while a panel is open. AGENTS.md says that the per-tick path passes binary data only, and this call does not. This amendment records the fact. It does not choose between a binary panel call and a change to that rule. The original text above is kept unchanged.
+So a JSON document is built and parsed on every tick while a panel is open. AGENTS.md says that the per-tick path passes binary data only, and this call does not. This amendment records the fact. The original text above is kept unchanged.
 
 ## Amendment 2026-12-05
 
@@ -56,7 +56,7 @@ The default update interval is 3 s on macOS and 1 s on Windows. The text above s
 
 ## Amendment 2026-12-09: history reply layout and flags
 
-Feature: [popup-history-storage](../specs/archived/popup-history-storage/contracts.md), section 3, with ADR 0019 and ADR 0020. The history reply changes in step with both shells: the macOS `CoreBridge` decoder is updated in the same change. The Windows `HistoryResult` decoder is updated with the Windows shell, which is pending (deferred by the owner); until then it does not accept the new reply. The original text above and the amendment of 2026-12-05 are kept unchanged.
+Feature: [popup-history-storage](../specs/archived/popup-history-storage/contracts.md), section 3, with ADR 0019 and ADR 0020. The history reply changes in step with both shells: the macOS `CoreBridge` decoder is updated in the same change. The original text above and the amendment of 2026-12-05 are kept unchanged.
 
 The `vt_history_query` reply is a binary buffer on the cold path, freed with `vt_buffer_free`. Its layout is:
 

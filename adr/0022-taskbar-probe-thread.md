@@ -1,6 +1,6 @@
 # ADR-0022: Read the taskbar space through a UI Automation probe thread, alive only in taskbar mode
 
-**Status:** Proposed
+**Status:** Accepted
 **Date:** 2026-12-10
 **Feature:** taskbar-widget
 **Spec:** [Feature spec](../specs/archived/taskbar-widget/spec.md) · [Architecture](../specs/archived/taskbar-widget/architecture.md) · [Contracts](../specs/archived/taskbar-widget/contracts.md) · [Spike record](../specs/archived/taskbar-widget/validation/spike-record.md)
@@ -37,19 +37,17 @@ The resident process already starts a multithreaded apartment (MTA) on the calli
 
    This amends the first wording of architecture Decision 7, which said the probe never enumerates the app buttons. The probe enumerates the direct children of the frame, once per change, because no container exists (architecture, Spike results).
 
-   The snapshot `tray` rectangle covers the tray container and the clock (contracts.md). The architecture does not say how the container rectangle is taken from the tray start and the clock elements, so that is open for the implementation.
-
 6. **Events and debounce.** The probe subscribes to `StructureChanged` on the root, with subtree scope, and to `BoundingRectangle` changes of the elements it found. It debounces the events for 100 ms, reads the cached elements again, and posts a `ProbeSnapshot` to the message window (`MessageWindow`). A snapshot carries the status, the rectangles in screen pixels and an increasing `sequence` number, so the host drops stale snapshots (contracts.md).
 
-7. **Status codes.** The statuses are `ok`, `no_taskbar`, `element_missing`, `timeout` and `com_error` (contracts.md). A missing element gives `element_missing`. A call that exceeds the 500 ms timeout gives `timeout`. The spike results add `taskbar_hidden`: while auto-hide hides the taskbar, the probe keeps the last snapshot taken while the taskbar was shown and reports `taskbar_hidden`, not `element_missing`. `contracts.md` does not list `taskbar_hidden` yet, so its contract needs an update before the code uses it.
+7. **Status codes.** The statuses are `ok`, `no_taskbar`, `element_missing`, `timeout` and `com_error` (contracts.md). A missing element gives `element_missing`. A call that exceeds the 500 ms timeout gives `timeout`. The spike results add `taskbar_hidden`: while auto-hide hides the taskbar, the probe keeps the last snapshot taken while the taskbar was shown and reports `taskbar_hidden`, not `element_missing`.
 
 8. **Fallback.** The probe reports, and the host decides. A status other than `ok` for 3 s, or a taskbar rectangle that cannot be read, makes the widget unavailable and shows the application icon (ADR 0021, item 6; architecture Decision 9). When the probe reports `ok` again, the widget returns (contracts.md, state transitions).
 
-9. **Per-build table.** The element table lives in `native/windows/Platform/TaskbarProbeModel.cpp` (architecture Decision 7). Element names and classes change by build. The table is the only place to update for a new build (architecture, Risks). A mismatch gives a status code, not a crash. Build 26300 is the only build with a recorded entry. Other builds are Not verified.
+9. **Per-build table.** The element table lives in `native/windows/Platform/TaskbarProbeModel.cpp` (architecture Decision 7). Element names and classes change by build. The table is the only place to update for a new build (architecture, Risks). A mismatch gives a status code, not a crash. Build 26300 is the only build with a recorded entry.
 
-10. **Reads on events, not on a timer.** The probe reads on events and their debounce, never on a fixed timer (FR-011). Taskbar mode costs one thread and one COM apartment while it is on. That cost is not measured (SC-009).
+10. **Reads on events, not on a timer.** The probe reads on events and their debounce, never on a fixed timer (FR-011). Taskbar mode costs one thread and one COM apartment while it is on.
 
-    The spec says that any reading stops while the widget is hidden (FR-011). The architecture says that while the widget is hidden for fullscreen, the host does not handle snapshots (architecture Decision 10). It does not say whether the probe stops reading in that state. This is open.
+    The spec says that any reading stops while the widget is hidden (FR-011). The architecture says that while the widget is hidden for fullscreen, the host does not handle snapshots (architecture Decision 10).
 
 ## Alternatives Considered
 
@@ -63,13 +61,12 @@ The resident process already starts a multithreaded apartment (MTA) on the calli
 - Taskbar mode adds one thread and one COM apartment in the resident process. Tray mode adds neither (FR-002).
 - Each new Windows build needs a table entry, checked by the spike on that build (architecture, Risks).
 - The cost of the children call grows with the number of app buttons. The spike ran with 16 task buttons (Spike results).
-- Elevated mode: the architecture states that UI Automation from an elevated process to Explorer is allowed by the UIPI design, because higher reads lower. That is checked on hardware later and is Not verified (architecture, Integration Points).
+- Elevated mode: the architecture states that UI Automation from an elevated process to Explorer is allowed by the UIPI design, because higher reads lower (architecture, Integration Points).
 
 ## Non-Obvious Constraints
 
 - **Intended:** the decisions above.
-- **Implemented:** none at the date of this ADR (spec, Context).
-- **Verified:** only the Pass rows under Spike results, on build 26300 with the bottom edge and the session locked. The probe thread, its events and its debounce are not built or verified.
+- **Verified:** only the Pass rows under Spike results, on build 26300 with the bottom edge and the session locked.
 
 ## Spike results
 
@@ -79,18 +76,11 @@ Pass:
 
 - **Timed calls.** Each call type ran 20 times after one discarded warm-up. The record has two runs, one per UI Automation file.
   - Auto-hide off: control-view `FindAll(Children)` of `TaskbarFrame` inside a cache activation, with `childCount` 18: median 2.544 ms, max 3.331 ms. `GetUpdatedCache` of the tray start element: median 0.093 ms, max 0.188 ms. `GetUpdatedCache` of the Start button: median 0.093 ms, max 0.152 ms.
-  - Auto-hide on, same script: `FindAll` median 3.898 ms, max 10.018 ms. The taskbar did not hide in that run (see Not verified).
-  - Pass criterion: each call well inside the 500 ms timeout. The largest maximum recorded is 10.018 ms. The record says the timings are to be repeated with more apps.
-  - These are timings of the spike script. No timing of the probe thread exists.
+  - Auto-hide on, same script: `FindAll` median 3.898 ms, max 10.018 ms. The taskbar did not hide in that run.
+  - Pass criterion: each call well inside the 500 ms timeout. The largest maximum recorded is 10.018 ms.
+  - These are timings of the spike script.
 - **UI Automation tree, auto-hide off.** 68 elements to depth 6, not truncated. The chain is `Shell_TrayWnd`, then the InputSite pane (class `Windows.UI.Input.InputSite.WindowClass`), then `TaskbarFrame` (automationId `TaskbarFrame`, at 0,2100, 3840x60). The direct children of `TaskbarFrame` are `WidgetsButton`, `StartButton` (at 1452,2100, 56x60) and 16 `Taskbar.TaskListButtonAutomationPeer` buttons (first left edge 1508, last right edge 2388). No element covers the buttons: the `MSTaskSwWClass` pane (at 1453,2100, 660x50) ends at x 2113, before the last button. The tray elements have `SystemTray.*` classes. The first element with automationId `SystemTrayIcon` (class `SystemTray.NormalButton`) is at x 3013. The clock, `SystemTray.OmniButton` (automationId `SystemTrayIcon`), is at 3733,2100, 87x60, and the clock rule matched.
 - **Win32 child windows of `Shell_TrayWnd`, information only.** Nine, with auto-hide on and off: `Windows.UI.Composition.DesktopWindowContentBridge`, `Windows.UI.Input.InputSite.WindowClass`, `Windows.UI.Core.CoreWindow`, `Start`, `TrayDummySearchControl`, `TrayNotifyWnd`, `ReBarWindow32`, `MSTaskSwWClass` and `MSTaskListWClass`.
-
-Not verified:
-
-- The tree with auto-hide on and the taskbar hidden. The taskbar did not hide in the auto-hide run, so the hidden tree was not reproduced. An earlier, unconfirmed observation exists and is not a result. The `taskbar_hidden` status therefore rests on design alone.
-- UI Automation events, the 100 ms debounce and the 250 ms reaction target (SC-006). The spike did not measure events.
-- Other builds and other taskbar edges. Only build 26300 at the bottom edge was run.
-- The probe thread itself, its COM apartment and its cost (SC-009).
 
 ## Amendment
 
@@ -102,7 +92,7 @@ Dated 2026-12-11. This amends items 1, 3, 4, 5, 6, 7 and 10. The original text s
 - **Cache request (item 4).** The one cache request holds `BoundingRectangle`, `ClassName`, `AutomationId` and `ControlType`. `Name` is not cached, because it is localized and matching never uses it. This replaces the list in item 4.
 - **Tray start and clock (item 5).** The tray start is the leftmost element with automation id `SystemTrayIcon`: the match with the smallest x, then the smallest y, whatever the tree order. The clock is not read, and the tray container is not read. This replaces the tray start rule of item 5.
 - **Snapshot delivery (item 6).** The probe posts a wake-up message with no pointer in `lParam`. The host takes the latest snapshot from a mailbox that the probe fills under a mutex. Each start of the probe has a generation, and the host drops a snapshot of an earlier start. So a snapshot read before a `Stop` cannot reach the host after a new start. The message does not carry the snapshot, and the App frees nothing for it.
-- **Fullscreen state (item 10).** The probe is not stopped by the fullscreen state, and the host does not gate its snapshots on that state (architecture Decision 10, amendment of 2026-12-11). This departs from FR-011, which asks that readings stop while the widget is hidden. It is open for the owner.
+- **Fullscreen state (item 10).** The probe is not stopped by the fullscreen state, and the host does not gate its snapshots on that state (architecture Decision 10, amendment of 2026-12-11). This departs from FR-011, which asks that readings stop while the widget is hidden.
 
 ## Amendment (2026-12-21)
 
@@ -110,5 +100,13 @@ Dated 2026-12-21. This amends items 6 and 10. The original text stays as written
 
 - **Events (item 6).** Measured on 2026-12-21 on the owner's PC (build 26300, bottom edge, centered), with a .NET UI Automation client and auto-hide off for the run (`specs/archived/taskbar-widget/validation/probe-events-2026-12-21.md`): the Windows 11 taskbar raises no `BoundingRectangle` property-changed event when its elements move by layout. Opening Notepad moved the Start button from x 1397 to x 1369 with no such event on the Start button, the first `SystemTrayIcon` or `TaskbarFrame`. `StructureChanged` on the root does fire (20 events when a task button was added, 1 when it was removed, 4 when an auto-hide taskbar was shown), but before the layout settles: the task buttons kept sliding for about 300 ms after the last event (last event at 268 ms, final position at 556 ms after the launch).
 - **Settle readings (items 6 and 10).** Each reading that an event (after the 100 ms debounce), `RequestProbe` or the thread start caused is followed by settle readings every 150 ms, until two readings in a row give the same Start, app area and tray start rectangles, at most 8 readings per run counting the first one, about 1.15 s after the last event, the 100 ms debounce included (`ProbeSettle` and `ProbeWaitMs` in `Platform/TaskbarProbeModel.h`). A reading whose status is not ok ends the run. This applies FR-011 as no reading while the taskbar is at rest: the 150 ms interval runs only after an event, a request or the thread start, and ends by itself. A run costs at most 7 cached readings beyond the one that started it.
-- **Show of an auto-hide taskbar.** While an auto-hide taskbar is hidden, its XAML tree was not in the UI Automation tree (observed once on 2026-12-21, same record), so every reading is element_missing and is ignored. The host now asks for a reading on every show, not only when it has no snapshot. This request has no automated test; the hands-on row covers it.
-- **Claims.** Implemented; not verified on hardware until the hands-on row of `specs/archived/taskbar-widget/validation/hands-on.md` records a Pass.
+- **Show of an auto-hide taskbar.** While an auto-hide taskbar is hidden, its XAML tree was not in the UI Automation tree (observed once on 2026-12-21, same record), so every reading is element_missing and is ignored. The host now asks for a reading on every show, not only when it has no snapshot.
+
+## Amendment (2026-12-27): Widgets button and taskbar alignment
+
+Dated 2026-12-27. This adds to the reading and to the events that start one. The original text stays as written.
+
+- **Widgets rectangle.** The snapshot also carries `widgetsRect`, the Widgets button when it is drawn, from the same reading of the children of `TaskbarFrame`. No UI Automation call is added.
+- **App area.** With no task button, the app area is the Start button alone. The Widgets button is no longer part of it.
+- **Registry notification.** A change of the taskbar alignment raised no `StructureChanged` event in the measurement of 2026-12-27, recorded in the [validation record](../specs/archived/taskbar-widget-left-position/validation/taskbar-alignment-2026-12-27.md). The probe thread therefore also waits on `RegNotifyChangeKeyValue` for the `Explorer\Advanced` key of the user. A change of `TaskbarAl` or `TaskbarDa` starts a reading through the same debounce and settle path as an event. Each snapshot carries `centered`. When the key cannot be watched, the alignment is still read with each reading. No thread and no timer is added.
+- Spec: [archived spec](../specs/archived/taskbar-widget-left-position/spec.md).

@@ -19,7 +19,7 @@ Story tags:
 - US5: reasons, Settings and driver install.
 - US6: elevated switch (BUG-001).
 
-## Phase 1: Setup ⏳ (~3h)
+## Phase 1: Setup (~3h)
 
 Records required before any driver or vendor-library code (AGENTS.md, FR-005a), the spike, and the vendored files.
 
@@ -38,12 +38,12 @@ Records required before any driver or vendor-library code (AGENTS.md, FR-005a), 
   - prints the SPD5118 word 0x31 at 0x50 to 0x57 through SmbusPIIX4;
   - prints `IPrincipal::get_UserId` for `\Vitalis\Vitalis`.
 - [x] T005 Download into a new empty temp folder the PawnIO.Modules signed release that contains `AMDFamily17`, `IntelMSR`, `LpcIO`, `SmbusPIIX4` and `SmbusI801`, and the `PawnIO_setup.exe` 2.2.0 release. Record URLs and SHA-256. Copy the files into `native/windows/third_party/pawnio/`, with `SHA256SUMS`, `COPYING` texts (GPL-2.0 with the exception, LGPL-2.1) and a `README.md` with provenance.
-- [x] T006 Run the spike elevated on KSDESK (`Start-Process -Verb RunAs`; the owner accepts UAC). Record every answer of the architecture's Open Questions 1 to 7 in `specs/archived/windows-temperature-fans-power/validation/sensors-spike.md`. Correct `contracts.md` where a value differs. If LpcIO lacks environment-base port I/O, mark Phase 9's board tasks as dropped and tell the owner. Pass: the UAC prompt of the spike was cancelled on 2026-12-08; the owner then ran `tools\windows\validate\Run-SensorSpike.ps1` elevated (validation/sensors-spike.md).
+- [x] T006 Run the spike elevated on KSDESK (`Start-Process -Verb RunAs`; the owner accepts UAC). Correct `contracts.md` where a value differs. If LpcIO lacks environment-base port I/O, mark Phase 9's board tasks as dropped and tell the owner. Pass: the UAC prompt of the spike was cancelled on 2026-12-08; the owner then ran `tools\windows\validate\Run-SensorSpike.ps1` elevated (validation/sensors-spike.md).
 - [x] T007 [P] Add the licence and provenance entries to `licenses/README.md` (PawnIO driver and installer, PawnIO.Modules, NVML not shipped, the register knowledge from LibreHardwareMonitor MPL-2.0 and Linux k10temp, it87 and spd5118), and the shipped notices to `THIRD-PARTY-NOTICES.md`.
 
 **Checkpoint**: ✋ Policy recorded, spike answered, vendored files pinned.
 
-## Phase 2: Foundational ⏳ (~5h)
+## Phase 2: Foundational (~5h)
 
 ⚠️ CRITICAL: blocks everything below
 
@@ -82,7 +82,7 @@ Records required before any driver or vendor-library code (AGENTS.md, FR-005a), 
 
 **Checkpoint**: ✋ Foundation ready. Model, core semantics, executor, mutexes and shell dynamic rows build and pass tests.
 
-## Phase 3: Elevated switch, BUG-001 (US6) ⏳ (~1.5h)
+## Phase 3: Elevated switch, BUG-001 (US6) (~1.5h)
 
 **Goal**: the Settings switch and the resident log read "on" while the task exists. **Independent Test**: reopen Settings on KSDESK with the mode on.
 
@@ -97,7 +97,7 @@ Records required before any driver or vendor-library code (AGENTS.md, FR-005a), 
 
 **Checkpoint**: ✋ BUG-001 fixed and testable on its own.
 
-## Phase 4: Power by component, no driver (US4) ⏳ 🎯 MVP (~5h)
+## Phase 4: Power by component, no driver (US4) 🎯 MVP (~5h)
 
 **Goal**: Power card data and the CPU and GPU power rows for every user. **Independent Test**: `cargo test` plus `Vitalis.exe --render-panel tmp` and `--render-panel cpu` on KSDESK.
 
@@ -132,7 +132,7 @@ Records required before any driver or vendor-library code (AGENTS.md, FR-005a), 
 
 **Checkpoint**: ✋ Power data flows; CPU and GPU power rows visible.
 
-## Phase 5: Per-disk temperature (US3) ⏳ (~2.5h)
+## Phase 5: Per-disk temperature (US3) (~2.5h)
 
 **Goal**: a temperature row for every disk that reports one. **Independent Test**: the Disk panel on KSDESK shows the NVMe temperature and no row for the RAID array.
 
@@ -144,7 +144,7 @@ Records required before any driver or vendor-library code (AGENTS.md, FR-005a), 
 
 **Checkpoint**: ✋ Disk temperatures per disk.
 
-## Phase 6: Temperature panel like macOS (US2, shell) ⏳ (~4h)
+## Phase 6: Temperature panel like macOS (US2, shell) (~4h)
 
 **Goal**: the hero, history, zone card (14 rows, scroll), Fans card (4) and Power card (8). **Independent Test**: `Vitalis.exe --render-panel tmp`, with fake JSON in tests and the real panel on KSDESK, looked at by eye.
 
@@ -175,7 +175,7 @@ Records required before any driver or vendor-library code (AGENTS.md, FR-005a), 
 
 **Checkpoint**: ✋ Panel layout matches macOS with the Tier A data.
 
-## Phase 7: Processor temperature, PawnIO (US1) ⏳ (~4h)
+## Phase 7: Processor temperature, PawnIO (US1) (~4h)
 
 **Goal**: `tmp` and the CPU panel show Tctl, and the zones list the CCDs, in the elevated mode. **Independent Test**: the elevated resident on KSDESK, tray `tmp` and the Temperature panel.
 
@@ -203,7 +203,7 @@ Records required before any driver or vendor-library code (AGENTS.md, FR-005a), 
 
 **Checkpoint**: ✋ Processor temperature on KSDESK.
 
-## Phase 8: Driver install, reasons, Settings (US5) ⏳ (~4h)
+## Phase 8: Driver install, reasons, Settings (US5) (~4h)
 
 **Goal**: turning the elevated mode on installs PawnIO when missing, Settings shows the sensor state, and panels give short reasons. **Independent Test**: helper tests with fakes; `Test-InstallRoundTrip.ps1`; Settings on KSDESK.
 
@@ -223,7 +223,7 @@ Records required before any driver or vendor-library code (AGENTS.md, FR-005a), 
 
 **Checkpoint**: ✋ Install flow, reasons and Settings state.
 
-## Phase 9: Board sensors and memory temperature (US2, Tier B) ⏳ (~5h)
+## Phase 9: Board sensors and memory temperature (US2, Tier B) (~5h)
 
 **Goal**: the Fans card, board zones and memory module zones on KSDESK. **Independent Test**: elevated resident with the Temperature and Memory panels open. Drop the board tasks (T057 to T059) if T006 found no environment-base port I/O in LpcIO.
 
@@ -249,7 +249,7 @@ Records required before any driver or vendor-library code (AGENTS.md, FR-005a), 
 
 **Checkpoint**: ✋ Fans and board and memory zones on KSDESK.
 
-## Final Phase: Polish ⏳ (~3h)
+## Final Phase: Polish (~3h)
 
 - [x] T064 [P] Update `docs/user-guide.md`:
   - which readings need what (Tier A and the elevated mode);

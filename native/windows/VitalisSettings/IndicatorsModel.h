@@ -51,7 +51,7 @@ struct IndicatorView {
     std::string unit = "auto";  // net.down and net.up only: "auto", "kib", "mib" or "bit" (absent means auto; a fresh file has "bit")
 };
 
-// The display mode of settings.json: true for taskbar. A missing or other value is tray, the default (contracts.md).
+// The display mode of settings.json: true for taskbar. A missing or other value is tray, as the core reads a file without the member (contracts.md).
 bool TaskbarModeOf(const winrt::Windows::Data::Json::JsonObject& settings);
 
 // The entry of one indicator. Its style is read from style_macos in taskbar mode and from style_windows otherwise.

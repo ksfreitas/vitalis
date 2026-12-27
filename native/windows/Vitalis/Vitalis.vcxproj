@@ -9,8 +9,11 @@
     <NuGetTargetPlatformIdentifier>Windows</NuGetTargetPlatformIdentifier>
     <NuGetTargetPlatformVersion>$(WindowsTargetPlatformVersion)</NuGetTargetPlatformVersion>
   </PropertyGroup>
-  <!-- Microsoft.Windows.CppWinRT supplies the winrt/*.h headers used by CoreJson through CoreBridge. -->
+  <!-- Microsoft.Windows.CppWinRT supplies the winrt/*.h headers used by CoreJson through CoreBridge, and by the tray menu.
+       Microsoft.WindowsAppSDK is the WinUI 3 runtime of the tray context menu, which loads it on the first open of the menu
+       (ADR 0008, amendment; licenses/README.md). -->
   <ItemGroup>
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.5.1" />
     <PackageReference Include="Microsoft.Windows.CppWinRT" Version="3.0.260818.1" />
   </ItemGroup>
   <ItemGroup Label="ProjectConfigurations">
@@ -27,21 +30,51 @@
     <VCProjectVersion>17.0</VCProjectVersion>
     <ProjectGuid>{3A4AD83A-8BB7-4DAF-A628-77D4E5A7F47E}</ProjectGuid>
     <RootNamespace>Vitalis</RootNamespace>
-    <!-- Same target platform and runtime identifier as TelaViva; NuGet restore of the CppWinRT package needs both. -->
+    <CppWinRTOptimized>true</CppWinRTOptimized>
+    <CppWinRTRootNamespaceAutoMerge>true</CppWinRTRootNamespaceAutoMerge>
+    <MinimalCoreWin>true</MinimalCoreWin>
+    <DefaultLanguage>en-US</DefaultLanguage>
+    <!-- Keep the Windows Store application type: it wires the XAML compile passes into the C++ build, as VitalisSettings does. -->
+    <ApplicationType>Windows Store</ApplicationType>
+    <ApplicationTypeRevision>10.0</ApplicationTypeRevision>
+    <MinimumVisualStudioVersion>16.0</MinimumVisualStudioVersion>
+    <AppContainerApplication>false</AppContainerApplication>
     <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
-    <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
-    <CppWinRTGenerateWindowsMetadata>false</CppWinRTGenerateWindowsMetadata>
+    <!-- Windows 10 22H2 is supported, so the minimum is 10.0.19045.0 (the same as VitalisSettings). -->
+    <WindowsTargetPlatformMinVersion>10.0.19045.0</WindowsTargetPlatformMinVersion>
+    <UseWinUI>true</UseWinUI>
+    <!-- NuGet restore asks for win10-x64 with the Windows Store application type and win-x64 otherwise, so both are listed; ARM64 is a later feature. -->
+    <RuntimeIdentifiers>win10-x64;win-x64</RuntimeIdentifiers>
+    <EnableMsixTooling>true</EnableMsixTooling>
+    <!-- Unpackaged and self-contained: the Windows App SDK runtime ships next to Vitalis.exe, so no bootstrap runs. -->
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <WindowsAppSDKBootstrapInitialize>false</WindowsAppSDKBootstrapInitialize>
+    <!-- No auto-initializer: it would load the Windows App SDK runtime at every start. The menu thread loads it (Host\TrayMenuHost.cpp). -->
+    <WindowsAppSdkUndockedRegFreeWinRTInitialize>false</WindowsAppSdkUndockedRegFreeWinRTInitialize>
+    <AppxPackage>false</AppxPackage>
+    <WindowsPackageType>None</WindowsPackageType>
+    <!-- The check applies only to packages.config projects; see VitalisSettings.vcxproj for the reason these two are off. -->
+    <WindowsAppSDKMLVerifyTransitiveDependencies>false</WindowsAppSDKMLVerifyTransitiveDependencies>
+    <WindowsAppSDKVerifyTransitiveDependencies>false</WindowsAppSDKVerifyTransitiveDependencies>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="Configuration">
     <ConfigurationType>Application</ConfigurationType>
     <UseDebugLibraries>true</UseDebugLibraries>
+    <CharacterSet>Unicode</CharacterSet>
+    <DesktopCompatible>true</DesktopCompatible>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="Configuration">
     <ConfigurationType>Application</ConfigurationType>
     <UseDebugLibraries>false</UseDebugLibraries>
+    <CharacterSet>Unicode</CharacterSet>
+    <DesktopCompatible>true</DesktopCompatible>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <PropertyGroup>
+    <AppxPriInitialPath>
+    </AppxPriInitialPath>
+  </PropertyGroup>
   <ImportGroup Label="ExtensionSettings" />
   <ImportGroup Label="Shared" />
   <ImportGroup Label="PropertySheets" />
@@ -56,8 +89,12 @@
   <ItemDefinitionGroup>
     <ClCompile>
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
-      <!-- Includes Platform/*.h relative to native\windows; Generated holds headers produced at build time (string tables). -->
-      <AdditionalIncludeDirectories>$(IntDir)Generated;$(MSBuildThisFileDirectory)..;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalOptions>%(AdditionalOptions) /bigobj</AdditionalOptions>
+      <!-- Removes the XAML-generated wWinMain, so Main.cpp keeps its options and its single-instance check. -->
+      <PreprocessorDefinitions>DISABLE_XAML_GENERATED_MAIN;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <!-- Includes Platform/*.h relative to native\windows; Generated holds headers produced at build time (string tables).
+           This folder holds pch.h, which the tray menu files include by name (PrecompiledHeader is NotUsing). -->
+      <AdditionalIncludeDirectories>$(IntDir)Generated;$(MSBuildThisFileDirectory);$(MSBuildThisFileDirectory)..;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <ResourceCompile>
       <!-- Resource scripts live in Resources\; Generated holds build-time headers they may include. -->
@@ -70,8 +107,9 @@
     <Link>
       <!-- Win32 GUI subsystem: the entry point is wWinMain, not main. -->
       <SubSystem>Windows</SubSystem>
-      <!-- Libraries a Rust staticlib built on std and windows-sys needs on x86_64-pc-windows-msvc. -->
-      <AdditionalDependencies>vitalis_core.lib;ws2_32.lib;userenv.lib;ntdll.lib;bcrypt.lib;advapi32.lib;kernel32.lib;dbghelp.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <!-- Libraries a Rust staticlib built on std and windows-sys needs on x86_64-pc-windows-msvc. dwmapi and shcore serve the
+           tray menu window (frame attributes and the DPI of the monitor under the icon). -->
+      <AdditionalDependencies>vitalis_core.lib;ws2_32.lib;userenv.lib;ntdll.lib;bcrypt.lib;advapi32.lib;kernel32.lib;dbghelp.lib;dwmapi.lib;shcore.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <AdditionalLibraryDirectories>$(SolutionDir)..\..\target\$(RustProfileDir);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
     </Link>
   </ItemDefinitionGroup>
@@ -81,6 +119,29 @@
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="*.cpp;Host\*.cpp;Panels\*.cpp" />
+    <!-- Generated by the XAML compile pass; it holds the wWinMain that DISABLE_XAML_GENERATED_MAIN removes. -->
+    <ClCompile Include="$(GeneratedFilesDir)module.g.cpp" />
+  </ItemGroup>
+  <!-- Each XAML page's code files depend on its .xaml file, so the XAML compiler generates its binding code (.g.hpp).
+       %(Filename) of X.xaml.cpp is X.xaml, which gives the dependency for every page without a per-page edit. -->
+  <ItemGroup>
+    <ClCompile Update="*.xaml.cpp">
+      <DependentUpon>%(Filename)</DependentUpon>
+    </ClCompile>
+    <ClInclude Update="*.xaml.h">
+      <DependentUpon>%(Filename)</DependentUpon>
+    </ClInclude>
+  </ItemGroup>
+  <ItemGroup>
+    <ApplicationDefinition Include="MenuApp.xaml" />
+    <Page Include="TrayMenuWindow.xaml">
+      <SubType>Designer</SubType>
+    </Page>
+  </ItemGroup>
+  <ItemGroup>
+    <Midl Include="Vitalis.idl">
+      <SubType>Code</SubType>
+    </Midl>
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="Resources\*.rc" />
@@ -91,6 +152,14 @@
     </ProjectReference>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <!-- Both apps build into one output folder, and CppWinRTAddXamlReferences adds every .winmd of that folder to the XAML compile.
+       The XAML metadata providers of the apps must not be compiled into each other, so the two app WinMDs are dropped here. -->
+  <Target Name="ExcludeAppWinMDFromXamlReferences" AfterTargets="CppWinRTAddXamlReferences">
+    <ItemGroup>
+      <_AppWinMDNotForXaml Include="Vitalis.winmd;VitalisSettings.winmd" />
+      <XamlReferencesToCompile Remove="@(_AppWinMDNotForXaml)" MatchOnMetadata="FileName;Extension" />
+    </ItemGroup>
+  </Target>
   <!-- Builds vitalis_core.lib before compiling; cargo skips the work when the Rust sources did not change.
        IgnoreStandardErrorWarningFormat keeps rustc warnings out of the MSBuild warning count, so native warnings stay visible.
        A non-zero exit code still fails the build. -->

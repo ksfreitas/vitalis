@@ -17,6 +17,7 @@
 
 #include <dxgiformat.h>
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <utility>
 
@@ -40,6 +41,9 @@ constexpr UINT kBaseDpi = 96;
 constexpr float kScrollLineDip = 40.0f;
 // Lines per wheel notch when SPI_GETWHEELSCROLLLINES cannot be read (the system default).
 constexpr UINT kDefaultWheelLines = 3;
+// The timer of a fade (ADR 0023), about one step per frame at 60 Hz. The window has no other timer.
+constexpr UINT_PTR kFadeTimerId = 1;
+constexpr UINT kFadeTimerIntervalMs = 16;
 
 // Windows 11 22H2 is build 22621. The corner preference attribute needs it.
 constexpr DWORD kWindows11_22H2Build = 22621;
@@ -118,9 +122,15 @@ bool SameBarState(const SCROLLINFO& a, const SCROLLINFO& b)
     return a.nMin == b.nMin && a.nMax == b.nMax && a.nPage == b.nPage && a.nPos == b.nPos;
 }
 
+// Milliseconds of the monotonic clock, for the fade. GetTickCount64 advances in steps of about 16 ms, too coarse for it.
+std::int64_t FadeClockMs()
+{
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
 }  // namespace
 
-PanelWindow::PanelWindow(IPanelWindowDelegate& delegate, std::unique_ptr<IPanelContent> content, const RECT& anchorRect)
+PanelWindow::PanelWindow(IPanelWindowDelegate& delegate, std::unique_ptr<IPanelContent> content, const RECT& anchorRect, bool animate)
     : delegate_(delegate), content_(std::move(content)), anchor_(anchorRect)
 {
     static const bool classRegistered = [] {
@@ -155,7 +165,8 @@ PanelWindow::PanelWindow(IPanelWindowDelegate& delegate, std::unique_ptr<IPanelC
     // Hidden at creation, sized and shown below. The panel opens by a click, so it is always activated. WS_VSCROLL is the
     // native bar of the body (ADR 0016): it is shown only while the body is taller than the work area (ShowScrollBar).
     // WS_CLIPCHILDREN keeps the painting of the body off the child scroll bar of the disk list (UpdateInnerScrollBar).
-    const DWORD exStyle = WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
+    // WS_EX_LAYERED lets the fade set the window opacity (ADR 0023); it stays on for the life of the window.
+    const DWORD exStyle = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_LAYERED;
     hwnd_ = CreateWindowExW(exStyle, kWindowClassName, L"", WS_POPUP | WS_VSCROLL | WS_CLIPCHILDREN, 0, 0, 1, 1, nullptr,
                             nullptr, GetModuleHandleW(nullptr), this);
     if (hwnd_ == nullptr) {
@@ -164,6 +175,8 @@ PanelWindow::PanelWindow(IPanelWindowDelegate& delegate, std::unique_ptr<IPanelC
     }
 
     ApplyWindowAttributes();
+    // A layered window shows nothing until its opacity is set, so it is set before the window is shown.
+    ArmFadeIn(animate);
     Relayout();
     ShowWindow(hwnd_, SW_SHOWNORMAL);
     Activate();
@@ -182,6 +195,91 @@ void PanelWindow::Destroy()
     ClosePanelRowGraph();
     if (hwnd_ != nullptr) {
         DestroyWindow(hwnd_);
+    }
+}
+
+void PanelWindow::SetOpacity(std::uint8_t alpha)
+{
+    SetLayeredWindowAttributes(hwnd_, 0, alpha, LWA_ALPHA);
+}
+
+void PanelWindow::ArmFadeIn(bool animate)
+{
+    if (hwnd_ == nullptr || closing_) {
+        return;
+    }
+    KillTimer(hwnd_, kFadeTimerId);
+    // The abandoned run is forgotten, so a tick already queued changes nothing and a later fade out starts from full opacity.
+    fade_ = PanelFade{};
+    fadeArmed_ = animate;
+    SetOpacity(animate ? 0 : 255);
+}
+
+void PanelWindow::StartFadeIn()
+{
+    if (hwnd_ == nullptr || closing_ || !fadeArmed_) {
+        return;
+    }
+    fadeArmed_ = false;
+    // The content is painted while the window is still invisible, so no step of the fade shows the old picture.
+    UpdateWindow(hwnd_);
+    const std::int64_t now = FadeClockMs();
+    fade_.StartIn(now);
+    BeginFade(true, now);
+}
+
+void PanelWindow::FadeOut()
+{
+    if (hwnd_ == nullptr || closing_) {
+        return;
+    }
+    // A window that was never shown has nothing to fade.
+    if (fadeArmed_) {
+        Destroy();
+        return;
+    }
+    closing_ = true;
+    // The chart closes when the panel starts to close (FR-014), not when its picture goes.
+    ClosePanelRowGraph();
+    // Clicks reach what is under the fading picture.
+    SetWindowLongPtrW(hwnd_, GWL_EXSTYLE, GetWindowLongPtrW(hwnd_, GWL_EXSTYLE) | WS_EX_TRANSPARENT);
+    const std::int64_t now = FadeClockMs();
+    fade_.StartOut(now);
+    BeginFade(false, now);
+}
+
+void PanelWindow::BeginFade(bool opening, std::int64_t nowMs)
+{
+    fadingIn_ = opening;
+    fadeStartMs_ = nowMs;
+    fadeSteps_ = 0;
+    if (SetTimer(hwnd_, kFadeTimerId, kFadeTimerIntervalMs, nullptr) != 0) {
+        return;
+    }
+    // No timer: the window does not stay invisible or half faded.
+    if (opening) {
+        SetOpacity(255);
+    } else {
+        Destroy();
+    }
+}
+
+void PanelWindow::OnFadeTick()
+{
+    // A tick that was already queued when its fade ended or was replaced changes nothing.
+    if (fadeArmed_ || !fade_.Active()) {
+        return;
+    }
+    const std::int64_t now = FadeClockMs();
+    SetOpacity(fade_.Alpha(now));
+    ++fadeSteps_;
+    if (fade_.Active()) {
+        return;
+    }
+    KillTimer(hwnd_, kFadeTimerId);
+    delegate_.OnPanelFadeFinished(fadingIn_, now - fadeStartMs_, fadeSteps_);
+    if (!fadingIn_) {
+        Destroy();
     }
 }
 
@@ -833,8 +931,9 @@ void PanelWindow::Paint()
 
 void PanelWindow::ServeAccessibility(PanelA11yRequest& request)
 {
-    // The provider stopped waiting (its call timed out): nothing is written into the request and the content is not touched.
-    if (!content_ || hwnd_ == nullptr || request.cancelled.load()) {
+    // The provider stopped waiting (its call timed out), or the window is fading out (ADR 0023): nothing is written into the
+    // request and the content is not touched.
+    if (!content_ || hwnd_ == nullptr || closing_ || request.cancelled.load()) {
         return;
     }
     if (request.action != PanelA11yRequest::Action::Capture) {
@@ -973,6 +1072,18 @@ LRESULT CALLBACK PanelWindow::WindowProc(HWND hwnd, UINT message, WPARAM wParam,
 LRESULT PanelWindow::Dispatch(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
 {
     try {
+        // A window that is fading out is a picture only (ADR 0023): it takes no input, changes nothing it shows and is not
+        // offered to UI Automation.
+        if (closing_) {
+            switch (PanelClosingRoute(message)) {
+            case PanelClosingMessage::Swallow:
+                return 0;
+            case PanelClosingMessage::SystemDefault:
+                return DefWindowProcW(hwnd, message, wParam, lParam);
+            case PanelClosingMessage::Handle:
+                break;
+            }
+        }
         // A message may change what the panel shows (a click, a key, a size), so the accessible snapshot kept before it is stale.
         // Counted for every message (correctness first), so a paint or a move counts too (F-F15).
         ++contentGeneration_;
@@ -1174,6 +1285,12 @@ LRESULT PanelWindow::Dispatch(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPa
                     a11y_ = std::make_unique<PanelAccessibility>(hwnd);
                 }
                 return a11y_->Return(wParam, lParam);
+            }
+            break;
+        case WM_TIMER:
+            if (wParam == kFadeTimerId) {
+                OnFadeTick();
+                return 0;
             }
             break;
         case WM_DESTROY:

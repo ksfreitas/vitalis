@@ -208,6 +208,11 @@ public:
     // reports a rectangle. Used for NIN_* notifications, which carry the anchor point in wParam.
     std::optional<TrayHit> FindSlot(POINT anchor);
 
+    // The rectangle of the icon that a notification with this anchor point came from, used to tell a keyboard request from a
+    // mouse one: the application icon in AppIconOnly mode, and otherwise the icon FindSlot picks. Nullopt when the shell
+    // reports no rectangle.
+    std::optional<RECT> IconRectAt(POINT anchor);
+
     // True when the point lies inside the rectangle of a shown icon. No nearest fallback: a point between icons is not on one.
     // Used for NIN_POPUPCLOSE, which carries no identity, to tell whether the pointer is still on an indicator.
     bool PointInIndicator(POINT point);

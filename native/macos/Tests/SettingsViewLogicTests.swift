@@ -511,16 +511,20 @@ final class SettingsViewLogicTests: XCTestCase {
 
     // MARK: Layout
 
-    func testTheWindowOpensAt880By640AndNeverShrinksBelowItsMinimum() {
-        XCTAssertEqual(SettingsLayout.windowSize, CGSize(width: 880, height: 640))
-        XCTAssertEqual(SettingsLayout.minimumSize, CGSize(width: 820, height: 520))
-        XCTAssertEqual(SettingsLayout.minimumSize.width, SettingsLayout.sidebarWidth.ideal + SettingsLayout.formMaxWidth,
-                       "the sidebar at its ideal width and the full column of the general pages")
+    func testTheWindowOpensAt1100By800AndNeverShrinksBelowItsMinimum() {
+        XCTAssertEqual(SettingsLayout.windowSize, CGSize(width: 1100, height: 800))
+        XCTAssertEqual(SettingsLayout.minimumSize, CGSize(width: 760, height: 560))
         XCTAssertLessThan(SettingsLayout.minimumSize.width, SettingsLayout.windowSize.width)
         XCTAssertEqual(SettingsLayout.formWidth(for: .general), 560)
         XCTAssertEqual(SettingsLayout.formWidth(for: .indicators), 640)
         XCTAssertEqual(SettingsLayout.formWidth(for: .about), 560)
         XCTAssertEqual(SettingsLayout.rowMinHeight, 40)
+    }
+
+    func testTheOpeningSizeIsCutDownToASmallScreen() {
+        XCTAssertEqual(SettingsLayout.openingSize(visible: CGSize(width: 3000, height: 1600)), CGSize(width: 1100, height: 800))
+        XCTAssertEqual(SettingsLayout.openingSize(visible: CGSize(width: 1280, height: 775)), CGSize(width: 1100, height: 775))
+        XCTAssertEqual(SettingsLayout.openingSize(visible: CGSize(width: 1000, height: 700)), CGSize(width: 1000, height: 700))
     }
 
     // MARK: Options sheet height

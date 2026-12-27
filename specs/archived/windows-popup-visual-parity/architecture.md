@@ -186,8 +186,3 @@ The C ABI does not change. JSON changes: `numbers.temperature` on Windows CPU, `
 ## Open Questions
 
 None. The owner decided on 2026-12-08 to continue without further questions; the choices above are the design's.
-
-## Next Steps
-
-1. Review this architecture.
-2. Run `/codeadvisor-dev:plan`.

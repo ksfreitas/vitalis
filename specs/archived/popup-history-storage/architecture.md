@@ -77,7 +77,7 @@ Every numeric row of the six module panels gets a history series in the existing
 **What**: Windows: `RowGraphWindow`, a `WS_POPUP` window with `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST`, owned by the panel window, shown with `SW_SHOWNOACTIVATE`, answering `WM_MOUSEACTIVATE` with `MA_NOACTIVATE`, and drawing with Direct2D like the panel. It has its own 200 ms close timer. macOS: `RowGraphPanel`, an `NSPanel` with `.nonactivatingPanel` and `.borderless`, `becomesKeyOnlyIfNeeded`, a level above the popover window, attached as a child window of the popover's window, and hosting a SwiftUI card. Both shells share the logic as pure, tested code: the hover state machine (row and chart form one hover region; close 200 ms after leaving both; one chart at a time), placement (left of the panel, centred on the row, on screen, right when the left has no room) and the chart's own range state, which starts at the panel's range and never writes back (FR-013).
 **Why**: The Windows panel closes on deactivation (`PanelWindow.cpp:923-933`) and the macOS popover is transient (`PopoverController.swift:343`). An activating chart window would close the panel. The panel rules forbid a timer on the panel (`PanelController.h:12`), so the timer belongs to the chart window.
 **Alternatives Considered**: Draw the chart inside the panel (the package says the panel does not change). A tooltip window class (cannot host the range buttons).
-**Trade-offs**: On macOS, a click in a child window of a transient popover may count as "outside". Risk R1 and phase spike M0 cover it.
+**Trade-offs**: On macOS, a click in a child window of a transient popover may count as "outside". Risk R1 covers it.
 
 ### Decision 10: History card drawing is extracted and shared
 
@@ -155,7 +155,7 @@ Every numeric row of the six module panels gets a history series in the existing
 
 ### User Story Mapping
 
-**US-001 Floating chart on hover or focus.** Files: `panel.rs`, `history_rows.rs`, shell row views, `RowGraphRules`, `RowGraphWindow`/`RowGraphPanel`, `HistoryCardView`/`RowGraphCard`. Depends on Decisions 1, 9 and 10. Tests: core JSON tests for `history` on every row kind and none on processes; shell rule tests for hover timing, placement and one-at-a-time; render tests of the card at the small size; hands-on checklist.
+**US-001 Floating chart on hover or focus.** Files: `panel.rs`, `history_rows.rs`, shell row views, `RowGraphRules`, `RowGraphWindow`/`RowGraphPanel`, `HistoryCardView`/`RowGraphCard`. Depends on Decisions 1, 9 and 10. Tests: core JSON tests for `history` on every row kind and none on processes; shell rule tests for hover timing, placement and one-at-a-time; render tests of the card at the small size.
 
 **US-002 Independent range.** Files: `RowGraphRules` range state; Windows `RangeSelection` (per-instance state that does not write the module memory); macOS `RowGraphModel` (own `PanelRange`, never `PanelRangeMemory.shared`) with `RowGraphRangeMemory` (the range last picked in a floating chart, shared by all floating charts and kept until the app restarts; spec Decision D10). Tests: a range change in the chart leaves the panel's remembered range unchanged, and the next chart opens on the range last picked.
 
@@ -165,7 +165,7 @@ Every numeric row of the six module panels gets a history series in the existing
 
 **US-005 No process history.** Files: `planner.rs` (history sets exclude process sources), `history_rows.rs` (no process keys). Tests: a test that walks every published key and asserts none comes from process data; a planner test that no history set contains `PROCESSES` or `NET_PROCESSES`.
 
-**US-006 No noticeable cost.** Files: `history/store.rs`, `history/file.rs`. Tests: one index rewrite for many new keys; coalesced write count (a write counter in the file layer under `cfg(test)`); crash tests extended to runs. Hardware: SC-002 to SC-005 measured and recorded in the validation records of both platforms.
+**US-006 No noticeable cost.** Files: `history/store.rs`, `history/file.rs`. Tests: one index rewrite for many new keys; coalesced write count (a write counter in the file layer under `cfg(test)`); crash tests extended to runs.
 
 **US-007 Design package.** Files: `design/vitalis-design-system/**`. Tests: `cargo test` (gen-tokens and gen-assets checks), a grep check for pt-BR text in the package.
 
@@ -190,10 +190,10 @@ Every numeric row of the six module panels gets a history series in the existing
 
 | Risk | Impact | Mitigation |
 |---|---|---|
-| R1. A click in the child `NSPanel` closes the transient `NSPopover` | Range buttons in the macOS chart unusable | Spike M0 before the macOS chart work: try child window plus non-activating panel; if it closes, handle range changes from the panel's keys and make the chart click-through, or move the popover to `.applicationDefined` with the existing outside-click handling (`PopoverController.swift:430-438`) |
-| R2. IOReport channels cannot be mapped to perf levels on every Apple chip | Wrong per-class clocks | Map by channel name prefix and core count from `hw.perflevel*`; fall back to the single `cpu.freq` series when counts disagree; verify on the Mac and record in validation |
-| R3. Windows wildcard PDH or hybrid classes differ on the test machine | Per-class clock unverified on Windows | Pure averaging tested with fixtures; non-hybrid machines produce one class; hybrid check recorded as Not run until a hybrid machine is available |
-| R4. Background reads exceed the 0.1 point CPU budget (SC-003) | Fails the owner's limit | Measure per source on both platforms in the validation run; the interval setting and the keep set allow tuning; the GPU detail node walk (0.5 ms per node, `windows/gpu.rs:13-16`) is the first candidate to read every other interval |
+| R1. A click in the child `NSPanel` closes the transient `NSPopover` | Range buttons in the macOS chart unusable | If it closes, handle range changes from the panel's keys and make the chart click-through, or move the popover to `.applicationDefined` with the existing outside-click handling (`PopoverController.swift:430-438`) |
+| R2. IOReport channels cannot be mapped to perf levels on every Apple chip | Wrong per-class clocks | Map by channel name prefix and core count from `hw.perflevel*`; fall back to the single `cpu.freq` series when counts disagree |
+| R3. Windows wildcard PDH or hybrid classes differ on the test machine | Per-class clock | Pure averaging tested with fixtures; non-hybrid machines produce one class |
+| R4. Background reads exceed the 0.1 point CPU budget (SC-003) | Fails the owner's limit | The interval setting and the keep set allow tuning; the GPU detail node walk (0.5 ms per node, `windows/gpu.rs:13-16`) is the first candidate to read every other interval |
 | R5. Many macOS zones make the first upgrade flush heavy | Disk spike once | Decision 8a: one rewrite; file of about 150 series is about 5 MB |
 | R6. Panel JSON payload budget tests fail | Test failure | `history` is omitted on rows without series and `role` on single-series rows; adjust the budget with a recorded reason if needed |
 | R7. The extracted History card drifts from the panel look | Visual regression | Render tests before and after extraction must match |
@@ -201,8 +201,3 @@ Every numeric row of the six module panels gets a history series in the existing
 ## Open Questions
 
 None. Spec decisions D1 to D6 cover scope. The decisions above cover the technical choices.
-
-## Next Steps
-
-1. Review this architecture.
-2. Run `/codeadvisor-dev:plan`.

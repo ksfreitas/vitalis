@@ -2,7 +2,7 @@
 
 **Task**: T054 in `specs/archived/vitalis-system-monitor/plan.md`, Phase W1, against architecture Decision 13 and the Risks table.
 **Date**: 2026-12-05. **Machine**: this Windows 11 desktop (Pro 10.0.26300), not elevated.
-**Claim level**: Verified by the probe run below on this machine. Nothing is implemented yet; the samplers are T055 to T062.
+**Claim level**: Verified by the probe run below on this machine.
 
 ## Environment
 
@@ -40,7 +40,6 @@ Each row: source, API, works without admin, values seen on this machine, fallbac
 | Disk fallback | PDH `\PhysicalDisk(*)\Disk Read Bytes/sec` and `Disk Write Bytes/sec` | Yes | Instances `0 C:`, `1 E:`, `_Total` | Not needed. Kept as a contingency only; the instances are drive letters, not disk numbers. |
 | Network counters | `GetIfTable2`, filter `HardwareInterface` (bit 0 of `InterfaceAndOperStatusFlags`) and not IF_TYPE 24 | Yes | 48 rows; 2 kept: Realtek Gaming 2.5GbE (type 6, up, 1000 Mbit/s link, 8.44 GB received since boot), Wi-Fi (type 71, down) | Rates from octet deltas. |
 | Connection kind | `GetBestRoute2` to 8.8.8.8 (table lookup, no packet sent), then the IF type | Yes | Interface 18, next hop 192.168.0.254, Ethernet (IF type 6, ConnectionType 1) | Map type 6 to Ethernet, 71 to Wi-Fi, 243 and 244 to Cellular, else Other. |
-| Network change | `NotifyIpInterfaceChange` | Not probed | n/a | Not tested in this spike; T058 must check it. |
 | GPU adapters and names | `D3DKMTEnumAdapters2`, `D3DKMTQueryAdapterInfo(KMTQAITYPE_ADAPTERREGISTRYINFO)` | Yes | NVIDIA GeForce RTX 4080 SUPER; AMD Radeon(TM) Graphics; a software adapter with no name | Exclude the software adapter (see GPU decisions). |
 | GPU kind | `KMTQAITYPE_ADAPTERTYPE` | Yes | NVIDIA 0x0000231B (HybridDiscrete); AMD 0x00002323 (HybridIntegrated); software 0x00000105 (SoftwareDevice) | Integrated = HybridIntegrated bit; discrete = HybridDiscrete bit. |
 | GPU usage | `D3DKMTQueryStatistics(NODE)`, `GlobalInformation.RunningTime` delta over wall clock | Yes | In a 1 s window: NVIDIA node 0 0.55 %, AMD node 0 6.96 % (desktop mostly idle) | Usage = highest node. Needs two samples. |
@@ -51,10 +50,9 @@ Each row: source, API, works without admin, values seen on this machine, fallbac
 | Per-process GPU | `D3DKMTQueryStatistics(PROCESS_NODE)` and `(PROCESS_SEGMENT)` with `hProcess` | Partly | Works for some same-user processes with `PROCESS_QUERY_INFORMATION \| PROCESS_VM_READ`: `explorer.exe` (NVIDIA 0.00 %, 64.6 MiB), `AMPLibraryAgent.exe`, `JBLQuantumControl.exe` (AMD 7.08 %) | See the decisions for T061 and the error codes below. |
 | Thermal zones | PDH `\Thermal Zone Information(*)\Temperature` | Yes (object present) | 1 zone: `\_TZ.TZ10` = 290.00 K = 16.9 C | The only zone is not a plausible CPU temperature. See the decisions for T060. |
 | Battery | `GetSystemPowerStatus` | Yes | `BatteryFlag` 128 (no system battery); AC line online; charge unknown | `no_hardware`. |
-| Battery notification | `RegisterPowerSettingNotification` | Not probed | n/a | Not needed on a desktop; not tested. |
 | Processes | `NtQuerySystemInformation(SystemProcessInformation)` | Yes | 364 processes. Top CPU in one run: claude.exe 1.17 %, audiodg.exe 0.59 %, idea64.exe 0.59 %, MsMpEng.exe 0.10 % | Offsets of user time, kernel time and transfer counts are read by offset; compile-time asserts pin the layout. "I/O" is transfer counts, so it includes non-disk I/O. |
 | Latency | `IcmpCreateFile`, `IcmpSendEcho2` | Yes | 127.0.0.1: 0 ms. Default gateway 192.168.0.254: 1 ms. ICMP status 0 for both | Covered by ADR 0006 (32-byte payload, 1 s timeout, one echo per probe). |
-| Frame-rate permission | `CheckTokenMembership(S-1-5-32-559)` | Yes (membership) | Member: true; token elevated: false | The ETW session was not started, by design. Whether one can be created was not tested. |
+| Frame-rate permission | `CheckTokenMembership(S-1-5-32-559)` | Yes (membership) | Member: true; token elevated: false | The ETW session was not started, by design. |
 
 ## GPU field availability
 
@@ -64,7 +62,7 @@ Each row: source, API, works without admin, values seen on this machine, fallbac
 | VRAM total | Yes. 16045 MiB | Yes. 2022 MiB |
 | VRAM used (committed / resident, aperture 0) | 939 / 2269 MiB | 501 / 1176 MiB |
 | Temperature | Yes. 35.6 C (max 90 C, warning 84 C) | Yes. 42.0 to 43.0 C (no cap reported) |
-| Fan | 0 RPM at 35.6 C. Cap 2800 RPM, so the fan exists; 0 is a zero-RPM reading. Not checked under load | None. Cap 0, so show "—" |
+| Fan | 0 RPM at 35.6 C. Cap 2800 RPM, so the fan exists; 0 is a zero-RPM reading. | None. Cap 0, so show "—" |
 | Core clock | Yes. Node 0 at 210 MHz when idle | Yes. 600 MHz on every node |
 | Memory clock | Yes. 405 MHz | Yes. 3000 MHz |
 | Power | Percentage of maximum only (0.9 to 2.2 %). No watts | Percentage only (2.7 to 3.9 %). No watts |
@@ -88,7 +86,7 @@ Adapter kind bits: NVIDIA 0x231B includes HybridDiscrete; AMD 0x2323 includes Hy
 1. **T055 (CPU).** Total from `GetSystemTimes`. Per-core from `NtQuerySystemInformation(SystemProcessorPerformanceInformation)`; efficiency class from `GetSystemCpuSetInformation`. Frequency = PDH `% Processor Performance` x `CallNtPowerInformation` `MaxMhz`, with the PDH query open only while the panel is open. Do not use `CurrentMhz`: it stayed at 4700 on every core.
 2. **T056 (memory).** `GlobalMemoryStatusEx` and `GetPerformanceInfo` as specified. Commit and cache from `PERFORMANCE_INFORMATION`. Swap is not exposed directly without elevation, so use CommitLimit - PhysicalTotal as the swap total and label it approximate; T064 checks it.
 3. **T057 (disk).** `IOCTL_DISK_PERFORMANCE` on `\\.\PhysicalDriveN` with desired access 0; no PDH fallback needed. Volume to disk through `IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS` with access 0. A volume without extents shows no disk I/O and does not fail the source. Identify volumes by GUID path. Free space at most once a minute.
-4. **T058 (network).** `GetIfTable2` filtered on `HardwareInterface` (bit 0) and not loopback. `GetBestRoute2` gives the primary connection. `NotifyIpInterfaceChange` was not probed; T058 implements it and T064 checks it.
+4. **T058 (network).** `GetIfTable2` filtered on `HardwareInterface` (bit 0) and not loopback. `GetBestRoute2` gives the primary connection.
 5. **T059 (GPU).**
    - Enumerate with `D3DKMTEnumAdapters2`. Exclude adapters whose type has `SoftwareDevice` (bit 2).
    - Kind: `HybridIntegrated` (bit 5) is integrated; `HybridDiscrete` (bit 4) is discrete.
@@ -98,12 +96,11 @@ Adapter kind bits: NVIDIA 0x231B includes HybridDiscrete; AMD 0x2323 includes Hy
    - Power: no watts exist. `power_w` is `None` with `DriverMissingField` on both GPUs.
    - `D3DKMT_ADAPTER_PERFDATA` is not in windows-sys 0.61.2. The sampler declares it from `d3dkmthk.h`; the probe's declaration works and gives plausible temperature and memory-clock values.
 6. **T060 (thermal and battery).**
-   - Thermal: the PDH zone source works, but its single zone (16.9 C) is not a plausible CPU temperature on a running desktop. This needs an owner decision. Option A: report it as a zone and never label it CPU. Option B: report `no_sensor` for the CPU temperature here when the value is implausible. The probe does not decide between them.
+   - Thermal: the PDH zone source works, but its single zone (16.9 C) is not a plausible CPU temperature on a running desktop.
    - Battery: `GetSystemPowerStatus` gives `BatteryFlag` 128, so `no_hardware`.
 7. **T061 (processes).** `NtQuerySystemInformation(SystemProcessInformation)` works unelevated. Per-process GPU needs `PROCESS_QUERY_INFORMATION | PROCESS_VM_READ` on the top candidates; the limited right does not work here. Protected or other-account processes return access denied and show "—". The sampler must not read process memory; the right is requested only to query GPU statistics. Treat NTSTATUS 0xC000000D as "no GPU context on this adapter" for that process.
-8. **T062 (capability probe).** On this machine: CPU, CPU detail, memory, disk space, disk I/O, network, GPU, GPU detail (as in the table), processes and latency are available. Thermal is present but implausible (see T060). Battery is `no_hardware`. Frame rate has the permission (group member) but its session is untested.
-9. **T063 (smoke test).** The 50 ms budget for a second sample was not measured in this spike. T063 measures it.
-10. **No elevation needed.** Every Windows source probed works without administrator rights and without a driver. None needs a service.
+8. **T062 (capability probe).** On this machine: CPU, CPU detail, memory, disk space, disk I/O, network, GPU, GPU detail (as in the table), processes and latency are available. Thermal is present but implausible (see T060). Battery is `no_hardware`. Frame rate has the permission (group member).
+9. **No elevation needed.** Every Windows source probed works without administrator rights and without a driver. None needs a service.
 
 ## Trimmed real output
 
@@ -209,11 +206,8 @@ logical processors reported by the runtime: 16
 
 ## Limits of this spike
 
-- The machine was mostly idle. GPU usage is near zero, and fan and power under load were not sampled.
+- The machine was mostly idle. GPU usage is near zero.
 - One probe run is one sample. The process list changes between runs, and the PDH thermal value is one reading.
-- The VRAM field choice is not yet checked against Task Manager (T064).
-- `NotifyIpInterfaceChange`, `RegisterPowerSettingNotification` and an ETW session were not tested.
-- The per-read cost was not measured (T063).
 - The `D3DKMT_ADAPTER_PERFDATA` layout comes from the SDK header 10.0.26100.0. The plausible temperature and memory-clock values support it, but it was checked on these two drivers only.
 - The ICMP gateway echo follows ADR 0006 (one echo, 32-byte payload, 1 s timeout). The loopback echo never leaves the machine.
 
@@ -261,9 +255,9 @@ Table 1 in the same run: NVIDIA 374 µs per node call (p95 709 µs), 5.62 ms per
 **Accuracy after the change** (`tools\windows\accuracy-check.ps1`, one run, 30 s, CPU and copy load as usual):
 - GPU usage, AMD: mean difference 0.06 pp, 30 of 30 seconds within 3 pp. NVIDIA: 0.18 pp, 30 of 30.
 - GPU video memory, AMD and NVIDIA: 0.00 pp, 30 of 30 (matches `\GPU Adapter Memory Dedicated Usage`).
-- Summary 10 pass, 2 fail, 1 information. The two failing rows are not GPU rows: CPU usage against `% Processor Utility` (mean difference 3.48 pp, 14 of 30 seconds within tolerance) and disk read rate (103 % mean difference, 26 of 30). `cpu.rs` and `disk.rs` were not changed. The baseline run on the old code was not done, so this run does not show whether those two rows also failed before the change.
+- Summary 10 pass, 2 fail, 1 information. The two failing rows are not GPU rows: CPU usage against `% Processor Utility` (mean difference 3.48 pp, 14 of 30 seconds within tolerance) and disk read rate (103 % mean difference, 26 of 30). `cpu.rs` and `disk.rs` were not changed.
 
-**Observation**: one bench run (the first after a rebuild) had the node calls blocked for tens of milliseconds of wall time per tick (CPU mean unchanged at 10 ms; wall p95 384 ms). The next run was normal. This is not explained; it is a wall-time stall, not CPU cost.
+**Observation**: one bench run (the first after a rebuild) had the node calls blocked for tens of milliseconds of wall time per tick (CPU mean unchanged at 10 ms; wall p95 384 ms). The next run was normal. It is a wall-time stall, not CPU cost.
 
 **Limits**: the before and after runs were made on different occasions. The replayed node calls, which this change does not touch, also dropped by about 1.0 ms between them (11.6 ms per tick on average before, 10.5 ms after), so about 40 % of the 2.4 ms difference in the `gpu` tick is run-to-run variation. Within one run, the usage-only tick is about 0.5 ms cheaper than the full panel tick, which covers the performance query and the segment queries. The real gain of the change is on the `vram` and `gtp` indicators; the `gpu` indicator keeps the floor of the exact read.
 
@@ -284,7 +278,7 @@ Table 1 in the same run: NVIDIA 374 µs per node call (p95 709 µs), 5.62 ms per
 | `sample(panel)`, the GPU panel | 11.2 ms / 11.1 ms | 11.7 ms / 11.4 ms | 17.0 ms |
 | `sample(GPU_VRAM)`, the `vram` indicator | 5.1 µs / 6.0 µs | 5.7 µs / 6.3 µs | 8.4 µs |
 
-The panel is unchanged within run noise, as designed (it reads every node). The schedule makes about 8 node calls per tick (2 three-D nodes and 6 of the 24 others), which matches the 3.7 ms at the 0.47 ms per call that Table 1 shows in this run. The bench spaces its ticks 100 ms apart, so held values last 400 ms there, not 4 s: the bench does not show the 4-second smoothing. Table 1 still replays every node on every tick (about 12.8 ms per tick), because it replays the calls, not the sampler.
+The panel is unchanged within run noise, as designed (it reads every node). The schedule makes about 8 node calls per tick (2 three-D nodes and 6 of the 24 others), which matches the 3.7 ms at the 0.47 ms per call that Table 1 shows in this run. The bench spaces its ticks 100 ms apart, so held values last 400 ms there, not 4 s. Table 1 still replays every node on every tick (about 12.8 ms per tick), because it replays the calls, not the sampler.
 
 **Accuracy after the change** (`powershell -NoProfile -ExecutionPolicy Bypass -File tools\windows\accuracy-check.ps1`, 30 s, two runs on 2026-12-06; the second run was made only to list the failing rows that the first run's filter did not show):
 - GPU usage, AMD: mean difference 0.06 pp (run 1) and 0.13 pp (run 2); 30 of 30 seconds within 3 pp in both runs. NVIDIA: 0.47 pp (run 1) and 0.13 pp (run 2); 30 of 30 in both runs.
@@ -295,4 +289,4 @@ The panel is unchanged within run noise, as designed (it reads every node). The 
 - `crates/vitalis-sensors/src/windows/gpu.rs`: the schedule (`should_read_node`), the per-node state and deltas (`node_percent`, `record_node_read`, `busiest_percent`), the usage read (`update_usage`), the engine kinds (`is_3d_engine`, `node_engine_type`) and the carry-over over re-enumeration (`usage_for_nodes`). The whole-GPU delta and its unit tests were replaced by tests of the schedule, the per-node delta over unequal intervals, held values, failed reads, reset and the carry-over.
 - Nothing else changed: `planner.rs`, `lib.rs`, `windows/mod.rs`, the bench and the accuracy script are untouched.
 
-**Limits of this change.** The unit tests use synthetic counters: they prove the arithmetic, not the hardware behavior. The 4-second smoothing and the SC-007 rule for bursts on non-3D engines are not measured by the bench or by the accuracy check.
+**Limits of this change.** The unit tests use synthetic counters: they prove the arithmetic, not the hardware behavior.

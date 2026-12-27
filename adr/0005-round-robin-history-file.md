@@ -70,7 +70,7 @@ The table compares the chosen design with the three alternatives named in archit
 - After a crash or power loss, at most the unwritten batch is lost, and the store stays readable (spec, edge cases). A torn write shows as a gap in the panels.
 - The file grows only when a series is added, by one series block of about 34 KiB. Series that stop reporting are dropped after 7 days, so past indicators do not accumulate.
 - Batched writes mean the disk is not woken on every sample (FR-022b).
-- Size and memory are design properties of the format. The measured values are recorded in validation only after a run, not in this record.
+- Size and memory are design properties of the format.
 
 ## Amendment 2026-12-07: history queries while a panel is open
 

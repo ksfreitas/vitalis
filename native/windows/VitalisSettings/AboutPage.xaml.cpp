@@ -11,6 +11,8 @@
 #include "Platform/LicenseText.h"
 #include "Platform/OptionalPageModel.h"
 #include "Platform/SettingsLayout.h"
+#include "Platform/TaskbarRules.h"
+#include "Platform/TaskbarSupport.h"
 #include "Platform/UpdateChecker.h"
 #include "vitalis_core.h"
 
@@ -394,17 +396,17 @@ namespace winrt::VitalisSettings::implementation
             version, vitalis::settings::Str(vitalis::strings::IDS_SETTINGS_ABOUT_AUTHOR)) };
 
         // The taskbar hint: an informational bar that cannot be closed, with the action that opens the taskbar settings.
-        xc::InfoBar hint;
-        hint.Severity(xc::InfoBarSeverity::Informational);
-        hint.IsClosable(false);
-        hint.Title(localized(vitalis::strings::IDS_SETTINGS_ABOUT_TASKBAR_TITLE));
-        hint.Message(localized(vitalis::strings::IDS_SETTINGS_ABOUT_TASKBAR_BODY));
+        taskbarHint_ = xc::InfoBar();
+        taskbarHint_.Severity(xc::InfoBarSeverity::Informational);
+        taskbarHint_.IsClosable(false);
+        taskbarHint_.Title(localized(vitalis::strings::IDS_SETTINGS_ABOUT_TASKBAR_TITLE));
+        taskbarHint_.Message(localized(vitalis::strings::IDS_SETTINGS_ABOUT_TASKBAR_BODY));
         xc::Button openTaskbar;
         openTaskbar.Content(winrt::box_value(localized(vitalis::strings::IDS_SETTINGS_ABOUT_TASKBAR_ACTION)));
         openTaskbar.Click([](auto const&, auto const&) { OpenTaskbarSettings(); });
-        hint.ActionButton(openTaskbar);
-        hint.IsOpen(true);
-        AutomationProperties::SetName(hint, localized(vitalis::strings::IDS_SETTINGS_ABOUT_TASKBAR_TITLE));
+        taskbarHint_.ActionButton(openTaskbar);
+        taskbarHint_.IsOpen(false);
+        AutomationProperties::SetName(taskbarHint_, localized(vitalis::strings::IDS_SETTINGS_ABOUT_TASKBAR_TITLE));
 
         // The update card: rebuilt by RenderUpdates from the status. The release link sits under it when an update is
         // offered.
@@ -433,14 +435,18 @@ namespace winrt::VitalisSettings::implementation
         std::vector<xaml::UIElement> children{
             ui::MakePageTitle(localized(vitalis::strings::IDS_SETTINGS_ABOUT_TITLE)),
             ui::MakeSettingsCard(app),
-            hint,
+            taskbarHint_,
             updatesHost_,
             ui::MakeSettingsExpander(licenses),
         };
         Content(ui::MakeSettingsPage(children));
 
-        // The check runs each time the page opens, and never on its own otherwise.
-        Loaded([this](auto const&, auto const&) { StartCheck(); });
+        // The display mode may have changed on the General page since this page was made, so the hint is decided on each
+        // load. The check runs each time the page opens, and never on its own otherwise.
+        Loaded([this](auto const&, auto const&) {
+            UpdateTaskbarHint();
+            StartCheck();
+        });
     }
 
     AboutPage::~AboutPage()
@@ -496,6 +502,19 @@ namespace winrt::VitalisSettings::implementation
         catch (const std::system_error&) {
             ShowOutcome(std::nullopt);
         }
+    }
+
+    void AboutPage::UpdateTaskbarHint()
+    {
+        // A newly opened core reads settings.json as it is now.
+        bool taskbarMode = false;
+        if (std::optional<vitalis::settings::CoreSettings> core = vitalis::settings::CoreSettings::Create()) {
+            if (const auto settings = core->Get()) {
+                taskbarMode = settings->GetNamedString(L"display_mode", L"") == L"taskbar";
+            }
+        }
+        taskbarHint_.IsOpen(
+            vitalis::AboutTrayHintShown(taskbarMode, vitalis::IsTaskbarModeSupported(vitalis::CurrentBuild())));
     }
 
     void AboutPage::RenderUpdates()

@@ -6,7 +6,7 @@ Conventions for every task (AGENTS.md): write the test first and see it fail; co
 
 Story map: US-001 process rows, US-002 panel scroll and CPU rings, US-003 Disk list, US-004 zones, CPU temperature row, sensor names, unrated rows, US-005 hero colour and Network hero, US-006 Settings to the front, US-007 disk preview, US-008 disk health.
 
-## Phase 1: Setup and design package ⏳ (~2h)
+## Phase 1: Setup and design package (~2h)
 
 - [x] T001 Edit `design/vitalis-design-system/README.md` (pt-BR): line 88 says a click or the keyboard opens the panel (no hover), line 23 allows the state colour on the hero value as well as the meter fill and the dot, line 5 says a panel taller than its area uses the system scroll bar, line 35 drops `BAT`. Not the `api/` folder, `tokens.*` or `bundle.js`.
 - [x] T002 [P] Edit the component READMEs: `components/HoverDetail/README.md` (click, not hover), `components/PopoverPanel/README.md` (hero colour, scroll, three disk rows), `components/ModuleDetails/README.md` (listed processes, CPU temperature row, hottest-first zones, Network hero is the total, rows without a rate last as `—`), `components/WindowsSettings/README.md` ("Processos listados" row in General, the Disks list scrolls so "nada é cortado" holds).
@@ -14,7 +14,7 @@ Story map: US-001 process rows, US-002 panel scroll and CPU rings, US-003 Disk l
 - [x] T004 [P] Create `specs/archived/windows-popup-visual-parity/validation/README.md` listing the hands-on items of SC-009, each "Pass".
 **Checkpoint**: ✋ Design files agree with the spec before code.
 
-## Phase 2: Foundational ⏳ (~3h)
+## Phase 2: Foundational (~3h)
 ⚠️ CRITICAL: blocks US-002 and US-003
 
 - [x] T005 Test first: `native/windows/Tests/scroll_model_tests.cpp` for `Platform/ScrollModel.h`: clamp to 0 and `content - viewport`, content shorter than viewport gives offset 0, `ScrollBy`, `Page`, `Home`, `End`, `WheelLines(delta, linesPerNotch)` with a 120 delta, `ScrollToRevealed` (item above, below, taller than the viewport), `Fraction`.
@@ -22,7 +22,7 @@ Story map: US-001 process rows, US-002 panel scroll and CPU rings, US-003 Disk l
 - [x] T007 Test first in `native/windows/Tests/panel_sizing_tests.cpp`: `PanelViewportHeight(contentHeight, workAreaHeight, margin)` caps at `work - 2 * margin`; `PanelSizeForDpi` adds the bar width only when scrolling; `PlacePanel` keeps a scrolling panel inside the work area at 100 % and 200 % scale. Then implement in `Platform/PanelSizing.h/.cpp`.
 **Checkpoint**: ✋ Pure scroll and sizing rules green.
 
-## Phase 2b: Owner additions of 2026-12-08 (P0) ⏳ (~5h)
+## Phase 2b: Owner additions of 2026-12-08 (P0) (~5h)
 **Goal**: fix the Settings crash, add the 3 s interval, and bring bit/s to the Network panel.
 
 - [x] T042 [FIX] Settings crash after changing the update interval (two `APPCRASH` of `VitalisSettings.exe` at 14:35, `Microsoft.UI.Xaml.dll`, `0xc000027b`, HRESULT `0x80070490`). Cause (confirmed by the hands-on check on the rebuilt app): `GeneralPage::OnIntervalSelected` calls `PopulateIntervalChoices`, which clears and refills the `ComboBox` items inside its own `SelectionChanged` handler (`native/windows/VitalisSettings/GeneralPage.xaml.cpp:493-497`). Fix: test first a pure `general::NeedsRepopulate(currentChoices, storedSeconds)` in `GeneralPageModel` (`general_page_model_tests.cpp`) that is false when the list would not change; in the handler repopulate only when it is true, and then through `DispatcherQueue().TryEnqueue` after the handler returns, never inside it. Check the other pages for the same pattern (search `Items().Clear()` in `native/windows/VitalisSettings`) and fix any that runs inside a selection event. Changing the interval by hand on the rebuilt app is Pass (validation/).
@@ -34,7 +34,7 @@ Story map: US-001 process rows, US-002 panel scroll and CPU rings, US-003 Disk l
 - [x] T048 [US5] Remove the state line from the popup header on Windows (owner decision 2026-12-08); DrawHero keeps only the coloured value, the accessible name keeps the state line.
 **Checkpoint**: ✋ `cargo test` and the native tests green; the interval list shows five choices.
 
-## Phase 3: US-004 Zones, CPU temperature row, sensor names, unrated rows (P1) ⏳ 🎯 MVP (~5h)
+## Phase 3: US-004 Zones, CPU temperature row, sensor names, unrated rows (P1) 🎯 MVP (~5h)
 **Goal**: the Temperature and CPU panels and the process lists read like macOS. **Independent Test**: core and native tests below.
 
 - [x] T008 [US4] Test first in `crates/vitalis-core/tests/panel_details.rs`: replace `windows_temperature_panel_keeps_the_sensor_order_and_the_sensor_indices` with a case where Windows zones 40, 70, 55 list as 70, 55, 40 with `zone_0` the hottest, labels follow their zone, and the hero is the hottest. Then remove the Windows gate at `crates/vitalis-core/src/panel.rs` (`largest_first`).
@@ -46,7 +46,7 @@ Story map: US-001 process rows, US-002 panel scroll and CPU rings, US-003 Disk l
 - [x] T014 [US4] `Vitalis/Panels/CpuPanelContent.cpp`: add the `temperature` row after `uptime`, subtitle without the temperature tail (`ComposeCpuSubtitle(model, clock, "")`); strings `panel.number.temperature` in `Strings/en-US/Panels.resw` ("Temperature") and `pt-BR` ("Temperatura"); update `cpu_subtitle_tests.cpp` and add a row case in `panel_module_tests.cpp`. Run `strings_parity_tests`.
 **Checkpoint**: ✋ `cargo test` and the native tests for the Temperature and CPU panels pass.
 
-## Phase 4: US-006 and US-007 Settings (P1) ⏳ (~3h)
+## Phase 4: US-006 and US-007 Settings (P1) (~3h)
 **Goal**: Settings comes to the front on a second start; the disk preview shows real usage.
 
 - [x] T015 [US6] Test first `native/windows/Tests/settings_activation_tests.cpp` with a fake `IWindowOps`: minimized window restores then foregrounds; a refused `SetForeground` falls back to `ForceForeground`; a visible window is not restored. Implement `Platform/SettingsActivation.h/.cpp`; use it in `VitalisSettings/main.cpp` `activateRunningWindow`.
@@ -55,14 +55,14 @@ Story map: US-001 process rows, US-002 panel scroll and CPU rings, US-003 Disk l
 - [x] T018 [US7] `VitalisSettings/IndicatorsPage.xaml.cpp`: on page open read the usage of the visible disk indicators on a worker with `ReadVolumeUsage` (as `DisksPage.xaml.cpp` does), then call `ShowPreview` on the UI thread. No timer, no repeat.
 **Checkpoint**: ✋ Native build green.
 
-## Phase 5: US-005 Hero colour and Network hero (P2) ⏳ (~3h)
+## Phase 5: US-005 Hero colour and Network hero (P2) (~3h)
 
 - [x] T019 [US5] Test first in `panel_rules_tests.cpp`: `HeroValueRole(state)` gives ink for 0 and 4, warn for 1, crit for 2, muted for 3; contrast of `kStatusWarn` and `kStatusCrit` against the panel surface in light and dark is at least 3:1 (read the colours from `Platform/Tokens.h`; if a pair fails, report it, do not edit `Tokens.h`). Implement in `Platform/PanelRules.h/.cpp`.
 - [x] T020 [US5] `Vitalis/Panels/PanelCommon.cpp` `DrawHero` colours the value with `HeroValueRole`; the dot, the word and the state line stay. Add a case in `state_line_tests.cpp` or `panel_wording_tests.cpp` that the line still renders. Superseded by T048 (owner decision 2026-12-08): the state line is no longer drawn in the popup header.
 - [x] T021 [US5] Test first in `panel_disk_network_tests.cpp`: hero text equals `numbers.total` when present and the download text otherwise. Implement in `Vitalis/Panels/NetworkPanelContent.cpp` (`Update` rewrites `hero.text`; the `total` row is not added).
 **Checkpoint**: ✋ Native build green.
 
-## Phase 6: US-001 Process rows (P2) ⏳ (~6h)
+## Phase 6: US-001 Process rows (P2) (~6h)
 **Goal**: a "Listed processes" setting that drives every Windows panel; default four.
 
 - [x] T022 [US1] Test first: `settings_migration.rs` (default 4 on Windows and 10 on macOS through `cfg!`, the load, update and reset cases at lines 2056-2127), `panel_details.rs` (replace the 4-row pins at 312, 803, 1307, 1640, 3565, 3612 with `process_rows`-driven cases; a Windows core with `process_rows` 10 gives at most 10 rows), `core_tick.rs:309`. Tests that fix `Os::Windows` set `process_rows` explicitly. Then implement `settings.rs` (per-system default) and `panel.rs` (`process_list` uses `process_rows`, remove `PROCESS_LIMIT`).
@@ -72,7 +72,7 @@ Story map: US-001 process rows, US-002 panel scroll and CPU rings, US-003 Disk l
 - [x] T026 [US1] Settings row: test first in `general_page_model_tests.cpp` (`ProcessRowsPatch` accepts 1 and 50; refuses 0, 51 and 2.5; `ResetGeneralPatch` includes `process_rows: null`); implement in `Platform/GeneralPageModel.h/.cpp`; `VitalisSettings/GeneralPage.xaml.cpp` adds the `NumberBox` row after the interval row; strings `settings.general.process_rows.name` and `.help` in `Settings.General.resw` (both languages, copy the intent of the macOS strings). Run `strings_parity_tests`.
 **Checkpoint**: ✋ `cargo test` and native build green; default panels still show four rows.
 
-## Phase 7: US-002 Panel scroll and compact CPU rings (P2) ⏳ (~8h)
+## Phase 7: US-002 Panel scroll and compact CPU rings (P2) (~8h)
 **Goal**: a panel taller than the work area scrolls with the native bar, wheel and keyboard.
 
 - [x] T027 [US2] Test first in `panel_a11y_tests.cpp`: rectangles built in content coordinates are translated by the offset and clipped to the viewport; an item outside is offscreen; the fingerprint changes with the offset. Implement in `Platform/PanelA11yModel.h/.cpp` (viewport and offset inputs, defaults keep today's results).
@@ -82,7 +82,7 @@ Story map: US-001 process rows, US-002 panel scroll and CPU rings, US-003 Disk l
 - [x] T031 [US2] Add `panel_scroll_tests.cpp` for the glue that has no window: the wheel and key mapping from `PanelWindow` is moved into a pure `Platform/PanelScrollInput.h/.cpp` (`KeyToScroll`, `WheelToLines`) with tests; `PanelWindow` calls it.
 **Checkpoint**: ✋ Native build green; the hands-on checks of SC-009 are written in the validation README as Pass.
 
-## Phase 8: US-003 Disk list of three rows (P2) ⏳ (~4h)
+## Phase 8: US-003 Disk list of three rows (P2) (~4h)
 **Depends on**: Phase 7.
 
 - [x] T032 [US3] Tests first in `disk_rows_layout_tests.cpp` (`CardHeight` caps at three visible rows: 188 DIP; eight disks give the same height; the hit test and the focus ring use the inner offset; a row below the viewport is not hit). Implement in `Platform/DiskRowsLayout.h`.
@@ -90,14 +90,14 @@ Story map: US-001 process rows, US-002 panel scroll and CPU rings, US-003 Disk l
 - [x] T034 [US3] `PanelWindow`: one child `SBS_VERT` scroll bar over the inner rect when the rows exceed three (`WS_TABSTOP` off), wheel goes to the inner region first when the pointer is over it and then chains to the window; tests in `panel_scroll_tests.cpp` for the chaining rule (pure function).
 **Checkpoint**: ✋ Native build green.
 
-## Phase 9: US-008 Disk health (P3) ⏳ (~4h, the code half only if the spike passes)
+## Phase 9: US-008 Disk health (P3) (~4h, the code half only if the spike passes)
 
 - [x] T035 [US8] Spike on this machine (read-only): a PowerShell or small Rust test that opens each physical drive with access 0 and sends `IOCTL_STORAGE_QUERY_PROPERTY` for the temperature and the NVMe health log, then queries `MSFT_StorageReliabilityCounter` without elevation. Record per disk: type, source, Pass or Fail, whether elevation was needed, in `specs/archived/windows-popup-visual-parity/validation/disk-health-spike.md`. Other machines and disk types: outside this spike.
 - [x] T036 [US8] Write `adr/0017-windows-disk-health.md` with the outcome (Accepted source, or Rejected with the reason), either way.
 - [x] T037 [US8] Only if T035 passed without elevation: tests first for the parser in `crates/vitalis-sensors/src/windows/disk_health.rs`; the reader (cached, at most every ten minutes, only while the Disk panel is open) fills `DISK_HEALTH` and `DISK_TEMP`; core wiring to the existing `disks[i].health`, `health_pct_used`, `temp_text` members; `Vitalis/Panels/DiskPanelContent.cpp` "Health" row ("Saúde" and "Health", "Failing" in the critical colour without a percentage, no row when absent) with tests in `panel_disk_network_tests.cpp` and `panel_wording_tests.cpp`; strings in both languages. Note: only the health is kept for at most ten minutes; the system disk temperature is read on every sample while the Disk panel is open (ADR 0017, Amendment).
 **Checkpoint**: ✋ Either the row ships with a spike record, or the spike record says why not.
 
-## Final Phase: Polish ⏳ (~3h)
+## Final Phase: Polish (~3h)
 
 - [x] T038 [P] Update `docs/user-guide.md` (panels, Listed processes, scroll, Settings), `README.md:27`, `ARCHITECTURE.md:137`, `api.md` (lines 330, 374 and the `numbers.temperature`, `label` and null-row notes), `CHANGELOG.md` `## Unreleased` (Added and Changed; no measured values, hands-on items "Pass").
 - [x] T039 Run the quality gates in full: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --all-targets --locked`, `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-windows.ps1` (delete the `obj` files if string ids changed). Fix what fails.

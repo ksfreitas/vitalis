@@ -141,7 +141,7 @@ fn class_usage(before: &[CoreCounters], now: &[CoreCounters], class: u8) -> Opti
             time_total += busy + idle;
         }
     }
-    (time_total > 0).then(|| (100.0 * busy_total as f64 / time_total as f64) as f32)
+    (time_total > 0).then_some((100.0 * busy_total as f64 / time_total as f64) as f32)
 }
 
 /// The `vt_panel_details` JSON: the envelope of the open module, or `{"module": null}` when no panel
@@ -581,7 +581,7 @@ fn class_mean(cores: &[CoreReading], class: CoreClass) -> Option<f64> {
         .fold((0.0_f64, 0_usize), |(sum, count), core| {
             (sum + f64::from(core.usage_percent), count + 1)
         });
-    (count > 0).then(|| sum / count as f64)
+    (count > 0).then_some(sum / count as f64)
 }
 
 /// The code of a core class, which the shell maps to a word.

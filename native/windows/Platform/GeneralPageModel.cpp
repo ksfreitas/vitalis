@@ -111,6 +111,22 @@ int DisplayItemIndex(bool storedTaskbar, bool taskbarSupported)
     return storedTaskbar && taskbarSupported ? kDisplayTaskbarIndex : kDisplayTrayIndex;
 }
 
+int PositionItemIndex(bool storedLeft)
+{
+    return storedLeft ? kPositionLeftIndex : kPositionRightIndex;
+}
+
+PositionCardState PositionCardStateFor(bool taskbarModeShown, bool centered)
+{
+    PositionCardState state;
+    if (!taskbarModeShown) {
+        return state;
+    }
+    state.enabled = centered;
+    state.noteShown = !centered;
+    return state;
+}
+
 std::string BoolPatch(std::string_view field, bool value)
 {
     std::string patch = "{\"";
@@ -150,10 +166,16 @@ std::string DisplayModePatch(bool taskbar)
     return taskbar ? "{\"display_mode\": \"taskbar\"}" : "{\"display_mode\": \"tray\"}";
 }
 
+std::string TaskbarPositionPatch(bool left)
+{
+    return left ? "{\"taskbar_position\": \"left\"}" : "{\"taskbar_position\": \"right\"}";
+}
+
 std::string ResetGeneralPatch()
 {
     return "{\"update_interval_s\": null, \"history_interval_s\": null, \"start_at_login\": null, "
-           "\"crisp_icon\": null, \"gpu_tray_mode\": null, \"process_rows\": null, \"display_mode\": null}";
+           "\"crisp_icon\": null, \"gpu_tray_mode\": null, \"process_rows\": null, \"display_mode\": null, "
+           "\"taskbar_position\": null}";
 }
 
 ElevatedOutcome ElevatedOutcomeFor(bool enableRequested, const elevated::ElevatedResult& result)

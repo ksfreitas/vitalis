@@ -83,7 +83,7 @@ Not recorded in this file.
 
 **Criterion.** With every temperature, fan and power reading disabled and no related panel open, Vitalis opens no Energy Meter handle and no driver handle, and reads no counter. This is checked in the validation record.
 
-**Procedure.** Vitalis has no read counter, so the check uses the process's handle list and its wakeup count, not instrumentation. The archived Windows checklist records this gap (problem 1).
+**Procedure.** Vitalis has no read counter, so the check uses the process's handle list and its wakeup count, not instrumentation.
 
 | Item | Check | Status | Machine | Date |
 |---|---|---|---|---|

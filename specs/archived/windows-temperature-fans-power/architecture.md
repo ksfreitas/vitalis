@@ -71,7 +71,7 @@ PawnIO and its signed modules ship in the repository and the app folder. The ele
 
 The first sample after open gives no value. A negative delta (counter reset or wrap) drops that tick.
 
-**Why**: It answered without elevation on KSDESK, and a probe on 2026-12-08 read the unit as picowatt-hours (about 60.6 W on the package; seen in a probe, no validation record yet). The thermal sampler already uses PDH (`windows/thermal.rs`), and English names avoid the pt-BR counter names ("Medidor de Energia").
+**Why**: It answered without elevation on KSDESK, and a probe on 2026-12-08 read the unit as picowatt-hours (about 60.6 W on the package; seen in a probe). The thermal sampler already uses PDH (`windows/thermal.rs`), and English names avoid the pt-BR counter names ("Medidor de Energia").
 
 **Alternatives Considered**: EMI IOCTLs through SetupAPI are documented with the unit in metadata, but nobody has verified that a non-admin process can open the device, and they need more code. They stay as a later swap behind the same trait. RAPL MSRs need the driver.
 
@@ -426,22 +426,3 @@ Elevated helper: EnsureSensorDriver ─> bundled PawnIO_setup.exe ─> HKLM mark
 | Wrong Super I/O labels confuse users | Misread board sensors | Generic labels plus the raw name; no guessed "VRM" or "Chipset" |
 | macOS output changes by accident | Regression on the shipped release | macOS fills only `zone_kinds`; the existing macOS panel tests must pass unchanged in CI |
 | Owner's machine is the only hardware sample | Intel and Nuvoton paths checked on the owner's machine only | Intel code limited to the package and RAPL; unsupported chips report a code |
-
-## Open Questions
-
-None that block the plan. The spike S-1 (first phase of the plan, run elevated on KSDESK with the installed PawnIO 2.2.0) must confirm:
-
-1. the IOCTL codes and the device path;
-2. CPUID family and model of the 9800X3D;
-3. the `LpcIO` function list, including port I/O, and the ITE chip IDs at 0x2E and 0x4E;
-4. the modules release that contains all five modules, and its hashes;
-5. the installer's silent flags and exit codes;
-6. the SPD5118 word byte order and the module addresses;
-7. what `IPrincipal::get_UserId` returns for the task, for BUG-001.
-
-Every answer is recorded in `validation/sensors-spike.md`. A "no" on item 3 or 4 removes board sensors from this delivery and is reported to the owner.
-
-## Next Steps
-
-1. Review this architecture.
-2. Run `/codeadvisor-dev:plan`. The first phase is the spike S-1 plus ADR 0018 and the licence records. BUG-001 can be its own early phase.

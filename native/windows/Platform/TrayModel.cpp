@@ -714,4 +714,19 @@ std::optional<TrayHit> TrayModel::FindSlot(POINT anchor)
     return nearest;
 }
 
+std::optional<RECT> TrayModel::IconRectAt(POINT anchor)
+{
+    if (mode_ == TrayMode::AppIconOnly) {
+        RECT rect{};
+        if (appIconShown_ && seams_.api.GetRect(ApplicationIconGuid(), rect) && !IsRectEmpty(&rect)) {
+            return rect;
+        }
+        return std::nullopt;
+    }
+    if (const std::optional<TrayHit> hit = FindSlot(anchor)) {
+        return hit->rect;
+    }
+    return std::nullopt;
+}
+
 }  // namespace vitalis

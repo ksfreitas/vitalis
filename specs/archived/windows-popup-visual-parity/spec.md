@@ -13,7 +13,7 @@ Claim labels (AGENTS.md):
 - **Implemented**: what the code does, by reading HEAD `5f4789f` (clean tree, 2026-12-08). Read by Haiku research agents and checked against the parity spec; no build or test was run.
 - **Verified**: the hands-on Windows items of SC-009 are Pass in the owner's run, recorded in `validation/`.
 
-State of the code at HEAD (all gaps below are still open; the parity spec's line numbers are stale, the ones here are current):
+State of the code at HEAD (the parity spec's line numbers are stale, the ones here are current):
 
 - The process list is capped at four on Windows (`crates/vitalis-core/src/panel.rs:31`, `:215-227`; the shell hard-codes `kProcessRows = 4` in `native/windows/Vitalis/Panels/PanelGeometry.h:14`). No Settings control exists.
 - No scroll code exists in `native/windows/Vitalis/Panels/` or `native/windows/Platform/Panel*`. A panel taller than the work area runs past the bottom edge (`PanelSizing.cpp:18-25`, `:92-93`).

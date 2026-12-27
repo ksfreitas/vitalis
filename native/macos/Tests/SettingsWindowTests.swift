@@ -164,15 +164,17 @@ final class SettingsWindowTests: XCTestCase {
         let first = try XCTUnwrap(controller.currentWindow)
         XCTAssertEqual(first.accessibilityLabel(), "Vitalis Settings")
         let content = first.contentRect(forFrameRect: first.frame).size
-        XCTAssertEqual(content.width, 880, accuracy: 1)
-        XCTAssertEqual(content.height, 640, accuracy: 1)
+        let opening = SettingsLayout.openingSize(visible: try XCTUnwrap(NSScreen.main).visibleFrame.size)
+        XCTAssertEqual(content.width, opening.width, accuracy: 1)
+        XCTAssertEqual(content.height, opening.height, accuracy: 1)
         XCTAssertTrue(first.styleMask.contains(.resizable), "resizable above its minimum")
         XCTAssertTrue(first.styleMask.contains(.fullSizeContentView), "the sidebar runs under the title bar")
         XCTAssertEqual(first.contentMinSize.width, SettingsLayout.minimumSize.width, "the form keeps its readable width")
         XCTAssertGreaterThanOrEqual(first.contentMinSize.height, SettingsLayout.minimumSize.height)
         let sidebar = try XCTUnwrap(controller.sidebarWidth)
         XCTAssertEqual(sidebar, SettingsLayout.sidebarWidth.ideal, accuracy: 1, "the sidebar opens at its ideal width")
-        XCTAssertEqual(first.contentMaxSize, SettingsLayout.maximumSize, "the window stops growing at its content")
+        XCTAssertGreaterThan(first.contentMaxSize.width, 5_000, "the window has no maximum size")
+        XCTAssertGreaterThan(first.contentMaxSize.height, 5_000, "the window has no maximum size")
         controller.show(tab: .about)
         XCTAssertTrue(controller.currentWindow === first, "the same window")
         XCTAssertEqual(controller.currentTab, .about)
@@ -181,14 +183,13 @@ final class SettingsWindowTests: XCTestCase {
         XCTAssertNil(controller.currentTab)
     }
 
-    func testALiveResizeIsClampedToTheLimitsEvenIfAppKitResetsThem() throws {
+    func testALiveResizeIsHeldToTheMinimumEvenIfAppKitResetsIt() throws {
         let controller = makeController()
         controller.show(tab: .general)
         let window = try XCTUnwrap(controller.currentWindow)
-        let maximum = window.frameRect(forContentRect: NSRect(origin: .zero, size: SettingsLayout.maximumSize)).size
         let minimum = window.frameRect(forContentRect: NSRect(origin: .zero, size: SettingsLayout.minimumSize)).size
-        XCTAssertEqual(controller.windowWillResize(window, to: NSSize(width: 5_000, height: 5_000)), maximum,
-                       "an oversized request stops at the largest frame")
+        XCTAssertEqual(controller.windowWillResize(window, to: NSSize(width: 5_000, height: 5_000)), NSSize(width: 5_000, height: 5_000),
+                       "a large request is kept, because the window has no maximum")
         XCTAssertEqual(controller.windowWillResize(window, to: NSSize(width: 10, height: 10)), minimum,
                        "a tiny request stops at the smallest frame")
         controller.close()
@@ -439,27 +440,20 @@ final class SettingsWindowTests: XCTestCase {
 
     // MARK: Size limits and content width (pure computations, no window)
 
-    /// The window opens inside its limits, and the limits are the ones the design gives: the full column of the general pages at the
-    /// minimum, and the widest column with the page margins at the maximum.
+    /// The window opens at or above its minimum size, and the page margin is the one the design gives. The window has no maximum
+    /// size, so nothing caps it from above.
     func testTheWindowOpensInsideItsLimits() {
         let minimum = SettingsLayout.minimumSize
-        let maximum = SettingsLayout.maximumSize
         let opening = SettingsLayout.windowSize
         XCTAssertLessThanOrEqual(minimum.width, opening.width)
         XCTAssertLessThanOrEqual(minimum.height, opening.height)
-        XCTAssertGreaterThanOrEqual(maximum.width, opening.width)
-        XCTAssertGreaterThanOrEqual(maximum.height, opening.height)
         XCTAssertEqual(SettingsLayout.pageSideMargin, 24, "the design's page padding")
-        XCTAssertEqual(minimum.width, SettingsLayout.sidebarWidth.ideal + SettingsLayout.formMaxWidth)
-        XCTAssertEqual(maximum.width, SettingsLayout.sidebarWidth.ideal + SettingsLayout.menuBarFormMaxWidth
-                       + 2 * SettingsLayout.pageSideMargin + SettingsLayout.windowWidthTolerance)
-        XCTAssertEqual(maximum.width, 956, accuracy: 0.5)
     }
 
-    /// At the largest width every page shows its full column and at least the page margin on each side, so a wider window would
-    /// only add empty space and the window stops there.
-    func testAtTheMaximumWidthEveryPageShowsItsFullColumn() {
-        let pane = SettingsLayout.maximumSize.width - SettingsLayout.sidebarWidth.ideal
+    /// At the opening width every page shows its full column and at least the page margin on each side. The window opens at its
+    /// design size, so the columns are complete there, and a narrower window is covered by the width tests above.
+    func testAtTheOpeningWidthEveryPageShowsItsFullColumn() {
+        let pane = SettingsLayout.windowSize.width - SettingsLayout.sidebarWidth.ideal
         for tab in SettingsTab.allCases {
             XCTAssertEqual(SettingsLayout.contentWidth(forPaneWidth: pane, for: tab), SettingsLayout.formWidth(for: tab), accuracy: 1,
                            "\(tab) keeps its column")

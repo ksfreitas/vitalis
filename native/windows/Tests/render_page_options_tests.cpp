@@ -58,8 +58,8 @@ TEST(render_page_minimal_form_takes_the_defaults)
     const RenderPageOptions options = ValidOptions(Arguments({L"--render-page", L"general", L"--out", L"a.png"}));
     CHECK(options.page == RenderPageName::General);
     CHECK_EQ(options.outPath, std::wstring(L"a.png"));
-    CHECK_EQ(options.width, 1040u);
-    CHECK_EQ(options.height, 760u);
+    CHECK_EQ(options.width, 1100u);
+    CHECK_EQ(options.height, 800u);
     CHECK(!options.light);
     CHECK(options.language.empty());
     CHECK(options.locale.empty());

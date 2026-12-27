@@ -119,9 +119,9 @@ TEST(TaskbarProbeAppAreaIsTheRightmostTaskButton)
     CHECK_EQ(result.appAreaEnd, 2388);
 }
 
-TEST(TaskbarProbeNoTaskButtonsAppAreaEndsAtStartOrWidgets)
+TEST(TaskbarProbeNoTaskButtonsAppAreaEndsAtStart)
 {
-    // Widgets to the left of Start: the end is the right edge of Start (1508).
+    // The Widgets button is not part of the app area: with no task button the end is the right edge of Start (1508).
     const std::vector<ProbedElement> withWidgets = {WidgetsButton(8), StartButton(), TrayChevron()};
     const ProbeResultModel left = Interpret(withWidgets, kBuild26300);
     CHECK(left.status == ProbeStatus::Ok);
@@ -131,9 +131,9 @@ TEST(TaskbarProbeNoTaskButtonsAppAreaEndsAtStartOrWidgets)
     const std::vector<ProbedElement> startOnly = {StartButton(), TrayChevron()};
     CHECK_EQ(Interpret(startOnly, kBuild26300).appAreaEnd, 1508);
 
-    // Synthetic: Widgets to the right of Start, so its right edge (1520 + 190) is the end.
+    // Synthetic: Widgets to the right of Start does not move the end.
     const std::vector<ProbedElement> widgetsRight = {StartButton(), WidgetsButton(1520), TrayChevron()};
-    CHECK_EQ(Interpret(widgetsRight, kBuild26300).appAreaEnd, 1710);
+    CHECK_EQ(Interpret(widgetsRight, kBuild26300).appAreaEnd, 1508);
 }
 
 // The clock of the spike: a SystemTrayIcon at x 3733, to the right of the chevron (x 3013).
@@ -200,28 +200,32 @@ TEST(TaskbarProbeBottomRectsFromTheSpike)
     CHECK_EQ(result.trayStartRect.height, 60);
 }
 
-TEST(TaskbarProbeNoTaskButtonsAppAreaRectIsTheUnionOfStartAndWidgets)
+TEST(TaskbarProbeNoTaskButtonsAppAreaRectIsTheStartButton)
 {
-    // Widgets at x 8 (190 wide) and Start at x 1452 (56 wide): the union runs from x 8 to 1508.
+    // With no task button the app area is the Start button alone, whatever the Widgets button does.
     const std::vector<ProbedElement> withWidgets = {WidgetsButton(8), StartButton(), TrayChevron()};
     const ProbeResultModel left = Interpret(withWidgets, kBuild26300);
     CHECK(left.status == ProbeStatus::Ok);
-    CHECK_EQ(left.appAreaRect.x, 8);
+    CHECK_EQ(left.appAreaRect.x, 1452);
     CHECK_EQ(left.appAreaRect.y, 2100);
-    CHECK_EQ(left.appAreaRect.width, 1500);
+    CHECK_EQ(left.appAreaRect.width, 56);
     CHECK_EQ(left.appAreaRect.height, 60);
 
-    // Start only: the union is the Start rectangle.
+    // Start only: the same rectangle.
     const std::vector<ProbedElement> startOnly = {StartButton(), TrayChevron()};
     const ProbeRect startRect = Interpret(startOnly, kBuild26300).appAreaRect;
     CHECK_EQ(startRect.x, 1452);
+    CHECK_EQ(startRect.y, 2100);
     CHECK_EQ(startRect.width, 56);
+    CHECK_EQ(startRect.height, 60);
 
-    // Synthetic: Widgets to the right of Start, so the union runs from x 1452 to 1710.
+    // Synthetic: Widgets to the right of Start is not part of the app area either.
     const std::vector<ProbedElement> widgetsRight = {StartButton(), WidgetsButton(1520), TrayChevron()};
     const ProbeRect rightRect = Interpret(widgetsRight, kBuild26300).appAreaRect;
     CHECK_EQ(rightRect.x, 1452);
-    CHECK_EQ(rightRect.width, 258);
+    CHECK_EQ(rightRect.y, 2100);
+    CHECK_EQ(rightRect.width, 56);
+    CHECK_EQ(rightRect.height, 60);
 }
 
 TEST(TaskbarProbeVerticalTaskButtonsUnionGrowsInHeight)
@@ -325,9 +329,9 @@ TEST(TaskbarProbeZeroSizeTaskButtonsAreIgnoredInTheAppArea)
     CHECK_EQ(result.appAreaRect.width, 55);
 }
 
-TEST(TaskbarProbeOnlyZeroSizeTaskButtonsGiveTheStartAndWidgetsFallback)
+TEST(TaskbarProbeOnlyZeroSizeTaskButtonsGiveTheStartFallback)
 {
-    // The only task button has no width, so the app area is the union of Widgets (x 8, 190 wide) and Start (x 1452).
+    // The only task button has no width, so the app area is the Start button alone; Widgets is not part of it.
     const std::vector<ProbedElement> list = {
         WidgetsButton(8),
         StartButton(),
@@ -336,8 +340,8 @@ TEST(TaskbarProbeOnlyZeroSizeTaskButtonsGiveTheStartAndWidgetsFallback)
     };
     const ProbeResultModel result = Interpret(list, kBuild26300);
     CHECK(result.status == ProbeStatus::Ok);
-    CHECK_EQ(result.appAreaRect.x, 8);
-    CHECK_EQ(result.appAreaRect.width, 1500);
+    CHECK_EQ(result.appAreaRect.x, 1452);
+    CHECK_EQ(result.appAreaRect.width, 56);
     CHECK_EQ(result.appAreaEnd, 1508);
 }
 
@@ -549,6 +553,133 @@ TEST(TaskbarProbeWaitTakesTheEarlierDueTime)
     // The wait ends at whichever due time comes first: the settle reading at 1050 ms, then the debounce at 1030 ms.
     CHECK_EQ(ProbeWaitMs(1000, true, 1100, 1050), 50u);
     CHECK_EQ(ProbeWaitMs(1000, true, 1030, 1150), 30u);
+}
+
+TEST(TaskbarProbeWidgetsRectIsTheDrawnWidgetsButton)
+{
+    const std::vector<ProbedElement> list = {WidgetsButton(8), StartButton(), TrayChevron()};
+    const ProbeResultModel result = Interpret(list, kBuild26300);
+    CHECK_EQ(result.widgetsRect.x, 8);
+    CHECK_EQ(result.widgetsRect.y, 2100);
+    CHECK_EQ(result.widgetsRect.width, 190);
+    CHECK_EQ(result.widgetsRect.height, 60);
+    // The layout of the spike of 2026-12-10 has the button at the same place.
+    const std::vector<ProbedElement> spike = SpikeList();
+    CHECK_EQ(Interpret(spike, kBuild26300).widgetsRect.x, 8);
+}
+
+TEST(TaskbarProbeWidgetsRectIsZeroWithoutADrawnButton)
+{
+    const std::vector<ProbedElement> absent = {StartButton(), TrayChevron()};
+    CHECK(IsZero(Interpret(absent, kBuild26300).widgetsRect));
+
+    const std::vector<ProbedElement> noWidth = {Item(kToggleClass, L"WidgetsButton", L"Button", 8, 0), StartButton(),
+                                                TrayChevron()};
+    CHECK(IsZero(Interpret(noWidth, kBuild26300).widgetsRect));
+
+    const std::vector<ProbedElement> noHeight = {Item(kToggleClass, L"WidgetsButton", L"Button", 8, 190, 0),
+                                                 StartButton(), TrayChevron()};
+    CHECK(IsZero(Interpret(noHeight, kBuild26300).widgetsRect));
+}
+
+// Measured on 2026-12-27 on build 26300, Widgets off (specs/archived/taskbar-widget-left-position/validation).
+TEST(TaskbarProbeMeasuredCenteredTaskbar)
+{
+    const std::vector<ProbedElement> list = {
+        Item(kToggleClass, L"StartButton", L"Button", 1424, 56),
+        Item(kTaskButtonClass, L"Appid: sample", L"Button", 1481, 935),
+        Item(L"SystemTray.NormalButton", L"SystemTrayIcon", L"Button", 2923, 40),
+    };
+    const ProbeResultModel result = Interpret(list, kBuild26300);
+    CHECK(result.status == ProbeStatus::Ok);
+    CHECK_EQ(result.startRect.x, 1424);
+    CHECK_EQ(result.appAreaEnd, 2416);
+    CHECK_EQ(result.trayStart, 2923);
+    CHECK(IsZero(result.widgetsRect));
+    CHECK(result.centered);
+}
+
+TEST(TaskbarProbeMeasuredLeftAlignedTaskbar)
+{
+    const std::vector<ProbedElement> list = {
+        Item(kToggleClass, L"StartButton", L"Button", 0, 69),
+        Item(kTaskButtonClass, L"Appid: sample", L"Button", 68, 935),
+        Item(L"SystemTray.NormalButton", L"SystemTrayIcon", L"Button", 2923, 40),
+    };
+    const ProbeResultModel result = Interpret(list, kBuild26300);
+    CHECK(result.status == ProbeStatus::Ok);
+    CHECK_EQ(result.startRect.x, 0);
+    CHECK_EQ(result.startRect.width, 69);
+    CHECK_EQ(result.appAreaEnd, 1003);
+}
+
+TEST(TaskbarProbeSettleKeepsGoingWhenOnlyTheWidgetsRectMoves)
+{
+    ProbeSettle settle;
+    settle.Begin();
+    ProbeResultModel first = OkReading(ProbeRect{1397, 2100, 56, 60}, ProbeRect{1453, 2100, 990, 60},
+                                       ProbeRect{3003, 2100, 40, 60});
+    first.widgetsRect = ProbeRect{8, 2100, 190, 60};
+    ProbeResultModel moved = first;
+    moved.widgetsRect = ProbeRect{9, 2100, 190, 60};
+    CHECK(settle.After(first));
+    CHECK(settle.After(moved));
+    CHECK(!settle.After(moved));
+}
+
+TEST(TaskbarProbeSettleKeepsGoingWhenOnlyTheAlignmentChanges)
+{
+    ProbeSettle settle;
+    settle.Begin();
+    const ProbeResultModel first = OkReading(ProbeRect{1397, 2100, 56, 60}, ProbeRect{1453, 2100, 990, 60},
+                                             ProbeRect{3003, 2100, 40, 60});
+    ProbeResultModel leftAligned = first;
+    leftAligned.centered = false;
+    CHECK(settle.After(first));
+    CHECK(settle.After(leftAligned));
+    CHECK(!settle.After(leftAligned));
+}
+
+// A reading with the settle rectangles, a drawn Widgets button and the centered taskbar, for the layout comparison.
+ProbeResultModel LayoutReading()
+{
+    ProbeResultModel model = OkReading(ProbeRect{1397, 2100, 56, 60}, ProbeRect{1453, 2100, 990, 60},
+                                       ProbeRect{3003, 2100, 40, 60});
+    model.widgetsRect = ProbeRect{8, 2100, 190, 60};
+    model.centered = true;
+    return model;
+}
+
+// SameProbeLayout compares the Start, app area and tray start rectangles, the Widgets rectangle and the centered flag.
+TEST(TaskbarProbeSameLayoutOfIdenticalReadings)
+{
+    const ProbeResultModel first = LayoutReading();
+    const ProbeResultModel second = LayoutReading();
+    CHECK(vitalis::SameProbeLayout(first, second));
+}
+
+TEST(TaskbarProbeSameLayoutDiffersWhenOnlyCenteredChanges)
+{
+    const ProbeResultModel first = LayoutReading();
+    ProbeResultModel second = LayoutReading();
+    second.centered = false;
+    CHECK(!vitalis::SameProbeLayout(first, second));
+}
+
+TEST(TaskbarProbeSameLayoutDiffersWhenOnlyWidgetsRectChanges)
+{
+    const ProbeResultModel first = LayoutReading();
+    ProbeResultModel second = LayoutReading();
+    second.widgetsRect = ProbeRect{9, 2100, 190, 60};
+    CHECK(!vitalis::SameProbeLayout(first, second));
+}
+
+TEST(TaskbarProbeSameLayoutDiffersWhenOnlyTrayStartRectChanges)
+{
+    const ProbeResultModel first = LayoutReading();
+    ProbeResultModel second = LayoutReading();
+    second.trayStartRect = ProbeRect{2963, 2100, 40, 60};
+    CHECK(!vitalis::SameProbeLayout(first, second));
 }
 
 }  // namespace

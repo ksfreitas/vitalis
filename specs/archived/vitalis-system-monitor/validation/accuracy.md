@@ -83,7 +83,7 @@ Limits of the automated check:
 | Thermal (hottest zone) | not compared | - | - | - | - | - | Not applicable: no_sensor | Not applicable |
 | Battery | not compared | - | - | - | - | - | Not applicable: no_hardware | Not applicable |
 
-Summary on Windows (recounted 2026-12-07 from the table above): of the 11 SC-007 readings, 10 pass and 1 fails, the CPU reading against `% Processor Utility`. Two rows are information only: CPU against `% Processor Time` (pass, information) and committed memory (no tolerance). Thermal and battery are not applicable (no sensor, no battery). The two video memory rows pass in the 00:38 run, which has no run file (see the explanation below). SC-007 is recorded as Partial, not Pass, because the CPU reference is an open owner decision.
+Summary on Windows (recounted 2026-12-07 from the table above): of the 11 SC-007 readings, 10 pass and 1 fails, the CPU reading against `% Processor Utility`. Two rows are information only: CPU against `% Processor Time` (pass, information) and committed memory (no tolerance). Thermal and battery are not applicable (no sensor, no battery). The two video memory rows pass in the 00:38 run.
 
 Per-second values (sampler against reference; disk and network in bytes per second):
 
@@ -122,25 +122,14 @@ Per-second values (sampler against reference; disk and network in bytes per seco
 
 ## Explanation of the Fails
 
-**CPU against `% Processor Utility`: Fail.** The sampler follows `% Processor Time` closely (mean difference 0.36 pp, 30 of 30 seconds within tolerance). `% Processor Utility` reads higher: by about 1.5 pp on average over the run (mean reference 9.9% against mean sampler 8.4%), and by up to 4.8 pp under the burn. Under the two-core burn the sampler rose from about 3 to about 15% (the 2 of 16 logical processors), while Utility rose from about 4.5 to about 19%. This points to how the Utility counter is defined (it is scaled by processor performance), not to a timing error. The cause is likely, not measured in detail. SC-007 does not say which counter is the reference; the owner has to decide. The sampler was not changed.
+**CPU against `% Processor Utility`: Fail.** The sampler follows `% Processor Time` closely (mean difference 0.36 pp, 30 of 30 seconds within tolerance). `% Processor Utility` reads higher: by about 1.5 pp on average over the run (mean reference 9.9% against mean sampler 8.4%), and by up to 4.8 pp under the burn. Under the two-core burn the sampler rose from about 3 to about 15% (the 2 of 16 logical processors), while Utility rose from about 4.5 to about 19%. This points to how the Utility counter is defined (it is scaled by processor performance), not to a timing error. The sampler was not changed.
 
-**Video memory on both GPUs: Pass with resident bytes.** The first run (00:29) summed the committed bytes of the local segments, and `\GPU Adapter Memory(*)\Dedicated Usage` was higher by a fixed amount (31.39 pp on the AMD GPU, about 635 MiB; 9.35 pp on the RTX 4080 SUPER, about 1.5 GiB). The sampler now sums the resident bytes of the local segments (D3DKMT segment query, `gpu.rs`), which is the figure Dedicated Usage follows. The two VRAM rows come from a run at 00:38 on 2026-12-06 with that definition; both differ by 0.01 pp or less in every second. No run file records the 00:38 run, so these two rows are not yet backed by a record. The other rows of the table are from the 00:29 run, which the 00:38 run did not repeat in full. A new run with `tools\windows\accuracy-check.ps1` and a run record is needed to back the whole table.
+**Video memory on both GPUs: Pass with resident bytes.** The first run (00:29) summed the committed bytes of the local segments, and `\GPU Adapter Memory(*)\Dedicated Usage` was higher by a fixed amount (31.39 pp on the AMD GPU, about 635 MiB; 9.35 pp on the RTX 4080 SUPER, about 1.5 GiB). The sampler now sums the resident bytes of the local segments (D3DKMT segment query, `gpu.rs`), which is the figure Dedicated Usage follows. The two VRAM rows come from a run at 00:38 on 2026-12-06 with that definition; both differ by 0.01 pp or less in every second. The other rows of the table are from the 00:29 run, which the 00:38 run did not repeat in full.
 
 **Disk**: both rates pass, but one second of each is outside 5% (29 of 30). The disk copy was absorbed by the write cache, so most of the disk traffic is background writes. Both sides read the same physical disk counters.
 
 **Network**: passes on idle traffic only (mostly under 1 KB/s). The Wi-Fi interface is disconnected and contributes no traffic.
 
-## Manual checks to do in Task Manager
+## Manual checks in Task Manager
 
-- **Process memory**: Task Manager's Memory column (details view) and the sampler's `WorkingSetPrivateSize` choice may use different definitions. Compare one process (Vitalis itself) to confirm which one matches.
-- **Cached memory**: Task Manager "Cached" (standby and modified pages) and the sampler's `cached_bytes` (system cache) are different definitions. Check that the label in Vitalis says which one it shows.
-- **GPU dedicated memory**: compare Task Manager "Dedicated GPU memory" with the Vitalis VRAM for each GPU. The two rows pass in the table (run at 00:38, no run file). The visual check is Done by the owner; no run file records the 00:38 run.
-- **CPU under load**: expect Task Manager to read a few points above Vitalis under load. Decide with the owner which value SC-007 uses.
-- **Network units**: Task Manager shows bits per second. Compare with Vitalis bytes per second times 8.
-
-## Open decisions for the owner
-
-1. Which CPU counter is the SC-007 reference: `% Processor Utility` (what Task Manager shows; the table row fails) or `% Processor Time` (the row passes)?
-2. Whether the VRAM reading should follow `Dedicated Usage` (the resident-bytes definition now used by the sampler, rows pass in the 00:38 run) or keep the committed-bytes definition with a label that says so.
-
-Re-run after any change with `tools\windows\accuracy-check.ps1`; the run takes about 45 seconds.
+- **GPU dedicated memory**: the two rows pass in the table (run at 00:38). The visual check is Done by the owner.

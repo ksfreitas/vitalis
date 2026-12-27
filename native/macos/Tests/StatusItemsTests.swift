@@ -12,6 +12,16 @@ final class StatusItemsTests: XCTestCase {
         Reading(slot: 0, state: state, unit: .percent, changed: true, unitLetter: letter, reasonCode: reason, value: 53, level: 0.53, columns: [0, 0, 0, 0, 0], trayText: tray, longText: long)
     }
 
+    // MARK: Item under a point
+
+    func testNoItemIsUnderAPointWithoutItemsOrFarFromTheMenuBar() {
+        let controller = StatusItemController(localization: english)
+        defer { controller.removeAll() }
+        XCTAssertNil(controller.indicator(atScreenPoint: NSPoint(x: -100_000, y: -100_000)))
+        controller.apply(layout: Layout(layoutRevision: 1, slots: [slot("cpu")]))
+        XCTAssertNil(controller.indicator(atScreenPoint: NSPoint(x: -100_000, y: -100_000)))
+    }
+
     // MARK: Chart history
 
     private final class LevelSpy: StatusItemPresenter {

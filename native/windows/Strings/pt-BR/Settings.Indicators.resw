@@ -26,7 +26,7 @@
     <value>Barra de tarefas escura</value>
   </data>
   <data name="settings.indicators.preview.empty" xml:space="preserve">
-    <value>Nenhum indicador aparece na bandeja.</value>
+    <value>Nenhum indicador aparece.</value>
   </data>
   <data name="settings.indicators.list.heading" xml:space="preserve">
     <value>Ordem e aparência</value>
@@ -47,13 +47,13 @@
     <value>Cancelar</value>
   </data>
   <data name="settings.indicators.visible" xml:space="preserve">
-    <value>Mostrar na bandeja</value>
+    <value>Mostrar</value>
   </data>
   <data name="settings.indicators.visible.named" xml:space="preserve">
-    <value>Mostrar {0} na bandeja</value>
+    <value>Mostrar {0}</value>
   </data>
   <data name="settings.indicators.hidden" xml:space="preserve">
-    <value>Oculto na bandeja</value>
+    <value>Oculto</value>
   </data>
   <data name="settings.indicators.unavailable" xml:space="preserve">
     <value>Indisponível neste computador</value>
