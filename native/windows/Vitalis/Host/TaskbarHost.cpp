@@ -311,19 +311,6 @@ bool SameAccessibleItems(const std::vector<AccessibleItem>& a, const std::vector
     return true;
 }
 
-// True when two probe rectangles are equal.
-bool SameProbeRect(const vitalis::ProbeRect& a, const vitalis::ProbeRect& b)
-{
-    return a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height;
-}
-
-// True when two snapshots have the same start button, app area and tray start rectangles.
-bool SameRects(const ProbeSnapshot& a, const ProbeSnapshot& b)
-{
-    return SameProbeRect(a.startRect, b.startRect) && SameProbeRect(a.appAreaRect, b.appAreaRect) &&
-           SameProbeRect(a.trayStartRect, b.trayStartRect);
-}
-
 // True when two appbar reads give the same validity, edge, rectangle, auto-hide state and hidden state.
 bool SameAppBar(const AppBarInfo& a, const AppBarInfo& b)
 {
@@ -612,6 +599,24 @@ bool TaskbarHost::IsStarted() const
     return started_;
 }
 
+bool TaskbarHost::StartFailed() const
+{
+    return vitalis::TaskbarStartFailed(started_, startRetries_, kMaxRecoveryRetries);
+}
+
+void TaskbarHost::SetPosition(vitalis::WidgetSide side)
+{
+    if (side == position_) {
+        return;
+    }
+    position_ = side;
+    // The placement made for the old side no longer stands, so the next one is computed again.
+    placementValid_ = false;
+    if (started_) {
+        RecomputePlacement();
+    }
+}
+
 void TaskbarHost::OnProbeFailed(std::int64_t nowMs)
 {
     state_.OnProbeFailed(nowMs);
@@ -701,7 +706,7 @@ void TaskbarHost::OnProbeWake()
     // A snapshot with the same rectangles as the last accepted one, and an appbar read equal to the one of the last placement,
     // places the same items: the placement is kept and not computed again (T010). The first placement and every placement after
     // a layout change are computed.
-    const bool sameRects = hasSnapshot_ && SameRects(lastSnapshot_, *snapshot);
+    const bool sameRects = hasSnapshot_ && vitalis::SameProbeLayout(lastSnapshot_, *snapshot);
     lastSnapshot_ = *snapshot;
     hasSnapshot_ = true;
     // The probe result is applied without the application icon, which is decided once after the placement (T027).
@@ -1038,11 +1043,21 @@ void TaskbarHost::ComputePlacement()
         return;
     }
 
+    // The side in effect for the last snapshot. A new side starts the placer again, so the items do not wait for the restore
+    // delay after the move.
+    const vitalis::WidgetSide side = vitalis::SideInEffect(position_, lastSnapshot_.centered);
+    if (side != side_) {
+        side_ = side;
+        placer_ = vitalis::WidgetPlacer{};
+    }
+
     const vitalis::PixelRect taskbar = ToPixelRect(bar.rect);
     vitalis::ProbeRects rects;
     rects.taskAreaEnd = ToPixelRect(lastSnapshot_.appAreaRect);
     rects.trayStart = ToPixelRect(lastSnapshot_.trayStartRect);
-    span_ = vitalis::ComputeFreeSpan(bar.edge, taskbar, rects, dpi_);
+    rects.start = ToPixelRect(lastSnapshot_.startRect);
+    rects.widgets = ToPixelRect(lastSnapshot_.widgetsRect);
+    span_ = vitalis::ComputeFreeSpan(bar.edge, taskbar, rects, dpi_, side_);
     if (!span_.valid) {
         // The inputs give no room: no item fits, and the widget is empty.
         placement_ = vitalis::PlacementResult{};
@@ -1051,7 +1066,8 @@ void TaskbarHost::ComputePlacement()
         return;
     }
 
-    // The placer frames the items from the left (or top) end of the taskbar, in DIP; the span runs along the main axis.
+    // The placer frames the items from the left (or top) end of the taskbar, in DIP; the span runs along the main axis. On the
+    // Left side the items stack from the span's begin; on the Right side they end at its end, next to the tray.
     const bool vertical = IsVertical(bar.edge);
     const long mainOriginPx = vertical ? bar.rect.top : bar.rect.left;
     vitalis::PlacementInput input;
@@ -1059,6 +1075,7 @@ void TaskbarHost::ComputePlacement()
     input.spanEnd = vitalis::PxToDip(span_.end - mainOriginPx, dpi_);
     input.thickness = vitalis::PxToDip(vitalis::TaskbarThickness(bar.edge, taskbar), dpi_);
     input.vertical = vertical;
+    input.fromBegin = side_ == vitalis::WidgetSide::Left;
     input.itemCount = std::min(items_.size(), vitalis::kMaxWidgetItems);
     // The measure needs the value text of every item, so the texts are built here, also for the items not placed.
     for (WidgetItem& item : items_) {

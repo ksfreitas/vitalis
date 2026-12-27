@@ -239,7 +239,13 @@ fn default_disks_are_the_system_volume_in_slot_zero() {
 #[test]
 fn missing_members_take_the_defaults() {
     let parsed: Settings = serde_json::from_str("{}").expect("an empty object is valid");
-    assert_eq!(parsed, Settings::default());
+    // `display_mode` is the exception: absent from a file it means the tray, while a new installation
+    // starts on the taskbar.
+    let expected = Settings {
+        display_mode: DisplayMode::Tray,
+        ..Settings::default()
+    };
+    assert_eq!(parsed, expected);
 }
 
 // Missing file and store
@@ -249,6 +255,7 @@ fn missing_file_gives_defaults_and_creates_nothing_until_a_store() {
     let scratch = Scratch::new("missing");
     let outcome = settings::load(scratch.path());
     assert_eq!(outcome.settings, Settings::default());
+    assert_eq!(outcome.settings.display_mode, DisplayMode::Taskbar);
     assert!(!outcome.corrupt_backup);
     assert!(!scratch.file().exists());
 
@@ -1283,6 +1290,15 @@ fn a_patch_without_the_member_keeps_history_and_an_explicit_false_is_kept() {
     assert!(find(&patched, "cpu").keep_history_hidden);
 }
 
+/// What a load of a corrupt or unreadable file gives: the defaults, but on the tray, because a file
+/// was there.
+fn defaults_after_a_bad_file() -> Settings {
+    Settings {
+        display_mode: DisplayMode::Tray,
+        ..Settings::default()
+    }
+}
+
 // Corrupt files
 
 #[test]
@@ -1291,9 +1307,12 @@ fn invalid_json_moves_the_file_to_corrupt_and_loads_defaults() {
     write_text(&scratch, r#"{"schema":1,"#);
 
     let outcome = settings::load(scratch.path());
-    assert_eq!(outcome.settings, Settings::default());
+    assert_eq!(outcome.settings, defaults_after_a_bad_file());
     assert!(outcome.corrupt_backup);
-    assert!(!scratch.file().exists());
+    assert!(
+        scratch.file().is_file(),
+        "the defaults are written back, so the next load gives the tray"
+    );
     assert_eq!(
         fs::read_to_string(scratch.corrupt_file()).expect("the backup exists"),
         r#"{"schema":1,"#
@@ -1324,9 +1343,35 @@ fn wrong_shapes_and_repeated_keys_are_treated_as_corrupt() {
     ] {
         write_text(&scratch, text);
         let outcome = settings::load(scratch.path());
-        assert_eq!(outcome.settings, Settings::default(), "file {text}");
+        assert_eq!(outcome.settings, defaults_after_a_bad_file(), "file {text}");
         assert!(outcome.corrupt_backup, "file {text}");
     }
+}
+
+#[test]
+fn a_moved_aside_file_is_replaced_by_the_defaults_so_the_next_load_gives_the_tray() {
+    let scratch = Scratch::new("corrupt-write-back");
+    write_text(&scratch, r#"{"schema":1,"#);
+
+    let first = settings::load(scratch.path());
+    assert_eq!(first.settings, defaults_after_a_bad_file());
+    assert!(first.corrupt_backup);
+    assert!(!first.corrupt_not_moved);
+    assert!(
+        scratch.file().is_file(),
+        "the loaded defaults are written to settings.json"
+    );
+
+    let second = settings::load(scratch.path());
+    assert_eq!(second.settings, defaults_after_a_bad_file());
+    assert!(!second.corrupt_backup, "the written file is valid JSON");
+    assert!(!second.corrupt_not_moved);
+    assert!(!second.unreadable);
+    assert_eq!(
+        fs::read_to_string(scratch.corrupt_file()).expect("the backup exists"),
+        r#"{"schema":1,"#,
+        "the backup keeps the damaged bytes"
+    );
 }
 
 // Network tray unit (`unit` of `net.down` and `net.up`, contracts.md "settings.json").
@@ -1569,6 +1614,7 @@ fn settings_core_options(dir: &Path) -> CoreOptions {
         decimal_sep: ",".to_string(),
         group_sep: ".".to_string(),
         os: Os::Windows,
+        taskbar_supported: true,
     }
 }
 
@@ -1636,7 +1682,7 @@ fn an_unreadable_settings_file_gives_the_defaults_and_is_left_alone() {
     directory_in_place_of_the_file(&scratch);
 
     let outcome = settings::load(scratch.path());
-    assert_eq!(outcome.settings, Settings::default());
+    assert_eq!(outcome.settings, defaults_after_a_bad_file());
     assert!(outcome.unreadable);
     assert!(!outcome.corrupt_backup);
     assert!(!outcome.corrupt_not_moved);
@@ -1702,7 +1748,11 @@ fn a_settings_file_held_open_exclusively_is_not_written_over() {
         .expect("lock the file");
 
     let mut core = Core::new(settings_core_options(scratch.path()), None).expect("settings core");
-    assert_eq!(held(&core), Settings::default(), "the file cannot be read");
+    assert_eq!(
+        held(&core),
+        defaults_after_a_bad_file(),
+        "the file cannot be read"
+    );
     assert!(core.settings_update(r#"{"update_interval_s": 2}"#).is_err());
     drop(lock);
     assert_eq!(fs::read(scratch.file()).expect("read the file"), before);
@@ -1721,7 +1771,7 @@ fn a_damaged_settings_file_that_cannot_be_moved_aside_is_reported_and_kept() {
     assert!(!outcome.unreadable);
 
     let mut core = Core::new(settings_core_options(scratch.path()), None).expect("settings core");
-    assert_eq!(held(&core), Settings::default());
+    assert_eq!(held(&core), defaults_after_a_bad_file());
     assert_eq!(
         fs::read_to_string(scratch.file()).expect("the file stays"),
         "not json"
@@ -1895,12 +1945,19 @@ fn a_reload_of_a_damaged_file_moves_it_aside_takes_the_defaults_and_writes_resum
     write_text(&scratch, "{ not json");
     core.settings_reload();
 
-    assert_eq!(held(&core), Settings::default(), "the defaults are in use");
+    assert_eq!(
+        held(&core),
+        defaults_after_a_bad_file(),
+        "the defaults are in use"
+    );
     assert!(
         scratch.corrupt_file().exists(),
         "the damaged file is moved aside"
     );
-    assert!(!scratch.file().exists(), "the settings file is gone");
+    assert!(
+        scratch.file().is_file(),
+        "the defaults are written back to the settings file"
+    );
     let diagnostics = String::from_utf8(core.diagnostics_drain()).expect("UTF-8 lines");
     assert!(diagnostics.contains("settings_corrupt"), "{diagnostics}");
 
@@ -2368,8 +2425,8 @@ fn process_rows_reset_to_null_takes_the_default() {
 // Display mode (`display_mode`: the tray or the taskbar)
 
 #[test]
-fn display_mode_defaults_to_the_tray() {
-    assert_eq!(Settings::default().display_mode, DisplayMode::Tray);
+fn display_mode_defaults_to_the_taskbar() {
+    assert_eq!(Settings::default().display_mode, DisplayMode::Taskbar);
 }
 
 #[test]
@@ -2404,6 +2461,7 @@ fn an_unknown_display_mode_in_a_file_loads_as_the_tray() {
 
 #[test]
 fn a_missing_display_mode_in_a_file_loads_as_the_tray() {
+    // A file without the member belongs to an installation that already shows the tray icons.
     let scratch = Scratch::new("display-mode-missing");
     let mut value = default_value();
     value
@@ -2432,6 +2490,8 @@ fn a_taskbar_patch_raises_the_layout_revision_of_a_resident_handle() {
     let dir = TempDir::new("display-mode-revision");
     let fake = SharedFake::new();
     let mut core = Core::new(resident_options(dir.path()), fake.handle()).expect("resident core");
+    core.settings_update(r#"{"display_mode":"tray"}"#)
+        .expect("the patch is valid");
     let revision = core.layout_revision();
 
     core.settings_update(r#"{"display_mode":"taskbar"}"#)
@@ -2455,4 +2515,65 @@ fn a_tray_patch_raises_the_layout_revision_of_a_taskbar_handle() {
         .expect("the patch is valid");
     assert_eq!(held(&core).display_mode, DisplayMode::Tray);
     assert!(core.layout_revision() > revision, "the layout changed");
+}
+
+// Position on the taskbar (`taskbar_position`: `"right"` or `"left"`)
+
+/// The `taskbar_position` of `settings`, as the JSON holds it.
+fn taskbar_position(settings: &Settings) -> Value {
+    serde_json::to_value(settings).expect("the settings serialize")["taskbar_position"].clone()
+}
+
+#[test]
+fn taskbar_position_defaults_to_the_right() {
+    assert_eq!(taskbar_position(&Settings::default()), json!("right"));
+}
+
+#[test]
+fn a_missing_taskbar_position_in_a_file_loads_as_the_right() {
+    let scratch = Scratch::new("position-missing");
+    let mut value = default_value();
+    value
+        .as_object_mut()
+        .expect("the settings are an object")
+        .remove("taskbar_position");
+    assert_eq!(
+        taskbar_position(&load_value(&scratch, &value)),
+        json!("right")
+    );
+}
+
+#[test]
+fn an_unknown_taskbar_position_in_a_file_loads_as_the_right() {
+    // An unknown value is not corrupt: load_value fails the test if the file is moved aside.
+    let scratch = Scratch::new("position-unknown");
+    let mut value = default_value();
+    value["taskbar_position"] = json!("middle");
+    value["update_interval_s"] = json!(4);
+    let loaded = load_value(&scratch, &value);
+    assert_eq!(taskbar_position(&loaded), json!("right"));
+    assert_eq!(loaded.update_interval_s, 4);
+}
+
+#[test]
+fn a_left_taskbar_position_survives_a_store_and_a_load() {
+    let scratch = Scratch::new("position-left");
+    let stored = accepted(&Settings::default(), &json!({"taskbar_position": "left"}));
+    settings::store(scratch.path(), &stored).expect("store");
+    assert_eq!(
+        taskbar_position(&settings::load(scratch.path()).settings),
+        json!("left")
+    );
+}
+
+#[test]
+fn taskbar_position_other_than_right_or_left_is_invalid_on_update() {
+    let defaults = Settings::default();
+    for value in [json!("middle"), json!(1), json!(true)] {
+        assert_eq!(
+            rejected(&defaults, &json!({ "taskbar_position": value })),
+            error("taskbar_position", "invalid_value", None, None),
+            "value {value}"
+        );
+    }
 }

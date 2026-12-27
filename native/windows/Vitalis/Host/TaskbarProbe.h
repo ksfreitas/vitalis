@@ -4,10 +4,11 @@
 // each reading in a mailbox. It never touches UI objects and never calls the core.
 //
 // Reads run on events only: structure changes of the taskbar and bounding-rectangle changes of the elements it found,
-// debounced for 100 ms, and RequestProbe. The Windows 11 taskbar keeps moving its elements for about 300 ms after its last
-// structure change and raises no event for that motion, so each such reading is followed by settle readings every 150 ms
-// until two in a row give the same rectangles, at most 8 readings per run counting the first (ProbeSettle; ADR 0022,
-// amendment of 2026-12-21). No timer runs while idle; the thread sleeps until an event, RequestProbe or Stop.
+// changes of the TaskbarAl or TaskbarDa registry values (a change raises no UI Automation event), debounced for 100 ms,
+// and RequestProbe. The Windows 11 taskbar keeps moving its elements for about 300 ms after its last structure change
+// and raises no event for that motion, so each such reading is followed by settle readings every 150 ms until two in a
+// row give the same rectangles, at most 8 readings per run counting the first (ProbeSettle; ADR 0022, amendment of
+// 2026-12-21). No timer runs while idle; the thread sleeps until an event, RequestProbe or Stop.
 //
 // Statuses are the ones of TaskbarProbeModel.h (ok, no_taskbar, element_missing, timeout, com_error). There is no
 // taskbar_hidden status. While auto-hide hides the taskbar, the tree may be reduced and the probe may report
@@ -65,8 +66,10 @@ struct ProbeSnapshot {
     std::uint32_t sequence = 0;                 // increases within one probe thread; the host drops older ones
     vitalis::ProbeStatus status = vitalis::ProbeStatus::ElementMissing;
     vitalis::ProbeRect startRect;               // Start button
-    vitalis::ProbeRect appAreaRect;             // union of the task buttons; with none, union of Start and Widgets
+    vitalis::ProbeRect appAreaRect;             // union of the task buttons; with none, the Start button alone
     vitalis::ProbeRect trayStartRect;           // bounding rectangle of the tray start element (SystemTrayIcon)
+    vitalis::ProbeRect widgetsRect;             // the Widgets button when drawn; else all zero
+    bool centered = true;                       // the taskbar alignment read with the reading
 };
 
 class TaskbarProbe {

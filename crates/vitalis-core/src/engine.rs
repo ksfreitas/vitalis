@@ -89,6 +89,9 @@ pub struct CoreOptions {
     pub group_sep: String,
     /// Operating system of the shell.
     pub os: Os,
+    /// Windows only: whether the system has the taskbar mode (Windows 11). With `false`, the
+    /// layout keeps the Windows chart styles even when `display_mode` is `taskbar`.
+    pub taskbar_supported: bool,
 }
 
 /// Errors of the core calls. The FFI maps each variant to a `VtStatus` code.
@@ -122,6 +125,7 @@ pub struct Core {
     role: Role,
     data_dir: PathBuf,
     os_windows: bool,
+    taskbar_supported: bool,
     locale: Locale,
     settings: Settings,
     /// `false` while `settings.json` cannot be read. Nothing is stored until a reload reads it.
@@ -216,6 +220,7 @@ impl Core {
             role: options.role,
             data_dir: options.data_dir,
             os_windows: options.os == Os::Windows,
+            taskbar_supported: options.taskbar_supported,
             locale: Locale::from_strs(&options.decimal_sep, &options.group_sep),
             settings: loaded.settings,
             settings_readable: !loaded.unreadable,
@@ -278,7 +283,13 @@ impl Core {
     fn start_runtime(&mut self, mut sampler: Box<dyn Sampler>, now_ms: i64) -> Runtime {
         let probe = sampler.probe();
         write_capabilities(&self.data_dir, &probe, now_ms, &mut self.diagnostics);
-        let layout = Layout::build(&self.settings, &probe, self.os_windows, 1);
+        let layout = Layout::build(
+            &self.settings,
+            &probe,
+            self.os_windows,
+            self.taskbar_supported,
+            1,
+        );
         let history = match HistoryStore::open(&self.data_dir, unix_seconds(now_ms)) {
             Ok((store, moved_corrupt)) => {
                 if moved_corrupt {
@@ -359,6 +370,7 @@ impl Core {
                 rt,
                 &self.settings,
                 self.os_windows,
+                self.taskbar_supported,
                 &self.data_dir,
                 &mut self.diagnostics,
                 wall_ms,
@@ -709,7 +721,7 @@ impl Core {
         self.settings = updated;
         self.sampler_settings_stale = true;
         if let Some(rt) = self.runtime.as_mut() {
-            rebuild_layout(rt, &self.settings, self.os_windows);
+            rebuild_layout(rt, &self.settings, self.os_windows, self.taskbar_supported);
         }
     }
 
@@ -967,6 +979,7 @@ fn reprobe(
     rt: &mut Runtime,
     settings: &Settings,
     os_windows: bool,
+    taskbar_supported: bool,
     data_dir: &Path,
     diagnostics: &mut Diagnostics,
     wall_ms: i64,
@@ -978,7 +991,7 @@ fn reprobe(
         return 0;
     }
     write_capabilities(data_dir, &rt.probe, wall_ms, diagnostics);
-    rebuild_layout(rt, settings, os_windows);
+    rebuild_layout(rt, settings, os_windows, taskbar_supported);
     VT_FRAME_CAPABILITIES_CHANGED
 }
 
@@ -997,9 +1010,14 @@ fn write_capabilities(dir: &Path, probe: &ProbeResult, now_ms: i64, diagnostics:
 }
 
 /// Lays out the slots again for the current settings and probe. The revision goes up by one.
-fn rebuild_layout(rt: &mut Runtime, settings: &Settings, os_windows: bool) {
+fn rebuild_layout(
+    rt: &mut Runtime,
+    settings: &Settings,
+    os_windows: bool,
+    taskbar_supported: bool,
+) {
     let revision = rt.layout.revision.wrapping_add(1);
-    rt.layout = Layout::build(settings, &rt.probe, os_windows, revision);
+    rt.layout = Layout::build(settings, &rt.probe, os_windows, taskbar_supported, revision);
 }
 
 /// Copies the day totals into `state`, then writes it through `writer`. The totals are copied only
@@ -1146,6 +1164,7 @@ mod capabilities_document_tests {
             decimal_sep: ",".to_string(),
             group_sep: ".".to_string(),
             os: Os::Windows,
+            taskbar_supported: true,
         };
         let core = Core::new(options, None).expect("the settings role needs no sampler");
         assert!(matches!(core.capabilities_json(), Err(CoreError::Io(_))));
@@ -1165,6 +1184,7 @@ mod tests {
             decimal_sep: ",".to_string(),
             group_sep: ".".to_string(),
             os: Os::Windows,
+            taskbar_supported: true,
         };
         let mut core = Core::new(options, None).expect("the settings role needs no sampler");
         core.owner = std::thread::spawn(|| std::thread::current().id())
@@ -1364,11 +1384,11 @@ mod hold_tests {
         let none: Vec<(String, f32)> = Vec::new();
         record_series(&mut history, &mut held, &none, &|k| kept.keeps(k), tick(10));
         assert_eq!(held.len(), 1, "the DRAM rail is dropped with tmp hidden");
-        assert!(
+        assert_ne!(
             history
                 .current_partial("pwr.cpu:dram", 0)
-                .map(|open| open.0)
-                != Some(START_S as u64 + 10),
+                .map(|open| open.0),
+            Some(START_S as u64 + 10),
             "no held write for the DRAM rail"
         );
     }
@@ -1446,6 +1466,7 @@ mod hold_tests {
             decimal_sep: ",".to_string(),
             group_sep: ".".to_string(),
             os: Os::Windows,
+            taskbar_supported: true,
         };
         let mut core = Core::new(options, Some(Box::new(sampler))).expect("resident core");
         core.settings_update(patch).expect("valid patch");
@@ -1513,6 +1534,7 @@ mod hold_tests {
             decimal_sep: ",".to_string(),
             group_sep: ".".to_string(),
             os: Os::Windows,
+            taskbar_supported: true,
         };
         let mut core = Core::new(options, Some(Box::new(sampler))).expect("resident core");
         core.settings_update(patch).expect("valid patch");

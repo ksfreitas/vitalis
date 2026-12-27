@@ -1,6 +1,6 @@
 Vitalis is a system monitor for Windows and macOS. The same app appears on two small surfaces — the tray next to the clock and the menu bar — and in panels that open from them. One visual language covers both.
 
-On Windows 11, Vitalis also draws a third surface, the taskbar widget, next to the tray icons and the panels. It is an optional, experimental mode (Settings, General page, Display card, "Taskbar (experimental)") that shows the readings in one small window on the taskbar, next to the notification area. It is off by default and exists on Windows only. Its rules are in [components/TaskbarWidget/README.md](components/TaskbarWidget/README.md).
+On Windows 11, Vitalis also draws a third surface, the taskbar widget, next to the tray icons and the panels. It is the default mode on new installations on Windows 11 (Settings, General page, Display card, "Taskbar"), and the tray icons are the other choice. It shows the readings in one small window on the taskbar, at the left (before the Start button) or at the right (next to the notification area). It exists on Windows only. Its rules are in [components/TaskbarWidget/README.md](components/TaskbarWidget/README.md).
 
 ## Principles
 

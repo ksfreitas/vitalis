@@ -63,12 +63,12 @@ ADRs 0001 to 0007 (plan tasks T009 to T013) record decisions 1, 3, 4, 5, 6, 12 a
 - The core is called from one thread per handle.
 - History is bounded by construction: about 33 KiB per series on disk.
 - No fixed resource budget is set. Lightness is the minimum possible, and each result is measured against a recorded baseline.
-- On Windows each indicator is one square tray icon, and the system decides the icon size.
+- On Windows, in tray mode, each indicator is one square tray icon, and the system decides the icon size.
 - Hardware and resource results are recorded only after a run, per platform.
 
 ## Implementation notes
 
-Status 2026-12-08. Released as v0.1.0 on 2026-12-08 with the macOS zip. The Windows zip was attached to the same release on 2026-12-09. Built: the shared core and the C ABI (`crates/`, `include/`), the Windows resident app and the WinUI 3 settings app (`native/windows/`), the Windows packaging and the CI native job. Implemented on a Mac (2026-12-07), with the automated checks passing there: the macOS samplers, the macOS app (`native/macos/`) and its packaging. Their hands-on checks are done and recorded as Pass. These notes state what the code does. Hardware and resource results are in `specs/archived/vitalis-system-monitor/validation/`. Version 0.1.1 is prepared on 2026-12-10 (row charts and background history; core and macOS built and checked on a Mac). Its Windows shell is implemented, includes the experimental taskbar mode, and was built on a Windows PC on 2026-12-10 (`specs/archived/popup-history-storage/plan.md`, Phase 7). The hands-on checks of version 0.1.1 are done on both platforms, as reported by the owner on 2026-12-11. The records in `specs/archived/popup-history-storage/validation/` still list their rows as recorded, some of them Partial or Not run, and no measured value is recorded for the rest. The release is not tagged or published yet.
+Status 2026-12-08. Released as v0.1.0 on 2026-12-08 with the macOS zip. The Windows zip was attached to the same release on 2026-12-09. Built: the shared core and the C ABI (`crates/`, `include/`), the Windows resident app and the WinUI 3 settings app (`native/windows/`), the Windows packaging and the CI native job. Implemented on a Mac (2026-12-07), with the automated checks passing there: the macOS samplers, the macOS app (`native/macos/`) and its packaging. Their hands-on checks are done and recorded as Pass. These notes state what the code does. Hardware and resource results are in `specs/archived/vitalis-system-monitor/validation/`. Version 0.1.1 is prepared on 2026-12-10 (row charts and background history; core and macOS built and checked on a Mac). Its Windows shell is implemented, includes the taskbar mode, and was built on a Windows PC on 2026-12-10 (`specs/archived/popup-history-storage/plan.md`, Phase 7). The hands-on checks of version 0.1.1 are done on both platforms, as reported by the owner on 2026-12-11. The records in `specs/archived/popup-history-storage/validation/` still list their rows as recorded, some of them Partial or Not run, and no measured value is recorded for the rest. The release is not tagged or published yet.
 
 ### Processes and IPC (Windows)
 
@@ -104,22 +104,23 @@ Status 2026-12-08. Released as v0.1.0 on 2026-12-08 with the macOS zip. The Wind
 
 The right-click menu of an indicator, and of the taskbar widget, is the WinUI 3 window of telaviva-oled, inside `Vitalis.exe` (ADR 0008, amendment of 2026-12-27). It has Settings, About, a divider and Quit, with line icons and the system backdrop. Nothing XAML exists until the first right click (or the diagnostic `--debug-open-menu` start). That click starts the menu thread, a single-threaded apartment that runs the XAML application (`Host/TrayMenuHost.cpp`, `MenuApp.xaml.cpp`). The window is then kept, hidden, until the process exits. Its commands return to the main thread as a message posted to `Vitalis.TrayMenuHost`. The placement is the pure `Platform/TrayMenuPlacement`, which `tests.exe` checks. The Direct2D window of the 2026-12-06 amendment, with its own UI Automation provider, is gone. The accessible names of the rows come from the XAML controls.
 
-### Taskbar widget (Windows, experimental)
+### Taskbar widget (Windows)
 
-The experimental taskbar mode is designed in [ADR 0021](adr/0021-windows-taskbar-widget.md) and [ADR 0022](adr/0022-taskbar-probe-thread.md), and specified in `specs/archived/taskbar-widget/`. Its hardware results are in `specs/archived/taskbar-widget/validation/`: the spike record (one taskbar edge of one Windows build) and the hands-on record, which marks three items Pass (placement at the bottom edge on one monitor, a click that opens a panel, and the Start menu) and leaves most other items Not verified.
+The taskbar mode is designed in [ADR 0021](adr/0021-windows-taskbar-widget.md) and [ADR 0022](adr/0022-taskbar-probe-thread.md), and specified in `specs/archived/taskbar-widget/`. Its hardware records are in `specs/archived/taskbar-widget/validation/`.
 
-The mode is chosen by the `display_mode` setting (`tray` by default, or `taskbar`). In taskbar mode the resident process has these parts:
+The mode is chosen by the `display_mode` setting (`taskbar` by default, or `tray`). The side of the taskbar for the widget is chosen by the `taskbar_position` setting (`right` by default, or `left`). Taskbar mode needs Windows 11; on Windows 10 the tray icons show and the stored `display_mode` is kept. In taskbar mode the resident process has these parts:
 
 - **Widget window.** `TaskbarWidgetWindow` is one layered, topmost, no-activate window (`WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`), created topmost and owned by the taskbar window, so that it stays above the taskbar and the Start menu (ADR 0021, amendment of 2026-12-11). It draws with software Direct2D (`ID2D1DCRenderTarget`) into a 32-bit premultiplied DIB and presents it with `UpdateLayeredWindow`. The fade and the slide use that same call, so an animation does not redraw the content.
 - **Watcher.** `TaskbarWatcher` runs on the UI thread. It registers a callback-only appbar (`ABM_NEW`, never `ABM_SETPOS`, so no work area is reserved) for the taskbar notifications, and reads the taskbar rectangle, the edge and the auto-hide state. It also installs out-of-context WinEvent hooks for the location and reorder events of `Shell_TrayWnd` and for foreground changes. These are window event hooks, not input hooks. Nothing polls the taskbar.
-- **Probe.** `TaskbarProbe` is the one extra thread of the mode. It initializes COM as MTA, uses UI Automation with 500 ms timeouts, and reads only the taskbar elements it needs, found by class name and automation id, never by their localized names. It debounces the change events and posts a `ProbeSnapshot` (status, rectangles and sequence number) to the message window. It never calls the core. It starts when taskbar mode starts and is joined when the mode stops.
+- **Probe.** `TaskbarProbe` is the one extra thread of the mode. It initializes COM as MTA, uses UI Automation with 500 ms timeouts, and reads only the taskbar elements it needs, found by class name and automation id, never by their localized names. It debounces the change events and posts a `ProbeSnapshot` (status, rectangles, the Widgets rectangle, the alignment and sequence number) to the message window. It never calls the core. It also reads the Explorer registry values `TaskbarAl` and `TaskbarDa` (read only) and waits for their change on this same thread, with no new thread and no timer. It starts when taskbar mode starts and is joined when the mode stops.
 - **Models.** The pure parts live in `Platform/`, without window code: `WidgetLayout`, `WidgetRenderer`, `WidgetSeries`, `WidgetStyles`, `TaskbarPalette`, `TaskbarGeometry`, `FullscreenRule`, `WidgetAnimation` and `TaskbarProbeModel`.
 - **Layout.** In taskbar mode `Layout::build` gives each slot its `style_macos` value, so the shell draws the macOS styles. In tray mode the layout is as before, with `style_windows`.
-- **Fallback.** While the widget is unavailable, or while no item fits, `TrayHost` shows one application icon. Per-indicator tray icons do not show in taskbar mode, except while the widget is hidden for full screen: then they show as in tray mode, and the stored `display_mode` does not change ([ADR 0021](adr/0021-windows-taskbar-widget.md), amendment of 2026-12-11).
+- **Position.** `left` puts the widget before the Start button, after the Windows Widgets button when that button is on. `right` puts it next to the notification area, ending before the Widgets button when that button is there. On a vertical taskbar, `left` is the top end and `right` the bottom end. The card is disabled in tray mode and on a left-aligned taskbar, and the stored value is kept. On a left-aligned taskbar, the widget stays at the right.
+- **Fallback.** If the widget cannot be created, the per-indicator tray icons show until Vitalis starts again, and the stored `display_mode` does not change. While the widget is unavailable for another reason, or while no item fits, `TrayHost` shows one application icon. Apart from these cases, per-indicator tray icons do not show in taskbar mode, except while the widget is hidden for full screen: then they show as in tray mode, and the stored `display_mode` does not change ([ADR 0021](adr/0021-windows-taskbar-widget.md), amendment of 2026-12-11).
 
 In tray mode none of this exists: no widget window, appbar registration, hook, probe thread, animation timer or taskbar model is created (FR-002, SC-008).
 
-Open items, recorded in ADR 0021: taskbar mode in the elevated mode (ADR 0010) is not tested yet, and keyboard-only navigation is not offered.
+Open item, recorded in ADR 0021: keyboard-only navigation is not offered.
 
 ### Popup transition
 
@@ -181,8 +182,8 @@ The optional elevated mode (ADR 0010) makes Vitalis run elevated only when the u
 - 0018: Windows hardware sensors in two tiers, the second through the bundled read-only PawnIO driver (Accepted, 2026-12-08).
 - 0019: Background history of panel readings (Proposed, 2026-12-09).
 - 0020: Floating row history charts in non-activating windows (Proposed, 2026-12-09).
-- 0021: Show the indicators on the Windows 11 taskbar in one layered window, as an experimental mode (Proposed, 2026-12-10; amended 2026-12-11 and 2026-12-27).
-- 0022: Read the taskbar space through a UI Automation probe thread, alive only in taskbar mode (Proposed, 2026-12-10).
+- 0021: Show the indicators on the Windows 11 taskbar in one layered window, as a mode (Proposed, 2026-12-10; amended 2026-12-11 and 2026-12-27).
+- 0022: Read the taskbar space through a UI Automation probe thread, alive only in taskbar mode (Proposed, 2026-12-10; amended 2026-12-21 and 2026-12-27).
 - 0023: Open and close the popup with a short transition (Proposed, 2026-12-24; amended 2026-12-26).
 
 ## CodeAdvisor Conventions
@@ -281,27 +282,38 @@ Implemented in the core, the macOS shell and the Windows shell. The automated ch
 
 ## taskbar-widget — 2026-12-11
 
-Implemented on Windows as an experimental display mode. The drawing is compared with the macOS goldens in `rendering-parity.md`. The hardware checks are partial: the spike and a few hands-on items (placement at the bottom edge, a click that opens a panel, the Start menu) are recorded as Pass on one machine, and most other items are Not verified, as the validation records say. The cost of the mode is not measured. The final shape of the feature:
+Implemented on Windows as a display mode. The drawing is compared with the macOS goldens in `rendering-parity.md`. The cost of the mode is not measured. The final shape of the feature:
 
-- **Mode.** The core setting `display_mode` (`tray` by default, or `taskbar`) chooses how the Windows shell shows the indicators. macOS ignores it. In taskbar mode the layout `style` of each slot is its `style_macos`. Taskbar mode needs Windows build 22000 or later; below it a stored `taskbar` keeps the tray indicators and the stored value is not changed ([ADR 0021](adr/0021-windows-taskbar-widget.md)).
+- **Mode.** The core setting `display_mode` (`taskbar` by default, or `tray`) chooses how the Windows shell shows the indicators. macOS ignores it. In taskbar mode the layout `style` of each slot is its `style_macos`. Taskbar mode needs Windows build 22000 or later; below it a stored `taskbar` keeps the tray indicators and the stored value is not changed ([ADR 0021](adr/0021-windows-taskbar-widget.md)).
 - **Widget window.** `TaskbarWidgetWindow` is one layered, topmost, non-activating popup window drawn into a DIB with software Direct2D and presented with `UpdateLayeredWindow`. It is owned by the taskbar window so that it stays above the taskbar and the Start menu. It takes no focus and no keyboard input.
 - **Geometry.** `TaskbarWatcher` registers a callback-only appbar (no space is reserved) and installs four WinEvent hooks, only in taskbar mode. Pure `Platform` code does the rest: `WidgetLayout` (placement and drop order), `TaskbarGeometry`, `FullscreenRule`, `TaskbarPalette` (theme and accent) and `WidgetAnimation`.
 - **Probe thread.** One UI Automation probe thread (`TaskbarProbe`) reads the rectangles of the Start button, the app buttons and the tray start, and posts a `ProbeSnapshot` to the UI thread. It never calls the core and never blocks the UI thread. It exists only in taskbar mode ([ADR 0022](adr/0022-taskbar-probe-thread.md)).
 - **Drawing.** `WidgetRenderer` draws the five macOS styles (text stack, glyph, ring, area chart, mirrored chart) and the fused network item. `WidgetSeries` keeps a ring of 30 samples per item in the shell. A disk item in the mirrored style reads the core history once per 2 s.
-- **Auto-hide and fullscreen.** On auto-hide the widget fades out in 100 ms when the taskbar starts to leave and fades in after the taskbar has been fully visible for 150 ms. A 32 ms watch timer exists only while the widget is on screen and the auto-hide taskbar is shown. The widget hides on the monitor of a full-screen app by the fullscreen rule, which is not verified on hardware.
+- **Auto-hide and fullscreen.** On auto-hide the widget fades out in 100 ms when the taskbar starts to leave and fades in after the taskbar has been fully visible for 150 ms. A 32 ms watch timer exists only while the widget is on screen and the auto-hide taskbar is shown. The widget hides on the monitor of a full-screen app by the fullscreen rule.
 - **Single application icon.** In taskbar mode, while the widget is unavailable or no item fits, one static application icon replaces the per-indicator tray icons. Both clicks open the tray context menu.
-- **Settings.** The General page has a Display card (Tray icons or Taskbar, experimental), and the Indicators page lists the macOS styles that the widget draws. `crates/vitalis-core/tests/taskbar_styles_consistency.rs` checks the style list of the catalog against `Platform/WidgetStyles.h`.
+- **Settings.** The General page has a Display card (Tray icons or Taskbar), and the Indicators page lists the macOS styles that the widget draws. `crates/vitalis-core/tests/taskbar_styles_consistency.rs` checks the style list of the catalog against `Platform/WidgetStyles.h`.
 - **Open points.** Two departures from the spec wait for the owner: the disk chart reads the history every 2 s, and keyboard-only navigation is not offered in this mode (ADR 0021, Consequences). Disabled means free: in tray mode there is no widget window, no hook, no appbar, no probe thread and no timer.
 - **Sources.** The archived spec files are in `specs/archived/taskbar-widget/`: [spec.md](specs/archived/taskbar-widget/spec.md), [architecture.md](specs/archived/taskbar-widget/architecture.md), [contracts.md](specs/archived/taskbar-widget/contracts.md), [plan.md](specs/archived/taskbar-widget/plan.md) and `validation/`. The decision records are [ADR 0021](adr/0021-windows-taskbar-widget.md) and [ADR 0022](adr/0022-taskbar-probe-thread.md).
 
 ## taskbar-widget-stale-position-at-startup — 2026-12-21
 
-A bug fix of the experimental taskbar widget (Windows). At startup, and whenever task buttons or tray icons appeared, the widget kept its first position and covered them. The probe read the taskbar once, 100 ms after the last `StructureChanged` event, while the taskbar was still moving its elements, and the Windows 11 taskbar raises no `BoundingRectangle` event for that motion. The fix is implemented and its automated checks pass; it is not verified on hardware.
+A bug fix of the taskbar widget (Windows). At startup, and whenever task buttons or tray icons appeared, the widget kept its first position and covered them. The probe read the taskbar once, 100 ms after the last `StructureChanged` event, while the taskbar was still moving its elements, and the Windows 11 taskbar raises no `BoundingRectangle` event for that motion. The fix is implemented and its automated checks pass.
 
 - **Settle readings.** Each probe reading caused by an event, a request or the thread start is followed by readings every 150 ms until two in a row give the same rectangles, at most 8 readings per run counting the first. The rule is the pure `ProbeSettle`, and the wait of the probe thread is the pure `ProbeWaitMs`, both in `Platform/TaskbarProbeModel.h` and unit tested. No timer runs while the taskbar is at rest.
 - **Auto-hide show.** The host asks for a probe reading on every show of an auto-hide taskbar, because readings taken while it is hidden fail and are ignored.
 - **Evidence.** The events and the hidden tree were observed with a .NET UI Automation client on the owner's PC (`specs/archived/taskbar-widget/validation/probe-events-2026-12-21.md`).
 - **Sources.** The archived plan is [plan.md](specs/archived/taskbar-widget-stale-position-at-startup/plan.md). The decision record is the amendment of 2026-12-21 of [ADR 0022](adr/0022-taskbar-probe-thread.md).
+
+## taskbar-widget-left-position — 2026-12-27
+
+Taskbar mode is the default display mode and is no longer experimental. The widget can sit at the left or the right end of the taskbar. The amendments of 2026-12-27 of [ADR 0021](adr/0021-windows-taskbar-widget.md) and [ADR 0022](adr/0022-taskbar-probe-thread.md) cover these changes. The current description is in [Taskbar widget (Windows)](#taskbar-widget-windows).
+
+- **Mode.** `display_mode` is `taskbar` by default, on a new installation and after the General reset. The load and update rules are in [`api.md`](api.md#taskbar-widget).
+- **Position.** The `taskbar_position` setting is `right` by default, or `left`. Its load and update rules are in [`api.md`](api.md#taskbar-widget).
+- **Probe.** The probe thread reads the Explorer registry values `TaskbarAl` and `TaskbarDa` (read only) and waits for their change, with no new thread and no timer. The probe snapshot carries the Widgets rectangle and the alignment.
+- **Fallback.** If the widget cannot be created, the indicator tray icons show until Vitalis starts again, and the stored mode does not change.
+- **No taskbar support.** Below Windows 11 the shell passes `taskbar_supported` `false` to `vt_create`, and the layout keeps the Windows chart styles.
+- **Sources.** The archived spec files are in `specs/archived/taskbar-widget-left-position/`: [spec.md](specs/archived/taskbar-widget-left-position/spec.md), [architecture.md](specs/archived/taskbar-widget-left-position/architecture.md), [contracts.md](specs/archived/taskbar-widget-left-position/contracts.md), [plan.md](specs/archived/taskbar-widget-left-position/plan.md) and `validation/`.
 
 ## popup-open-transition — 2026-12-27
 

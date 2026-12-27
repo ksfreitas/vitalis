@@ -29,28 +29,43 @@
     <value>Restaurar padrão</value>
   </data>
   <data name="settings.general.reset.help" xml:space="preserve">
-    <value>Volta o intervalo, a inicialização, as placas gráficas, o ícone nítido, os processos listados e o modo de exibição ao padrão. O modo administrador não muda.</value>
+    <value>Volta o intervalo, a inicialização, as placas gráficas, o ícone nítido, os processos listados, o modo de exibição e a posição na barra de tarefas ao padrão. O modo administrador não muda.</value>
   </data>
   <data name="settings.general.start_at_login.name" xml:space="preserve">
     <value>Iniciar com o Windows</value>
   </data>
   <data name="settings.general.start_at_login.help" xml:space="preserve">
-    <value>O Vitalis abre na bandeja quando você entra na sua conta.</value>
+    <value>O Vitalis abre quando você entra na sua conta.</value>
   </data>
   <data name="settings.general.display.name" xml:space="preserve">
     <value>Exibição</value>
   </data>
   <data name="settings.general.display.help" xml:space="preserve">
-    <value>Escolha onde o Vitalis mostra os indicadores. O modo barra de tarefas é experimental.</value>
+    <value>Escolha onde o Vitalis mostra os indicadores.</value>
   </data>
   <data name="settings.general.display.tray" xml:space="preserve">
     <value>Ícones na bandeja</value>
   </data>
   <data name="settings.general.display.taskbar" xml:space="preserve">
-    <value>Barra de tarefas (experimental)</value>
+    <value>Barra de tarefas</value>
   </data>
   <data name="settings.general.display.taskbar_unavailable" xml:space="preserve">
     <value>O modo barra de tarefas exige o Windows 11.</value>
+  </data>
+  <data name="settings.general.position.name" xml:space="preserve">
+    <value>Posição na barra de tarefas</value>
+  </data>
+  <data name="settings.general.position.help" xml:space="preserve">
+    <value>Lado da barra de tarefas em que os indicadores aparecem.</value>
+  </data>
+  <data name="settings.general.position.left" xml:space="preserve">
+    <value>Esquerda</value>
+  </data>
+  <data name="settings.general.position.right" xml:space="preserve">
+    <value>Direita</value>
+  </data>
+  <data name="settings.general.position.needs_centered" xml:space="preserve">
+    <value>A posição à esquerda exige a barra de tarefas centralizada no Windows.</value>
   </data>
   <data name="settings.general.update_interval.name" xml:space="preserve">
     <value>Intervalo de atualização</value>
@@ -107,13 +122,13 @@
     <value>Ligar o modo administrador?</value>
   </data>
   <data name="settings.general.elevated.enable.body" xml:space="preserve">
-    <value>O Vitalis passa a iniciar com privilégios de administrador pelo Agendador de Tarefas, ao entrar na sua conta, e instala o driver de sensores que lê as temperaturas do processador, da placa-mãe e da memória e as rotações dos ventiladores. O Windows pede a sua confirmação uma vez. Os ícones do Vitalis na bandeja vão reiniciar.</value>
+    <value>O Vitalis passa a iniciar com privilégios de administrador pelo Agendador de Tarefas, ao entrar na sua conta, e instala o driver de sensores que lê as temperaturas do processador, da placa-mãe e da memória e as rotações dos ventiladores. O Windows pede a sua confirmação uma vez. O Vitalis vai reiniciar.</value>
   </data>
   <data name="settings.general.elevated.disable.title" xml:space="preserve">
     <value>Desligar o modo administrador?</value>
   </data>
   <data name="settings.general.elevated.disable.body" xml:space="preserve">
-    <value>O Vitalis deixa de iniciar com privilégios de administrador e a tarefa do Agendador de Tarefas é removida. O Windows pede a sua confirmação uma vez. Os ícones do Vitalis na bandeja vão reiniciar.</value>
+    <value>O Vitalis deixa de iniciar com privilégios de administrador e a tarefa do Agendador de Tarefas é removida. O Windows pede a sua confirmação uma vez. O Vitalis vai reiniciar.</value>
   </data>
   <data name="settings.general.elevated.working" xml:space="preserve">
     <value>Aguardando a confirmação do Windows</value>

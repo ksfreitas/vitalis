@@ -654,4 +654,131 @@
       </PathFigure>
     </PathGeometry>
 
+    <!-- ui.display: design package components/WindowsSettings/preview.html line 75, symbol i-display (owner's design) -->
+    <PathGeometry x:Key="UiIcon.ui.display" FillRule="Nonzero">
+      <PathFigure StartPoint="1.5,2.0" IsClosed="True" IsFilled="True">
+        <LineSegment Point="15.0,2.0"/>
+        <LineSegment Point="15.0,14.0"/>
+        <LineSegment Point="1.0,14.0"/>
+        <LineSegment Point="1.0,2.0"/>
+      </PathFigure>
+      <PathFigure StartPoint="1.5,3.0" IsClosed="True" IsFilled="True">
+        <LineSegment Point="1.5,2.5"/>
+        <LineSegment Point="2.0,2.5"/>
+        <LineSegment Point="2.0,13.5"/>
+        <LineSegment Point="1.5,13.5"/>
+        <LineSegment Point="1.5,13.0"/>
+        <LineSegment Point="14.5,13.0"/>
+        <LineSegment Point="14.5,13.5"/>
+        <LineSegment Point="14.0,13.5"/>
+        <LineSegment Point="14.0,2.5"/>
+        <LineSegment Point="14.5,2.5"/>
+        <LineSegment Point="14.5,3.0"/>
+        <LineSegment Point="1.5,3.0"/>
+      </PathFigure>
+      <PathFigure StartPoint="1.5,10.0" IsClosed="True" IsFilled="True">
+        <LineSegment Point="14.5,10.0"/>
+        <LineSegment Point="14.5,11.0"/>
+        <LineSegment Point="1.5,11.0"/>
+        <LineSegment Point="1.5,10.0"/>
+      </PathFigure>
+      <PathFigure StartPoint="9.0,11.0" IsClosed="True" IsFilled="True">
+        <LineSegment Point="13.0,11.0"/>
+        <LineSegment Point="13.0,13.0"/>
+        <LineSegment Point="9.0,13.0"/>
+      </PathFigure>
+    </PathGeometry>
+
+    <!-- ui.position: design package components/WindowsSettings/preview.html line 75, symbol i-position (owner's design) -->
+    <PathGeometry x:Key="UiIcon.ui.position" FillRule="Nonzero">
+      <PathFigure StartPoint="1.5,2.0" IsClosed="True" IsFilled="True">
+        <LineSegment Point="15.0,2.0"/>
+        <LineSegment Point="15.0,8.0"/>
+        <LineSegment Point="1.0,8.0"/>
+        <LineSegment Point="1.0,2.0"/>
+      </PathFigure>
+      <PathFigure StartPoint="1.5,3.0" IsClosed="True" IsFilled="True">
+        <LineSegment Point="1.5,2.5"/>
+        <LineSegment Point="2.0,2.5"/>
+        <LineSegment Point="2.0,7.5"/>
+        <LineSegment Point="1.5,7.5"/>
+        <LineSegment Point="1.5,7.0"/>
+        <LineSegment Point="14.5,7.0"/>
+        <LineSegment Point="14.5,7.5"/>
+        <LineSegment Point="14.0,7.5"/>
+        <LineSegment Point="14.0,2.5"/>
+        <LineSegment Point="14.5,2.5"/>
+        <LineSegment Point="14.5,3.0"/>
+        <LineSegment Point="1.5,3.0"/>
+      </PathFigure>
+      <PathFigure StartPoint="3.0,4.0" IsClosed="True" IsFilled="True">
+        <LineSegment Point="7.0,4.0"/>
+        <LineSegment Point="7.0,6.0"/>
+        <LineSegment Point="3.0,6.0"/>
+      </PathFigure>
+      <PathFigure StartPoint="3.5,11.0" IsClosed="True" IsFilled="True">
+        <LineSegment Point="12.5,11.0"/>
+        <LineSegment Point="12.5,12.0"/>
+        <LineSegment Point="3.5,12.0"/>
+        <LineSegment Point="3.5,11.0"/>
+      </PathFigure>
+      <PathFigure StartPoint="5.854,9.854" IsClosed="True" IsFilled="True">
+        <LineSegment Point="3.854,11.854"/>
+        <LineSegment Point="3.5,11.5"/>
+        <LineSegment Point="3.854,11.146"/>
+        <LineSegment Point="5.854,13.146"/>
+        <LineSegment Point="5.146,13.854"/>
+        <LineSegment Point="2.793,11.5"/>
+        <LineSegment Point="5.146,9.146"/>
+        <LineSegment Point="5.854,9.854"/>
+      </PathFigure>
+      <PathFigure StartPoint="10.854,9.146" IsClosed="True" IsFilled="True">
+        <LineSegment Point="13.207,11.5"/>
+        <LineSegment Point="10.854,13.854"/>
+        <LineSegment Point="10.146,13.146"/>
+        <LineSegment Point="12.146,11.146"/>
+        <LineSegment Point="12.5,11.5"/>
+        <LineSegment Point="12.146,11.854"/>
+        <LineSegment Point="10.146,9.854"/>
+        <LineSegment Point="10.854,9.146"/>
+      </PathFigure>
+    </PathGeometry>
+
+    <!-- ui.list: design package components/WindowsSettings/preview.html line 75, symbol i-list (owner's design) -->
+    <PathGeometry x:Key="UiIcon.ui.list" FillRule="Nonzero">
+      <PathFigure StartPoint="2.0,1.0" IsClosed="True" IsFilled="True">
+        <LineSegment Point="5.0,1.0"/>
+        <LineSegment Point="5.0,4.0"/>
+        <LineSegment Point="2.0,4.0"/>
+      </PathFigure>
+      <PathFigure StartPoint="2.0,6.0" IsClosed="True" IsFilled="True">
+        <LineSegment Point="5.0,6.0"/>
+        <LineSegment Point="5.0,9.0"/>
+        <LineSegment Point="2.0,9.0"/>
+      </PathFigure>
+      <PathFigure StartPoint="2.0,11.0" IsClosed="True" IsFilled="True">
+        <LineSegment Point="5.0,11.0"/>
+        <LineSegment Point="5.0,14.0"/>
+        <LineSegment Point="2.0,14.0"/>
+      </PathFigure>
+      <PathFigure StartPoint="7.0,2.0" IsClosed="True" IsFilled="True">
+        <LineSegment Point="14.0,2.0"/>
+        <LineSegment Point="14.0,3.0"/>
+        <LineSegment Point="7.0,3.0"/>
+        <LineSegment Point="7.0,2.0"/>
+      </PathFigure>
+      <PathFigure StartPoint="7.0,7.0" IsClosed="True" IsFilled="True">
+        <LineSegment Point="12.0,7.0"/>
+        <LineSegment Point="12.0,8.0"/>
+        <LineSegment Point="7.0,8.0"/>
+        <LineSegment Point="7.0,7.0"/>
+      </PathFigure>
+      <PathFigure StartPoint="7.0,12.0" IsClosed="True" IsFilled="True">
+        <LineSegment Point="10.0,12.0"/>
+        <LineSegment Point="10.0,13.0"/>
+        <LineSegment Point="7.0,13.0"/>
+        <LineSegment Point="7.0,12.0"/>
+      </PathFigure>
+    </PathGeometry>
+
 </ResourceDictionary>

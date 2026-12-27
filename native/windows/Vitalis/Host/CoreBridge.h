@@ -13,6 +13,7 @@
 #include "Platform/HistoryResult.h"
 #include "Platform/Log.h"
 #include "Platform/ProcessRows.h"
+#include "Platform/TaskbarGeometry.h"
 #include "vitalis_core.h"
 
 #include <cstddef>
@@ -69,6 +70,8 @@ struct SettingsSummary {
     std::size_t processRows = kDefaultProcessRows;
     // display_mode: "taskbar" gives Taskbar; any other value or a missing member gives Tray.
     DisplayMode displayMode = DisplayMode::Tray;
+    // taskbar_position: "left" gives Left; any other value or a missing member gives Right.
+    vitalis::WidgetSide taskbarPosition = vitalis::WidgetSide::Right;
 };
 
 // A view over the VtFrame that the core owns. See the lifetime rule in the header comment.

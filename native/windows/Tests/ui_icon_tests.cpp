@@ -17,6 +17,7 @@ namespace uiicons = vitalis::uiicons;
 constexpr std::string_view kExpectedNames[] = {
     "nav.general", "nav.indicators", "nav.disks", "nav.optional", "nav.about", "ui.drag", "ui.chevron",
     "ui.plus",     "ui.pin",         "ui.refresh", "ui.license",   "ui.ping",  "ui.frames", "ui.pixel",
+    "ui.display", "ui.position", "ui.list",
 };
 
 // Room beyond the view box, in view box units, for rounding to three decimals.

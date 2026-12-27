@@ -1,9 +1,10 @@
-// The General page of the settings window: start with Windows, the display mode (tray icons or the taskbar), the update
-// interval, the listed processes, the GPU tray mode, the crisp icon and the elevated mode (ADR 0010). The page opens a
-// settings core for each read and each write, so it never keeps a copy of settings.json. Each change is saved as a minimal
-// JSON merge patch through CoreSettings::Update; a rejected patch shows an inline message and reverts the control.
-// The elevated mode is a Task Scheduler task. Its state is read when the page opens, and a change asks for confirmation,
-// then runs the helper on a background thread while the Windows prompt is open.
+// The General page of the settings window: start with Windows, the display mode (tray icons or the taskbar), the
+// position on the taskbar, the update interval, the listed processes, the GPU tray mode, the crisp icon and the
+// elevated mode (ADR 0010). The page opens a settings core for each read and each write, so it never keeps a copy of
+// settings.json. Each change is saved as a minimal JSON merge patch through CoreSettings::Update; a rejected patch
+// shows an inline message and reverts the control. The elevated mode is a Task Scheduler task. Its state is read when
+// the page opens, and a change asks for confirmation, then runs the helper on a background thread while the Windows
+// prompt is open.
 #pragma once
 #include "GeneralPage.g.h"
 #include "CoreSettings.h"
@@ -25,6 +26,8 @@ namespace winrt::VitalisSettings::implementation
 
         // IRefreshablePage: the per-GPU tray mode follows the GPU count in capabilities.json.
         void OnCapabilitiesChanged() override;
+        // IRefreshablePage: the taskbar alignment may have changed while the window was in the background.
+        void OnWindowActivated() override;
 
     private:
         // The values the controls show, as last read from or saved to settings.json.
@@ -37,6 +40,7 @@ namespace winrt::VitalisSettings::implementation
             int processRows = vitalis::general::kProcessRowsDefault;
             bool perGpu = false;
             bool taskbarMode = false;
+            bool positionLeft = false;
         };
 
         // Builds the title, the three sections and their cards, and sets the page content.
@@ -56,6 +60,8 @@ namespace winrt::VitalisSettings::implementation
         void SetAvailable(bool available);
         // Reads the GPU count from capabilities.json. The per-GPU option needs two or more GPUs; an unknown count keeps it enabled.
         void UpdateGpuAvailability();
+        // Enables the Position box and shows its note by the taskbar alignment (general::PositionCardStateFor).
+        void UpdatePositionCard();
         // Saves one patch. True when the core accepted it. Otherwise the error bar shows why and the controls revert.
         bool SavePatch(std::string const& patchJson);
         void ShowError(vitalis::settings::UpdateResult const& result);
@@ -64,6 +70,7 @@ namespace winrt::VitalisSettings::implementation
         void OnStartAtLoginToggled();
         void OnCrispIconToggled();
         void OnDisplayModeSelected(int index);
+        void OnPositionSelected(int index);
         void OnIntervalSelected(int index);
         void OnHistoryIntervalSelected(int index);
         void OnProcessRowsChanged(double value);
@@ -107,6 +114,8 @@ namespace winrt::VitalisSettings::implementation
         winrt::Microsoft::UI::Xaml::Controls::ComboBox displayBox_{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::ComboBoxItem taskbarItem_{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::TextBlock displayUnavailable_{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::ComboBox positionBox_{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::TextBlock positionNote_{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::ComboBox intervalBox_{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::ComboBox historyIntervalBox_{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::NumberBox processRowsBox_{ nullptr };

@@ -121,6 +121,9 @@ const char* vt_core_version(void);
  * VT_ERR_UNSUPPORTED on this role.
  * os is the platform the handle runs on: "windows" or "macos". Any other value is
  * VT_ERR_INVALID_ARGUMENT.
+ * taskbar_supported is optional, true or false, true when absent. It says whether the system has
+ * the Windows taskbar mode. With false on "windows", the layout keeps the tray chart styles
+ * whatever display_mode says.
  */
 VtStatus  vt_create(const char* options_json, VtCore** out);
 

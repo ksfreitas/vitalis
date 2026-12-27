@@ -26,7 +26,7 @@
     <value>Dark taskbar</value>
   </data>
   <data name="settings.indicators.preview.empty" xml:space="preserve">
-    <value>No indicator is shown in the tray.</value>
+    <value>No indicator is shown.</value>
   </data>
   <data name="settings.indicators.list.heading" xml:space="preserve">
     <value>Order and appearance</value>
@@ -47,13 +47,13 @@
     <value>Cancel</value>
   </data>
   <data name="settings.indicators.visible" xml:space="preserve">
-    <value>Show in the tray</value>
+    <value>Show</value>
   </data>
   <data name="settings.indicators.visible.named" xml:space="preserve">
-    <value>Show {0} in the tray</value>
+    <value>Show {0}</value>
   </data>
   <data name="settings.indicators.hidden" xml:space="preserve">
-    <value>Hidden in the tray</value>
+    <value>Hidden</value>
   </data>
   <data name="settings.indicators.unavailable" xml:space="preserve">
     <value>Not available on this computer</value>

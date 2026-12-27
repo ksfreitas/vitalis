@@ -119,6 +119,9 @@ private:
     // Applies the display mode (taskbar widget, T025): creates or releases the taskbar host and switches the tray between
     // its indicator icons and the application icon. Runs at start and when the setting changes; no restart is needed.
     void ApplyDisplayMode(DisplayMode mode);
+    // Releases the taskbar widget, when there is one, and shows the indicator icons again. The stored display_mode
+    // is not changed.
+    void ShowIndicatorIcons();
 
     // Panel (W3, T089). The controller decides; these carry out its commands on the window and the core.
     void ApplyPanelCommands(const std::vector<vitalis::PanelCommand>& commands, const RECT& anchor);
@@ -177,6 +180,8 @@ private:
     bool paused_ = false;
     bool crispIcon_ = false;  // the "crisp icon" setting, applied to the tray (TrayHost::SetCrispIcon)
     DisplayMode displayMode_ = DisplayMode::Tray;  // the display mode last applied (ApplyDisplayMode)
+    // The widget side last read from the settings (taskbar_position), given to the taskbar host (SetPosition).
+    vitalis::WidgetSide taskbarPosition_ = vitalis::WidgetSide::Right;
     // The widget is hidden for full screen, so the per-indicator tray icons are shown. Runtime only: the stored
     // display_mode is not changed.
     bool fullscreenTray_ = false;

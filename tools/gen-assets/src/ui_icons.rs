@@ -22,7 +22,7 @@ use crate::icon_paths::{commands_of, format_number, Command, Point};
 use crate::Result;
 
 /// Icon names in the order of the file and of the outputs. The file must list exactly these.
-pub const ICON_NAMES: [&str; 14] = [
+pub const ICON_NAMES: [&str; 17] = [
     "nav.general",
     "nav.indicators",
     "nav.disks",
@@ -37,6 +37,9 @@ pub const ICON_NAMES: [&str; 14] = [
     "ui.ping",
     "ui.frames",
     "ui.pixel",
+    "ui.display",
+    "ui.position",
+    "ui.list",
 ];
 
 /// Samples per cubic segment when a contour is flattened for its area.
@@ -1453,7 +1456,7 @@ mod tests {
     }
 
     #[test]
-    fn committed_input_lists_the_fourteen_icons_in_order() {
+    fn committed_input_lists_the_seventeen_icons_in_order() {
         let specs = parse_specs(COMMITTED).expect("the committed file is valid");
         let names: Vec<&str> = specs.iter().map(|spec| spec.name.as_str()).collect();
 

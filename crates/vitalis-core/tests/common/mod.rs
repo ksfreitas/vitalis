@@ -111,6 +111,7 @@ pub fn resident_options(dir: &Path) -> CoreOptions {
         decimal_sep: ",".to_string(),
         group_sep: ".".to_string(),
         os: Os::Windows,
+        taskbar_supported: true,
     }
 }
 

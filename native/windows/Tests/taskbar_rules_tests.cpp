@@ -230,3 +230,52 @@ TEST(taskbar_rules_accent_of_abgr_reads_the_registry_order)
     const vitalis::tokens::Rgba otherAlpha = vitalis::AccentOfAbgr(0x00A15500u);
     CHECK(otherAlpha.r == 0x00 && otherAlpha.g == 0x55 && otherAlpha.b == 0xA1 && otherAlpha.a == 0xFF);
 }
+
+// ---- The side of the taskbar ----
+
+TEST(TaskbarRulesOnlyTheExactTextLeftSelectsTheLeftSide)
+{
+    CHECK(vitalis::WidgetSideOf(L"left") == vitalis::WidgetSide::Left);
+    CHECK(vitalis::WidgetSideOf(L"right") == vitalis::WidgetSide::Right);
+    CHECK(vitalis::WidgetSideOf(L"Left") == vitalis::WidgetSide::Right);
+    CHECK(vitalis::WidgetSideOf(L"middle") == vitalis::WidgetSide::Right);
+    CHECK(vitalis::WidgetSideOf(L"") == vitalis::WidgetSide::Right);
+}
+
+TEST(TaskbarRulesTheLeftSideIsInEffectOnlyOnACenteredTaskbar)
+{
+    CHECK(vitalis::SideInEffect(vitalis::WidgetSide::Right, true) == vitalis::WidgetSide::Right);
+    CHECK(vitalis::SideInEffect(vitalis::WidgetSide::Right, false) == vitalis::WidgetSide::Right);
+    CHECK(vitalis::SideInEffect(vitalis::WidgetSide::Left, true) == vitalis::WidgetSide::Left);
+    CHECK(vitalis::SideInEffect(vitalis::WidgetSide::Left, false) == vitalis::WidgetSide::Right);
+}
+
+// ---- The start failure and the hints ----
+
+// The start has failed when the taskbar did not start and the retries have reached the limit. A started taskbar is
+// never failed, and one retry short of the limit is not yet failed.
+TEST(taskbar_rules_start_failed_needs_no_start_and_the_retry_limit)
+{
+    CHECK(vitalis::TaskbarStartFailed(false, 3, 3));
+    CHECK(!vitalis::TaskbarStartFailed(false, 2, 3));
+    CHECK(!vitalis::TaskbarStartFailed(true, 3, 3));
+}
+
+// The first-run hint is due only when no widget is active and the tray has icons. All four cases.
+TEST(taskbar_rules_first_run_hint_due_needs_no_widget_and_tray_icons)
+{
+    CHECK(vitalis::FirstRunHintDue(false, true));
+    CHECK(!vitalis::FirstRunHintDue(false, false));
+    CHECK(!vitalis::FirstRunHintDue(true, true));
+    CHECK(!vitalis::FirstRunHintDue(true, false));
+}
+
+// The about hint for the tray is hidden only when the taskbar mode is stored and the taskbar is supported. All four
+// cases.
+TEST(taskbar_rules_about_tray_hint_is_hidden_only_when_stored_and_supported)
+{
+    CHECK(!vitalis::AboutTrayHintShown(true, true));
+    CHECK(vitalis::AboutTrayHintShown(false, true));
+    CHECK(vitalis::AboutTrayHintShown(true, false));
+    CHECK(vitalis::AboutTrayHintShown(false, false));
+}

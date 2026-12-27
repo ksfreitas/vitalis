@@ -1,9 +1,9 @@
 #pragma once
 // Pure rules of the taskbar widget that the host applies: the display mode of the settings, the effective mode on this
-// Windows build, the application icon, the tray mode in taskbar mode, the auto-hide test, the effect of a probe snapshot,
-// the state of a reading and of a fused item, the accent color of a registry value, and the sanitizing of a chart sample.
-// Each rule is a function of its inputs: no OS call, no window, no thread and no clock. The host reads the inputs and keeps
-// the calls. Tests: native/windows/Tests/taskbar_rules_tests.cpp.
+// Windows build, the side of the taskbar, the application icon, the tray mode in taskbar mode, the auto-hide test, the
+// effect of a probe snapshot, the state of a reading and of a fused item, the accent color of a registry value, and the
+// sanitizing of a chart sample. Each rule is a function of its inputs: no OS call, no window, no thread and no clock. The
+// host reads the inputs and keeps the calls. Tests: native/windows/Tests/taskbar_rules_tests.cpp.
 
 #include "TaskbarGeometry.h"
 #include "TaskbarProbeModel.h"
@@ -27,6 +27,14 @@ DisplayModeValue DisplayModeOf(std::wstring_view text);
 // build 22000 or later). Otherwise Tray.
 DisplayModeValue EffectiveDisplayMode(DisplayModeValue requested, unsigned long build);
 
+// The side that the taskbar_position member of settings.json selects. Only the exact text "left" selects Left; any other
+// text, an empty one included, gives Right.
+WidgetSide WidgetSideOf(std::wstring_view text);
+
+// The side the widget is placed on: the stored side, but the right on a left-aligned taskbar, where the Start button
+// leaves no room before it. The stored value is not changed.
+WidgetSide SideInEffect(WidgetSide stored, bool centered);
+
 // True when the application icon is wanted: while the widget starts, and in the phases that name it (showsApplicationIcon,
 // from WidgetState::ShowsApplicationIcon). The hidden phases want it only when showsApplicationIcon is true.
 bool ApplicationIconWanted(WidgetPhase phase, bool showsApplicationIcon);
@@ -34,6 +42,16 @@ bool ApplicationIconWanted(WidgetPhase phase, bool showsApplicationIcon);
 // The tray mode while the taskbar mode is in effect. A full-screen hide (FullscreenRule::Hidden) brings the per-indicator
 // icons back, so the numbers are not lost under the app; otherwise the application icon follows applicationIconWanted.
 TrayMode TrayModeInTaskbarMode(bool fullscreenHidden, bool applicationIconWanted);
+
+// True when the taskbar widget failed to start: it is not started and its retries are used up. The host then shows the
+// tray icons (TaskbarHost::StartFailed).
+bool TaskbarStartFailed(bool started, std::uint32_t retries, std::uint32_t maxRetries);
+
+// True when the first-run balloon about the hidden tray icons is due: the widget is not active and the tray has icons.
+bool FirstRunHintDue(bool widgetActive, bool hasTrayIcons);
+
+// True when the About page shows its tray hint: the taskbar mode is not in effect (not stored, or not supported here).
+bool AboutTrayHintShown(bool taskbarModeStored, bool taskbarSupported);
 
 // The visible thickness of the taskbar window: the part of its thickness across the edge that lies on its monitor. window
 // is the rectangle of the taskbar window, monitor the rectangle of its monitor. Along a left or right edge the visible part
