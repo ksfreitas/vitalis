@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ## Unreleased
 
+## 0.1.4 - 2026-12-27
+
 ### Changed
 
 - Windows: the right-click menu of the tray icons and of the taskbar widget is the WinUI 3 menu of telaviva-oled, with Settings, About, a divider before Quit, line icons and the system backdrop. The Direct2D menu is gone. On Windows 11 build 26300 at 125% scale, the menu opened with its rows, Escape and a click outside closed it, About opened the settings page and Quit exited. Not verified yet: the light theme, high contrast, the right click of the taskbar widget, a second monitor, Windows 10 and a screen reader.
