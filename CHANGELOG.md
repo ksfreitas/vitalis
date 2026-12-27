@@ -4,11 +4,19 @@ All notable changes to this project are documented in this file. The format foll
 
 ## Unreleased
 
+## 0.1.3 - 2026-12-26
+
 ### Changed
 
 - macOS: the popover opens and closes with the system transition, except with Reduce Motion on. A click on another item still replaces the popover at once. The hands-on checks of this change have not run.
 - Windows: the panel fades in (150 ms) and out (100 ms), except with animation effects turned off in Windows. A click on another indicator replaces the panel, and the new one fades in. The hands-on checks of this change have not run.
 - Windows and macOS: the settings window has the same size on both. It opens at 1100 x 800, smaller on a screen that cannot hold it, and its minimum is 760 x 560. On macOS it no longer has a maximum size. The hands-on checks of this change have not run.
+
+## 0.1.2 - 2026-12-21
+
+### Fixed
+
+- Windows: in taskbar mode, the widget follows task buttons and tray icons that appear or leave while the taskbar is still moving them, at startup and after an auto-hide taskbar is shown, instead of staying over them. Not verified on hardware yet.
 
 ## 0.1.1 - 2026-12-11
 

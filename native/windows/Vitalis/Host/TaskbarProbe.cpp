@@ -100,6 +100,8 @@ using Microsoft::WRL::ComPtr;
 constexpr DWORD kCallTimeoutMs = 500;
 // The quiet time after the last event before a reading is taken (ms).
 constexpr ULONGLONG kDebounceMs = 100;
+// ProbeWaitMs returns this value when nothing is due; the wait passes it to WaitForMultipleObjects unchanged.
+static_assert(vitalis::kProbeWaitInfinite == INFINITE, "kProbeWaitInfinite must equal INFINITE");
 // Restarts of a dead probe thread allowed until a snapshot whose status is not com_error is taken.
 constexpr std::uint32_t kMaxRestarts = 3;
 
@@ -378,8 +380,8 @@ public:
     // Creates the automation object with its timeouts, the cache request, the conditions and the handlers. Returns false
     // when one of them fails; the failure is logged.
     bool Create();
-    // Takes one reading of the taskbar and posts it.
-    void Snapshot();
+    // Takes one reading of the taskbar, posts it and returns it, so the caller can decide on a settle reading.
+    vitalis::ProbeResultModel Snapshot();
     // Posts a snapshot with the status and no rectangles, without a reading.
     void PostFailure(vitalis::ProbeStatus status);
 
@@ -513,9 +515,11 @@ HRESULT ProbeWorker::MakeIdCondition(const wchar_t* automationId, ComPtr<IUIAuto
     return automation_->CreateAndCondition(controlView_.Get(), idCondition.Get(), out.GetAddressOf());
 }
 
-void ProbeWorker::Snapshot()
+vitalis::ProbeResultModel ProbeWorker::Snapshot()
 {
-    Post(Read());
+    const vitalis::ProbeResultModel model = Read();
+    Post(model);
+    return model;
 }
 
 void ProbeWorker::PostFailure(vitalis::ProbeStatus status)
@@ -747,17 +751,18 @@ void RunProbe(std::shared_ptr<detail::ProbeSignal> signal, HWND notifyWindow, UI
         worker.PostFailure(vitalis::ProbeStatus::ComError);
         return;
     }
-    worker.Snapshot();
+    // Each reading that an event or a request caused starts a settle run: the Windows 11 taskbar keeps moving its elements for
+    // about 300 ms after its last StructureChanged event and raises no event for that motion (ADR 0022, amendment of
+    // 2026-12-21). The first reading starts one too. settleDueMs is 0 while no settle reading is due.
+    vitalis::ProbeSettle settle;
+    settle.Begin();
+    ULONGLONG settleDueMs = settle.After(worker.Snapshot()) ? GetTickCount64() + vitalis::kProbeSettleIntervalMs : 0;
 
     for (;;) {
         // Idle: no timeout, so the thread sleeps until an event, RequestProbe or Stop. A pending event waits for the
-        // remainder of its debounce.
-        DWORD timeout = INFINITE;
-        if (signal->pending.load()) {
-            const ULONGLONG due = signal->lastEventMs.load() + kDebounceMs;
-            const ULONGLONG now = GetTickCount64();
-            timeout = due > now ? static_cast<DWORD>(due - now) : 0;
-        }
+        // remainder of its debounce, and a settle run waits for its next reading.
+        const DWORD timeout = vitalis::ProbeWaitMs(GetTickCount64(), signal->pending.load(),
+                                                   signal->lastEventMs.load() + kDebounceMs, settleDueMs);
         const HANDLE handles[2] = {signal->stop, signal->wake};
         const DWORD waited = WaitForMultipleObjects(2, handles, FALSE, timeout);
         if (waited == WAIT_OBJECT_0 || waited == WAIT_FAILED) {
@@ -766,12 +771,18 @@ void RunProbe(std::shared_ptr<detail::ProbeSignal> signal, HWND notifyWindow, UI
 
         const bool requested = signal->requested.exchange(false);
         const bool debounced = signal->pending.load() && GetTickCount64() >= signal->lastEventMs.load() + kDebounceMs;
-        if (!requested && !debounced) {
+        if (requested || debounced) {
+            // The flags are cleared before the reads. An event that fires during the reads sets them again for the next
+            // reading. This reading starts a new settle run.
+            signal->pending.store(false);
+            settle.Begin();
+            settleDueMs = settle.After(worker.Snapshot()) ? GetTickCount64() + vitalis::kProbeSettleIntervalMs : 0;
             continue;
         }
-        // The flags are cleared before the reads. An event that fires during the reads sets them again for the next reading.
-        signal->pending.store(false);
-        worker.Snapshot();
+        // A settle reading of the current run, once its pause has passed.
+        if (settleDueMs != 0 && GetTickCount64() >= settleDueMs) {
+            settleDueMs = settle.After(worker.Snapshot()) ? GetTickCount64() + vitalis::kProbeSettleIntervalMs : 0;
+        }
     }
 }
 

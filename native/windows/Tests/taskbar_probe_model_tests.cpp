@@ -15,8 +15,10 @@ using vitalis::Interpret;
 using vitalis::ProbedElement;
 using vitalis::ProbeRect;
 using vitalis::ProbeResultModel;
+using vitalis::ProbeSettle;
 using vitalis::ProbeStatus;
 using vitalis::ProbeStatusName;
+using vitalis::ProbeWaitMs;
 using vitalis::SnapshotGate;
 
 constexpr std::uint32_t kBuild26300 = 26300;
@@ -56,6 +58,17 @@ ProbedElement TrayChevron()
 bool IsZero(const ProbeRect& rect)
 {
     return rect.x == 0 && rect.y == 0 && rect.width == 0 && rect.height == 0;
+}
+
+// A reading with status ok and the given Start, app area and tray start rectangles.
+ProbeResultModel OkReading(ProbeRect start, ProbeRect appArea, ProbeRect trayStart)
+{
+    ProbeResultModel model;
+    model.status = ProbeStatus::Ok;
+    model.startRect = start;
+    model.appAreaRect = appArea;
+    model.trayStartRect = trayStart;
+    return model;
 }
 
 // The spike list in dump order: the taskbar frame, Widgets, Start, the 16 task buttons (x 1508 to 2333, 55 px
@@ -353,6 +366,189 @@ TEST(TaskbarProbeSnapshotGateDropsAStaleSequence)
     // A sequence equal to the last accepted one is not older, so it is accepted.
     CHECK(gate.Accept(5));
     CHECK(gate.Accept(6));
+}
+
+TEST(TaskbarProbeSettleAsksForAMoreReadingAfterTheFirstOkReading)
+{
+    // The first ok reading cannot settle the run: there is no earlier reading to compare it with.
+    ProbeSettle settle;
+    settle.Begin();
+    const ProbeRect start{1397, 2100, 56, 60};
+    const ProbeRect appArea{1453, 2100, 990, 60};
+    const ProbeRect tray{3003, 2100, 40, 60};
+    CHECK(settle.After(OkReading(start, appArea, tray)));
+}
+
+TEST(TaskbarProbeSettleStopsAfterTwoEqualReadings)
+{
+    // Two ok readings with the same three rectangles settle the run: the second one returns false.
+    ProbeSettle settle;
+    settle.Begin();
+    const ProbeRect start{1397, 2100, 56, 60};
+    const ProbeRect appArea{1453, 2100, 990, 60};
+    const ProbeRect tray{3003, 2100, 40, 60};
+    CHECK(settle.After(OkReading(start, appArea, tray)));
+    CHECK(!settle.After(OkReading(start, appArea, tray)));
+}
+
+TEST(TaskbarProbeSettleStopsAtTheReadLimitWhenTheReadingsKeepMoving)
+{
+    // The app area moves on every reading, so the run never settles; the last allowed reading ends it.
+    ProbeSettle settle;
+    settle.Begin();
+    const ProbeRect start{1397, 2100, 56, 60};
+    const ProbeRect tray{3003, 2100, 40, 60};
+    for (std::uint32_t i = 0; i < vitalis::kProbeSettleMaxReads; ++i) {
+        const ProbeRect appArea{1400 + static_cast<std::int32_t>(i), 2100, 990, 60};
+        CHECK(settle.After(OkReading(start, appArea, tray)) == (i + 1 < vitalis::kProbeSettleMaxReads));
+    }
+}
+
+TEST(TaskbarProbeSettleNotOkReadingEndsTheRunUntilBegin)
+{
+    // A reading that is not ok ends the run; the next Begin() starts a new one.
+    ProbeSettle settle;
+    settle.Begin();
+    const ProbeRect start{1397, 2100, 56, 60};
+    const ProbeRect appArea{1453, 2100, 990, 60};
+    const ProbeRect tray{3003, 2100, 40, 60};
+    CHECK(settle.After(OkReading(start, appArea, tray)));
+    ProbeResultModel missing;
+    missing.status = ProbeStatus::ElementMissing;
+    CHECK(!settle.After(missing));
+    settle.Begin();
+    CHECK(settle.After(OkReading(start, appArea, tray)));
+}
+
+TEST(TaskbarProbeSettleEndedRunDoesNotAskAgainWithoutBegin)
+{
+    // A run ended by two equal readings stays ended until the next Begin(). A fresh settle has no run at all.
+    ProbeSettle settle;
+    settle.Begin();
+    const ProbeRect start{1397, 2100, 56, 60};
+    const ProbeRect appArea{1453, 2100, 990, 60};
+    const ProbeRect tray{3003, 2100, 40, 60};
+    CHECK(settle.After(OkReading(start, appArea, tray)));
+    CHECK(!settle.After(OkReading(start, appArea, tray)));
+    CHECK(!settle.After(OkReading(start, appArea, tray)));
+
+    ProbeSettle fresh;
+    CHECK(!fresh.After(OkReading(start, appArea, tray)));
+}
+
+TEST(TaskbarProbeSettleConstantsAreTheIntervalAndTheReadLimit)
+{
+    // The probe settle waits 150 ms between readings and takes at most 8 readings.
+    CHECK_EQ(vitalis::kProbeSettleIntervalMs, 150u);
+    CHECK_EQ(vitalis::kProbeSettleMaxReads, 8u);
+}
+
+TEST(TaskbarProbeSettleKeepsGoingWhenOnlyTheStartMoves)
+{
+    // A move of the Start button alone is a change: the run goes on until two equal readings.
+    ProbeSettle settle;
+    settle.Begin();
+    const ProbeRect start{1397, 2100, 56, 60};
+    const ProbeRect appArea{1453, 2100, 990, 60};
+    const ProbeRect tray{3003, 2100, 40, 60};
+    const ProbeRect movedStart{1369, 2100, 56, 60};
+    CHECK(settle.After(OkReading(start, appArea, tray)));
+    CHECK(settle.After(OkReading(movedStart, appArea, tray)));
+    CHECK(!settle.After(OkReading(movedStart, appArea, tray)));
+}
+
+TEST(TaskbarProbeSettleKeepsGoingWhenOnlyTheTrayStartMoves)
+{
+    // A move of the tray start alone is a change: the run goes on until two equal readings.
+    ProbeSettle settle;
+    settle.Begin();
+    const ProbeRect start{1397, 2100, 56, 60};
+    const ProbeRect appArea{1453, 2100, 990, 60};
+    const ProbeRect tray{3003, 2100, 40, 60};
+    const ProbeRect movedTray{2963, 2100, 40, 60};
+    CHECK(settle.After(OkReading(start, appArea, tray)));
+    CHECK(settle.After(OkReading(start, appArea, movedTray)));
+    CHECK(!settle.After(OkReading(start, appArea, movedTray)));
+}
+
+TEST(TaskbarProbeSettleKeepsGoingWhenOnlyAWidthOrAYChanges)
+{
+    // A changed width of the app area, or a changed y of the tray start, each keeps the run going.
+    ProbeSettle settle;
+    settle.Begin();
+    const ProbeRect start{1397, 2100, 56, 60};
+    const ProbeRect appArea{1453, 2100, 990, 60};
+    const ProbeRect tray{3003, 2100, 40, 60};
+    const ProbeRect widerAppArea{1453, 2100, 1045, 60};
+    const ProbeRect lowerTray{3003, 2101, 40, 60};
+    CHECK(settle.After(OkReading(start, appArea, tray)));
+    CHECK(settle.After(OkReading(start, widerAppArea, tray)));
+    CHECK(!settle.After(OkReading(start, widerAppArea, tray)));
+
+    settle.Begin();
+    CHECK(settle.After(OkReading(start, appArea, tray)));
+    CHECK(settle.After(OkReading(start, appArea, lowerTray)));
+    CHECK(!settle.After(OkReading(start, appArea, lowerTray)));
+}
+
+TEST(TaskbarProbeSettleBeginInARunResetsTheReadCount)
+{
+    // A Begin() in the middle of a run starts the count again, so the read limit applies to the new run only.
+    ProbeSettle settle;
+    settle.Begin();
+    const ProbeRect start{1397, 2100, 56, 60};
+    const ProbeRect tray{3003, 2100, 40, 60};
+    for (std::uint32_t i = 0; i < 5u; ++i) {
+        const ProbeRect appArea{1400 + static_cast<std::int32_t>(i), 2100, 990, 60};
+        CHECK(settle.After(OkReading(start, appArea, tray)));
+    }
+
+    settle.Begin();
+    for (std::uint32_t i = 0; i < vitalis::kProbeSettleMaxReads; ++i) {
+        const ProbeRect appArea{1500 + static_cast<std::int32_t>(i), 2100, 990, 60};
+        CHECK(settle.After(OkReading(start, appArea, tray)) == (i + 1 < vitalis::kProbeSettleMaxReads));
+    }
+}
+
+TEST(TaskbarProbeSettleBeginInARunForgetsThePreviousReading)
+{
+    // The first reading of a new run has nothing to compare with, even if it equals the reading before Begin().
+    ProbeSettle settle;
+    settle.Begin();
+    const ProbeRect start{1397, 2100, 56, 60};
+    const ProbeRect appArea{1453, 2100, 990, 60};
+    const ProbeRect tray{3003, 2100, 40, 60};
+    CHECK(settle.After(OkReading(start, appArea, tray)));
+    settle.Begin();
+    CHECK(settle.After(OkReading(start, appArea, tray)));
+}
+
+TEST(TaskbarProbeWaitIsInfiniteWhenNothingIsDue)
+{
+    // Nothing is due without a pending event or a settle reading; a debounce time alone is ignored.
+    CHECK_EQ(ProbeWaitMs(1000, false, 0, 0), vitalis::kProbeWaitInfinite);
+    CHECK_EQ(ProbeWaitMs(1000, false, 1100, 0), vitalis::kProbeWaitInfinite);
+}
+
+TEST(TaskbarProbeWaitWaitsForTheDebounce)
+{
+    // A pending event waits for its debounce time: 100 ms ahead at 1000 ms, and due at 1100 ms.
+    CHECK_EQ(ProbeWaitMs(1000, true, 1100, 0), 100u);
+    CHECK_EQ(ProbeWaitMs(1200, true, 1100, 0), 0u);
+}
+
+TEST(TaskbarProbeWaitWaitsForTheSettleReading)
+{
+    // A settle reading due at 1150 ms, with no debounce: 150 ms ahead at 1000 ms, and due at 1150 ms.
+    CHECK_EQ(ProbeWaitMs(1000, false, 0, 1150), 150u);
+    CHECK_EQ(ProbeWaitMs(1200, false, 0, 1150), 0u);
+}
+
+TEST(TaskbarProbeWaitTakesTheEarlierDueTime)
+{
+    // The wait ends at whichever due time comes first: the settle reading at 1050 ms, then the debounce at 1030 ms.
+    CHECK_EQ(ProbeWaitMs(1000, true, 1100, 1050), 50u);
+    CHECK_EQ(ProbeWaitMs(1000, true, 1030, 1150), 30u);
 }
 
 }  // namespace
