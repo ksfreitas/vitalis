@@ -141,7 +141,7 @@ The native code builds at MSVC warning level 4, and `native\windows\Platform` tr
 ### Continuous integration
 
 - `.github/workflows/windows.yml` (workflow "Windows checks") has two jobs. `rust` runs the format, lint and test gates. `native` builds the solution, runs the native tests, builds the package and zip, and runs the install round trip twice: on a fake package and on the packaged folder. The job uploads the zip and its `.sha256` file. CI runs no hardware checks.
-- `.github/workflows/macos.yml` runs on the `macos-15` runner with two jobs. `rust` runs the Rust gates, and `native` builds the Swift app, runs its tests and runs the smoke test of the release zip. GitHub retired the `macos-14` runner image, so the workflow uses `macos-15`.
+- `.github/workflows/macos.yml` runs on the `macos-15` runner as one job, `macos`. It runs the Rust gates, then builds the Swift app, runs its tests and runs the smoke test of the release zip. GitHub retired the `macos-14` runner image, so the workflow uses `macos-15`.
 
 ## Repository layout
 

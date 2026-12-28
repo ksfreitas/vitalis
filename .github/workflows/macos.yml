@@ -1,7 +1,8 @@
-# macOS checks on macos-15 (Apple Silicon): the rust job (Rust workspace: rustfmt, clippy, tests) and the native job
-# (strings parity, app unit tests, menu bar renderer tests, app build, release zip and smoke test).
+# macOS checks on macos-15 (Apple Silicon), in one job named `macos`. The Rust checks (rustfmt, clippy, workspace
+# tests) run first, so a formatting, lint or test failure stops the job early. Then the native checks run (strings
+# parity, app unit tests, menu bar renderer tests, app build, release zip and smoke test).
 #
-# The native job does not sign or notarize. Its zip is ad-hoc signed and goes up as a workflow artifact only.
+# The job does not sign or notarize. Its zip is ad-hoc signed and goes up as a workflow artifact only.
 
 name: macOS checks
 
@@ -18,9 +19,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  rust:
+  macos:
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -34,22 +35,9 @@ jobs:
         run: cargo +stable clippy --workspace --all-targets --locked -- -D warnings
       - name: Test workspace
         run: cargo +stable test --workspace --all-targets --locked
-
-  # Native job: the Swift app on Apple Silicon, its tests, the release zip and the smoke test of that zip.
-  # Runs after the rust job, so a formatting, lint or test failure stops it early.
-  # The job uses the committed Vitalis.xcodeproj. It does not install XcodeGen, so scripts/build-macos.sh skips
-  # the project generation.
-  native:
-    needs: rust
-    runs-on: macos-15
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          # The job never pushes, so the token that checkout would keep in the git config is not needed.
-          persist-credentials: false
-      - name: Install Rust tools
-        run: rustup toolchain install stable --profile minimal
+      # Native checks: the Swift app on Apple Silicon, its tests, the release zip and the smoke test of that zip.
+      # The job uses the committed Vitalis.xcodeproj. It does not install XcodeGen, so scripts/build-macos.sh skips
+      # the project generation.
       - name: Check strings parity
         run: sh tools/tests/test-strings-parity.sh
       - name: Run app unit tests

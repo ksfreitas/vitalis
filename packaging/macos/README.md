@@ -129,6 +129,7 @@ It is a start-up test. It does not check sensor values, the menu bar or the sett
 
 ## Continuous integration
 
-The `native` job in `.github/workflows/macos.yml` runs on `macos-15`, because GitHub retired `macos-14`. It runs the tests of `tools/tests/`, the
-unit tests of the app, `build-app.sh` and `smoke-test.sh`, and uploads the zip and its SHA-256 file for seven days.
+The `macos` job in `.github/workflows/macos.yml`, the workflow's only job, runs on `macos-15`, because GitHub retired
+`macos-14`. It runs the Rust gates, then the tests of `tools/tests/`, the unit tests of the app, `build-app.sh` and
+`smoke-test.sh`, and uploads the zip and its SHA-256 file for seven days.
 The job does not sign or notarize.
