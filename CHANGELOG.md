@@ -4,6 +4,11 @@ All notable changes to this project are documented in this file. The format foll
 
 ## Unreleased
 
+### Fixed
+
+- macOS: the right-click menu of a menu bar item no longer closes as soon as the mouse button is released on macOS 27. It now opens when the button is released.
+- macOS: the window of Settings and About no longer opens behind the windows of other apps when macOS refuses to activate Vitalis. It stays above them until another app is activated.
+
 ## 0.1.2 - 2026-12-27
 
 ### Added

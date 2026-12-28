@@ -32,7 +32,7 @@ Implementation follows the plan. Nothing is verified on hardware until its valid
 13. **Sources are public APIs, plus two private macOS APIs.** Windows uses public APIs only. macOS adds IOReport and the HID temperature services, which are recorded in an ADR.
 14. **Conventions come from telaviva-oled.** A Cargo workspace, `adr/`, en-US documentation and commits, and the MIT license. The phasing rule of this feature replaces its platform-parity rule.
 
-ADRs 0001 to 0007 (plan tasks T009 to T013) record decisions 1, 3, 4, 5, 6, 12 and 13. ADR 0008 records the Windows context menu (FR-025), which no numbered decision covers. ADR 0009 records the per-process network list (FR-018) and ADR 0010 the optional elevated mode (FR-032), which no numbered decision above covers. There are 23 ADRs, and all are Accepted. See the ADR index under Implementation notes.
+ADRs 0001 to 0007 (plan tasks T009 to T013) record decisions 1, 3, 4, 5, 6, 12 and 13. ADR 0008 records the Windows context menu (FR-025), which no numbered decision covers. ADR 0009 records the per-process network list (FR-018) and ADR 0010 the optional elevated mode (FR-032), which no numbered decision above covers. There are 25 ADRs, and all are Accepted. See the ADR index under Implementation notes.
 
 ## Component Structure
 
@@ -185,6 +185,8 @@ The optional elevated mode (ADR 0010) makes Vitalis run elevated only when the u
 - 0021: Show the indicators on the Windows 11 taskbar in one layered window, as a mode (amended 2026-12-11 and 2026-12-27).
 - 0022: Read the taskbar space through a UI Automation probe thread, alive only in taskbar mode (amended 2026-12-21 and 2026-12-27).
 - 0023: Open and close the popup with a short transition (amended 2026-12-26).
+- 0024: macOS: the menu bar item menu opens when the mouse button is released (Accepted, 2026-12-28).
+- 0025: macOS: the settings window floats until another app is activated (Accepted, 2026-12-28).
 
 ## CodeAdvisor Conventions
 
@@ -211,7 +213,7 @@ Windows is built. macOS is implemented (phases M1 to M3), and its hands-on check
 - **Elevation.** None by default. The optional elevated mode (ADR 0010) runs Vitalis elevated only for the per-process network list (ADR 0009).
 - **macOS.** One Swift and AppKit process is implemented for phases M1 to M3, built on a Mac on 2026-12-07. Its hands-on checks are done and recorded as Pass.
 - **Sources.** The archived spec files are in `specs/archived/vitalis-system-monitor/`: `spec.md`, `architecture.md`, `contracts.md`, `plan.md` and `validation/`. The decision record is [ADR 0011](adr/0011-vitalis-system-monitor.md). The review is `specs/codereview/codereview-vitalis-system-monitor.md`.
-- **Count.** There are 23 ADRs, 0001 to 0023, and all are Accepted.
+- **Count.** There are 25 ADRs, 0001 to 0025, and all are Accepted.
 
 ## windows-popup-visual-parity — 2026-12-08
 
