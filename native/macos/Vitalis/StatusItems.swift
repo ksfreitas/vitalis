@@ -186,6 +186,15 @@ final class StatusItemController: NSObject {
     var menuProvider: (() -> NSMenu?)?
     /// The presenter that draws the items. Replace it to change how items look.
     var presenter: StatusItemPresenter
+    /// The mouse buttons held down, as `NSEvent.pressedMouseButtons` reports them. A test replaces it.
+    var pressedMouseButtons: () -> Int = { NSEvent.pressedMouseButtons }
+    /// Attaches `menu` to `item`, clicks its button and removes the menu again. A test replaces it: a real click with a menu attached
+    /// blocks in menu tracking.
+    var openMenu: (NSStatusItem, NSMenu) -> Void = { item, menu in
+        item.menu = menu
+        item.button?.performClick(nil)
+        item.menu = nil
+    }
 
     private let localization: Localization
     private let statusBar: NSStatusBar
@@ -195,6 +204,10 @@ final class StatusItemController: NSObject {
     private(set) var labelWriteCount = 0
     /// The item length writes made since the controller was made (for tests).
     private(set) var lengthWriteCount = 0
+    /// How often a waiting menu looks for the release. The poll exists only while a button is held.
+    private static let releasePollInterval: TimeInterval = 0.02
+    /// The poll that waits for the release; nil when nothing waits.
+    private var releaseTimer: Timer?
 
     init(localization: Localization, presenter: StatusItemPresenter = TitleStatusItemPresenter(), statusBar: NSStatusBar = .system) {
         self.localization = localization
@@ -316,6 +329,7 @@ final class StatusItemController: NSObject {
 
     /// Removes every item (at quit).
     func removeAll() {
+        cancelWaitingMenu()
         for entry in entries { statusBar.removeStatusItem(entry.item) }
         entries = []
         layout = nil
@@ -453,16 +467,49 @@ final class StatusItemController: NSObject {
         if isMenuClick {
             showMenu(on: entry.item)
         } else {
+            // A left click drops a menu that still waits for its release.
+            cancelWaitingMenu()
             onActivate(entry.id)
         }
     }
 
+    /// Drops the action that waits for the release, if one waits.
+    private func cancelWaitingMenu() {
+        releaseTimer?.invalidate()
+        releaseTimer = nil
+    }
+
+    /// Runs `action` once no mouse button is held: at once when none is, else after the release. A newer call replaces a waiting one.
+    func runAfterMouseRelease(_ action: @escaping () -> Void) {
+        cancelWaitingMenu()
+        guard pressedMouseButtons() != 0 else {
+            action()
+            return
+        }
+        let timer = Timer(timeInterval: Self.releasePollInterval, repeats: true) { [weak self] timer in
+            guard let self else {
+                timer.invalidate()
+                return
+            }
+            guard self.pressedMouseButtons() == 0 else { return }
+            timer.invalidate()
+            self.releaseTimer = nil
+            action()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        releaseTimer = timer
+    }
+
     /// Shows the right-click menu. A status item shows its menu only while `menu` is set, so the menu
     /// is attached for the click and removed again, which keeps the plain left click free for the popover.
-    private func showMenu(on item: NSStatusItem) {
+    ///
+    /// On macOS 27 the action arrives while the button is still held, and a menu opened then is closed by the release, so the menu
+    /// opens after it (ADR 0024). The provider is still asked at once, while the click is the current event.
+    func showMenu(on item: NSStatusItem) {
         guard let menu = menuProvider?() else { return }
-        item.menu = menu
-        item.button?.performClick(nil)
-        item.menu = nil
+        runAfterMouseRelease { [weak self, weak item] in
+            guard let self, let item else { return }
+            self.openMenu(item, menu)
+        }
     }
 }

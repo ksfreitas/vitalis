@@ -179,6 +179,96 @@ final class StatusItemsTests: XCTestCase {
         XCTAssertEqual(controller.labelWriteCount, written + 2, "a new text is written")
     }
 
+    // MARK: Menu after release
+
+    func testTheMenuActionRunsAtOnceWhenNoButtonIsHeld() {
+        let controller = StatusItemController(localization: english)
+        defer { controller.removeAll() }
+        controller.pressedMouseButtons = { 0 }
+        var runs = 0
+        controller.runAfterMouseRelease { runs += 1 }
+        XCTAssertEqual(runs, 1, "with no button held the action runs synchronously, exactly once")
+    }
+
+    func testTheMenuActionWaitsForTheReleaseWhileAButtonIsHeld() {
+        let controller = StatusItemController(localization: english)
+        defer { controller.removeAll() }
+        var held = 1
+        controller.pressedMouseButtons = { held }
+        var runs = 0
+        let ran = expectation(description: "the menu action runs after the release")
+        controller.runAfterMouseRelease {
+            runs += 1
+            ran.fulfill()
+        }
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+        XCTAssertEqual(runs, 0, "the action does not run while a button is held")
+        held = 0
+        wait(for: [ran], timeout: 1)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+        XCTAssertEqual(runs, 1, "the action runs exactly once after the release")
+    }
+
+    func testANewerMenuCallReplacesTheWaitingOne() {
+        let controller = StatusItemController(localization: english)
+        defer { controller.removeAll() }
+        var held = 1
+        controller.pressedMouseButtons = { held }
+        var ranA = 0
+        var ranB = 0
+        let ran = expectation(description: "the newer menu action runs after the release")
+        controller.runAfterMouseRelease { ranA += 1 }
+        controller.runAfterMouseRelease {
+            ranB += 1
+            ran.fulfill()
+        }
+        held = 0
+        wait(for: [ran], timeout: 1)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+        XCTAssertEqual(ranB, 1, "the newer action runs exactly once after the release")
+        XCTAssertEqual(ranA, 0, "the waiting action is replaced and never runs")
+    }
+
+    /// The right-click menu opens once the release comes, with the menu of the provider on the item that was clicked.
+    func testTheRightClickMenuOpensOnceTheReleaseComesWithItsMenuAndItem() {
+        let controller = StatusItemController(localization: english)
+        defer { controller.removeAll() }
+        var held = 1
+        controller.pressedMouseButtons = { held }
+        let menu = NSMenu()
+        controller.menuProvider = { menu }
+        var opened: [(item: NSStatusItem, menu: NSMenu)] = []
+        let ran = expectation(description: "the menu opens after the release")
+        controller.openMenu = { item, shown in
+            opened.append((item: item, menu: shown))
+            ran.fulfill()
+        }
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        defer { NSStatusBar.system.removeStatusItem(item) }
+        controller.showMenu(on: item)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+        XCTAssertEqual(opened.count, 0, "the menu does not open while a button is held")
+        held = 0
+        wait(for: [ran], timeout: 1)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+        XCTAssertEqual(opened.count, 1, "the menu opens exactly once after the release")
+        XCTAssertTrue(opened.first?.menu === menu, "with the menu of the provider")
+        XCTAssertTrue(opened.first?.item === item, "on the item that was clicked")
+    }
+
+    /// An action still waiting for the release is dropped when the items are removed, so it never runs after that.
+    func testRemovingTheItemsDropsAnActionWaitingForTheRelease() {
+        let controller = StatusItemController(localization: english)
+        var held = 1
+        controller.pressedMouseButtons = { held }
+        var runs = 0
+        controller.runAfterMouseRelease { runs += 1 }
+        controller.removeAll()
+        held = 0
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+        XCTAssertEqual(runs, 0, "the waiting action never runs once the items are removed")
+    }
+
     // MARK: Plan
 
     func testPlanKeepsRemovesOrRebuilds() {
