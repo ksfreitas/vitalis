@@ -4,11 +4,6 @@ All notable changes to this project are documented in this file. The format foll
 
 ## Unreleased
 
-### Fixed
-
-- macOS: the right-click menu of a menu bar item no longer closes as soon as the mouse button is released on macOS 27. It now opens when the button is released.
-- macOS: the window of Settings and About no longer opens behind the windows of other apps when macOS refuses to activate Vitalis. It stays above them until another app is activated.
-
 ## 0.1.2 - 2026-12-27
 
 ### Added
@@ -34,6 +29,8 @@ All notable changes to this project are documented in this file. The format foll
 ### Fixed
 
 - Windows: in taskbar mode, the widget follows task buttons and tray icons that appear or leave while the taskbar is still moving them, at startup and after an auto-hide taskbar is shown, instead of staying over them.
+- macOS (zip republished on 2026-12-28): the right-click menu of a menu bar item no longer closes as soon as the mouse button is released on macOS 27. It now opens when the button is released.
+- macOS (zip republished on 2026-12-28): the window of Settings and About no longer opens behind the windows of other apps when macOS refuses to activate Vitalis. It stays above them until another app is activated.
 
 ## 0.1.1 - 2026-12-11
 
