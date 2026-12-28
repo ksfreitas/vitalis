@@ -219,6 +219,60 @@ final class SettingsWindowTests: XCTestCase {
         XCTAssertFalse(controller.isOpen)
     }
 
+    /// The window floats from the moment it opens, so that when the system refuses the activation it is not ordered below the
+    /// windows of the front app.
+    func testTheWindowFloatsWhenItOpens() throws {
+        let controller = makeController()
+        controller.show(tab: .general)
+        XCTAssertEqual(try XCTUnwrap(controller.currentWindow).level, .floating)
+        controller.close()
+    }
+
+    /// Another app coming to the front ends the floating, so that app covers the window like any other window.
+    func testTheWindowStopsFloatingWhenAnotherAppIsActivated() throws {
+        let controller = makeController()
+        controller.show(tab: .general)
+        let window = try XCTUnwrap(controller.currentWindow)
+        XCTAssertEqual(window.level, .floating, "the window floats before another app is activated")
+        postActivation(of: try anotherRunningApplication())
+        XCTAssertEqual(window.level, .normal)
+        controller.close()
+    }
+
+    /// The activation of this app itself does not end the floating.
+    func testTheWindowKeepsFloatingWhenTheAppItselfIsActivated() throws {
+        let controller = makeController()
+        controller.show(tab: .general)
+        let window = try XCTUnwrap(controller.currentWindow)
+        postActivation(of: NSRunningApplication.current)
+        XCTAssertEqual(window.level, .floating)
+        controller.close()
+    }
+
+    /// Choosing Settings again while the window is open floats it again, after another app had taken the front.
+    func testShowingTheOpenWindowAgainFloatsItAgain() throws {
+        let controller = makeController()
+        controller.show(tab: .general)
+        let window = try XCTUnwrap(controller.currentWindow)
+        postActivation(of: try anotherRunningApplication())
+        XCTAssertEqual(window.level, .normal, "another app took the front, so the window is at the normal level")
+        controller.show(tab: .about)
+        XCTAssertEqual(window.level, .floating)
+        controller.close()
+    }
+
+    /// The first running application that is not this process.
+    private func anotherRunningApplication() throws -> NSRunningApplication {
+        let own = ProcessInfo.processInfo.processIdentifier
+        return try XCTUnwrap(NSWorkspace.shared.runningApplications.first { $0.processIdentifier != own })
+    }
+
+    /// Posts the notification the system posts when `app` becomes the active application.
+    private func postActivation(of app: NSRunningApplication) {
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didActivateApplicationNotification, object: NSWorkspace.shared,
+                                                   userInfo: [NSWorkspace.applicationUserInfoKey: app])
+    }
+
     func testTheWindowOpensOnTheGivenScreenCentered() throws {
         let controller = makeController()
         try XCTSkipUnless(!NSScreen.screens.isEmpty, "no screen is attached")

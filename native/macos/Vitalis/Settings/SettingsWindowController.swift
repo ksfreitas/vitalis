@@ -115,13 +115,17 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     /// Brings `window` to the front on the first try, also when the app is hidden, the window is miniaturized or another app is
     /// active. A menu bar app is not active when its menu item runs, and `makeKeyAndOrderFront` alone neither deminiaturizes the
-    /// window nor raises it above the windows of other apps, so the order is: unhide, deminiaturize, activate, order front
-    /// regardless, make key. A click on a menu item can arrive while the status item menu is still closing, and an activation
-    /// requested at that moment can be lost, so a second attempt runs on the next turn of the main queue, unless the first one
-    /// already made the window key in an active app.
+    /// window nor raises it above the windows of other apps, so the order is: unhide, deminiaturize, float (ADR 0025), activate,
+    /// order front regardless, make key. A click on a menu item can arrive while the status item menu is still closing, and an
+    /// activation requested at that moment can be lost, so a second attempt runs on the next turn of the main queue, unless the
+    /// first one already made the window key in an active app.
     func bringToFront(_ window: NSWindow) {
         if NSApp.isHidden { NSApp.unhide(nil) }
         if window.isMiniaturized { window.deminiaturize(nil) }
+        // Floats until another app is activated (ADR 0025): when the system refuses the activation, a window at the normal level is
+        // ordered below the windows of the front app.
+        window.level = .floating
+        startObservingActivations()
         NSApp.activate()
         window.orderFrontRegardless()
         window.makeKeyAndOrderFront(nil)
@@ -154,6 +158,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         guard let closing = notification.object as? NSWindow, closing === window else { return }
+        stopObservingActivations()
         removeMainMenu()
         // Frees the views and the model: nothing stays resident while the window is closed.
         closing.delegate = nil
@@ -166,6 +171,25 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             guard let self, self.window == nil else { return }
             MemoryRelief.trim()
         }
+    }
+
+    /// Watches for another app coming to the front, only while the window floats.
+    private func startObservingActivations() {
+        stopObservingActivations()
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(applicationActivated(_:)),
+                                                          name: NSWorkspace.didActivateApplicationNotification, object: nil)
+    }
+
+    private func stopObservingActivations() {
+        NSWorkspace.shared.notificationCenter.removeObserver(self, name: NSWorkspace.didActivateApplicationNotification, object: nil)
+    }
+
+    /// The user went to another app: the window goes back to the normal level, so that app covers it.
+    @objc private func applicationActivated(_ notification: Notification) {
+        let activated = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+        guard let activated, activated.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
+        window?.level = .normal
+        stopObservingActivations()
     }
 
     /// Holds a live resize to the frame size of `SettingsLayout.minimumSize`. AppKit applies the content minimum too, but the content
