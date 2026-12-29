@@ -187,6 +187,10 @@ Read [`AGENTS.md`](AGENTS.md) and [`ARCHITECTURE.md`](ARCHITECTURE.md) before yo
 - Commit messages are in en-US, with the subject `type(scope): Sentence-case imperative subject`. The types are `feat`, `bug`, `hotfix` and `chore`.
 - Before each commit, run the three cargo gates in [Tests and quality gates](#tests-and-quality-gates). A failure blocks the commit.
 
+## Support
+
+If Vitalis is useful to you, you can support its development through [GitHub Sponsors](https://github.com/sponsors/ksfreitas).
+
 ## License
 
 Vitalis is licensed under the [MIT License](LICENSE). Third-party dependencies and assets keep their own licenses, which are recorded in [`licenses/`](licenses/README.md).
